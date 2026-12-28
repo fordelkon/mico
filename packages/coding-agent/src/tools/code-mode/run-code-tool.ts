@@ -31,13 +31,17 @@ import {
   type CodeModeSandboxExecutor,
   type CodeModeStepApprovalOutcome,
   type CodeModeUnifiedRpcRequest,
+  buildSyntheticSdkDescriptors,
   codeModeToolPath,
   createCodeModeReplayLog,
   DEFAULT_CODE_MODE_TIMEOUT_MS,
   executeWithApprovalReplay,
   generateCodeModeSdk,
   MAX_CODE_MODE_TIMEOUT_MS,
+  normalizeLooseIdentifier,
   normalizeRequestAsJson,
+  renderCompactToolSignature,
+  renderFilteredSdkDeclarations,
   renderSingleToolDeclaration,
   stripCodeModeTypeScript,
   WorkerQuickJsCodeExecutor
@@ -303,18 +307,24 @@ function resolveToolDescriptorForCall(
   return descriptors.find((item) => item.name === toolName)
 }
 
+const OBJECT_COERCION_HINT =
+  'Use JSON.stringify(...) or return the object directly instead of string concatenation.'
+
+const StringArraySchema = z.array(z.string().min(1))
+
 function extractRequiredParamNames(inputSchema: JsonObject): string[] | undefined {
   const parsed = z.array(z.string().min(1)).safeParse(inputSchema.required)
   if (!parsed.success || parsed.data.length === 0) return undefined
   return parsed.data
 }
 
-function summarizeTool(item: CodeModeToolDescriptor): JsonObject {
+function summarizeTool(item: CodeModeToolDescriptor, managedDelegation?: boolean): JsonObject {
   const entry: JsonObject = {
     name: item.name,
     namespace: item.namespace,
     method: item.method,
     path: codeModeToolPath(item),
+    signature: renderCompactToolSignature(item, { managedDelegation }),
     description: item.description
   }
   if (item.readOnly !== undefined) entry.readOnly = item.readOnly
@@ -328,7 +338,8 @@ function summarizeTool(item: CodeModeToolDescriptor): JsonObject {
 async function searchSdkTools(
   runner: NestedToolCallRunner,
   catalog: readonly CodeModeToolDescriptor[],
-  args: JsonObject
+  args: JsonObject,
+  managedDelegation?: boolean
 ): Promise<JsonValue> {
   const query = NonEmptyStringSchema.safeParse(args.query)
   const namespace = NamespaceSchema.safeParse(args.namespace)
@@ -348,13 +359,213 @@ async function searchSdkTools(
     limit: !page && limit.success ? limit.data : undefined
   }
   const matches = await runner.searchTools(query.success ? query.data : undefined, filter, catalog)
-  if (!page) return matches.map(summarizeTool)
+  if (!page) return matches.map((item) => summarizeTool(item, managedDelegation))
   const offset = page.data.offset ?? 0
   const size = Math.min(page.data.limit ?? DEFAULT_SEARCH_PAGE_SIZE, MAX_SEARCH_PAGE_SIZE)
-  const results = matches.slice(offset, offset + size).map(summarizeTool)
+  const results = matches
+    .slice(offset, offset + size)
+    .map((item) => summarizeTool(item, managedDelegation))
   const response: JsonObject = { results, total: matches.length }
   if (offset + results.length < matches.length) response.nextOffset = offset + results.length
   return response
+}
+
+type NamespaceMatch = {
+  readonly path: string
+  readonly namespace: CodeModeNamespace
+  readonly members: readonly CodeModeToolDescriptor[]
+}
+
+function matchNamespaceLookup(
+  rawRef: string,
+  catalog: readonly CodeModeToolDescriptor[]
+): NamespaceMatch | undefined {
+  const trimmed = rawRef.trim()
+  if (!trimmed) return undefined
+  const lower = trimmed.toLowerCase()
+  if (lower === 'tools' || lower === 'store' || lower === 'agents' || lower === 'mcp') {
+    const members = catalog.filter((item) =>
+      lower === 'tools'
+        ? item.mcp === undefined && item.namespace !== 'store' && item.namespace !== 'agents'
+        : lower === 'mcp'
+          ? item.mcp !== undefined
+          : item.namespace === lower
+    )
+    if (members.length === 0) return undefined
+    return { path: lower, namespace: lower, members }
+  }
+  const mcpPrefix = /^mcp[.:]([^.:]+)$/i.exec(trimmed)
+  if (mcpPrefix) {
+    const targetSlug = normalizeLooseIdentifier(mcpPrefix[1])
+    const members = catalog.filter(
+      (item) =>
+        item.mcp !== undefined &&
+        (normalizeLooseIdentifier(item.mcp.serverSlug ?? item.mcp.serverName) === targetSlug ||
+          normalizeLooseIdentifier(item.mcp.serverName) === targetSlug)
+    )
+    if (members.length === 0) return undefined
+    const canonicalSlug = members[0].mcp?.serverSlug ?? mcpPrefix[1]
+    return { path: `mcp.${canonicalSlug}`, namespace: 'mcp', members }
+  }
+  return undefined
+}
+
+function formatDescribeToolEntry(
+  found: CodeModeToolDescriptor,
+  managedDelegation?: boolean
+): JsonObject {
+  const described: JsonObject = {
+    name: found.name,
+    namespace: found.namespace,
+    method: found.method,
+    path: codeModeToolPath(found),
+    signature: renderCompactToolSignature(found, { managedDelegation }),
+    description: found.description,
+    dts: renderSingleToolDeclaration(found, { managedDelegation }),
+    inputSchema: found.inputSchema
+  }
+  if (found.outputSchema !== undefined) described.outputSchema = found.outputSchema
+  return described
+}
+
+function formatDescribeNamespaceEntry(
+  match: NamespaceMatch,
+  managedDelegation?: boolean
+): JsonObject {
+  return {
+    name: match.path,
+    namespace: match.namespace,
+    method: match.path,
+    path: match.path,
+    kind: 'namespace',
+    description: `Namespace ${match.path} (${match.members.length} callable method(s)).`,
+    dts: renderFilteredSdkDeclarations(match.members, { managedDelegation }),
+    methods: match.members.map((member) => ({
+      name: member.name,
+      method: member.method,
+      path: codeModeToolPath(member),
+      signature: renderCompactToolSignature(member, { managedDelegation }),
+      description: member.description
+    }))
+  }
+}
+
+async function describeSingleRef(
+  ref: string,
+  runner: NestedToolCallRunner,
+  catalog: readonly CodeModeToolDescriptor[],
+  managedDelegation?: boolean
+): Promise<JsonObject | null> {
+  const trimmed = ref.trim()
+  if (!trimmed) return null
+  const nsMatch = matchNamespaceLookup(trimmed, catalog)
+  if (nsMatch !== undefined) {
+    return formatDescribeNamespaceEntry(nsMatch, managedDelegation)
+  }
+  const found = await runner.describeTool(trimmed, catalog)
+  if (found === undefined) return null
+  return formatDescribeToolEntry(found, managedDelegation)
+}
+
+async function resolveApiTargets(
+  rawTargets: readonly JsonValue[],
+  runner: NestedToolCallRunner,
+  catalog: readonly CodeModeToolDescriptor[],
+  managedDelegation?: boolean
+): Promise<string> {
+  const flattened: JsonValue[] = []
+  for (const item of rawTargets) {
+    if (Array.isArray(item)) flattened.push(...item)
+    else flattened.push(item)
+  }
+  const selected: CodeModeToolDescriptor[] = []
+  const seenPaths = new Set<string>()
+  const addDescriptor = (descriptor: CodeModeToolDescriptor): void => {
+    const path = codeModeToolPath(descriptor)
+    if (seenPaths.has(path)) return
+    seenPaths.add(path)
+    selected.push(descriptor)
+  }
+
+  for (const target of flattened) {
+    if (isJsonString(target)) {
+      const trimmed = target.trim()
+      if (!trimmed) continue
+      const nsMatch = matchNamespaceLookup(trimmed, catalog)
+      if (nsMatch !== undefined) {
+        for (const member of nsMatch.members) addDescriptor(member)
+        continue
+      }
+      const exactOrLoose = await runner.describeTool(trimmed, catalog)
+      if (exactOrLoose !== undefined) {
+        addDescriptor(exactOrLoose)
+        continue
+      }
+      const searched = await runner.searchTools(trimmed, { limit: 5 }, catalog)
+      for (const hit of searched) addDescriptor(hit)
+      continue
+    }
+    if (isJsonObject(target)) {
+      const query = NonEmptyStringSchema.safeParse(target.query)
+      const namespace = NamespaceSchema.safeParse(target.namespace)
+      const server = NonEmptyStringSchema.safeParse(target.serverName)
+      const readOnly = OptionalBooleanSchema.safeParse(target.readOnly)
+      const limit = OptionalPositiveIntSchema.safeParse(target.limit)
+      const searched = await runner.searchTools(
+        query.success ? query.data : undefined,
+        {
+          namespace: namespace.success ? namespace.data : undefined,
+          serverName: server.success ? server.data : undefined,
+          readOnly: readOnly.success ? readOnly.data : undefined,
+          limit: limit.success ? limit.data : undefined
+        },
+        catalog
+      )
+      for (const hit of searched) addDescriptor(hit)
+    }
+  }
+
+  if (selected.length === 0) {
+    return '// No matching SDK declarations found. Call searchTools() or api() for the full SDK.'
+  }
+  return renderFilteredSdkDeclarations(selected, { managedDelegation })
+}
+
+type ExecutedInnerCallEntry = {
+  readonly path: string
+  readonly ok: boolean
+}
+
+function formatExecutedCallsReceipt(calls: readonly ExecutedInnerCallEntry[]): string {
+  const collapsed: Array<{ readonly path: string; readonly ok: boolean; count: number }> = []
+  for (const call of calls) {
+    const last = collapsed.at(-1)
+    if (last && last.path === call.path && last.ok === call.ok) {
+      last.count += 1
+    } else {
+      collapsed.push({ path: call.path, ok: call.ok, count: 1 })
+    }
+  }
+  const MAX_SHOWN = 20
+  const shown = collapsed.slice(0, MAX_SHOWN).map((entry) => {
+    const mult = entry.count > 1 ? ` x${entry.count}` : ''
+    return `${entry.path}${mult} (${entry.ok ? 'ok' : 'failed'})`
+  })
+  const extra = collapsed.length > MAX_SHOWN ? `, +${collapsed.length - MAX_SHOWN} more` : ''
+  return `[Executed calls before failure (not undone): ${shown.join(', ')}${extra}]`
+}
+
+function collectUniqueHints(hints: readonly string[], existingText: string): string[] {
+  const unique: string[] = []
+  const seen = new Set<string>()
+  for (const raw of hints) {
+    const trimmed = raw.trim()
+    if (!trimmed || seen.has(trimmed)) continue
+    if (existingText.includes(trimmed)) continue
+    seen.add(trimmed)
+    unique.push(trimmed)
+  }
+  return unique
 }
 
 const AGENT_TOOLS = {
@@ -542,6 +753,15 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
         includeStore: options.store !== undefined,
         includeDiscovery: true
       })
+      const syntheticDescriptors = buildSyntheticSdkDescriptors({
+        includeStore: options.store !== undefined,
+        includeAgents: agentOps,
+        managedDelegation: options.managedDelegation
+      })
+      const discoveryCatalog: readonly CodeModeToolDescriptor[] = [
+        ...descriptors,
+        ...syntheticDescriptors
+      ]
 
       // A replay changes the VM epoch, not the identity of a call. Bound the prefix even
       // when a provider supplies a maximum-length parent id or a worker adds attribution.
@@ -552,6 +772,8 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       let innerRawBytes = 0
       let blockedRpcCalls = 0
       let mutatedWorkspace = false
+      let sawStructuredInnerCall = false
+      const executedInnerCalls: ExecutedInnerCallEntry[] = []
       const pendingPreflights = new Map<
         number,
         {
@@ -637,7 +859,15 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           })
 
           if (preflight.status === 'block') {
-            blockedRpcCalls += 1
+            if (preflight.errorKind !== 'validation') {
+              blockedRpcCalls += 1
+            }
+            if (preflight.errorKind === 'validation' && descriptor !== undefined) {
+              const signature = renderCompactToolSignature(descriptor, {
+                managedDelegation: options.managedDelegation
+              })
+              throw new Error(`${preflight.reason}\nExpected signature: ${signature}`)
+            }
             throw new Error(preflight.reason)
           }
 
@@ -720,32 +950,62 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           try {
             if (request.kind === 'discover') {
               if (request.op === 'api') {
+                const rawTargets = Array.isArray(request.args.targets)
+                  ? request.args.targets
+                  : undefined
+                const result =
+                  rawTargets !== undefined && rawTargets.length > 0
+                    ? await resolveApiTargets(
+                        rawTargets,
+                        options.runner,
+                        discoveryCatalog,
+                        options.managedDelegation
+                      )
+                    : sdk.dts
                 emitInnerCall('completed', { durationMs: Date.now() - startedAt })
-                return sdk.dts
+                return result
               }
               if (request.op === 'searchTools') {
-                const results = await searchSdkTools(options.runner, descriptors, request.args)
+                const results = await searchSdkTools(
+                  options.runner,
+                  discoveryCatalog,
+                  request.args,
+                  options.managedDelegation
+                )
                 emitInnerCall('completed', { durationMs: Date.now() - startedAt })
                 return results
               }
 
+              const namesParsed = StringArraySchema.safeParse(request.args.names)
+              if (namesParsed.success) {
+                const entries: Array<JsonObject | null> = []
+                for (const ref of namesParsed.data) {
+                  entries.push(
+                    await describeSingleRef(
+                      ref,
+                      options.runner,
+                      discoveryCatalog,
+                      options.managedDelegation
+                    )
+                  )
+                }
+                emitInnerCall('completed', { durationMs: Date.now() - startedAt })
+                return entries
+              }
+
               const nameParsed = NonEmptyStringSchema.safeParse(request.args.name)
               if (!nameParsed.success) {
-                throw new Error('describe(nameOrRef) requires a non-empty tool name or reference.')
+                throw new Error(
+                  'describe(nameOrRefs) requires a non-empty tool name, namespace, or string[].'
+                )
               }
-              const found = await options.runner.describeTool(nameParsed.data, descriptors)
+              const described = await describeSingleRef(
+                nameParsed.data,
+                options.runner,
+                discoveryCatalog,
+                options.managedDelegation
+              )
               emitInnerCall('completed', { durationMs: Date.now() - startedAt })
-              if (found === undefined) return null
-              const described: JsonObject = {
-                name: found.name,
-                namespace: found.namespace,
-                method: found.method,
-                path: codeModeToolPath(found),
-                description: found.description,
-                dts: renderSingleToolDeclaration(found),
-                inputSchema: found.inputSchema
-              }
-              if (found.outputSchema !== undefined) described.outputSchema = found.outputSchema
               return described
             }
 
@@ -753,12 +1013,28 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
               if (request.op !== 'list' || !options.agents) {
                 throw new Error(`agents.${request.op} is unavailable in this RunCode session.`)
               }
-              const filter = AgentListFilterSchema.parse(request.args)
-              const runs = await options.agents.list(filter.state ? { states: [filter.state] } : {})
+              const filterParsed = AgentListFilterSchema.safeParse(request.args)
+              if (!filterParsed.success) {
+                const listDesc = syntheticDescriptors.find((item) => item.name === 'agents.list')
+                const sig = listDesc
+                  ? `\nExpected signature: ${renderCompactToolSignature(listDesc, { managedDelegation: options.managedDelegation })}`
+                  : ''
+                throw new Error(`Invalid agents.list filter: ${filterParsed.error.message}${sig}`)
+              }
+              const filter = filterParsed.data
+              let runs
+              try {
+                runs = await options.agents.list(filter.state ? { states: [filter.state] } : {})
+              } catch (listErr) {
+                executedInnerCalls.push({ path: 'agents.list', ok: false })
+                throw listErr
+              }
               const agentResult = runs
                 .filter((run) => filter.role === undefined || run.role === filter.role)
                 .map(({ runId, workerId, role, state }) => ({ runId, workerId, role, state }))
               innerRawBytes += Buffer.byteLength(JSON.stringify(agentResult), 'utf8')
+              executedInnerCalls.push({ path: 'agents.list', ok: true })
+              sawStructuredInnerCall = true
               emitInnerCall('completed', { durationMs: Date.now() - startedAt })
               return agentResult
             }
@@ -770,6 +1046,17 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             }
 
             // request.kind === 'tool'
+            const descriptor = resolveToolDescriptorForCall(
+              descriptors,
+              request.toolName,
+              request.args
+            )
+            const callPath =
+              descriptor !== undefined
+                ? codeModeToolPath(descriptor)
+                : meta.namespace === 'mcp'
+                  ? `mcp.${meta.method}`
+                  : `${meta.namespace}.${meta.method}`
             const consent = invokeContext?.preApproved
             const preApproved: CodeModePreApprovedDecision | undefined = consent
               ? {
@@ -784,25 +1071,43 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                 }
               : undefined
 
-            const nested = await options.runner.invoke({
-              parentToolCallId: toolCallId,
-              toolCallId: innerCallId,
-              toolName: request.toolName,
-              input: request.args,
-              signal: rpcSignal,
-              preApproved,
-              telemetry: options.telemetry,
-              seq,
-              namespace: request.namespace,
-              method: request.method
-            })
+            let nested
+            try {
+              nested = await options.runner.invoke({
+                parentToolCallId: toolCallId,
+                toolCallId: innerCallId,
+                toolName: request.toolName,
+                input: request.args,
+                signal: rpcSignal,
+                preApproved,
+                telemetry: options.telemetry,
+                seq,
+                namespace: request.namespace,
+                method: request.method
+              })
+            } catch (invokeErr) {
+              executedInnerCalls.push({ path: callPath, ok: false })
+              throw invokeErr
+            }
             innerRawBytes += nested.rawBytes
 
             if (nested.isError) {
+              executedInnerCalls.push({ path: callPath, ok: false })
               if (nested.errorKind === 'denied' || nested.errorKind === 'blocked') {
                 failureStatus = nested.errorKind
               }
+              if (nested.errorKind === 'validation' && descriptor !== undefined) {
+                const signature = renderCompactToolSignature(descriptor, {
+                  managedDelegation: options.managedDelegation
+                })
+                throw new Error(`${nested.output}\nExpected signature: ${signature}`)
+              }
               throw new Error(nested.output)
+            }
+
+            executedInnerCalls.push({ path: callPath, ok: true })
+            if (nested.structuredContent !== undefined) {
+              sawStructuredInnerCall = true
             }
 
             if (
@@ -974,11 +1279,30 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           error: errorText.slice(0, 2048),
           timestamp: Date.now()
         })
+        const drainedFailureHints = options.drainCollectedHints?.(toolCallId) ?? []
         signal.throwIfAborted()
-        const withConsole =
-          replayResult.consoleOutput.length > 0
-            ? `${errorText}\n\n[Console output before failure]\n${sliceUtf8Prefix(replayResult.consoleOutput, 2048)}`
-            : errorText
+        const failureSections: string[] = [errorText]
+        if (replayResult.consoleOutput.length > 0) {
+          failureSections.push(
+            `[Console output before failure]\n${sliceUtf8Prefix(replayResult.consoleOutput, 2048)}`
+          )
+        }
+        if (executedInnerCalls.length > 0) {
+          failureSections.push(formatExecutedCallsReceipt(executedInnerCalls))
+        }
+        const failureBaseText = failureSections.join('\n\n')
+        const uniqueFailureHints = collectUniqueHints(drainedFailureHints, failureBaseText)
+        if (
+          sawStructuredInnerCall &&
+          failureBaseText.includes('[object Object]') &&
+          !uniqueFailureHints.includes(OBJECT_COERCION_HINT)
+        ) {
+          uniqueFailureHints.push(OBJECT_COERCION_HINT)
+        }
+        if (uniqueFailureHints.length > 0) {
+          failureSections.push(uniqueFailureHints.join('\n'))
+        }
+        const withFailureContext = failureSections.join('\n\n')
         const failureDetails: JsonObject = {
           ...failureMetrics,
           innerRawBytes,
@@ -991,18 +1315,26 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
         if (replayResult.errorKind !== undefined) {
           failureDetails.errorKind = replayResult.errorKind
         }
-        throw new ToolExecutionFailureError(withConsole, {
+        throw new ToolExecutionFailureError(withFailureContext, {
           errorKind: replayResult.errorKind === 'denied' ? 'denied' : 'execution',
           details: failureDetails
         })
       }
 
+      const rawCollectedHints = options.drainCollectedHints?.(toolCallId) ?? []
       signal.throwIfAborted()
       const baseCombinedOutput = combineRunCodeOutputs(
         replayResult.consoleOutput,
         replayResult.value
       )
-      const collectedHints = options.drainCollectedHints?.(toolCallId) ?? []
+      const collectedHints = collectUniqueHints(rawCollectedHints, baseCombinedOutput)
+      if (
+        sawStructuredInnerCall &&
+        baseCombinedOutput.includes('[object Object]') &&
+        !collectedHints.includes(OBJECT_COERCION_HINT)
+      ) {
+        collectedHints.push(OBJECT_COERCION_HINT)
+      }
       const combinedOutput =
         collectedHints.length > 0
           ? baseCombinedOutput.length > 0

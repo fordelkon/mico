@@ -48,6 +48,7 @@ import type {
 import { RECORD_TASK_PROGRESS } from '../../tools/task-progress-tool'
 import {
   createWorkspaceTools,
+  type CodeModePromptSummary,
   type SubagentWiringOptions,
   type WorkspaceCodeModeOptions,
   type WorkspaceToolOptions
@@ -73,10 +74,24 @@ const ApplyEditPlanFilesDetailsSchema = z.object({
   files: z.array(z.object({ filePath: z.string().min(1) }))
 })
 
+type ComposeToolInterceptorsOptions = {
+  readonly onBaseOutputDelta?: (delta: string, context: AfterToolCallContext) => void
+}
+
+function extractAppendedOutputDelta(previousOutput: string, nextOutput: string): string | null {
+  if (nextOutput === previousOutput) return null
+  if (nextOutput.startsWith(previousOutput)) {
+    const delta = nextOutput.slice(previousOutput.length).trim()
+    return delta.length > 0 ? delta : null
+  }
+  return null
+}
+
 function composeToolInterceptors(
   base: ToolInterceptors | undefined,
   before: ToolInterceptors['beforeToolCall'],
-  after: NonNullable<ToolInterceptors['afterToolCall']>
+  after: NonNullable<ToolInterceptors['afterToolCall']>,
+  options?: ComposeToolInterceptorsOptions
 ): ToolInterceptors {
   const composed: ToolInterceptors = {}
   if (base?.beforeToolCall || before) {
@@ -122,7 +137,13 @@ function composeToolInterceptors(
       const basePatch = await base.afterToolCall(context)
       if (basePatch) {
         modified = true
-        if (basePatch.output !== undefined) output = basePatch.output
+        if (basePatch.output !== undefined) {
+          if (options?.onBaseOutputDelta) {
+            const delta = extractAppendedOutputDelta(context.output, basePatch.output)
+            if (delta !== null) options.onBaseOutputDelta(delta, context)
+          }
+          output = basePatch.output
+        }
         if (basePatch.details !== undefined) details = basePatch.details
         if (basePatch.isError !== undefined) {
           isError = basePatch.isError
@@ -227,6 +248,7 @@ interface BuiltTurnTools {
   readonly getStepsSinceLastVerify: () => number
   readonly mutatedCodeModeCallIds: ReadonlySet<string>
   readonly codeModeAgentTools: readonly string[]
+  readonly codeModePromptSummary: CodeModePromptSummary | undefined
 }
 
 function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTools {
@@ -315,7 +337,13 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   ): NonNullable<ToolInterceptors['afterToolCall']> => {
     return async (context) => {
       const { toolName, input: toolInput, output } = context
-      if (toolName === 'SaveSkill') saveSkillTracker.onSaveSkillSuccess()
+      if (toolName === 'SaveSkill') {
+        if (context.isError && context.errorKind === 'denied') {
+          saveSkillTracker.onSaveSkillDismissed()
+        } else {
+          saveSkillTracker.onSaveSkillSuccess()
+        }
+      }
       if (
         toolName === 'RunCode' &&
         context.details !== undefined &&
@@ -339,6 +367,10 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
         const reminder = saveSkillTracker.onVerificationSuccess(activity.unverifiedCount > 0)
         activity.clearModifications()
         if (reminder) {
+          if (hintSink) {
+            hintSink([reminder])
+            return
+          }
           return { output: `${output}\n${reminder}` }
         }
         return
@@ -588,7 +620,14 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       runtimeBeforeToolCall,
       createRuntimeAfterToolCall((hints) => {
         codeModeHints.push(...hints)
-      })
+      }),
+      {
+        onBaseOutputDelta: (delta, context) => {
+          if (context.toolName !== 'RunCode') {
+            codeModeHints.push(delta)
+          }
+        }
+      }
     )
     workspaceToolOptions.drainProgramHints = () => codeModeHints.splice(0)
   } else if (activeTools) {
@@ -606,6 +645,10 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   let bridgeTools: readonly string[] = []
   workspaceToolOptions.onCodeModeAgentTools = (names) => {
     bridgeTools = names
+  }
+  let codeModePromptSummary: CodeModePromptSummary | undefined
+  workspaceToolOptions.onCodeModePromptSummary = (summary) => {
+    codeModePromptSummary = summary
   }
   const baseRegistry =
     onlyBuiltInTools?.length !== 0 && (cwd || memory || combinedCustomTools.length)
@@ -660,9 +703,10 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     getStepsSinceLastVerify: () =>
       sessionState ? sessionState.stepsSinceLastVerify : localStepsSinceLastVerify,
     mutatedCodeModeCallIds,
-    codeModeAgentTools: tools?.includes('RunCode') ? bridgeTools : []
+    codeModeAgentTools: tools?.includes('RunCode') ? bridgeTools : [],
+    codeModePromptSummary: tools?.includes('RunCode') ? codeModePromptSummary : undefined
   }
 }
 
 export { buildTurnToolRegistry, composeToolInterceptors }
-export type { BuiltTurnTools }
+export type { BuiltTurnTools, ComposeToolInterceptorsOptions }

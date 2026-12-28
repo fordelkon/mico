@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { verifyVerdictReceipt } from '../../verification/receipt'
 import {
+  createEditFeedbackAndBreakerExtension,
   createFrontierHarnessExtensions,
   createVerificationGateExtension,
   findBrokenFileLineCitations
@@ -1459,6 +1460,135 @@ describe('verification-gate', () => {
         valid: true,
         reasons: []
       })
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user edits via ApplyEditPlan in RunCode when VerificationGate runs, then unverified finish is blocked and warnings forward', async () => {
+    const testHarness = await createTestAgentSession({
+      files: CALC_FILES,
+      toolProfile: 'full',
+      extensions: [
+        createVerificationGateExtension({
+          maxUnverifiedNudges: 2,
+          lockedTestGlobs: ['**/*.test.mjs']
+        })
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'RunCode',
+            {
+              code: `
+                await tools.read({ file_path: 'src/calc.mjs' });
+                const plan = await tools.planEdits({
+                  operations: [
+                    {
+                      kind: 'edit',
+                      file_path: 'src/calc.mjs',
+                      edits: [{ old_string: 'a - b', new_string: 'a + b' }]
+                    }
+                  ]
+                });
+                const applied = await tools.applyEditPlan({ planHash: plan.planHash });
+                return { applied: applied.applied, fileCount: applied.fileCount };
+              `
+            },
+            'rc-apply-plan'
+          )
+        ]),
+        // Attempt to finish without running tests -> ApplyEditPlan must have dirtied verification state!
+        fauxResponse('Applied plan and done.'),
+        // Run masked verification inside RunCode -> warning must forward to outer RunCode output
+        // while keeping inner structuredContent intact!
+        fauxResponse([
+          fauxToolCall(
+            'RunCode',
+            {
+              code: `
+                const res = await tools.bash({ command: 'node --test test/calc.test.mjs; echo done' });
+                return { exitCode: res.exitCode, hasStdout: typeof res.stdout === 'string' };
+              `
+            },
+            'rc-masked-bash'
+          )
+        ]),
+        // Still unverified -> run unmasked test directly.
+        fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'real-verify')
+        ]),
+        fauxResponse('Verified after ApplyEditPlan.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Fix calc using PlanEdits/ApplyEditPlan.')
+      expect(result.text).toBe('Verified after ApplyEditPlan.')
+      const continuations = testHarness.eventsOfType('continuation_injected')
+      expect(continuations).toHaveLength(1)
+      expect(continuations[0].text).toContain('src/calc.mjs')
+
+      const maskedTrace = testHarness
+        .getToolTraces()
+        .find((trace) => trace.toolCallId === 'rc-masked-bash')
+      expect(maskedTrace?.isError).toBe(false)
+      expect(maskedTrace?.output).toContain('"exitCode": 0')
+      expect(maskedTrace?.output).toContain('"hasStdout": true')
+      expect(maskedTrace?.output).toContain('piped or masked command')
+      expect(maskedTrace?.output).toContain(
+        "Run the test command alone (no pipes, no trailing '; echo' or '&& echo', no '|| true') so its exit code is authoritative."
+      )
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
+
+  it('user fails inside RunCode when inner calls emit notices, then notices forward to failure output', async () => {
+    const testHarness = await createTestAgentSession({
+      files: CALC_FILES,
+      toolProfile: 'full',
+      extensions: [
+        createVerificationGateExtension({ maxUnverifiedNudges: 0 }),
+        createEditFeedbackAndBreakerExtension()
+      ],
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'RunCode',
+            {
+              code: `
+                await tools.read({ file_path: 'src/calc.mjs' });
+                const edited = await tools.edit({
+                  file_path: 'src/calc.mjs',
+                  old_string: 'a - b',
+                  new_string: 'a + b'
+                });
+                const bashRes = await tools.bash({ command: 'node --test test/calc.test.mjs; echo done' });
+                if (typeof edited.path !== 'string' || bashRes.exitCode !== 0) {
+                  throw new Error('unexpected-structured-shape');
+                }
+                throw new Error('late-script-failure');
+              `
+            },
+            'rc-throw-after-notices'
+          )
+        ]),
+        fauxResponse('Saw forwarded notices on failure.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Edit and run masked test then throw.')
+      expect(result.text).toBe('Saw forwarded notices on failure.')
+      const trace = testHarness
+        .getToolTraces()
+        .find((entry) => entry.toolCallId === 'rc-throw-after-notices')
+      expect(trace?.isError).toBe(true)
+      expect(trace?.output).toContain('late-script-failure')
+      expect(trace?.output).toContain('piped or masked command')
+      expect(trace?.output).toContain('a + b')
+      expect(trace?.output).toContain('[Executed calls before failure (not undone):')
     } finally {
       await testHarness.cleanup()
     }

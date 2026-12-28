@@ -224,15 +224,15 @@ available for its referenced resources within this request.
 If relevant, report diagnostics with their source and remediation. Repair owning files only
 within the user's authorized scope. Start a new turn to refresh discovery.`
 
-const SUBAGENT_POLICY = `Keep simple lookups and dependent steps local. Proactively delegate independent investigations or independent verification when it saves time or improves coverage. Respect requests to work alone.
-Keep the critical path. Assign each independent result to one owner with a clear scope, acceptance check and required evidence. Launch ready work in one batch. Reassess dependencies after each finding or correction and dispatch newly unblocked work. Avoid duplicate work.
-For long tasks persist verified progress. Return failing checks with expected and observed results to the owner. Recheck evidence before accepting a result. Finish when the requested outcomes are verified or a concrete blocker remains. Partial reports and elapsed time do not prove completion.`
+const SUBAGENT_POLICY = `Keep small lookups, single-file fixes, and blocking critical-path steps local. Proactively delegate independent investigations, audits, or verification across disjoint modules in one batch when parallel execution saves time or context; respect requests to work alone.
+Give each worker a distinct scope and acceptance check, avoid duplicate work, verify evidence before accepting results, and finish only when requested outcomes are verified.`
 
 type BuildCodeModePolicyOptions = {
   readonly hasMcp?: boolean
   readonly hasAgents?: boolean
   readonly codeOnly?: boolean
   readonly compact?: boolean
+  readonly promptSummary?: string
 }
 
 function buildCodeModePolicy(options: BuildCodeModePolicyOptions = {}): string {
@@ -240,21 +240,27 @@ function buildCodeModePolicy(options: BuildCodeModePolicyOptions = {}): string {
   if (options.hasMcp === true) bindings.push('mcp.<server>.*')
   if (options.hasAgents === true) bindings.push('agents.*')
   bindings.push('store.*')
+  const apiExample = options.hasMcp
+    ? 'api("store", "mcp.<server>", "<tool>")'
+    : 'api("store", "<tool>")'
   const lines = [
     options.codeOnly
       ? 'Code-only loadout. Run workspace operations inside RunCode.'
       : 'Prefer an available direct tool for a single small result. Use RunCode to filter a large result, join data or chain calls.',
-    `Await calls to ${bindings.join(', ')}. For unfamiliar tools, use \`return await searchTools("read", { page: true })\` with a relevant query. Pass the selected result's path to describe(path).`
+    `Await calls to ${bindings.join(', ')}. For unfamiliar APIs, call \`return await searchTools("read", { page: true })\` (hits include compact signatures), \`${apiExample}\`, or \`describe([...])\`.`
   ]
   if (options.hasMcp) {
     lines.push('Use .data on MCP results when present. Otherwise inspect .text and .isTruncated.')
   }
   if (!options.compact) {
     lines.push(
-      'Pass nextOffset as offset with the same search to continue. Reserve api() for the full SDK. Return only the needed fields (16 KiB inline).',
+      'Pass nextOffset as offset with the same search to continue. Reserve zero-arg api() for the full SDK. Return only the needed fields (16 KiB inline).',
       'Use Promise.all for independent reads and sequence writes. Each call has its own permission checks. Branch-local store.* changes commit together on success. Earlier tool effects can persist after failure.',
       'Use JavaScript or erasable TypeScript. Avoid enum, namespace and constructor parameter properties.'
     )
+  }
+  if (options.promptSummary) {
+    lines.push(options.promptSummary)
   }
   return lines.join(options.compact ? ' ' : '\n')
 }

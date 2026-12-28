@@ -12,7 +12,8 @@ import {
 
 import {
   bindCodeModeDescriptors,
-  codeModeToolPath
+  codeModeToolPath,
+  normalizeLooseIdentifier
 } from '../../governance/sandbox/code-mode/sdk-generator'
 import type {
   CodeModeApprovalPreflight,
@@ -125,6 +126,58 @@ function matchDescriptorRef(descriptor: CodeModeToolDescriptor, normalizedRef: s
   return false
 }
 
+function segmentsEqualLoose(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1) {
+    if (normalizeLooseIdentifier(left[i]) !== normalizeLooseIdentifier(right[i])) return false
+  }
+  return true
+}
+
+function matchDescriptorRefLoose(descriptor: CodeModeToolDescriptor, ref: string): boolean {
+  const parts = ref.split(/[.:]/).filter((part) => part.length > 0)
+  if (parts.length > 1) {
+    if (descriptor.mcp !== undefined) {
+      const slug = descriptor.mcp.serverSlug ?? descriptor.mcp.serverName
+      if (
+        segmentsEqualLoose(parts, ['mcp', slug, descriptor.method]) ||
+        segmentsEqualLoose(parts, ['mcp', slug, descriptor.mcp.toolName]) ||
+        segmentsEqualLoose(parts, ['mcp', descriptor.mcp.serverName, descriptor.method]) ||
+        segmentsEqualLoose(parts, ['mcp', descriptor.mcp.serverName, descriptor.mcp.toolName]) ||
+        segmentsEqualLoose(parts, [slug, descriptor.method]) ||
+        segmentsEqualLoose(parts, [slug, descriptor.mcp.toolName]) ||
+        segmentsEqualLoose(parts, [descriptor.mcp.serverName, descriptor.mcp.toolName])
+      ) {
+        return true
+      }
+      return false
+    }
+    const ns =
+      descriptor.namespace === 'store' || descriptor.namespace === 'agents'
+        ? descriptor.namespace
+        : 'tools'
+    return (
+      segmentsEqualLoose(parts, [ns, descriptor.method]) ||
+      segmentsEqualLoose(parts, [ns, descriptor.name])
+    )
+  }
+
+  const loose = normalizeLooseIdentifier(ref)
+  if (!loose) return false
+  if (normalizeLooseIdentifier(descriptor.name) === loose) return true
+  if (
+    descriptor.namespace !== 'store' &&
+    descriptor.namespace !== 'agents' &&
+    normalizeLooseIdentifier(descriptor.method) === loose
+  ) {
+    return true
+  }
+  if (descriptor.mcp !== undefined && normalizeLooseIdentifier(descriptor.mcp.toolName) === loose) {
+    return true
+  }
+  return false
+}
+
 /**
  * Concurrency-bounded nested tool runner decoupled from concrete `ToolRegistry` internals.
  *
@@ -226,7 +279,12 @@ function createNestedToolCallRunner(
       const matches = descriptors.filter((descriptor) =>
         matchDescriptorRef(descriptor, normalizedRef)
       )
-      return matches.length === 1 ? matches[0] : undefined
+      if (matches.length === 1) return matches[0]
+      if (matches.length > 1) return undefined
+      const looseMatches = descriptors.filter((descriptor) =>
+        matchDescriptorRefLoose(descriptor, ref)
+      )
+      return looseMatches.length === 1 ? looseMatches[0] : undefined
     },
 
     async preflight(request: NestedToolCallRequest): Promise<CodeModeApprovalPreflight> {

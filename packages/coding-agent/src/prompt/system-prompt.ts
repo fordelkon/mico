@@ -41,6 +41,7 @@ type SystemPromptCodeModeContext = {
   readonly parentReadOnly?: boolean
   readonly writableWorkers?: boolean
   readonly loadout?: CodeModeLoadout
+  readonly promptSummary?: string
 }
 
 type BuildSystemPromptOptions = {
@@ -188,7 +189,8 @@ function codeModeGuidance(
     hasMcp: context?.hasMcp ?? hasAnyTool(tools, MCP_TOOL_NAMES),
     hasAgents: context?.hasAgents ?? hasAnyTool(tools, SUBAGENT_TOOL_NAMES),
     codeOnly: context?.loadout === 'code-only',
-    compact
+    compact,
+    promptSummary: context?.promptSummary
   })
 }
 
@@ -209,33 +211,37 @@ function delegationGuidance(
         : SUBAGENT_POLICY
     )
     const spawn = bridge ? 'agents.spawn inside RunCode' : 'SpawnAgent'
+    const canEdit = !context?.parentReadOnly && (names.has('Edit') || names.has('Write'))
+    const allowCoder =
+      canEdit &&
+      Boolean(context?.writableWorkers) &&
+      (!context?.workerRoles || context.workerRoles.includes('coder'))
     lines.push(
-      `Use ${spawn} with one task or agents: [...] for parallel work. Use agents: [{ role, task, title? }] with a distinct scope and expected result per worker. Check each run's state. Retry only unstarted assignments listed in launchErrors (zero-based index).`
+      `Use ${spawn} with agents: [{ role, task, title? }] (or agents: [...] for parallel work) giving each worker a distinct scope and expected result. Check each run state; retry only zero-based indexes in launchErrors.`
     )
     if (context?.workerRoles?.length) {
       lines.push(`Available roles are ${context.workerRoles.join(', ')}.`)
+    } else if (allowCoder) {
+      lines.push(
+        'Use explorer for discovery, planner for decomposition, verifier for checks, adversary for critical review, or coder for isolated worktree edits.'
+      )
     } else {
       lines.push(
-        'Use explorer for discovery, planner for decomposition, verifier for independent checks or adversary for a critical review.'
+        'Use explorer for discovery, planner for decomposition, verifier for checks, or adversary for critical review.'
       )
     }
     if (context?.delegationMode !== 'explicit' && names.has('ReadTaskGraph')) {
       lines.push(
-        'When using a task graph, select unattended work only from autoDispatchableNodeIds. Inspect prerequisites yourself for other ready nodes.'
+        'With a task graph, dispatch unattended work only from autoDispatchableNodeIds; inspect prerequisites yourself for other ready nodes.'
       )
     }
     if (context?.workerLimit)
       lines.push(
         `At most ${context.workerLimit} worker starts or resumes this turn. Reserve time for synthesis.`
       )
-    const canEdit = !context?.parentReadOnly && (names.has('Edit') || names.has('Write'))
-    if (
-      canEdit &&
-      context?.writableWorkers &&
-      (!context.workerRoles || context.workerRoles.includes('coder'))
-    ) {
+    if (allowCoder) {
       lines.push(
-        'Use coder workers with disjoint ownedPaths and isolated worktrees. Give each worker the outcome, interface constraints and acceptance checks. Use workspace-relative paths. Keep shared interfaces with one owner. Let workers choose implementation steps. Inspect worktree status and verify the integrated result. A worktree ready for review already contains the edits.'
+        'Use coder workers with disjoint ownedPaths (workspace-relative). Mico automatically provisions isolated worktrees (even in non-git workspaces), applies .worktreeinclude while excluding .env, and auto-merges or rolls back on verifyCommand failure; never create git worktrees manually in Bash. Keep shared interfaces with one owner and verify the integrated result.'
       )
     } else if (canEdit) {
       lines.push(
@@ -246,23 +252,25 @@ function delegationGuidance(
       lines.push('Use foreground workers only.')
     } else if (context?.managedDelegation) {
       lines.push(
-        'Mico schedules workers and manages their budgets. Give a short assignment without prescribing a duration or step count. Continue independent work as results arrive. Use detached:true only for an explicit request to return early.'
+        'Mico manages budgets; give concise assignments without step/time limits. Continue independent work as results arrive; use detached:true only if asked to return early.'
       )
     } else {
       lines.push(
-        'Use background:true for parallel work and continue your own part. A batch may return early on a worker message. Use detached:true with background:true only if the user wants an early return. Omit step and time limits unless requested.'
+        'Use background:true for parallel work while continuing your own part (detached:true only if asked to return early). Omit step and time limits unless requested.'
       )
     }
   }
   if (names.has('WaitAgents'))
     lines.push(
       context?.managedDelegation && !bridge
-        ? 'When blocked, call WaitAgents with {} for the next event. Check worker questions, user corrections and results before waiting again. Do not poll.'
-        : `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'} using runIds from runs[].runId. Omit timeoutMs to wait for events without polling. Check messages and user corrections before waiting again on pending IDs. Timeouts leave workers running.`
+        ? 'When blocked, call WaitAgents with {} for the next event without polling; handle worker questions and user corrections before waiting again.'
+        : `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'} using runIds from runs[].runId (omit timeoutMs; never poll). Timeouts leave workers running.`
     )
   if (names.has('SendAgent'))
     lines.push(
-      `Relay decisions to affected workers with ${bridge ? 'agents.send' : 'SendAgent'} using runId, message and wait:false. For waitForReply questions, set replyTo to the messageId and answer before waiting or finishing. Never invent user approval. Sending without replyTo to a settled worker starts another assignment with saved history. Resume only for specific unfinished work.`
+      context?.foregroundOnly
+        ? `Resume a settled worker with ${bridge ? 'agents.send' : 'SendAgent'} using runId and message only for specific unfinished work.`
+        : `Use ${bridge ? 'agents.send' : 'SendAgent'} with runId, message and wait:false to steer active workers, set replyTo for waitForReply questions (never invent user approval), or resume settled workers only for specific unfinished work.`
     )
   if (names.has('StopAgent'))
     lines.push(`Use ${bridge ? 'agents.stop' : 'StopAgent'} to abort or request wrap-up.`)

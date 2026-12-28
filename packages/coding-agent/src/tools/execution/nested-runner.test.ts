@@ -232,4 +232,59 @@ describe('NestedToolCallRunner', () => {
       status: 'ok'
     })
   })
+
+  it('user queries loose tool names when calling describeTool, then unambiguous aliases resolve cleanly', async () => {
+    const catalog: readonly CodeModeToolDescriptor[] = [
+      {
+        name: 'PlanEdits',
+        namespace: 'tools',
+        method: 'planEdits',
+        description: 'Dry-run edits.',
+        inputSchema: { type: 'object', properties: {} }
+      },
+      {
+        name: 'tracker:get_ticket',
+        namespace: 'mcp',
+        method: 'get_ticket',
+        description: 'Get ticket.',
+        inputSchema: { type: 'object', properties: {} },
+        mcp: {
+          serverId: 'srv-1',
+          serverName: 'Tracker',
+          serverSlug: 'tracker',
+          toolName: 'get_ticket'
+        }
+      },
+      {
+        name: 'store.set',
+        namespace: 'store',
+        method: 'set',
+        description: 'Set store key.',
+        inputSchema: { type: 'object', properties: {} }
+      }
+    ]
+    const runner = createNestedToolCallRunner({
+      dispatch: {
+        listDescriptors: () => catalog,
+        isConcurrencySafe: () => true,
+        preflight: async () => ({ status: 'allow' }),
+        execute: async () => {
+          throw new Error('unused')
+        }
+      }
+    })
+
+    expect((await runner.describeTool('plan_edits', catalog))?.name).toBe('PlanEdits')
+    expect((await runner.describeTool('tools.plan_edits', catalog))?.name).toBe('PlanEdits')
+    expect((await runner.describeTool('tools.PlanEdits', catalog))?.name).toBe('PlanEdits')
+    expect((await runner.describeTool('mcp.tracker.getTicket', catalog))?.name).toBe(
+      'tracker:get_ticket'
+    )
+    expect((await runner.describeTool('tracker.getTicket', catalog))?.name).toBe(
+      'tracker:get_ticket'
+    )
+    expect((await runner.describeTool('store.Set', catalog))?.name).toBe('store.set')
+    expect((await runner.describeTool('store_set', catalog))?.name).toBe('store.set')
+    expect(await runner.describeTool('unknown_tool', catalog)).toBeUndefined()
+  })
 })

@@ -347,15 +347,16 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
     name: 'Bash',
     description:
       operations.shell === 'cmd'
-        ? 'Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax and explicit relative paths for workspace executables. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. Git metadata requires read access and cannot be modified. timeout is in milliseconds.'
-        : 'Execute a foreground shell command starting in the project workspace. timeout is in milliseconds. Background tasks are not supported.',
+        ? "Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax and explicit relative paths for workspace executables. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. Git metadata requires read access and cannot be modified. timeout is in milliseconds. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
+        : "Execute a foreground shell command starting in the project workspace. timeout is in milliseconds. Background tasks are not supported. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'.",
     promptSnippet:
       operations.shell === 'cmd'
         ? 'Run Windows cmd.exe commands offline in Microsoft MXC. Use Windows syntax.'
         : 'Run foreground shell commands in the workspace directory with bounded output and timeout control.',
     promptGuidelines: [
       'Prefer Read, Edit, Write, Glob, and Grep over shell commands for file inspection and edits.',
-      'Use Bash for builds, tests, git operations, and CLI tooling.'
+      'Use Bash for builds, tests, git operations, and CLI tooling.',
+      "Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
     ],
     isConcurrencySafe: ({ command }) => isReadOnlyBashCommand(command),
     inputSchema: BashInputSchema,

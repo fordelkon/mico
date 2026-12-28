@@ -33,12 +33,15 @@ import type { TurnObservations } from '../context/observations'
 import { rememberDenials } from '../governance/policy'
 import type { IfcTaintFlags } from '../governance/policy/ifc-sink-policy'
 import type { SandboxPosture } from '../governance/sandbox'
-import type {
-  CodeModeDeterministicConfig,
-  CodeModeExecutionLimits,
-  CodeModeReplayLog,
-  CodeModeSandboxExecutor,
-  CodeModeUnifiedRpcRequest
+import {
+  renderCodeModePromptSummary,
+  type CodeModeAgentOp,
+  type CodeModeDeterministicConfig,
+  type CodeModeExecutionLimits,
+  type CodeModePromptSummary,
+  type CodeModeReplayLog,
+  type CodeModeSandboxExecutor,
+  type CodeModeUnifiedRpcRequest
 } from '../governance/sandbox/code-mode'
 import type { MemoryContext } from '../memory/schema'
 import type { CodeModeReplayStorePort, CodeModeStorePort } from '../ports/code-mode'
@@ -257,6 +260,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   foldContext?: FoldContextOptions
   subagents?: SubagentWiringOptions
   onCodeModeAgentTools?: (names: readonly string[]) => void
+  onCodeModePromptSummary?: (summary: CodeModePromptSummary) => void
   getForkContext?: () => SubagentForkContext | undefined
   /** @deprecated Pass `subagents.provider` instead. */
   researchProvider?: ChatProvider
@@ -644,7 +648,12 @@ function createWorkspaceTools(
     const subagentTools = createSubagentTools(
       orchestratorPort,
       subagents?.foregroundOnly,
-      subagents?.managedDelegation
+      subagents?.managedDelegation,
+      {
+        writableWorkers: Boolean(
+          (subagents?.worktreePool ?? legacyDelegate?.worktreePool) && !subagents?.foregroundOnly
+        )
+      }
     ).filter((tool) => {
       const name = tool.definition.name
       if (existingNames.has(name)) return false
@@ -688,6 +697,26 @@ function createWorkspaceTools(
         ? options.mcpTools
         : undefined
     )
+
+    if (options.onCodeModePromptSummary) {
+      const codeModeAgentOps: CodeModeAgentOp[] = []
+      if (orchestratorPort !== undefined) {
+        const innerNames = new Set(innerTools.map((tool) => tool.definition.name))
+        if (innerNames.has('SpawnAgent')) codeModeAgentOps.push('spawn')
+        if (innerNames.has('SendAgent')) codeModeAgentOps.push('send')
+        if (innerNames.has('WaitAgents')) codeModeAgentOps.push('wait')
+        if (innerNames.has('StopAgent')) codeModeAgentOps.push('stop')
+        codeModeAgentOps.push('list')
+      }
+      options.onCodeModePromptSummary(
+        renderCodeModePromptSummary([...innerRegistry.codeModeDescriptors, ...mcpDescriptors], {
+          loadout: effectiveLoadout,
+          includeStore: true,
+          includeAgents: codeModeAgentOps,
+          managedDelegation: subagents?.managedDelegation
+        })
+      )
+    }
 
     const nestedRunner = createNestedToolCallRunner({
       dispatch: {
@@ -887,6 +916,7 @@ function createWorkspaceTools(
 }
 
 export type {
+  CodeModePromptSummary,
   FoldContextOptions,
   LegacyResearchLimits,
   LegacyResearchRoleDefinition,
@@ -900,4 +930,4 @@ export type {
   WorkspaceDelegateTaskOptions,
   WorkspaceToolOptions
 }
-export { createWorkspaceTools, resolveEffectiveCodeModeLoadout }
+export { createWorkspaceTools, renderCodeModePromptSummary, resolveEffectiveCodeModeLoadout }

@@ -454,4 +454,154 @@ describe('WorkerQuickJsCodeExecutor', () => {
       keys: ['phase']
     })
   })
+
+  it('user calls aliased or unknown namespaces when running QuickJS, then Proxy guard normalizes or throws TypeError', async () => {
+    const descriptors = [
+      ...TEST_DESCRIPTORS,
+      {
+        name: 'PlanEdits',
+        namespace: 'tools' as const,
+        method: 'planEdits',
+        description: 'Dry-run edits.',
+        inputSchema: { type: 'object', properties: {} }
+      }
+    ]
+    const sdk = generateCodeModeSdk(descriptors, {
+      includeAgents: true,
+      includeStore: true,
+      includeDiscovery: true
+    })
+    const executor = new WorkerQuickJsCodeExecutor({ manifest: sdk.manifest })
+    const observedRpcs: CodeModeUnifiedRpcRequest[] = []
+
+    const result = await executor.execute(
+      `
+      // 1. Unambiguous case/punctuation aliases emit canonical RPC requests.
+      await tools.PlanEdits({});
+      await tools.plan_edits({});
+      await mcp.github.getIssue({ id: 7 });
+      await mcp.GitHub.getIssue({ id: 8 });
+      await store.Set('k', 1);
+
+      // 2. Unknown properties throw actionable TypeError with closest matches + api() hint.
+      const errors = {};
+      for (const [label, fn] of [
+        ['unknownTool', () => tools.plan_edts({})],
+        ['unknownMcpServer', () => mcp.jira],
+        ['unknownMcpMethod', () => mcp.github.create_pr({})],
+        ['unknownStore', () => store.clear()],
+        ['unknownAgent', () => agents.pause()],
+        ['callTools', () => tools()],
+        ['callMcp', () => mcp()],
+        ['callMcpServer', () => mcp.github()],
+        ['callStore', () => store()],
+        ['callAgents', () => agents()],
+        ['mutateTools', () => { tools.read = null; }]
+      ]) {
+        try {
+          fn();
+          errors[label] = 'NO_ERROR';
+        } catch (err) {
+          errors[label] = { isTypeError: err instanceof TypeError, message: String(err.message) };
+        }
+      }
+
+      // 3. Discovery variadic api, object-first searchTools, and array describe.
+      await api('store', 'planEdits', { query: 'read', limit: 2 });
+      await searchTools({ query: 'store', page: true });
+      await describe(['tools.planEdits', 'store']);
+
+      return {
+        errors,
+        hasAliasInTools: 'plan_edits' in tools,
+        hasMissingInTools: 'nonexistent' in tools,
+        toolKeys: Object.keys(tools).sort()
+      };
+      `,
+      {
+        async invoke(request) {
+          observedRpcs.push(request)
+          return { ok: true }
+        }
+      },
+      { timeoutMs: 4000 },
+      new AbortController().signal
+    )
+
+    expect(result.ok).toBe(true)
+    // Verify aliased calls emitted 100% canonical RPC payloads.
+    expect(observedRpcs[0]).toEqual({
+      kind: 'tool',
+      toolName: 'PlanEdits',
+      namespace: 'tools',
+      method: 'planEdits',
+      args: {}
+    })
+    expect(observedRpcs[1]).toEqual(observedRpcs[0])
+    expect(observedRpcs[2]).toEqual({
+      kind: 'tool',
+      toolName: 'CallMcpTool',
+      namespace: 'mcp',
+      method: 'github.get_issue',
+      args: {
+        serverId: '11111111-1111-4111-8111-111111111111',
+        tool: 'get_issue',
+        arguments: { id: 7 }
+      }
+    })
+    expect(observedRpcs[3]).toEqual({
+      kind: 'tool',
+      toolName: 'CallMcpTool',
+      namespace: 'mcp',
+      method: 'github.get_issue',
+      args: {
+        serverId: '11111111-1111-4111-8111-111111111111',
+        tool: 'get_issue',
+        arguments: { id: 8 }
+      }
+    })
+    expect(observedRpcs[4]).toEqual({ kind: 'store', op: 'set', key: 'k', value: 1 })
+    expect(observedRpcs[5]).toEqual({
+      kind: 'discover',
+      op: 'api',
+      args: { targets: ['store', 'planEdits', { query: 'read', limit: 2 }] }
+    })
+    expect(observedRpcs[6]).toEqual({
+      kind: 'discover',
+      op: 'searchTools',
+      args: { query: 'store', page: true }
+    })
+    expect(observedRpcs[7]).toEqual({
+      kind: 'discover',
+      op: 'describe',
+      args: { names: ['tools.planEdits', 'store'] }
+    })
+
+    const value = z
+      .object({
+        errors: z.record(z.string(), z.object({ isTypeError: z.boolean(), message: z.string() })),
+        hasAliasInTools: z.boolean(),
+        hasMissingInTools: z.boolean(),
+        toolKeys: z.array(z.string())
+      })
+      .parse(result.value)
+
+    for (const key of Object.keys(value.errors)) {
+      expect(value.errors[key].isTypeError).toBe(true)
+    }
+    expect(value.errors.unknownTool.message).toContain('tools.planEdits')
+    expect(value.errors.unknownTool.message).toContain('api("plan_edts")')
+    expect(value.errors.unknownMcpServer.message).toContain('mcp.github')
+    expect(value.errors.unknownMcpMethod.message).toContain('mcp.github.get_issue')
+    expect(value.errors.unknownStore.message).toContain('api("store")')
+    expect(value.errors.unknownAgent.message).toContain('api("agents")')
+    expect(value.errors.callTools.message).toContain('namespace, not a callable function')
+    expect(value.errors.callMcp.message).toContain('namespace, not a callable function')
+    expect(value.errors.callMcpServer.message).toContain('namespace, not a callable function')
+    expect(value.errors.callStore.message).toContain('namespace, not a callable function')
+    expect(value.errors.callAgents.message).toContain('namespace, not a callable function')
+    expect(value.hasAliasInTools).toBe(true)
+    expect(value.hasMissingInTools).toBe(false)
+    expect(value.toolKeys).toEqual(['bash', 'planEdits', 'read'])
+  })
 })

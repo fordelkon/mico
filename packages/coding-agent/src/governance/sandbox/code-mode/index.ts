@@ -47,10 +47,18 @@ export {
   recoverCodeModeReplayLog
 } from './replay-runner'
 export {
+  type CodeModePromptSummary,
   type GenerateCodeModeSdkOptions,
   type GeneratedCodeModeSdk,
+  type RenderCodeModePromptSummaryOptions,
+  type RenderCompactSignatureOptions,
+  buildSyntheticSdkDescriptors,
   codeModeToolPath,
   generateCodeModeSdk,
+  normalizeLooseIdentifier,
+  renderCodeModePromptSummary,
+  renderCompactToolSignature,
+  renderFilteredSdkDeclarations,
   renderMcpStubDeclarations,
   renderSingleToolDeclaration,
   sanitizeIdentifier,

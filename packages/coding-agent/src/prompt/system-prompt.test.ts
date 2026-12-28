@@ -569,4 +569,39 @@ describe('buildSystemPrompt', () => {
     expect(frontierNoMcp).toContain('RunCode')
     expect(frontierNoMcp).not.toContain('mcp.<server>')
   })
+
+  it('user configures writable coders, foreground send, or code summary when building prompts, then guidance matches', () => {
+    const writable = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
+      codeMode: { writableWorkers: true }
+    })
+    expect(writable).toContain('coder for isolated worktree edits')
+    expect(writable).toContain('never create git worktrees manually in Bash')
+    expect(writable).toContain('.worktreeinclude while excluding .env')
+
+    const foreground = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
+      codeMode: { foregroundOnly: true, writableWorkers: false }
+    })
+    expect(foreground).toContain('Resume a settled worker with SendAgent')
+    expect(foreground).not.toContain('wait:false')
+    expect(foreground).not.toContain('waitForReply')
+
+    const withSummary = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [{ name: 'RunCode' }],
+      codeMode: {
+        loadout: 'code-only',
+        hasMcp: true,
+        promptSummary: 'MCP namespaces: mcp.tracker\nCore signatures: tools.read(args)'
+      }
+    })
+    expect(withSummary).toContain('MCP namespaces: mcp.tracker')
+    expect(withSummary).toContain('Core signatures: tools.read(args)')
+  })
 })

@@ -636,4 +636,220 @@ describe('RunCode unified Code Mode tool', () => {
     expect(store.get('checkpoint')).toBe('written')
     expect(store.batches).toHaveLength(1)
   })
+
+  it('user discovers store and namespaces when calling RunCode discovery APIs, then compact signatures return', async () => {
+    const cwd = await createTemporaryWorkspace('mico-run-code-discover-')
+    const serverId = '77777777-7777-4777-8777-777777777777'
+    const trackerTool: McpTool = {
+      serverId,
+      serverName: 'tracker',
+      target: 'https://tracker.invalid/mcp',
+      name: 'get_ticket',
+      description: 'Fetch a ticket by ID.',
+      inputSchema: {
+        type: 'object',
+        properties: { id: { type: 'integer' } },
+        required: ['id']
+      },
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false
+      },
+      call: async () => '{}'
+    }
+    const [planTool, applyTool] = createEditPlanTools()
+    const innerRegistry = new ToolRegistry(
+      cwd,
+      [
+        registerTool(createReadTool()),
+        registerTool(planTool),
+        registerTool(applyTool),
+        ...createMcpTools([trackerTool])
+      ],
+      { approvalMode: 'auto' }
+    )
+    const runCodeTool = createRunCodeTool({
+      runner: buildRunnerFromRegistry(innerRegistry, [trackerTool]),
+      store: createStore(),
+      agents: createAgentPort(),
+      hasMcpTools: true
+    })
+    const outerRegistry = new ToolRegistry(cwd, [registerTool(runCodeTool)])
+
+    const exec = await outerRegistry.execute(
+      {
+        toolCallId: 'rc-discover',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            const storeByQuery = await searchTools('store');
+            const storeByNs = await searchTools('', { namespace: 'store' });
+            const storeObjFirst = await searchTools({ namespace: 'store', page: true });
+            const agentHits = await searchTools({ namespace: 'agents' });
+            const descStoreNs = await describe('store');
+            const descStoreSet = await describe('store.set');
+            const descAgentsList = await describe('agents.list');
+            const descLoose = await describe('plan_edits');
+            const descMcpNs = await describe('mcp.tracker');
+            const descBatch = await describe(['tools.planEdits', 'tools.applyEditPlan', 'store']);
+            const apiStore = await api('store');
+            const apiPair = await api('plan_edits', 'applyEditPlan');
+            const apiMcp = await api('mcp.tracker');
+            const apiQuery = await api({ query: 'ticket', namespace: 'mcp', limit: 2 });
+            return {
+              storeByQueryPaths: storeByQuery.map((h) => h.path),
+              storeByNsCount: storeByNs.length,
+              storeSetSig: storeByNs.find((h) => h.path === 'store.set')?.signature,
+              storeObjTotal: storeObjFirst.total,
+              agentPaths: agentHits.map((h) => h.path),
+              descStoreKind: descStoreNs?.kind,
+              descStoreDts: descStoreNs?.dts,
+              descStoreSetDts: descStoreSet?.dts,
+              descAgentsListDts: descAgentsList?.dts,
+              descLoosePath: descLoose?.path,
+              descMcpPath: descMcpNs?.path,
+              descBatchPaths: descBatch.map((entry) => entry?.path ?? null),
+              apiStore,
+              apiPair,
+              apiMcp,
+              apiQuery
+            };
+          `
+        }
+      },
+      new AbortController().signal
+    )
+
+    expect(exec.result.isError).toBe(false)
+    const parsed = JSON.parse(exec.result.output)
+    expect(parsed.storeByQueryPaths).toEqual(
+      expect.arrayContaining(['store.get', 'store.set', 'store.delete', 'store.keys'])
+    )
+    expect(parsed.storeByNsCount).toBe(4)
+    expect(parsed.storeSetSig).toBe('store.set(key: string, value: JsonValue): Promise<void>')
+    expect(parsed.storeObjTotal).toBe(4)
+    expect(parsed.agentPaths).toContain('agents.list')
+    expect(parsed.descStoreKind).toBe('namespace')
+    expect(parsed.descStoreDts).toContain('declare namespace store {')
+    expect(parsed.descStoreSetDts).toContain(
+      'function set(key: string, value: JsonValue): Promise<void>;'
+    )
+    expect(parsed.descAgentsListDts).toContain('function list(')
+    expect(parsed.descLoosePath).toBe('tools.planEdits')
+    expect(parsed.descMcpPath).toBe('mcp.tracker')
+    expect(parsed.descBatchPaths).toEqual(['tools.planEdits', 'tools.applyEditPlan', 'store'])
+    expect(parsed.apiStore).toContain('declare namespace store {')
+    expect(parsed.apiStore).not.toContain('declare namespace tools {')
+    expect(parsed.apiPair).toContain('function planEdits(')
+    expect(parsed.apiPair).toContain('function applyEditPlan(')
+    expect(parsed.apiPair).not.toContain('function read(')
+    expect(parsed.apiMcp).toContain('namespace tracker {')
+    expect(parsed.apiQuery).toContain('function get_ticket(')
+  })
+
+  it('user hits validation errors or failures when running RunCode, then blocks stay accurate and receipts append', async () => {
+    const cwd = await createTemporaryWorkspace('mico-run-code-ergonomics-')
+    await writeFile(join(cwd, 'secret-check.txt'), 'TOP_SECRET_VALUE_999\n', 'utf8')
+
+    let blockReads = false
+    const innerRegistry = new ToolRegistry(
+      cwd,
+      [registerTool(createReadTool()), registerTool(createWriteTool())],
+      {
+        approvalMode: 'auto',
+        interceptors: {
+          beforeToolCall({ toolName }) {
+            if (blockReads && toolName === 'Read') {
+              return { action: 'block', reason: 'Policy blocked Read.' }
+            }
+            return { action: 'allow' }
+          }
+        }
+      }
+    )
+    const pendingHints: string[] = []
+    const runCodeTool = createRunCodeTool({
+      runner: buildRunnerFromRegistry(innerRegistry),
+      store: createStore(),
+      drainCollectedHints: () => pendingHints.splice(0)
+    })
+    const outerRegistry = new ToolRegistry(cwd, [registerTool(runCodeTool)])
+    const signal = new AbortController().signal
+
+    // 1. Validation error does NOT increment blockedRpcCalls and appends Expected signature.
+    const validationErr = await outerRegistry.execute(
+      {
+        toolCallId: 'rc-val-err',
+        toolName: 'RunCode',
+        input: { code: 'return await tools.read({ wrong_field: "secret-check.txt" });' }
+      },
+      signal
+    )
+    expect(validationErr.result.isError).toBe(true)
+    expect(validationErr.trace.details).toMatchObject({ blockedRpcCalls: 0 })
+    expect(validationErr.result.output).toContain('Expected signature: tools.read(')
+
+    // 2. Policy block DOES increment blockedRpcCalls.
+    blockReads = true
+    const policyErr = await outerRegistry.execute(
+      {
+        toolCallId: 'rc-policy-err',
+        toolName: 'RunCode',
+        input: { code: 'return await tools.read({ file_path: "secret-check.txt" });' }
+      },
+      signal
+    )
+    expect(policyErr.result.isError).toBe(true)
+    expect(policyErr.trace.details).toMatchObject({ blockedRpcCalls: 1 })
+    blockReads = false
+
+    // 3. Failure after live tool calls appends executed-call receipt (without raw args/results) and drains hints;
+    //    rolled-back store.set does NOT appear in "(not undone)".
+    pendingHints.push('[Verification warning: custom forwarded hint]')
+    const receiptErr = await outerRegistry.execute(
+      {
+        toolCallId: 'rc-receipt',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            await store.set('draft', 'rolled-back');
+            await tools.read({ file_path: 'secret-check.txt' });
+            await tools.read({ file_path: 'secret-check.txt' });
+            await tools.write({ file_path: 'created.txt', content: 'persisted' });
+            throw new Error('post-write-boom');
+          `
+        }
+      },
+      signal
+    )
+    expect(receiptErr.result.isError).toBe(true)
+    expect(receiptErr.result.output).toContain(
+      '[Executed calls before failure (not undone): tools.read x2 (ok), tools.write (ok)]'
+    )
+    expect(receiptErr.result.output).not.toContain('store.set')
+    expect(receiptErr.result.output).not.toContain('TOP_SECRET_VALUE_999')
+    expect(receiptErr.result.output).toContain('[Verification warning: custom forwarded hint]')
+
+    // 4. [object Object] in output after structured inner call appends 1-line JSON hint.
+    const objCoercion = await outerRegistry.execute(
+      {
+        toolCallId: 'rc-obj-str',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            const doc = await tools.read({ file_path: 'secret-check.txt' });
+            return 'File: ' + doc;
+          `
+        }
+      },
+      signal
+    )
+    expect(objCoercion.result.isError).toBe(false)
+    expect(objCoercion.result.output).toContain('[object Object]')
+    expect(objCoercion.result.output).toContain(
+      'Use JSON.stringify(...) or return the object directly instead of string concatenation.'
+    )
+  })
 })

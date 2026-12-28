@@ -7,7 +7,16 @@ import {
   DEFAULT_MAX_SCHEMA_NODES,
   jsonSchemaToTypeScript
 } from './schema-to-ts'
-import { generateCodeModeSdk, renderMcpStubDeclarations } from './sdk-generator'
+import {
+  buildSyntheticSdkDescriptors,
+  codeModeToolPath,
+  generateCodeModeSdk,
+  renderCodeModePromptSummary,
+  renderCompactToolSignature,
+  renderFilteredSdkDeclarations,
+  renderMcpStubDeclarations,
+  renderSingleToolDeclaration
+} from './sdk-generator'
 
 const SAMPLE_DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
   {
@@ -219,5 +228,58 @@ describe('1:1 Code Mode SDK generator', () => {
     const wideRendered = jsonSchemaToTypeScript({ type: 'object', properties: wideProps })
     expect(wideRendered).toContain('field_0?: string')
     expect(wideRendered).toContain(`field_${DEFAULT_MAX_SCHEMA_NODES + 10}?: unknown`)
+  })
+
+  it('user generates store and agent descriptors when rendering summaries, then signatures and prompt blocks match', () => {
+    const synthetic = buildSyntheticSdkDescriptors({
+      includeStore: true,
+      includeAgents: ['spawn', 'list']
+    })
+    expect(synthetic.map((item) => codeModeToolPath(item))).toEqual([
+      'store.get',
+      'store.set',
+      'store.delete',
+      'store.keys',
+      'agents.spawn',
+      'agents.list'
+    ])
+
+    const storeSet = synthetic.find((item) => item.name === 'store.set')!
+    expect(renderCompactToolSignature(storeSet)).toBe(
+      'store.set(key: string, value: JsonValue): Promise<void>'
+    )
+    expect(renderSingleToolDeclaration(storeSet)).toContain(
+      'function set(key: string, value: JsonValue): Promise<void>;'
+    )
+
+    const agentsList = synthetic.find((item) => item.name === 'agents.list')!
+    expect(renderCompactToolSignature(agentsList)).toContain('agents.list(filter?:')
+    expect(renderSingleToolDeclaration(agentsList)).toContain('declare namespace agents {')
+
+    const filtered = renderFilteredSdkDeclarations([SAMPLE_DESCRIPTORS[0], storeSet, agentsList])
+    expect(filtered).toContain('declare namespace tools {')
+    expect(filtered).toContain('declare namespace store {')
+    expect(filtered).toContain('declare namespace agents {')
+    expect(filtered).not.toContain('declare namespace mcp {')
+
+    const codeOnlySummary = renderCodeModePromptSummary(SAMPLE_DESCRIPTORS, {
+      loadout: 'code-only',
+      includeStore: true,
+      includeAgents: ['spawn', 'list']
+    })
+    expect(codeOnlySummary.coreSignatures).toContain('tools.read(')
+    expect(codeOnlySummary.coreSignatures).toContain('store: get(key)')
+    expect(codeOnlySummary.coreSignatures).toContain('agents: spawn, list')
+    expect(codeOnlySummary.mcpNamespaces).toContain('mcp.github_cloud (1: get_issue)')
+    expect(codeOnlySummary.promptBlock).toContain('Core SDK signatures:')
+    expect(codeOnlySummary.promptBlock).toContain('Return values:')
+
+    const hybridSummary = renderCodeModePromptSummary(SAMPLE_DESCRIPTORS, {
+      loadout: 'hybrid',
+      includeStore: true
+    })
+    expect(hybridSummary.promptBlock).not.toContain('Core SDK signatures:')
+    expect(hybridSummary.promptBlock).toContain('mcp.github_cloud')
+    expect(hybridSummary.promptBlock).toContain('Return values:')
   })
 })

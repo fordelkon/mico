@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import * as z from 'zod'
 import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import {
   computeAntiCheatIssueSignature,
@@ -60,6 +61,10 @@ import {
 } from './verification-command'
 
 const MAX_PERSISTED_SESSIONS = 64
+
+const ApplyEditPlanFilesDetailsSchema = z.object({
+  files: z.array(z.object({ filePath: z.string().min(1) }))
+})
 
 export {
   findBrokenFileLineCitations,
@@ -338,7 +343,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
 
       api.onToolCall(async (event) => {
         const state = getState(event.sessionId)
-        if (event.toolName === 'Bash') {
+        if (event.toolName === 'Bash' || event.toolName === 'ApplyEditPlan') {
           if (state.workspaceSnapshot === null) {
             state.workspaceSnapshot = await captureWorkspaceSnapshot(
               event.cwd,
@@ -409,6 +414,38 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           }
           invalidateVerificationProgress(state)
           resetReadDriftTracker(state.readDrift)
+        } else if (!event.isError && event.toolName === 'ApplyEditPlan') {
+          const parsedFiles = ApplyEditPlanFilesDetailsSchema.safeParse(event.details)
+          if (parsedFiles.success && parsedFiles.data.files.length > 0) {
+            for (const entry of parsedFiles.data.files) {
+              const displayPath = formatDisplayPath(event.cwd, entry.filePath)
+              const fullPath = resolve(event.cwd, entry.filePath)
+              if (!state.preEditBaselines.has(displayPath)) {
+                const snapEntry = state.workspaceSnapshot?.entries.get(displayPath)
+                state.preEditBaselines.set(displayPath, snapEntry?.baselineContent ?? null)
+              }
+              state.modifiedFilePaths.set(displayPath, fullPath)
+              await syncWorkspaceSnapshotEntry(
+                state.workspaceSnapshot,
+                state.preEditBaselines,
+                event.cwd,
+                displayPath,
+                fullPath,
+                resolveWorkspacePath
+              )
+            }
+          } else if (state.workspaceSnapshot !== null) {
+            const reconciled = await reconcileWorkspaceSnapshot({
+              snapshot: state.workspaceSnapshot,
+              preEditBaselines: state.preEditBaselines,
+              modifiedFilePaths: state.modifiedFilePaths,
+              cwd: event.cwd,
+              resolvePath: resolveWorkspacePath
+            })
+            state.workspaceSnapshot = reconciled.snapshot
+          }
+          invalidateVerificationProgress(state)
+          resetReadDriftTracker(state.readDrift)
         } else if (event.toolName === 'Bash') {
           if (!event.isError) resetReadDriftTracker(state.readDrift)
           const parsed = BashCommandInputSchema.safeParse(event.input)
@@ -434,7 +471,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           } else if (!event.isError) {
             if (hasMaskedExitCode(command)) {
               notices.push(
-                '[Verification warning: piped or masked command can hide test failures. Re-run directly without piping or `|| true` so its exit code is authoritative.]'
+                "[Verification warning: piped or masked command can hide test failures. Run the test command alone (no pipes, no trailing '; echo' or '&& echo', no '|| true') so its exit code is authoritative.]"
               )
             } else if (
               bashChangedPaths.length > 0 &&

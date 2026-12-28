@@ -25,7 +25,7 @@ import type { ClassifyPermissionFn, ToolApprovalRequest } from '../governance/po
 import { createInMemoryTaskGraphStore } from '../tools/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { createInMemoryCodeModeStore } from './session-runtime'
-import { createWorkspaceTools } from './workspace-tools'
+import { createWorkspaceTools, type CodeModePromptSummary } from './workspace-tools'
 
 describe('createWorkspaceTools', () => {
   afterEach(() => removeTemporaryPaths())
@@ -892,11 +892,14 @@ describe('createWorkspaceTools', () => {
         toolName: 'RunCode',
         input: {
           code: `
-            if (typeof agents.spawn === 'function') {
+            let spawnError = '';
+            try {
               await agents.spawn({ role: 'explorer', task: 'Inspect the workspace' });
+            } catch (err) {
+              spawnError = String(err?.message ?? err);
             }
             const declarations = await api();
-            return [typeof agents.spawn, typeof agents.wait, declarations.includes('function spawn(')];
+            return ['spawn' in agents, typeof agents.wait, declarations.includes('function spawn('), spawnError];
           `
         }
       },
@@ -904,7 +907,10 @@ describe('createWorkspaceTools', () => {
     )
     expect(provider.getState().callCount).toBe(0)
     expect(execution.result.isError).toBe(false)
-    expect(JSON.parse(execution.result.output)).toEqual(['undefined', 'function', false])
+    const [hasSpawn, waitType, hasSpawnDecl, spawnError] = JSON.parse(execution.result.output)
+    expect([hasSpawn, waitType, hasSpawnDecl]).toEqual([false, 'function', false])
+    expect(spawnError).toContain('Unknown method "spawn" on agents')
+    expect(spawnError).toContain('api("agents")')
   })
 
   it('user denies SpawnAgent when called through agents.spawn, then no worker starts', async () => {
@@ -1056,5 +1062,51 @@ describe('createWorkspaceTools', () => {
     ).toBe(true)
     expect(events.some((event) => event.type === 'completed')).toBe(true)
     expect(execution.trace.details).toMatchObject({ mutatedWorkspace: true })
+  })
+
+  it('user enables Code Mode when wiring workspace tools, then prompt summaries and Bash exit guidance surface', async () => {
+    const cwd = await createTemporaryWorkspace('mico-cm-prompt-summary-')
+    const mcpTool: McpTool = {
+      serverId: '88888888-8888-4888-8888-888888888888',
+      serverName: 'tracker',
+      target: 'https://tracker.invalid/mcp',
+      name: 'get_ticket',
+      description: 'Read a ticket.',
+      inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+      call: async () => '{}'
+    }
+
+    let codeOnlySummary: CodeModePromptSummary | undefined
+    let hybridSummary: CodeModePromptSummary | undefined
+
+    const codeOnlyRegistry = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      codeMode: { loadout: 'code-only' },
+      mcpTools: [mcpTool],
+      onCodeModePromptSummary: (summary) => {
+        codeOnlySummary = summary
+      }
+    })
+    const hybridRegistry = createWorkspaceTools(cwd, {
+      toolProfile: 'full',
+      codeMode: { loadout: 'hybrid' },
+      mcpTools: [mcpTool],
+      onCodeModePromptSummary: (summary) => {
+        hybridSummary = summary
+      }
+    })
+
+    expect(codeOnlyRegistry.definitions.map((t) => t.name)).toContain('RunCode')
+    expect(codeOnlySummary?.promptBlock).toContain('Core SDK signatures:')
+    expect(codeOnlySummary?.coreSignatures).toContain('tools.planEdits(')
+    expect(codeOnlySummary?.mcpNamespaces).toContain('mcp.tracker (1: get_ticket)')
+    expect(hybridSummary?.promptBlock).not.toContain('Core SDK signatures:')
+    expect(hybridSummary?.promptBlock).toContain('mcp.tracker (1: get_ticket)')
+    expect(hybridSummary?.returnValueSummary).toContain('tools.* return structured objects')
+
+    const bashDef = hybridRegistry.definitions.find((t) => t.name === 'Bash')
+    expect(bashDef?.description).toContain(
+      "Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
+    )
   })
 })

@@ -242,7 +242,12 @@ async function captureTurnContext(
   const mcpToolIndex = new Map<string, McpTool>(
     (mcpTools ?? []).map((tool) => [`${tool.serverId}:${tool.name}`, tool] as const)
   )
-  const saveSkillTracker = createSaveSkillTracker(unrestricted, preferences, toolOptions)
+  const saveSkillTracker = createSaveSkillTracker(
+    unrestricted,
+    preferences,
+    toolOptions,
+    sessionState
+  )
   let latestForkContext: SubagentForkContext | undefined
   let latestFoldHistory: readonly ChatProviderMessage[] = []
   const planFence = createPlanFenceGate({
@@ -277,7 +282,8 @@ async function captureTurnContext(
     foldContextAvailable,
     getStepsSinceLastVerify,
     mutatedCodeModeCallIds,
-    codeModeAgentTools
+    codeModeAgentTools,
+    codeModePromptSummary
   } = buildTurnToolRegistry({
     cwd,
     projectId,
@@ -343,12 +349,13 @@ async function captureTurnContext(
     workerLimit: toolOptions.subagents?.turnLimits?.maxTasks,
     parentReadOnly: toolOptions.sandboxMode === 'read-only' || toolOptions.approvalMode === 'plan',
     writableWorkers: Boolean(
-      toolOptions.subagents?.worktreePool && toolOptions.subagents.fileLeases
+      toolOptions.subagents?.worktreePool && !toolOptions.subagents?.foregroundOnly
     ),
     workerRoles: toolOptions.subagents?.replaceBuiltInProfiles
       ? toolOptions.subagents.profiles?.map((role) => role.id)
       : undefined,
-    loadout: effectiveCodeModeLoadout
+    loadout: effectiveCodeModeLoadout,
+    promptSummary: codeModePromptSummary?.promptBlock
   }
   const ring1 = prepareRing1Prefix({
     cwd,
