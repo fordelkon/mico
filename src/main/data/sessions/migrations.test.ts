@@ -309,6 +309,20 @@ describe('Session migrations', () => {
         'budget_exceeded'
       ])
     )
+
+    const taskNodeColumns = database.connection
+      .prepare<[], { name: string }>('PRAGMA table_info(working_task_nodes)')
+      .all()
+      .map((row) => row.name)
+    expect(taskNodeColumns).toEqual(
+      expect.arrayContaining(['role', 'assigned_run_id', 'isolation_mode'])
+    )
+
+    const subagentRunColumns = database.connection
+      .prepare<[], { name: string }>('PRAGMA table_info(subagent_runs)')
+      .all()
+      .map((row) => row.name)
+    expect(subagentRunColumns).toEqual(expect.arrayContaining(['task_node_id']))
   })
 
   it.each(['0001_runtime_log', '0005_future_change'])(

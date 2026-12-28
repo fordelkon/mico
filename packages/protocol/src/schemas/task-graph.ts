@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { SUBAGENT_ISOLATION_MODES } from '../types/subagent'
 import {
   MAX_TASK_GRAPH_ACCEPTANCE_CHARS,
   MAX_TASK_GRAPH_DEPENDS_ON,
@@ -21,12 +22,21 @@ const TaskGraphNodeIdSchema = z.string().trim().min(1).max(MAX_TASK_GRAPH_NODE_I
 
 const TaskGraphScopeFileSchema = z.string().trim().min(1).max(400)
 
+const TaskGraphNodeRoleSchema = z.string().trim().min(1).max(64)
+
+const TaskGraphAssignedRunIdSchema = z.string().trim().min(1).max(128)
+
+const TaskGraphIsolationModeSchema = z.enum(SUBAGENT_ISOLATION_MODES)
+
 const TaskGraphNodeSchema = z.strictObject({
   nodeId: TaskGraphNodeIdSchema,
   title: z.string().trim().min(1).max(MAX_TASK_GRAPH_TITLE_CHARS),
   status: TaskGraphNodeStatusSchema,
   dependsOn: z.array(TaskGraphNodeIdSchema).max(MAX_TASK_GRAPH_DEPENDS_ON),
   scopeFiles: z.array(TaskGraphScopeFileSchema).max(MAX_TASK_GRAPH_SCOPE_FILES),
+  role: TaskGraphNodeRoleSchema.optional(),
+  assignedRunId: TaskGraphAssignedRunIdSchema.optional(),
+  isolationMode: TaskGraphIsolationModeSchema.optional(),
   acceptanceCheck: z.string().trim().min(1).max(MAX_TASK_GRAPH_ACCEPTANCE_CHARS).optional(),
   evidenceReceiptId: z.string().trim().min(1).max(MAX_TASK_GRAPH_RECEIPT_ID_CHARS).optional(),
   attemptCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
@@ -39,6 +49,9 @@ const TaskGraphNodeUpsertSchema = z.strictObject({
   status: TaskGraphNodeStatusSchema.optional(),
   dependsOn: z.array(TaskGraphNodeIdSchema).max(MAX_TASK_GRAPH_DEPENDS_ON).optional(),
   scopeFiles: z.array(TaskGraphScopeFileSchema).max(MAX_TASK_GRAPH_SCOPE_FILES).optional(),
+  role: TaskGraphNodeRoleSchema.optional(),
+  assignedRunId: TaskGraphAssignedRunIdSchema.optional(),
+  isolationMode: TaskGraphIsolationModeSchema.optional(),
   acceptanceCheck: z.string().trim().min(1).max(MAX_TASK_GRAPH_ACCEPTANCE_CHARS).optional(),
   evidenceReceiptId: z.string().trim().min(1).max(MAX_TASK_GRAPH_RECEIPT_ID_CHARS).optional(),
   attemptCount: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),

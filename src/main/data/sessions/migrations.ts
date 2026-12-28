@@ -703,6 +703,9 @@ const sessionMigrations: readonly SessionMigration[] = [
           'superseded'
         )),
         scope_files_json TEXT NOT NULL DEFAULT '[]',
+        role TEXT,
+        assigned_run_id TEXT,
+        isolation_mode TEXT CHECK(isolation_mode IS NULL OR isolation_mode IN ('shared-readonly', 'shared-workspace', 'worktree')),
         acceptance_check TEXT,
         evidence_receipt_id TEXT,
         attempt_count INTEGER NOT NULL DEFAULT 0,
@@ -1117,6 +1120,7 @@ const sessionMigrations: readonly SessionMigration[] = [
         worker_id TEXT NOT NULL,
         role TEXT NOT NULL,
         role_name TEXT,
+        task_node_id TEXT,
         task TEXT NOT NULL,
         premises_json TEXT,
         state TEXT NOT NULL CHECK(state IN (

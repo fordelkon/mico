@@ -161,7 +161,13 @@ describe('Subagent tool arguments', () => {
     const input = {
       task: null,
       agents: JSON.stringify([
-        { task: 'Inspect', title: null, maxSteps: '3', premises: JSON.stringify([premise]) }
+        {
+          task: 'Inspect',
+          title: null,
+          taskNodeId: null,
+          maxSteps: '3',
+          premises: JSON.stringify([premise])
+        }
       ]),
       background: 'false',
       timeoutMs: '20000'

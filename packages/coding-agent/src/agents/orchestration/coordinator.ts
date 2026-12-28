@@ -32,6 +32,8 @@ import {
   type SubagentRunRecord,
   type SubagentRunState,
   type SubagentWorktreeInfo,
+  type TaskGraphNode,
+  type TaskGraphNodeUpsert,
   type WaitAgentsInput
 } from '@mico/protocol'
 import { SubagentOwnedPathSchema } from '@mico/protocol/schemas'
@@ -120,9 +122,33 @@ import { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-revie
 import { runWritableSubagent } from './writable-runner'
 
 const ORCHESTRATION_TOOL_NAMES = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'] as const
+const SUBAGENT_RECEIPT_PREFIX = 'subagent:'
+const MAX_TASK_GRAPH_CAS_RETRIES = 3
+const MAX_TASK_GRAPH_SYNC_NOTES_CHARS = 300
 
 // All turns and descendants share the gap between reservation and live handle registration.
 const pendingLaunches = new WeakMap<SharedOrchestrationTreeState, Set<Promise<void>>>()
+// All turns and descendants in a session share host-verified subagent task receipts.
+const verifiedReceiptsByTree = new WeakMap<
+  SharedOrchestrationTreeState,
+  Map<string, string | undefined>
+>()
+
+function isPromiseLike<T extends object, P extends Promise<T | null>>(
+  value: T | null | P
+): value is P {
+  return value !== null && 'then' in value
+}
+
+function formatTaskNodeFailureNote(
+  run: Pick<SubagentRunRecord, 'state' | 'error' | 'summary'>
+): string {
+  const raw = run.error?.trim() || run.summary?.trim() || `Subagent ended in state "${run.state}".`
+  const redacted = redactSecrets(raw).text.replace(/\s+/g, ' ').trim()
+  if (!redacted) return `Subagent ended in state "${run.state}".`
+  if (redacted.length <= MAX_TASK_GRAPH_SYNC_NOTES_CHARS) return redacted
+  return `${redacted.slice(0, MAX_TASK_GRAPH_SYNC_NOTES_CHARS - 1).trimEnd()}…`
+}
 
 function mergeProfiles(
   customProfiles?: readonly SubagentProfile[],
@@ -355,6 +381,7 @@ interface StagedLaunchSpec {
   readonly ownedPaths?: readonly string[]
   readonly effectiveApprovalMode: ApprovalMode
   readonly maxOutputTokensOverride?: number
+  readonly taskNodeAcceptanceCheck?: string
 }
 
 interface PreparedLaunchSpec {
@@ -461,6 +488,190 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       sessionAbortController: new AbortController(),
       fileLeases: options.fileLeases ?? new FileLeaseRegistry()
     }
+    this.hydrateVerifiedReceipts()
+  }
+
+  private getVerifiedReceiptsMap(): Map<string, string | undefined> {
+    let receipts = verifiedReceiptsByTree.get(this.#treeState)
+    if (!receipts) {
+      receipts = new Map()
+      verifiedReceiptsByTree.set(this.#treeState, receipts)
+    }
+    return receipts
+  }
+
+  private recordVerifiedReceipt(run: Pick<SubagentRunRecord, 'runId' | 'taskNodeId'>): string {
+    const receiptId = `${SUBAGENT_RECEIPT_PREFIX}${run.runId}`
+    this.getVerifiedReceiptsMap().set(receiptId, run.taskNodeId)
+    return receiptId
+  }
+
+  private hydrateVerifiedReceipts(): void {
+    const populate = (runs: readonly SubagentRunRecord[]): void => {
+      const receipts = this.getVerifiedReceiptsMap()
+      for (const run of runs) {
+        if (
+          run.sessionId === this.#options.sessionId &&
+          (run.state === 'completed' || run.state === 'merged')
+        ) {
+          receipts.set(`${SUBAGENT_RECEIPT_PREFIX}${run.runId}`, run.taskNodeId)
+        }
+      }
+    }
+    try {
+      const maybeRuns = this.#runStore.listRuns({
+        sessionId: this.#options.sessionId,
+        states: ['completed', 'merged']
+      })
+      if (isPromiseLike(maybeRuns)) {
+        void maybeRuns.then(populate, () => {})
+      } else {
+        populate(maybeRuns)
+      }
+    } catch {
+      // Best-effort hydration from existing settled runs.
+    }
+  }
+
+  isVerifiedTaskReceipt(receiptId: string, expectedNodeId?: string): boolean {
+    const trimmed = receiptId.trim()
+    if (!trimmed.startsWith(SUBAGENT_RECEIPT_PREFIX)) return false
+    const runId = trimmed.slice(SUBAGENT_RECEIPT_PREFIX.length)
+    if (!runId) return false
+    const live = this.#treeState.liveHandles.get(runId)
+    if (live) {
+      const liveState = live.getRecord().state
+      if (liveState !== 'completed' && liveState !== 'merged') return false
+    }
+    const receipts = this.getVerifiedReceiptsMap()
+    if (receipts.has(trimmed)) {
+      const boundNodeId = receipts.get(trimmed)
+      if (
+        expectedNodeId !== undefined &&
+        boundNodeId !== undefined &&
+        boundNodeId !== expectedNodeId
+      ) {
+        return false
+      }
+      return true
+    }
+    try {
+      const maybeRun = this.#runStore.getRun(runId)
+      if (!maybeRun || isPromiseLike(maybeRun)) return false
+      if (maybeRun.sessionId !== this.#options.sessionId) return false
+      if (maybeRun.state !== 'completed' && maybeRun.state !== 'merged') return false
+      if (
+        expectedNodeId !== undefined &&
+        maybeRun.taskNodeId !== undefined &&
+        maybeRun.taskNodeId !== expectedNodeId
+      ) {
+        return false
+      }
+      receipts.set(trimmed, maybeRun.taskNodeId)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private async updateTaskGraphNode(
+    taskNodeId: string,
+    buildUpsert: (node: TaskGraphNode) => TaskGraphNodeUpsert | null
+  ): Promise<boolean> {
+    const store = this.#options.taskGraphStore
+    if (!store) return false
+    try {
+      for (let attempt = 0; attempt <= MAX_TASK_GRAPH_CAS_RETRIES; attempt += 1) {
+        const snapshot = await store.read()
+        const node = snapshot.nodes.find((entry) => entry.nodeId === taskNodeId)
+        if (!node) return false
+        const upsert = buildUpsert(node)
+        if (!upsert) return false
+        const result = await store.update({
+          expectedGraphRevision: snapshot.graphRevision,
+          upsertNodes: [upsert]
+        })
+        if (result.ok) return true
+        if (result.code !== 'revision_conflict') return false
+      }
+    } catch {
+      // Best-effort sync so task graph errors never lose worker outcomes.
+    }
+    return false
+  }
+
+  private async syncTaskNodeStarted(
+    taskNodeId: string | undefined,
+    runId: string,
+    incrementAttempt: boolean
+  ): Promise<void> {
+    if (!taskNodeId) return
+    await this.updateTaskGraphNode(taskNodeId, (node) => ({
+      nodeId: node.nodeId,
+      title: node.title,
+      status: 'in_progress',
+      assignedRunId: runId,
+      attemptCount: incrementAttempt ? node.attemptCount + 1 : node.attemptCount
+    }))
+  }
+
+  private async syncTaskNodeOutcome(run: SubagentRunRecord): Promise<void> {
+    const isVerifiedOutcome = run.state === 'completed' || run.state === 'merged'
+    const receiptId = isVerifiedOutcome ? this.recordVerifiedReceipt(run) : undefined
+    if (!run.taskNodeId) return
+    await this.updateTaskGraphNode(run.taskNodeId, (node) => {
+      if (isVerifiedOutcome && receiptId !== undefined) {
+        return {
+          nodeId: node.nodeId,
+          title: node.title,
+          status: 'verified',
+          assignedRunId: run.runId,
+          evidenceReceiptId: receiptId
+        }
+      }
+      if (run.state === 'waiting_merge') {
+        if (run.worktree?.state === 'conflict') {
+          return {
+            nodeId: node.nodeId,
+            title: node.title,
+            status: 'blocked',
+            assignedRunId: run.runId,
+            notes: 'Worktree merge conflict requires resolution.'
+          }
+        }
+        return {
+          nodeId: node.nodeId,
+          title: node.title,
+          status: 'in_progress',
+          assignedRunId: run.runId,
+          notes: 'Changes ready for merge review.'
+        }
+      }
+      if (run.state === 'discarded') {
+        return {
+          nodeId: node.nodeId,
+          title: node.title,
+          status: 'failed',
+          assignedRunId: run.runId,
+          notes: 'Worktree changes were discarded.'
+        }
+      }
+      if (
+        run.state === 'failed' ||
+        run.state === 'timeout' ||
+        run.state === 'aborted' ||
+        run.state === 'partial_budget'
+      ) {
+        return {
+          nodeId: node.nodeId,
+          title: node.title,
+          status: 'failed',
+          assignedRunId: run.runId,
+          notes: formatTaskNodeFailureNote(run)
+        }
+      }
+      return null
+    })
   }
 
   get runStore(): SubagentRunStorePort {
@@ -528,9 +739,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     spec: Pick<
       SpawnAgentSpec,
       'role' | 'ownedPaths' | 'isolationMode' | 'mergePolicy' | 'verifyCommand'
-    >
+    >,
+    taskNode?: TaskGraphNode
   ) {
-    const requestedRole = spec.role ?? 'explorer'
+    const requestedRole = spec.role ?? taskNode?.role ?? 'explorer'
+    const effectiveIsolationMode = spec.isolationMode ?? taskNode?.isolationMode
     const profile = findProfile(this.#profiles, requestedRole)
     if (!profile) {
       const available = [...this.#profiles.keys()].join(', ')
@@ -547,10 +760,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       )
     }
 
-    const isWritable = hasMutatingSubagentTool(allowedTools) || spec.isolationMode === 'worktree'
+    const isWritable =
+      hasMutatingSubagentTool(allowedTools) || effectiveIsolationMode === 'worktree'
     const explicitWorktree =
       isWritable &&
-      (spec.isolationMode === 'worktree' ||
+      (effectiveIsolationMode === 'worktree' ||
         spec.mergePolicy === 'manual' ||
         Boolean(spec.verifyCommand?.trim()))
 
@@ -562,8 +776,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           `Writable subagent role "${profile.id}" requires a concrete workspace directory.`
         )
       }
-      if (spec.isolationMode === 'worktree' || spec.ownedPaths !== undefined) {
-        const ownedCheck = validateOwnedPaths(spec.ownedPaths, profile.id)
+      const rawOwnedPaths =
+        spec.ownedPaths !== undefined
+          ? spec.ownedPaths
+          : taskNode && taskNode.scopeFiles.length > 0
+            ? taskNode.scopeFiles
+            : undefined
+      if (effectiveIsolationMode === 'worktree' || rawOwnedPaths !== undefined) {
+        const ownedCheck = validateOwnedPaths(rawOwnedPaths, profile.id)
         if (!ownedCheck.ok) {
           throw new ToolValidationError(ownedCheck.message)
         }
@@ -588,10 +808,31 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
   spawnOperation(input: SpawnAgentRequest): ToolOperation {
     this.#turnBudget.assertAvailable(input.agents?.length ?? 1, this.#treeState.semaphore)
+    const specs = input.agents ?? [input]
+    const taskGraphStore = this.#options.taskGraphStore
+    let syncNodesById: ReadonlyMap<string, TaskGraphNode> | undefined
+    if (taskGraphStore && specs.some((spec) => spec.taskNodeId !== undefined)) {
+      const maybeSnapshot = taskGraphStore.read()
+      if (isPromiseLike(maybeSnapshot)) {
+        if (
+          specs.some(
+            (spec) =>
+              spec.taskNodeId !== undefined &&
+              spec.role === undefined &&
+              spec.isolationMode === undefined
+          )
+        ) {
+          return { kind: 'unknown' }
+        }
+      } else {
+        syncNodesById = new Map(maybeSnapshot.nodes.map((node) => [node.nodeId, node]))
+      }
+    }
     const roles = new Set<string>()
     const paths = new Set<string>()
-    for (const spec of input.agents ?? [input]) {
-      const { profile, isWritable, ownedPaths } = this.resolveLaunchScope(spec)
+    for (const spec of specs) {
+      const taskNode = spec.taskNodeId ? syncNodesById?.get(spec.taskNodeId.trim()) : undefined
+      const { profile, isWritable, ownedPaths } = this.resolveLaunchScope(spec, taskNode)
       if (!isWritable) continue
       roles.add(profile.id)
       if (ownedPaths) {
@@ -707,6 +948,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           {
             role: input.role,
             title: input.title,
+            taskNodeId: input.taskNodeId,
             task: input.task ?? '',
             premises: input.premises,
             contextMode: input.contextMode,
@@ -738,6 +980,52 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     }
 
+    // Validate any TaskGraph bindings up front before allocating worker slots.
+    const taskNodesByIndex = new Map<number, TaskGraphNode>()
+    if (specs.some((spec) => spec.taskNodeId !== undefined)) {
+      const store = this.#options.taskGraphStore
+      if (!store) {
+        const missingId = specs.find((spec) => spec.taskNodeId !== undefined)?.taskNodeId ?? ''
+        throw new ToolValidationError(
+          `Cannot dispatch task node "${missingId}" because no taskGraphStore is configured for this session.`
+        )
+      }
+      const snapshot = await store.read()
+      context?.signal?.throwIfAborted()
+      const nodeById = new Map(snapshot.nodes.map((node) => [node.nodeId, node]))
+      const seenTaskNodeIds = new Set<string>()
+      for (let i = 0; i < specs.length; i += 1) {
+        const rawTaskNodeId = specs[i].taskNodeId?.trim()
+        if (!rawTaskNodeId) continue
+        if (seenTaskNodeIds.has(rawTaskNodeId)) {
+          throw new ToolValidationError(
+            `Duplicate taskNodeId "${rawTaskNodeId}" in a single SpawnAgent batch.`
+          )
+        }
+        seenTaskNodeIds.add(rawTaskNodeId)
+        const node = nodeById.get(rawTaskNodeId)
+        if (!node) {
+          throw new ToolValidationError(
+            `Unknown task node "${rawTaskNodeId}". Call ReadTaskGraph to inspect available nodeIds.`
+          )
+        }
+        if (node.status === 'verified' || node.status === 'superseded') {
+          throw new ToolValidationError(
+            `Task node "${rawTaskNodeId}" is already "${node.status}" and cannot be dispatched.`
+          )
+        }
+        const unverifiedDeps = node.dependsOn.filter(
+          (depId) => nodeById.get(depId)?.status !== 'verified'
+        )
+        if (unverifiedDeps.length > 0) {
+          throw new ToolValidationError(
+            `Task node "${rawTaskNodeId}" cannot be dispatched because prerequisite dependencies are not yet verified: ${unverifiedDeps.join(', ')}.`
+          )
+        }
+        taskNodesByIndex.set(i, node)
+      }
+    }
+
     const managed = this.#workerUpdates.interactive && context?.receiveMessages === true
     const runInBackground =
       !this.#options.foregroundOnly &&
@@ -759,6 +1047,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       const item = await this.stageLaunchSpec(
         i,
         specs[i],
+        taskNodesByIndex.get(i),
         input.maxOutputTokens,
         context?.parentToolCallId,
         context?.signal
@@ -850,6 +1139,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
               runId: rec.runId,
               workerId: rec.workerId,
               role: rec.role,
+              taskNodeId: rec.taskNodeId,
               state: rec.state,
               status: 'running_in_background',
               delegationDepth: rec.delegationDepth,
@@ -1511,6 +1801,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         ? { check, signal: this.#treeState.sessionAbortController.signal }
         : undefined
     })
+    await this.syncTaskNodeOutcome(result.run)
     this.emitWorktreeDecision(
       result.run,
       result.reason ?? `Manually merged ${result.appliedFiles.length} file(s) into main workspace.`
@@ -1521,6 +1812,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   async discardWorktree(runId: string, reason?: string): Promise<DiscardWorktreeResult> {
     const context = this.worktreeReview(await this.#runStore.getRun(runId.trim()), runId)
     const result = await discardRetainedWorktree(context, reason)
+    await this.syncTaskNodeOutcome(result.run)
     this.emitWorktreeDecision(result.run, result.run.summary ?? 'Worktree discarded.')
     return result
   }
@@ -1609,10 +1901,21 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   private async stageLaunchSpec(
     index: number,
     spec: SpawnAgentSpec,
+    taskNode: TaskGraphNode | undefined,
     maxOutputTokensOverride: number | undefined,
     parentToolCallId: string | undefined,
     parentSignal: AbortSignal | undefined
   ): Promise<StagedLaunchSpec> {
+    const resolvedSpec: SpawnAgentSpec = taskNode
+      ? {
+          ...spec,
+          taskNodeId: taskNode.nodeId,
+          role: spec.role ?? taskNode.role,
+          title: spec.title ?? taskNode.title,
+          isolationMode: spec.isolationMode ?? taskNode.isolationMode
+        }
+      : spec
+
     const {
       profile,
       childDepth,
@@ -1621,24 +1924,24 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       isWritable,
       explicitWorktree,
       ownedPaths: scope
-    } = this.resolveLaunchScope(spec)
+    } = this.resolveLaunchScope(resolvedSpec, taskNode)
     let ownedPaths = scope
 
     const effectiveApprovalMode = attenuateApprovalMode(
       attenuateApprovalMode(this.#parentApprovalMode, profile.approvalMode),
-      spec.approvalMode
+      resolvedSpec.approvalMode
     )
     const previewSandboxMode = this.resolveWorkerSandboxMode(
       isWritable,
       explicitWorktree,
       profile,
-      spec.sandboxMode
+      resolvedSpec.sandboxMode
     )
 
     const runId = this.#createRunId(profile.id)
     const workerId = this.#createWorkerId(profile.id)
 
-    let effectiveTask = spec.task.trim()
+    let effectiveTask = resolvedSpec.task.trim()
     if (this.#options.onBeforeDelegate) {
       const beforeResult = await this.runBeforeDelegateHook({
         runId,
@@ -1653,7 +1956,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         sandboxMode: previewSandboxMode,
         isWritable,
         ownedPaths,
-        verifyCommand: spec.verifyCommand,
+        verifyCommand: resolvedSpec.verifyCommand,
         signal: parentSignal ?? this.#treeState.sessionAbortController.signal
       })
       effectiveTask = beforeResult.task
@@ -1667,7 +1970,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       runId,
       workerId,
       profile,
-      spec,
+      spec: resolvedSpec,
       effectiveTaskText: effectiveTask,
       allowedTools,
       childCanDelegate,
@@ -1675,7 +1978,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       explicitWorktree,
       ownedPaths,
       effectiveApprovalMode,
-      maxOutputTokensOverride
+      maxOutputTokensOverride,
+      taskNodeAcceptanceCheck: taskNode?.acceptanceCheck?.trim() || undefined
     }
   }
 
@@ -1763,10 +2067,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         item.spec.sandboxMode
       )
 
+      const acceptanceNote =
+        item.taskNodeAcceptanceCheck && item.spec.taskNodeId
+          ? `\n\nAcceptance check for task node "${item.spec.taskNodeId}": ${item.taskNodeAcceptanceCheck}`
+          : ''
       const promptText =
         item.spec.premises && item.spec.premises.length > 0
-          ? `${formatStructuredPremises(item.spec.premises)}\n\n${item.effectiveTaskText}`
-          : item.effectiveTaskText
+          ? `${formatStructuredPremises(item.spec.premises)}\n\n${item.effectiveTaskText}${acceptanceNote}`
+          : `${item.effectiveTaskText}${acceptanceNote}`
 
       const outputFormat: SubagentOutputFormat = item.spec.outputFormat ?? 'markdown'
       const requiredMemoryPremises = extractRequiredMemoryPremises(
@@ -1912,6 +2220,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       workerId: item.workerId,
       role: item.profile.id,
       title: item.spec.title,
+      taskNodeId: item.spec.taskNodeId,
       task: item.effectiveTaskText,
       premises: item.spec.premises ? [...item.spec.premises] : undefined,
       state: 'queued',
@@ -1956,6 +2265,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
 
     await this.#runStore.createRun(initialRecord, initialHistorySnapshot)
+    await this.syncTaskNodeStarted(item.spec.taskNodeId, item.runId, true)
     emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: initialRecord })
     this.appendAndEmitEvent({
       id: `evt_${randomUUID().slice(0, 12)}`,
@@ -2068,6 +2378,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const steeringQueue: SteeringMessageItem[] = []
     let latestRecord: SubagentRunRecord = structuredClone(params.existingRecord)
     if (params.resumed) {
+      this.getVerifiedReceiptsMap().delete(`${SUBAGENT_RECEIPT_PREFIX}${params.runId}`)
       // Persist the new ceiling before worktree setup or any worker activity is published.
       const queued = await this.#runStore.updateRunProgress(params.runId, {
         state: 'queued',
@@ -2086,6 +2397,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         effectiveSandboxMode: attenuateSandboxMode(params.effectiveSandboxMode, queued.sandboxMode)
       }
       latestRecord = queued
+      await this.syncTaskNodeStarted(queued.taskNodeId, params.runId, false)
       emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: queued })
     }
 
@@ -2351,6 +2663,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       })
       if (record) {
         latestRecord = record
+        await this.syncTaskNodeOutcome(record)
         // Publish the report and end the wait in one turn of the event loop.
         // A parent that already read the report must not wake again on cleanup.
         this.#workerUpdates.settle(params.runId)
@@ -2375,7 +2688,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         message: outcome.error ?? outcome.summary.slice(0, 512),
         timestamp: finishedAt
       })
-      return outcome
+      const taskNodeId = record?.taskNodeId ?? params.existingRecord.taskNodeId
+      return taskNodeId !== undefined ? { ...outcome, taskNodeId } : outcome
     }
 
     // A worker has one public result. Review it before publishing snapshots, events or artifacts.
@@ -2903,6 +3217,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             runId: rec.runId,
             workerId: rec.workerId,
             role: rec.role,
+            taskNodeId: rec.taskNodeId,
             state: rec.state,
             status: 'running_in_background',
             promotedToBackground: promoted,
@@ -3103,6 +3418,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       runId: outcome.runId,
       workerId: outcome.workerId,
       role: outcome.role,
+      taskNodeId: outcome.taskNodeId,
       state: outcome.state,
       status: 'settled',
       summary: outcome.summary,

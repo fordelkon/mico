@@ -40,6 +40,7 @@ import {
 } from '../types/subagent'
 import { ThinkingSelectionSchema } from './chat'
 import { ApprovalModeSchema, SandboxModeSchema } from './permissions'
+import { TaskGraphNodeIdSchema } from './task-graph'
 
 const SubagentRoleIdSchema = z.string().trim().min(1).max(64)
 const SubagentRunIdSchema = z.string().trim().min(1).max(128)
@@ -226,6 +227,7 @@ const SubagentRunRecordSchema = z.strictObject({
   workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
   title: z.string().trim().min(1).max(160).optional(),
+  taskNodeId: TaskGraphNodeIdSchema.optional(),
   task: z.string().trim().min(1).max(4_096),
   premises: z.array(SubagentPremiseSchema).max(16).optional(),
   state: SubagentRunStateSchema,
@@ -322,6 +324,9 @@ const workerTask = z.string().trim().min(1).max(4_096)
 const workerOptions = {
   role: SubagentRoleIdSchema.optional().describe('Available worker role. Defaults to explorer.'),
   title: z.string().trim().min(1).max(160).optional(),
+  taskNodeId: TaskGraphNodeIdSchema.optional().describe(
+    'Optional TaskGraph nodeId to bind this worker to (inherits role, title, scopeFiles, and isolationMode, and syncs completion/failure back to the DAG).'
+  ),
   premises: z.array(SubagentPremiseSchema).max(16).optional(),
   contextMode: SubagentContextModeSchema.optional(),
   isolationMode: SubagentIsolationModeSchema.optional().describe(
@@ -380,6 +385,7 @@ function buildSpawnAgentDeclarationSchema(options: SpawnAgentDeclarationOptions 
     role: SubagentRoleIdSchema.optional().describe('Worker role. Defaults to explorer.'),
     title: z.string().trim().min(1).max(160).optional(),
     task: workerTask,
+    taskNodeId: TaskGraphNodeIdSchema.optional(),
     contextMode: SubagentContextModeSchema.optional(),
     outputFormat: SubagentOutputFormatSchema.optional()
   })
@@ -555,6 +561,7 @@ const SubagentLaunchResultSchema = z.strictObject({
   runId: SubagentRunIdSchema,
   workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
+  taskNodeId: TaskGraphNodeIdSchema.optional(),
   state: SubagentRunStateSchema,
   contextMode: SubagentContextModeSchema,
   isolationMode: SubagentIsolationModeSchema,

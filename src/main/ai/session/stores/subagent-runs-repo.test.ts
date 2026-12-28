@@ -799,4 +799,31 @@ describe('SubagentRunsRepo', () => {
     })
     expect(loaded?.worktree).toBeUndefined()
   })
+
+  it('user saves a run when bound to a task node, then taskNodeId survives SQLite restarts', async () => {
+    const dir = await createTemporaryWorkspace('mico-subagent-task-node-')
+    const firstDb = await openSessionDatabase(dir)
+    seedSessionAndParentRun(firstDb, 'session-1', 'run-parent-1')
+    const { repo: firstRepo } = createRepoFixture(firstDb)
+
+    const boundRun = buildRunRecord({
+      runId: 'srun-dag-node',
+      workerId: 'worker-dag-1',
+      role: 'coder',
+      taskNodeId: 'node-impl-1',
+      isolationMode: 'shared-workspace',
+      worktree: undefined
+    })
+    firstRepo.createRun(boundRun)
+    firstDb.close()
+
+    const reopenedDb = await openSessionDatabase(dir)
+    const { repo: reopenedRepo } = createRepoFixture(reopenedDb)
+    const reloaded = reopenedRepo.getRun('srun-dag-node')
+    expect(reloaded).not.toBeNull()
+    expect(SubagentRunRecordSchema.parse(reloaded)).toMatchObject({
+      runId: 'srun-dag-node',
+      taskNodeId: 'node-impl-1'
+    })
+  })
 })

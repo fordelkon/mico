@@ -633,4 +633,52 @@ describe('buildSystemPrompt', () => {
     expect(noWaitPrompt).not.toContain('Use foreground workers only.')
     expect(noWaitPrompt).toContain('ending your step pauses automatically and wakes you')
   })
+
+  it('user enables TaskGraph with SpawnAgent when building prompts, then layered DAG guidance appears', () => {
+    const withTaskGraph = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [
+        ...CORE_FOUR_TOOLS,
+        { name: 'SpawnAgent' },
+        { name: 'ReadTaskGraph' },
+        { name: 'UpdateTaskGraph' }
+      ],
+      codeMode: { writableWorkers: true }
+    })
+    expect(withTaskGraph).toContain('Keep simple tasks flat and direct')
+    expect(withTaskGraph).toContain('TaskGraph DAG')
+    expect(withTaskGraph).toContain('SpawnAgent({ agents: [{ taskNodeId, ... }] })')
+    expect(withTaskGraph).toContain('autoDispatchableNodeIds')
+    expect(withTaskGraph).toContain('replanFailedNodeId')
+
+    const codeOnlyWithTaskGraph = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [{ name: 'RunCode' }],
+      codeMode: {
+        loadout: 'code-only',
+        hasAgents: true,
+        codeModeAgentTools: ['SpawnAgent', 'ReadTaskGraph', 'UpdateTaskGraph']
+      }
+    })
+    expect(codeOnlyWithTaskGraph).toContain('agents.spawn({ agents: [{ taskNodeId, ... }] })')
+    expect(codeOnlyWithTaskGraph).toContain('replanFailedNodeId')
+
+    const withoutTaskGraph = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }]
+    })
+    expect(withoutTaskGraph).not.toContain('TaskGraph DAG')
+    expect(withoutTaskGraph).not.toContain('replanFailedNodeId')
+
+    const explicitOnly = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'ReadTaskGraph' }],
+      codeMode: { delegationMode: 'explicit' }
+    })
+    expect(explicitOnly).not.toContain('TaskGraph DAG')
+  })
 })

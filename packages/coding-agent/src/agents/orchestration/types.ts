@@ -23,11 +23,12 @@ import type {
   SubagentUsage,
   SubagentWorktreeInfo
 } from '@mico/protocol'
-import type { TurnObservations } from '../../context/observations'
 import { DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS, isActiveSubagentState } from '@mico/protocol'
+import type { TurnObservations } from '../../context/observations'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
+import type { SessionTaskGraphPort } from '../../ports/task-progress-store'
 import type { ToolInterceptors } from '../../tools/execution/interceptors'
 import type { McpTool } from '../../tools/mcp-tools'
 import type { ToolRegistry } from '../../tools/registry'
@@ -172,6 +173,7 @@ interface SubagentRunOutcome {
   readonly runId: string
   readonly workerId: string
   readonly role: SubagentRoleId
+  readonly taskNodeId?: string
   readonly state: SubagentRunState
   readonly summary: string
   readonly rawReport?: string
@@ -254,6 +256,7 @@ interface SubagentCoordinatorOptions {
   readonly parentOrchestrationTools?: readonly string[]
   readonly createChildRegistry?: (request: ChildRegistryBuildRequest) => ToolRegistry
   readonly runStore?: SubagentRunStorePort
+  readonly taskGraphStore?: SessionTaskGraphPort
   readonly eventSink?: SubagentEventSink
   readonly parentObservations?: TurnObservations
   readonly onSpillArtifact?: (
@@ -412,25 +415,6 @@ function mergeTaintSummary(base: IfcTaintFlags, delta: Partial<IfcTaintFlags>): 
   }
 }
 
-export {
-  DEFAULT_COMPACTION_MIN_REMAINING_STEPS,
-  DEFAULT_COMPACTION_THRESHOLD_RATIO,
-  DEFAULT_FORK_STAGGER_MS,
-  DEFAULT_MAX_ACTIVE_WORKERS,
-  DEFAULT_MAX_DELEGATION_DEPTH,
-  DEFAULT_MAX_OUTPUT_TOKENS,
-  DEFAULT_MAX_RETRY_ATTEMPTS,
-  DEFAULT_RETRY_DELAY_MS,
-  DEFAULT_SOFT_WARNING_RATIO,
-  HANDLE_PATTERN,
-  addSubagentUsage,
-  createActiveWorkerSemaphore,
-  emptySubagentUsage,
-  isActiveSubagentState,
-  isSettledSubagentState,
-  mergeTaintSummary,
-  toSubagentUsage
-}
 export type {
   ActiveWorkerSemaphore,
   ChildRegistryBuildRequest,
@@ -453,4 +437,23 @@ export type {
   SubagentRunOutcome,
   Tier1AuthorizationContext,
   Tier1AuthorizationDecision
+}
+export {
+  addSubagentUsage,
+  createActiveWorkerSemaphore,
+  DEFAULT_COMPACTION_MIN_REMAINING_STEPS,
+  DEFAULT_COMPACTION_THRESHOLD_RATIO,
+  DEFAULT_FORK_STAGGER_MS,
+  DEFAULT_MAX_ACTIVE_WORKERS,
+  DEFAULT_MAX_DELEGATION_DEPTH,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  DEFAULT_MAX_RETRY_ATTEMPTS,
+  DEFAULT_RETRY_DELAY_MS,
+  DEFAULT_SOFT_WARNING_RATIO,
+  emptySubagentUsage,
+  HANDLE_PATTERN,
+  isActiveSubagentState,
+  isSettledSubagentState,
+  mergeTaintSummary,
+  toSubagentUsage
 }

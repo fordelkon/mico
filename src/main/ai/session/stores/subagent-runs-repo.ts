@@ -2,11 +2,6 @@ import type { CasJsonValue } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
-import {
-  ACTIVE_SUBAGENT_RUN_STATES,
-  attenuateApprovalMode,
-  attenuateSandboxMode
-} from '@mico/protocol'
 import type {
   ApprovalMode,
   JsonObject,
@@ -27,6 +22,11 @@ import type {
   SubagentWorktreeDiffStat,
   SubagentWorktreeInfo,
   SubagentWorktreeState
+} from '@mico/protocol'
+import {
+  ACTIVE_SUBAGENT_RUN_STATES,
+  attenuateApprovalMode,
+  attenuateSandboxMode
 } from '@mico/protocol'
 import {
   SubagentContextModeSchema,
@@ -162,6 +162,7 @@ type SubagentRunRow = {
   worker_id: string
   role: SubagentRoleId
   role_name: string | null
+  task_node_id: string | null
   task: string
   premises_json: string | null
   state: SubagentRunState
@@ -411,6 +412,7 @@ function toSubagentRunRecord(row: SubagentRunRow): SubagentRunRecord {
   if (parentRunId !== null) record.parentRunId = parentRunId
   if (row.parent_tool_call_id !== null) record.parentToolCallId = row.parent_tool_call_id
   if (row.role_name !== null) record.title = row.role_name
+  if (row.task_node_id !== null) record.taskNodeId = row.task_node_id
   const premises = parseOptionalPremises(row.premises_json)
   if (premises !== undefined) record.premises = premises
   if (row.effective_context_mode !== null) {
@@ -527,7 +529,7 @@ class SubagentRunsRepo {
       db.prepare(
         `INSERT INTO subagent_runs (
            id, session_id, branch_id, parent_run_id, parent_subagent_run_id, parent_tool_call_id,
-           worker_id, role, role_name, task, premises_json, state, delegation_depth,
+           worker_id, role, role_name, task_node_id, task, premises_json, state, delegation_depth,
            context_mode, effective_context_mode, fork_fallback_reason, isolation_mode,
            sandbox_mode, approval_mode, model_key, provider_id, model_id, thinking_effort,
            max_steps, steps_used, max_tool_calls, tool_calls_used,
@@ -542,7 +544,7 @@ class SubagentRunsRepo {
            last_event_seq, created_tx, updated_tx, created_at, started_at, updated_at, finished_at
          ) VALUES (
            ?, ?, ?, ?, ?, ?,
-           ?, ?, ?, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?, ?, ?, ?,
            ?, ?, ?, ?,
            ?, ?, ?, ?, ?, NULL,
            ?, ?, ?, ?,
@@ -566,6 +568,7 @@ class SubagentRunsRepo {
         run.workerId,
         run.role,
         run.title ?? null,
+        run.taskNodeId ?? null,
         run.task,
         run.premises !== undefined ? serializeJson(toCasJson(run.premises)) : null,
         run.state,
@@ -1396,7 +1399,6 @@ class SubagentRunsRepo {
   }
 }
 
-export { EVENT_PAYLOAD_INLINE_MAX_BYTES, SubagentRunsRepo }
 export type {
   ListSubagentEventsOptions,
   ListSubagentRunsFilter,
@@ -1407,3 +1409,4 @@ export type {
   SubagentWorkerHistorySnapshot,
   SubagentWorktreeStateUpdate
 }
+export { EVENT_PAYLOAD_INLINE_MAX_BYTES, SubagentRunsRepo }

@@ -827,6 +827,86 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
     )
   })
 
+  it('user binds task nodes when validating subagent schemas, then orchestration fields and role tools align', () => {
+    const graph = TaskGraphSnapshotSchema.parse({
+      graphRevision: 2,
+      nodes: [
+        {
+          nodeId: 'explore-1',
+          title: 'Inspect modules',
+          status: 'verified',
+          dependsOn: [],
+          scopeFiles: ['src/index.ts'],
+          role: 'explorer',
+          assignedRunId: 'run_explorer_1',
+          isolationMode: 'shared-readonly',
+          acceptanceCheck: 'List affected files',
+          evidenceReceiptId: 'subagent:run_explorer_1',
+          attemptCount: 1
+        },
+        {
+          nodeId: 'code-1',
+          title: 'Implement feature',
+          status: 'pending',
+          dependsOn: ['explore-1'],
+          scopeFiles: ['src/feature.ts'],
+          role: 'coder',
+          isolationMode: 'worktree',
+          attemptCount: 0
+        }
+      ]
+    })
+    expect(graph.nodes[0]?.role).toBe('explorer')
+    expect(graph.nodes[0]?.assignedRunId).toBe('run_explorer_1')
+    expect(graph.nodes[1]?.isolationMode).toBe('worktree')
+
+    expect(
+      SpawnAgentSpecSchema.parse({
+        task: 'Execute bound task node',
+        taskNodeId: 'code-1'
+      }).taskNodeId
+    ).toBe('code-1')
+    expect(
+      SpawnAgentInputSchema.parse({
+        task: 'Single bound task',
+        taskNodeId: 'code-1'
+      }).taskNodeId
+    ).toBe('code-1')
+    expect(
+      SpawnAgentInputSchema.safeParse({
+        taskNodeId: 'code-1',
+        agents: [{ task: 'Misplaced root taskNodeId' }]
+      }).success
+    ).toBe(false)
+
+    const declText = JSON.stringify(
+      z.toJSONSchema(buildSpawnAgentDeclarationSchema({ writableWorkers: true }), { io: 'input' })
+    )
+    expect(declText).toContain('"taskNodeId"')
+
+    expect(
+      SubagentLaunchResultSchema.parse({
+        runId: 'run-1',
+        workerId: 'wrk-1',
+        role: 'coder',
+        taskNodeId: 'code-1',
+        state: 'queued',
+        contextMode: 'isolated',
+        isolationMode: 'shared-workspace',
+        sandboxMode: 'workspace-write',
+        approvalMode: 'ask'
+      }).taskNodeId
+    ).toBe('code-1')
+
+    expect(DEFAULT_SUBAGENT_PROFILES.planner.allowedTools).toEqual(
+      expect.arrayContaining(['ReadTaskGraph', 'UpdateTaskGraph'])
+    )
+    for (const role of ['explorer', 'verifier', 'adversary'] as const) {
+      expect(DEFAULT_SUBAGENT_PROFILES[role].allowedTools).toContain('ReadTaskGraph')
+      expect(DEFAULT_SUBAGENT_PROFILES[role].allowedTools).not.toContain('UpdateTaskGraph')
+    }
+  })
+
   it('user loads zero-Zod agent defaults when initializing settings, then new tool names and safe defaults are present', () => {
     expect(new Set(EXCLUDABLE_TOOL_NAMES).size).toBe(EXCLUDABLE_TOOL_NAMES.length)
     expect(EXCLUDABLE_TOOL_NAMES).toEqual(

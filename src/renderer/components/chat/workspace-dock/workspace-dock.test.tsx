@@ -1,6 +1,7 @@
 import type { ContextMeasurement } from '@mico/protocol'
 import {
   applySubagentEvent,
+  getSelectedSubagentId,
   resetSubagentStoreForTests,
   resetTerminalStoreForTests
 } from '@renderer/stores'
@@ -818,5 +819,96 @@ describe('WorkspaceDock', () => {
     fireEvent.keyDown(window, { key: '4', code: 'Digit4', ctrlKey: true, altKey: true })
     expect(agentsTab).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Inspect IPC layer')).toBeVisible()
+  })
+
+  it('user clicks Inspect when viewing a bound node in PlanTab, then dock switches to that agent', async () => {
+    const user = userEvent.setup()
+    const run = {
+      runId: 'run-plan-jump',
+      sessionId: 'session-1',
+      workerId: 'worker-plan-jump',
+      role: 'coder',
+      title: 'Wire TaskGraph node',
+      task: 'Wire TaskGraph node',
+      taskNodeId: 'node-jump',
+      state: 'running' as const,
+      contextMode: 'isolated' as const,
+      isolationMode: 'shared-workspace' as const,
+      sandboxMode: 'workspace-write' as const,
+      approvalMode: 'auto' as const,
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 1,
+        maxSteps: 10,
+        toolCallsUsed: 1,
+        maxToolCalls: 32,
+        inputTokensUsed: 300,
+        maxInputTokens: 64_000,
+        elapsedMs: 500,
+        timeoutMs: 120_000
+      },
+      usage: {
+        inputTokens: 300,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 60,
+        reasoningTokens: 0,
+        totalTokens: 360,
+        stepsWithUsage: 1
+      },
+      createdAt: 1_000,
+      updatedAt: 1_500
+    }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId: 'session-1', run })
+
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: {
+        sessions: {
+          planState: vi.fn<() => Promise<SessionPlanState>>().mockResolvedValue({
+            sessionId: '00000000-0000-4000-8000-000000000001',
+            taskGraph: {
+              graphRevision: 1,
+              nodes: [
+                {
+                  nodeId: 'node-jump',
+                  title: 'Wire TaskGraph node',
+                  status: 'in_progress',
+                  dependsOn: [],
+                  scopeFiles: ['src/dag.ts'],
+                  role: 'coder',
+                  assignedRunId: 'run-plan-jump',
+                  attemptCount: 1
+                }
+              ]
+            },
+            taskProgress: null,
+            constraints: [],
+            folds: [],
+            taint: { privateDataRead: false, untrustedExternalIngested: false }
+          })
+        },
+        agents: {
+          listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([run]),
+          getRunDetail: vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
+            run,
+            events: [],
+            hasHistory: true
+          })
+        }
+      }
+    })
+
+    render(<ControlledWorkspaceDock initialTab="plan" />)
+
+    const inspectButton = await screen.findByRole('button', { name: 'Inspect agent run-plan-jump' })
+    await user.click(inspectButton)
+
+    expect(getSelectedSubagentId('session-1')).toBe('run-plan-jump')
+    const tablist = screen.getByRole('tablist', { name: 'Workspace panels' })
+    expect(within(tablist).getByRole('tab', { name: /^Agents/ })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    )
   })
 })

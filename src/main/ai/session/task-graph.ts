@@ -1,6 +1,7 @@
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import {
+  SubagentIsolationModeSchema,
   sortTaskGraphNodes,
   type TaskGraphErrorCode,
   type TaskGraphNode,
@@ -23,6 +24,9 @@ type TaskNodeRow = {
   title: string
   status: TaskGraphNodeStatus
   scope_files_json: string
+  role: string | null
+  assigned_run_id: string | null
+  isolation_mode: string | null
   acceptance_check: string | null
   evidence_receipt_id: string | null
   attempt_count: number
@@ -67,6 +71,7 @@ class SessionTaskGraphStore {
     const nodeRows = db
       .prepare<[string, string], TaskNodeRow>(
         `SELECT node_id, graph_revision, title, status, scope_files_json,
+                role, assigned_run_id, isolation_mode,
                 acceptance_check, evidence_receipt_id, attempt_count, notes
          FROM working_task_nodes
          WHERE session_id = ? AND branch_id = ?
@@ -110,6 +115,11 @@ class SessionTaskGraphStore {
         scopeFiles,
         attemptCount: row.attempt_count
       }
+      if (row.role !== null) node.role = row.role
+      if (row.assigned_run_id !== null) node.assignedRunId = row.assigned_run_id
+      if (row.isolation_mode !== null) {
+        node.isolationMode = SubagentIsolationModeSchema.parse(row.isolation_mode)
+      }
       if (row.acceptance_check !== null) node.acceptanceCheck = row.acceptance_check
       if (row.evidence_receipt_id !== null) node.evidenceReceiptId = row.evidence_receipt_id
       if (row.notes !== null) node.notes = row.notes
@@ -144,14 +154,18 @@ class SessionTaskGraphStore {
       const upsertNode = db.prepare(
         `INSERT INTO working_task_nodes (
            session_id, branch_id, node_id, graph_revision, title, status,
-           scope_files_json, acceptance_check, evidence_receipt_id,
+           scope_files_json, role, assigned_run_id, isolation_mode,
+           acceptance_check, evidence_receipt_id,
            attempt_count, notes, created_tx, updated_tx, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id, branch_id, node_id) DO UPDATE SET
            graph_revision = excluded.graph_revision,
            title = excluded.title,
            status = excluded.status,
            scope_files_json = excluded.scope_files_json,
+           role = excluded.role,
+           assigned_run_id = excluded.assigned_run_id,
+           isolation_mode = excluded.isolation_mode,
            acceptance_check = excluded.acceptance_check,
            evidence_receipt_id = excluded.evidence_receipt_id,
            attempt_count = excluded.attempt_count,
@@ -169,6 +183,9 @@ class SessionTaskGraphStore {
           node.title,
           node.status,
           JSON.stringify(node.scopeFiles),
+          node.role ?? null,
+          node.assignedRunId ?? null,
+          node.isolationMode ?? null,
           node.acceptanceCheck ?? null,
           node.evidenceReceiptId ?? null,
           node.attemptCount,
@@ -233,11 +250,13 @@ class SessionTaskGraphStore {
       db.prepare(
         `INSERT INTO working_task_nodes (
            session_id, branch_id, node_id, graph_revision, title, status,
-           scope_files_json, acceptance_check, evidence_receipt_id,
+           scope_files_json, role, assigned_run_id, isolation_mode,
+           acceptance_check, evidence_receipt_id,
            attempt_count, notes, created_tx, updated_tx, created_at, updated_at
          )
          SELECT session_id, ?, node_id, graph_revision, title, status,
-                scope_files_json, acceptance_check, evidence_receipt_id,
+                scope_files_json, role, assigned_run_id, isolation_mode,
+                acceptance_check, evidence_receipt_id,
                 attempt_count, notes, ?, ?, ?, ?
          FROM working_task_nodes
          WHERE session_id = ? AND branch_id = ?`
@@ -268,7 +287,6 @@ class SessionTaskGraphStore {
   }
 }
 
-export { SessionTaskGraphStore }
 export type {
   BoundSessionTaskGraphStore,
   SessionTaskGraphStoreOptions,
@@ -281,3 +299,4 @@ export type {
   TaskGraphUpdateInput,
   TaskGraphUpdateResult
 }
+export { SessionTaskGraphStore }

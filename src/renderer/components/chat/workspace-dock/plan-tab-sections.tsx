@@ -1,6 +1,12 @@
-import type { TaskGraphNode, TaskGraphNodeStatus, TaskProgress } from '@mico/protocol'
+import type {
+  SubagentRunState,
+  TaskGraphNode,
+  TaskGraphNodeStatus,
+  TaskProgress
+} from '@mico/protocol'
 import { Button, Skeleton } from '@mico/ui'
 import { cn } from '@mico/ui/lib/utils'
+import { useSubagentLiveActivity, useSubagentRun } from '@renderer/stores'
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
@@ -13,6 +19,36 @@ import {
   XCircleIcon
 } from 'lucide-react'
 import * as React from 'react'
+import { type SubagentGlyphTone, SubagentStateGlyph } from '../subagent-status-glyph'
+
+function formatRoleLabel(role: string): string {
+  const trimmed = role.trim()
+  if (!trimmed) return 'Agent'
+  return trimmed[0].toUpperCase() + trimmed.slice(1)
+}
+
+function getSubagentGlyphTone(state: SubagentRunState): SubagentGlyphTone {
+  switch (state) {
+    case 'running':
+    case 'wrapping_up':
+      return 'active'
+    case 'waiting_approval':
+    case 'waiting_parent':
+    case 'waiting_merge':
+    case 'partial_budget':
+    case 'timeout':
+      return 'warning'
+    case 'failed':
+      return 'error'
+    case 'completed':
+    case 'merged':
+      return 'success'
+    case 'queued':
+    case 'aborted':
+    case 'discarded':
+      return 'muted'
+  }
+}
 
 interface TaskNodeStatusMeta {
   readonly label: string
@@ -71,13 +107,20 @@ function PlanSkeleton(): React.JSX.Element {
 
 function TaskGraphNodeItem({
   node,
-  onSelectFile
+  sessionId,
+  onSelectFile,
+  onOpenAgent
 }: {
   node: TaskGraphNode
+  sessionId?: string
   onSelectFile?: (relativePath: string) => void
+  onOpenAgent?: (runId: string) => void
 }): React.JSX.Element {
   const statusMeta: TaskNodeStatusMeta = TASK_NODE_STATUS_META[node.status]
   const isSuperseded = node.status === 'superseded'
+  const assignedRunId = node.assignedRunId
+  const assignedRun = useSubagentRun(sessionId || null, assignedRunId ?? null)
+  const liveActivity = useSubagentLiveActivity(sessionId || null, assignedRunId ?? null)
 
   return (
     <li className="flex items-start gap-2.5 py-2.5 first:pt-1 last:pb-1">
@@ -95,10 +138,38 @@ function TaskGraphNodeItem({
           </p>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-text-tertiary">
             <span className={cn('font-medium', statusMeta.textClass)}>{statusMeta.label}</span>
+            {node.role && (
+              <span className="rounded-sm bg-surface-well px-1.5 py-0.5 text-[10px] font-medium text-text-secondary">
+                {formatRoleLabel(node.role)}
+              </span>
+            )}
             <span className="font-mono">{node.nodeId}</span>
             {node.attemptCount > 0 && (
               <span className="tabular-nums">
                 {node.attemptCount} {node.attemptCount === 1 ? 'attempt' : 'attempts'}
+              </span>
+            )}
+            {assignedRunId && (
+              <span className="inline-flex items-center gap-1">
+                {assignedRun ? (
+                  <SubagentStateGlyph
+                    phase={liveActivity.phase}
+                    seed={assignedRun.runId}
+                    state={assignedRun.state}
+                    tone={getSubagentGlyphTone(assignedRun.state)}
+                  />
+                ) : null}
+                {onOpenAgent ? (
+                  <button
+                    aria-label={`Inspect agent ${assignedRunId}`}
+                    className="inline-flex cursor-pointer items-center gap-0.5 rounded-sm px-1 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none"
+                    type="button"
+                    onClick={() => onOpenAgent(assignedRunId)}
+                  >
+                    <span>Inspect</span>
+                    <span aria-hidden="true">↗</span>
+                  </button>
+                ) : null}
               </span>
             )}
           </div>
@@ -182,11 +253,15 @@ function TaskGraphNodeItem({
 function TaskGraphSection({
   nodes,
   goal,
-  onSelectFile
+  sessionId,
+  onSelectFile,
+  onOpenAgent
 }: {
   nodes: readonly TaskGraphNode[]
   goal?: string
+  sessionId?: string
   onSelectFile?: (relativePath: string) => void
+  onOpenAgent?: (runId: string) => void
 }): React.JSX.Element {
   const totalCount = nodes.length
   const verifiedCount = nodes.filter((node) => node.status === 'verified').length
@@ -227,7 +302,13 @@ function TaskGraphSection({
 
       <ol className="divide-y divide-border-hairline">
         {nodes.map((node) => (
-          <TaskGraphNodeItem key={node.nodeId} node={node} onSelectFile={onSelectFile} />
+          <TaskGraphNodeItem
+            key={node.nodeId}
+            node={node}
+            sessionId={sessionId}
+            onOpenAgent={onOpenAgent}
+            onSelectFile={onSelectFile}
+          />
         ))}
       </ol>
     </section>

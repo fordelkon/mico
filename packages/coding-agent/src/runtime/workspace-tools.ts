@@ -85,7 +85,11 @@ import {
   createReadSkillResourceTool,
   createSearchSkillsTool
 } from '../tools/skill-tools'
-import { createTaskGraphTools, type TaskGraphStore } from '../tools/task-graph-tool'
+import {
+  createTaskGraphTools,
+  type TaskGraphEvidenceVerifier,
+  type TaskGraphStore
+} from '../tools/task-graph-tool'
 import { createTaskProgressTools, type TaskProgress } from '../tools/task-progress-tool'
 import { createInMemoryCodeModeStore } from './session-runtime'
 
@@ -139,6 +143,7 @@ type SubagentWiringOptions = {
   readonly coordinator?: AgentOrchestrationPort
   readonly onCoordinatorCreated?: (coordinator: SubagentCoordinator) => void
   readonly store?: SubagentRunStorePort
+  readonly taskGraphStore?: TaskGraphStore
   readonly eventSink?: SubagentEventSink
   readonly sharedTreeState?: SharedOrchestrationTreeState
   readonly worktreePool?: WorktreePool
@@ -534,6 +539,8 @@ function createWorkspaceTools(
 
   let editPlanRegistered: RegisteredAgentTool[] = []
   let baseTools: RegisteredAgentTool[] = []
+  let taskEvidenceVerifier: TaskGraphEvidenceVerifier | undefined
+  const effectiveTaskGraphStore = options.taskGraphStore ?? options.subagents?.taskGraphStore
   if (cwd) {
     const contentTracker = options.contentTracker ?? new FileContentTracker()
     const readTool = registerTool(
@@ -606,8 +613,10 @@ function createWorkspaceTools(
         )
         baseTools.push(registerTool(read), registerTool(record))
       }
-      if (options.taskGraphStore) {
-        const [readGraph, updateGraph] = createTaskGraphTools(options.taskGraphStore)
+      if (effectiveTaskGraphStore) {
+        const [readGraph, updateGraph] = createTaskGraphTools(effectiveTaskGraphStore, {
+          verifyEvidence: (node) => taskEvidenceVerifier?.(node) === true
+        })
         baseTools.push(registerTool(readGraph), registerTool(updateGraph))
       }
       if (mcpToolList) {
@@ -669,6 +678,35 @@ function createWorkspaceTools(
   )
 
   let boundOrchestrator: AgentOrchestrationPort | undefined = subagents?.coordinator
+  const resolvedSubagentSessionId = subagents?.sessionId ?? options.sessionId ?? 'workspace-session'
+  const bindTaskEvidenceVerifier = (coordinator: SubagentCoordinator | undefined): void => {
+    if (coordinator) {
+      taskEvidenceVerifier = (node) =>
+        Boolean(
+          node.evidenceReceiptId &&
+            coordinator.isVerifiedTaskReceipt(node.evidenceReceiptId, node.nodeId)
+        )
+      return
+    }
+    const fallbackStore = subagents?.store
+    if (fallbackStore) {
+      taskEvidenceVerifier = (node) => {
+        const receiptId = node.evidenceReceiptId?.trim()
+        if (!receiptId || !receiptId.startsWith('subagent:')) return false
+        const runId = receiptId.slice('subagent:'.length)
+        if (!runId) return false
+        const maybeRun = fallbackStore.getRun(runId)
+        if (!maybeRun || 'then' in maybeRun) return false
+        if (maybeRun.sessionId !== resolvedSubagentSessionId) return false
+        if (maybeRun.state !== 'completed' && maybeRun.state !== 'merged') return false
+        if (maybeRun.taskNodeId !== undefined && maybeRun.taskNodeId !== node.nodeId) return false
+        return true
+      }
+    }
+  }
+  bindTaskEvidenceVerifier(
+    boundOrchestrator instanceof SubagentCoordinator ? boundOrchestrator : undefined
+  )
   const orchestratorPort: AgentOrchestrationPort | undefined = subagentsActive
     ? (boundOrchestrator ?? createDeferredOrchestrationPort(() => boundOrchestrator))
     : undefined
@@ -719,7 +757,7 @@ function createWorkspaceTools(
       // In code-only mode the outer registry hides the parent's editing tools and task graph.
       const parentTools = baseTools
         .map((tool) => tool.definition.name)
-        .filter((name) => ['Write', 'Edit', 'ReadTaskGraph'].includes(name))
+        .filter((name) => ['Write', 'Edit', 'ReadTaskGraph', 'UpdateTaskGraph'].includes(name))
       options.onCodeModeAgentTools?.([...parentOrchestrationTools, ...parentTools])
     }
     // Inner registry carries the EXACT SAME governance/sandbox/interceptor options minus RunCode itself.
@@ -862,12 +900,13 @@ function createWorkspaceTools(
     const coordinatorParentTools = runCodeTool ? [...baseTools, runCodeTool] : [...baseTools]
     const parentRegistry = new ToolRegistry(cwd, coordinatorParentTools, registryOptions)
     const coordinator = new SubagentCoordinator({
-      sessionId: subagents?.sessionId ?? options.sessionId ?? 'workspace-session',
+      sessionId: resolvedSubagentSessionId,
       provider: subagentProvider,
       parentRegistry,
       parentOrchestrationTools,
       createChildRegistry: subagents?.createChildRegistry ?? legacyDelegate?.createChildRegistry,
       runStore: subagents?.store,
+      taskGraphStore: effectiveTaskGraphStore,
       eventSink: subagents?.eventSink,
       parentObservations: options.observations,
       onSpillArtifact: subagents?.onSpillArtifact ?? legacyDelegate?.onSpillArtifact,
@@ -929,6 +968,7 @@ function createWorkspaceTools(
       sharedTreeState: subagents?.sharedTreeState
     })
     boundOrchestrator = coordinator
+    bindTaskEvidenceVerifier(coordinator)
     subagents?.onCoordinatorCreated?.(coordinator)
   }
 

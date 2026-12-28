@@ -66,6 +66,7 @@ function serializeSpawnEntry(entry: SubagentSpawnEntryResult): JsonObject {
     status: entry.status,
     delegationDepth: entry.delegationDepth
   }
+  if (entry.taskNodeId !== undefined) out.taskNodeId = entry.taskNodeId
   if (entry.promotedToBackground !== undefined) {
     out.promotedToBackground = entry.promotedToBackground
   }
@@ -146,6 +147,7 @@ function serializeWaitResult(result: SubagentWaitResult): JsonObject {
       delegationDepth: run.delegationDepth,
       stepsUsed: run.budget.stepsUsed
     }
+    if (run.taskNodeId !== undefined) entry.taskNodeId = run.taskNodeId
     if (run.summary !== undefined) entry.summary = run.summary
     if (run.artifactHandle !== undefined) entry.artifactHandle = run.artifactHandle
     if (run.structuredOutput !== undefined) entry.structuredOutput = run.structuredOutput

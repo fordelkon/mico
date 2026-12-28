@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { TurnObservations } from '../../context/observations'
 import { createSessionTurnState, ensureSubagentTreeState } from '../../runtime/session-runtime'
+import { createWorkspaceTools } from '../../runtime/workspace-tools'
 import { createBashTool } from '../../tools/bash-tool'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { createEditTool } from '../../tools/filesystem/edit-tool'
@@ -28,6 +29,7 @@ import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-to
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
+import { createInMemoryTaskGraphStore } from '../../tools/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { FileLeaseRegistry } from '../isolation/file-leases'
 import { computeWorkspaceTreeHash, WorktreePool } from '../isolation/worktree-pool'
@@ -2618,5 +2620,437 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       closeTurn()
       await coordinator.drain()
     }
+  })
+
+  it('user dispatches task nodes when prerequisites are verified, then outcomes sync and unlock next waves', async () => {
+    const cwd = await createTemporaryWorkspace('mico-dag-dispatch-')
+    await writeFile(join(cwd, 'feature.ts'), 'export const value = 1\n', 'utf8')
+    const taskGraphStore = createInMemoryTaskGraphStore()
+    const runStore = new InMemorySubagentRunStore()
+    const observedPrompts: string[] = []
+    let observedInProgressStatus: string | undefined
+    let coordinator: SubagentCoordinator | undefined
+
+    const provider = makeProvider(async (request) => {
+      const text = collectTextFromRequest(request)
+      observedPrompts.push(text)
+      if (text.includes('Build feature')) {
+        observedInProgressStatus = taskGraphStore
+          .read()
+          .nodes.find((node) => node.nodeId === 'code-1')?.status
+        if (!text.includes('Updated feature.ts')) {
+          const alreadyEdited = request.messages.some((message) => message.role === 'tool')
+          if (!alreadyEdited) {
+            return streamParts(
+              toolCallChunk('write-feature', 'Write', {
+                file_path: 'feature.ts',
+                content: 'export const value = 2\n'
+              }),
+              finishPart('tool-calls')
+            )
+          }
+        }
+        return streamParts(textChunk('Implemented feature.ts cleanly.'), finishPart('stop'))
+      }
+      if (text.includes('Failing verification')) {
+        throw new Error('Verification check failed on edge case.')
+      }
+      return streamParts(textChunk('Verified feature.ts passes.'), finishPart('stop'))
+    })
+
+    const registry = createWorkspaceTools(cwd, {
+      approvalMode: 'auto',
+      requestApproval: async () => true,
+      taskGraphStore,
+      subagents: {
+        sessionId: 'sess-dag',
+        provider,
+        store: runStore,
+        onCoordinatorCreated: (created) => {
+          coordinator = created
+        }
+      }
+    })
+
+    const signal = new AbortController().signal
+
+    // Seed DAG: code-1 (coder, shared-workspace, scopeFiles) -> verify-1 (verifier).
+    const seeded = await registry.execute(
+      {
+        toolCallId: 'tg-seed',
+        toolName: 'UpdateTaskGraph',
+        input: {
+          expectedGraphRevision: 0,
+          upsertNodes: [
+            {
+              nodeId: 'code-1',
+              title: 'Implement feature module',
+              role: 'coder',
+              isolationMode: 'shared-workspace',
+              scopeFiles: ['feature.ts'],
+              acceptanceCheck: 'feature.ts exports value = 2'
+            },
+            {
+              nodeId: 'verify-1',
+              title: 'Verify feature module',
+              dependsOn: ['code-1'],
+              role: 'verifier',
+              isolationMode: 'shared-readonly',
+              acceptanceCheck: 'Confirm value = 2'
+            }
+          ]
+        }
+      },
+      signal
+    )
+    expect(seeded.result.isError).toBe(false)
+    expect(JSON.parse(seeded.result.output).autoDispatchableNodeIds).toEqual(['code-1'])
+
+    // Dispatching verify-1 before code-1 is verified is rejected cleanly.
+    const blocked = await registry.execute(
+      {
+        toolCallId: 'spawn-blocked',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [{ taskNodeId: 'verify-1', task: 'Verify before code finishes' }]
+        }
+      },
+      signal
+    )
+    expect(blocked.result.isError).toBe(true)
+    expect(blocked.result.output).toContain('code-1')
+
+    // Dispatching code-1 inherits role, title, scopeFiles, isolationMode, and acceptanceCheck prompt note.
+    const wave1 = await registry.execute(
+      {
+        toolCallId: 'spawn-wave1',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [{ taskNodeId: 'code-1', task: 'Build feature' }]
+        }
+      },
+      signal
+    )
+    expect(wave1.result.isError).toBe(false)
+    const wave1Payload = JSON.parse(wave1.result.output)
+    const codeRunId: string = wave1Payload.runId
+    expect(wave1Payload).toMatchObject({
+      role: 'coder',
+      taskNodeId: 'code-1',
+      state: 'completed'
+    })
+    expect(observedInProgressStatus).toBe('in_progress')
+    expect(observedPrompts[0]).toContain(
+      'Acceptance check for task node "code-1": feature.ts exports value = 2'
+    )
+    expect(await readFile(join(cwd, 'feature.ts'), 'utf8')).toBe('export const value = 2\n')
+
+    const storedCodeRun = runStore.getRun(codeRunId)
+    expect(storedCodeRun).toMatchObject({
+      runId: codeRunId,
+      role: 'coder',
+      title: 'Implement feature module',
+      taskNodeId: 'code-1',
+      isolationMode: 'shared-workspace',
+      state: 'completed'
+    })
+    expect(coordinator?.isVerifiedTaskReceipt(`subagent:${codeRunId}`, 'code-1')).toBe(true)
+    expect(coordinator?.isVerifiedTaskReceipt(`subagent:${codeRunId}`, 'verify-1')).toBe(false)
+
+    // TaskGraph automatically transitioned code-1 -> verified with subagent:<runId>, unlocking verify-1!
+    const afterWave1 = await registry.execute(
+      { toolCallId: 'tg-read-1', toolName: 'ReadTaskGraph', input: {} },
+      signal
+    )
+    const afterWave1Data = JSON.parse(afterWave1.result.output)
+    expect(afterWave1Data.autoDispatchableNodeIds).toEqual(['verify-1'])
+    expect(
+      afterWave1Data.nodes.find((n: { nodeId: string }) => n.nodeId === 'code-1')
+    ).toMatchObject({
+      status: 'verified',
+      assignedRunId: codeRunId,
+      evidenceReceiptId: `subagent:${codeRunId}`,
+      attemptCount: 1
+    })
+
+    // Already-verified node cannot be dispatched again.
+    const duplicateVerified = await registry.execute(
+      {
+        toolCallId: 'spawn-verified-again',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [{ taskNodeId: 'code-1', task: 'Re-run verified node' }]
+        }
+      },
+      signal
+    )
+    expect(duplicateVerified.result.isError).toBe(true)
+    expect(duplicateVerified.result.output).toContain('verified')
+
+    // Worker failure transitions verify-1 -> failed with concise notes, allowing localized replan.
+    const failedWave2 = await registry.execute(
+      {
+        toolCallId: 'spawn-wave2-fail',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [{ taskNodeId: 'verify-1', task: 'Failing verification' }]
+        }
+      },
+      signal
+    )
+    expect(failedWave2.result.isError).toBe(false)
+    const failedRunId: string = JSON.parse(failedWave2.result.output).runId
+    const failedGraph = taskGraphStore.read()
+    const failedNode = failedGraph.nodes.find((node) => node.nodeId === 'verify-1')
+    expect(failedNode).toMatchObject({
+      status: 'failed',
+      assignedRunId: failedRunId,
+      attemptCount: 1
+    })
+    expect(failedNode?.notes).toContain('Verification check failed on edge case.')
+
+    const replanned = await registry.execute(
+      {
+        toolCallId: 'tg-replan',
+        toolName: 'UpdateTaskGraph',
+        input: {
+          expectedGraphRevision: failedGraph.graphRevision,
+          replanFailedNodeId: 'verify-1',
+          upsertNodes: []
+        }
+      },
+      signal
+    )
+    expect(replanned.result.isError).toBe(false)
+    const replannedNode = taskGraphStore.read().nodes.find((node) => node.nodeId === 'verify-1')
+    expect(replannedNode).toMatchObject({
+      status: 'pending',
+      role: 'verifier',
+      isolationMode: 'shared-readonly'
+    })
+    expect(replannedNode?.assignedRunId).toBeUndefined()
+
+    // Re-dispatching verify-1 after replan succeeds and verifies the whole DAG.
+    const wave2Retry = await registry.execute(
+      {
+        toolCallId: 'spawn-wave2-pass',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [{ taskNodeId: 'verify-1', task: 'Run clean verification' }]
+        }
+      },
+      signal
+    )
+    expect(wave2Retry.result.isError).toBe(false)
+    const passRunId: string = JSON.parse(wave2Retry.result.output).runId
+    expect(taskGraphStore.read().nodes.find((node) => node.nodeId === 'verify-1')).toMatchObject({
+      status: 'verified',
+      assignedRunId: passRunId,
+      evidenceReceiptId: `subagent:${passRunId}`,
+      attemptCount: 2
+    })
+  })
+
+  it('user merges or discards bound worktrees when reviewing changes, then linked task nodes update cleanly', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-dag-wt-')
+    const poolRootDir = await createTemporaryWorkspace('mico-dag-wt-pool-')
+    await writeFile(join(mainCwd, 'a.txt'), 'init-a\n', 'utf8')
+    await writeFile(join(mainCwd, 'b.txt'), 'init-b\n', 'utf8')
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const taskGraphStore = createInMemoryTaskGraphStore()
+    const runStore = new InMemorySubagentRunStore()
+    let coordinator: SubagentCoordinator | undefined
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Write', { file_path: 'a.txt', content: 'merged-a\n' })]),
+        fauxResponse('Edited a.txt.'),
+        fauxResponse([fauxToolCall('Write', { file_path: 'b.txt', content: 'discarded-b\n' })]),
+        fauxResponse('Edited b.txt.')
+      ]
+    })
+
+    const registry = createWorkspaceTools(mainCwd, {
+      approvalMode: 'auto',
+      requestApproval: async () => true,
+      taskGraphStore,
+      subagents: {
+        sessionId: 'sess-wt-dag',
+        provider,
+        store: runStore,
+        worktreePool: pool,
+        onCoordinatorCreated: (created) => {
+          coordinator = created
+        }
+      }
+    })
+
+    const signal = new AbortController().signal
+    try {
+      await registry.execute(
+        {
+          toolCallId: 'tg-wt-seed',
+          toolName: 'UpdateTaskGraph',
+          input: {
+            expectedGraphRevision: 0,
+            upsertNodes: [
+              {
+                nodeId: 'edit-a',
+                title: 'Update file A',
+                role: 'coder',
+                isolationMode: 'worktree',
+                scopeFiles: ['a.txt'],
+                acceptanceCheck: 'a.txt updated'
+              },
+              {
+                nodeId: 'after-a',
+                title: 'Follow-up after A',
+                dependsOn: ['edit-a'],
+                role: 'explorer'
+              },
+              {
+                nodeId: 'edit-b',
+                title: 'Update file B',
+                role: 'coder',
+                isolationMode: 'worktree',
+                scopeFiles: ['b.txt'],
+                acceptanceCheck: 'b.txt updated'
+              }
+            ]
+          }
+        },
+        signal
+      )
+
+      const launchA = await registry.execute(
+        {
+          toolCallId: 'spawn-a',
+          toolName: 'SpawnAgent',
+          input: {
+            agents: [{ taskNodeId: 'edit-a', task: 'Write merged-a', mergePolicy: 'manual' }]
+          }
+        },
+        signal
+      )
+      expect(launchA.result.isError).toBe(false)
+      const runAId: string = JSON.parse(launchA.result.output).runId
+      expect(taskGraphStore.read().nodes.find((n) => n.nodeId === 'edit-a')).toMatchObject({
+        status: 'in_progress',
+        assignedRunId: runAId,
+        notes: 'Changes ready for merge review.'
+      })
+
+      // Before merge, downstream after-a is NOT auto-dispatchable.
+      const beforeMergeRead = await registry.execute(
+        { toolCallId: 'read-before-merge', toolName: 'ReadTaskGraph', input: {} },
+        signal
+      )
+      expect(JSON.parse(beforeMergeRead.result.output).autoDispatchableNodeIds).toEqual(['edit-b'])
+
+      // Merging runA verifies edit-a and unlocks after-a in autoDispatchableNodeIds!
+      const merged = await coordinator!.mergeWorktree(runAId)
+      expect(merged.committed).toBe(true)
+      expect(taskGraphStore.read().nodes.find((n) => n.nodeId === 'edit-a')).toMatchObject({
+        status: 'verified',
+        assignedRunId: runAId,
+        evidenceReceiptId: `subagent:${runAId}`
+      })
+      const afterMergeRead = await registry.execute(
+        { toolCallId: 'read-after-merge', toolName: 'ReadTaskGraph', input: {} },
+        signal
+      )
+      expect(JSON.parse(afterMergeRead.result.output).autoDispatchableNodeIds).toEqual([
+        'after-a',
+        'edit-b'
+      ])
+
+      // Discarding runB marks edit-b as failed with discard note.
+      const launchB = await registry.execute(
+        {
+          toolCallId: 'spawn-b',
+          toolName: 'SpawnAgent',
+          input: {
+            agents: [{ taskNodeId: 'edit-b', task: 'Write discarded-b', mergePolicy: 'manual' }]
+          }
+        },
+        signal
+      )
+      expect(launchB.result.isError).toBe(false)
+      const runBId: string = JSON.parse(launchB.result.output).runId
+      const discarded = await coordinator!.discardWorktree(runBId, 'Superseded approach')
+      expect(discarded.discarded).toBe(true)
+      expect(taskGraphStore.read().nodes.find((n) => n.nodeId === 'edit-b')).toMatchObject({
+        status: 'failed',
+        assignedRunId: runBId,
+        notes: 'Worktree changes were discarded.'
+      })
+    } finally {
+      await coordinator?.drain()
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user spawns planner and reader workers when TaskGraph is enabled, then roles receive scoped DAG tools', async () => {
+    const cwd = await createTemporaryWorkspace('mico-planner-dag-')
+    const taskGraphStore = createInMemoryTaskGraphStore()
+    const observedToolsByRole = new Map<string, string[]>()
+
+    const provider = makeProvider(async (request) => {
+      const prompt = collectTextFromRequest(request)
+      const toolNames = (request.tools ?? []).map((tool) => tool.name)
+      const roleMatch = /\((planner|explorer|verifier|adversary)\)/.exec(prompt)
+      if (roleMatch) {
+        observedToolsByRole.set(roleMatch[1], toolNames)
+      }
+      if (roleMatch?.[1] === 'planner' && !request.messages.some((m) => m.role === 'tool')) {
+        return streamParts(
+          toolCallChunk('planner-upd', 'UpdateTaskGraph', {
+            expectedGraphRevision: 0,
+            upsertNodes: [
+              {
+                nodeId: 'plan-1',
+                title: 'Planned by planner role',
+                role: 'coder',
+                scopeFiles: ['src/app.ts']
+              }
+            ]
+          }),
+          finishPart('tool-calls')
+        )
+      }
+      return streamParts(textChunk('Done.'), finishPart('stop'))
+    })
+
+    const registry = createWorkspaceTools(cwd, {
+      approvalMode: 'auto',
+      taskGraphStore,
+      subagents: { provider }
+    })
+
+    const signal = new AbortController().signal
+    const res = await registry.execute(
+      {
+        toolCallId: 'spawn-roles',
+        toolName: 'SpawnAgent',
+        input: {
+          agents: [
+            { role: 'planner', task: 'Create initial TaskGraph' },
+            { role: 'explorer', task: 'Inspect graph' },
+            { role: 'verifier', task: 'Verify graph' },
+            { role: 'adversary', task: 'Audit graph' }
+          ]
+        }
+      },
+      signal
+    )
+    expect(res.result.isError).toBe(false)
+    expect(observedToolsByRole.get('planner')).toEqual(
+      expect.arrayContaining(['ReadTaskGraph', 'UpdateTaskGraph'])
+    )
+    for (const readerRole of ['explorer', 'verifier', 'adversary']) {
+      expect(observedToolsByRole.get(readerRole)).toContain('ReadTaskGraph')
+      expect(observedToolsByRole.get(readerRole)).not.toContain('UpdateTaskGraph')
+    }
+    expect(taskGraphStore.read().nodes.map((node) => node.nodeId)).toEqual(['plan-1'])
   })
 })

@@ -43,6 +43,7 @@ function prepareFields(raw: JsonObject, fields: readonly string[]): JsonObject {
 const spawnOptions = [
   'role',
   'title',
+  'taskNodeId',
   'contextMode',
   'isolationMode',
   'sandboxMode',

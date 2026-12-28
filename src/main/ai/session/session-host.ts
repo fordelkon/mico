@@ -91,13 +91,13 @@ import { projectReferences } from './project-references'
 import type { RetainedUserIntentStore } from './retained-intents'
 import { SessionActions } from './session-actions'
 import { SqliteSessionStore } from './sqlite-session-store'
-import { subagentTranscript } from './subagent-transcript'
 import {
   type ApprovalGrantsRepo,
   type CodeModeReplayRepo,
   type CodeModeStoreRepo,
   toProtocolApprovalGrant
 } from './stores'
+import { subagentTranscript } from './subagent-transcript'
 import type { SessionTaskGraphStore } from './task-graph'
 import { WorktreeManager } from './worktree-manager'
 
@@ -1108,6 +1108,7 @@ class SessionHost {
       patchTransaction,
       redact: (reason) => redactSecrets(reason).text
     })
+    await this.syncTaskNodeFromWorktreeDecision(input.sessionId, result.run)
     await this.recordAndEmitWorktreeEvent(result.run, {
       state: result.run.state,
       message:
@@ -1156,6 +1157,7 @@ class SessionHost {
       },
       input.reason
     )
+    await this.syncTaskNodeFromWorktreeDecision(input.sessionId, result.run)
     await this.recordAndEmitWorktreeEvent(result.run, {
       state: result.run.state,
       message: result.run.summary ?? 'Worktree discarded.',
@@ -1577,6 +1579,55 @@ class SessionHost {
       response.worktreeDiscarded = result.worktreeDiscarded
     }
     return response
+  }
+
+  private async syncTaskNodeFromWorktreeDecision(
+    sessionId: string,
+    run: SubagentRunRecord
+  ): Promise<void> {
+    if (!run.taskNodeId) return
+    const store = this.runtime.getTaskGraphStore(sessionId)
+    try {
+      for (let attempt = 0; attempt <= 3; attempt += 1) {
+        const snapshot = await store.read()
+        const node = snapshot.nodes.find((entry) => entry.nodeId === run.taskNodeId)
+        if (!node) return
+        const upsert =
+          run.state === 'merged'
+            ? {
+                nodeId: node.nodeId,
+                title: node.title,
+                status: 'verified' as const,
+                assignedRunId: run.runId,
+                evidenceReceiptId: `subagent:${run.runId}`
+              }
+            : run.state === 'waiting_merge' && run.worktree?.state === 'conflict'
+              ? {
+                  nodeId: node.nodeId,
+                  title: node.title,
+                  status: 'blocked' as const,
+                  assignedRunId: run.runId,
+                  notes: 'Worktree merge conflict requires resolution.'
+                }
+              : run.state === 'discarded'
+                ? {
+                    nodeId: node.nodeId,
+                    title: node.title,
+                    status: 'failed' as const,
+                    assignedRunId: run.runId,
+                    notes: 'Worktree changes were discarded.'
+                  }
+                : null
+        if (!upsert) return
+        const applied = await store.update({
+          expectedGraphRevision: snapshot.graphRevision,
+          upsertNodes: [upsert]
+        })
+        if (applied.ok || applied.code !== 'revision_conflict') return
+      }
+    } catch {
+      // Best-effort sync so task graph errors never lose worktree decisions.
+    }
   }
 
   private async recordAndEmitWorktreeEvent(

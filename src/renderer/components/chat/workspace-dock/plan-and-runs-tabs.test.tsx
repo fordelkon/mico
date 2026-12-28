@@ -1,4 +1,10 @@
-import type { ContextProjectionStepSummary, TaskGraphNode, TaskProgress } from '@mico/protocol'
+import type {
+  ContextProjectionStepSummary,
+  SubagentRunRecord,
+  TaskGraphNode,
+  TaskProgress
+} from '@mico/protocol'
+import { applySubagentEvent, resetSubagentStoreForTests } from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type {
   RunDiagnostics,
@@ -187,6 +193,7 @@ function createCacheDiagnostics(
 }
 
 afterEach(() => {
+  resetSubagentStoreForTests()
   if (originalApiDescriptor) {
     Object.defineProperty(window, 'api', originalApiDescriptor)
   } else {
@@ -644,6 +651,106 @@ describe('PlanTab', () => {
 
     await user.click(screen.getByRole('button', { name: 'Copy next steps' }))
     expect(screen.getByRole('status')).toHaveTextContent('Could not copy.')
+  })
+
+  it('user views PlanTab when subagents update live, then role pills, glyphs, refresh, and Inspect work', async () => {
+    const user = userEvent.setup()
+    const sessionId = 'session-dag-live'
+    const baseRun: SubagentRunRecord = {
+      runId: 'run-coder-42',
+      sessionId,
+      workerId: 'wrk-coder-42',
+      role: 'coder',
+      title: 'Implement DAG wiring',
+      task: 'Implement DAG wiring',
+      taskNodeId: 'impl-1',
+      state: 'running',
+      contextMode: 'isolated',
+      isolationMode: 'shared-workspace',
+      sandboxMode: 'workspace-write',
+      approvalMode: 'auto',
+      delegationDepth: 1,
+      budget: {
+        stepsUsed: 1,
+        maxSteps: 10,
+        toolCallsUsed: 2,
+        maxToolCalls: 32,
+        inputTokensUsed: 500,
+        maxInputTokens: 64_000,
+        elapsedMs: 1_000,
+        timeoutMs: 120_000
+      },
+      usage: {
+        inputTokens: 500,
+        cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        outputTokens: 120,
+        reasoningTokens: 0,
+        totalTokens: 620,
+        stepsWithUsage: 1
+      },
+      createdAt: 1_000,
+      updatedAt: 2_000
+    }
+    applySubagentEvent({ type: 'subagent.upsert', sessionId, run: baseRun })
+
+    let fetchCount = 0
+    const planStateMock = vi.fn<(id: string) => Promise<SessionPlanState>>(async () => {
+      fetchCount += 1
+      const node: TaskGraphNode = {
+        nodeId: 'impl-1',
+        title: 'Implement DAG wiring',
+        status: fetchCount >= 2 ? 'verified' : 'in_progress',
+        dependsOn: [],
+        scopeFiles: ['src/dag.ts'],
+        role: 'coder',
+        assignedRunId: 'run-coder-42',
+        isolationMode: 'shared-workspace',
+        acceptanceCheck: 'pnpm test dag',
+        attemptCount: 1
+      }
+      if (fetchCount >= 2) {
+        node.evidenceReceiptId = 'subagent:run-coder-42'
+      }
+      return createPlanState({
+        sessionId: '00000000-0000-4000-8000-000000000001',
+        taskGraph: {
+          graphRevision: fetchCount,
+          nodes: [node]
+        }
+      })
+    })
+    const onOpenAgent = vi.fn<(runId: string) => void>()
+    Object.defineProperty(window, 'api', {
+      configurable: true,
+      value: { sessions: { planState: planStateMock } }
+    })
+
+    const { container } = render(
+      <PlanTab isResponding messages={[]} sessionId={sessionId} onOpenAgent={onOpenAgent} />
+    )
+
+    expect(await screen.findByText('rev 1')).toBeVisible()
+    expect(screen.getByText('Coder')).toBeVisible()
+    expect(container.querySelector('[data-slot="subagent-working-dots"]')).not.toBeNull()
+
+    // Clicking Inspect jumps straight to the assigned worker runId.
+    await user.click(screen.getByRole('button', { name: 'Inspect agent run-coder-42' }))
+    expect(onOpenAgent).toHaveBeenCalledWith('run-coder-42')
+
+    // When the worker settles in subagent-store while parent turn is still responding, PlanTab refreshes quietly.
+    await act(async () => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId,
+        run: { ...baseRun, state: 'completed', updatedAt: 3_000, finishedAt: 3_000 }
+      })
+    })
+
+    expect(await screen.findByText('rev 2')).toBeVisible()
+    expect(screen.getByText('1/1 verified')).toBeVisible()
+    expect(planStateMock).toHaveBeenCalledTimes(2)
+    expect(container.textContent).not.toContain('·')
   })
 })
 

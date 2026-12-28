@@ -1,19 +1,18 @@
-import { afterEach, describe, expect, it } from 'vitest'
-
-import type { ChatMessage, TurnFailure } from '@mico/protocol'
-import { type ChatProvider, type ChatProviderMessage, providerFinish } from '@mico/ai-providers'
-import { SessionDatabase } from '@main/data/sessions/database'
 import { computeArtifactHandle } from '@main/data/cas-blob-store'
+import { SessionDatabase } from '@main/data/sessions/database'
 import { runModelLoop } from '@mico/agent-core'
-import { SqliteSessionStore } from './sqlite-session-store'
+import { type ChatProvider, type ChatProviderMessage, providerFinish } from '@mico/ai-providers'
+import type { ChatMessage, TurnFailure } from '@mico/protocol'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
-  TEST_PROFILE,
-  TOOL_CALL_FIXTURE,
   createSessionStore,
   createTemporaryWorkspace,
   openSessionDatabase,
-  removeTemporaryPaths
+  removeTemporaryPaths,
+  TEST_PROFILE,
+  TOOL_CALL_FIXTURE
 } from './__tests__/test-helpers'
+import { SqliteSessionStore } from './sqlite-session-store'
 
 const profile = TEST_PROFILE
 
@@ -1582,8 +1581,23 @@ describe('SqliteSessionStore', () => {
     const seeded = await mainStore.update({
       expectedGraphRevision: 0,
       upsertNodes: [
-        { nodeId: 'n1', title: 'Design schema', status: 'verified', evidenceReceiptId: 'rcpt-1' },
-        { nodeId: 'n2', title: 'Implement store', status: 'pending', dependsOn: ['n1'] }
+        {
+          nodeId: 'n1',
+          title: 'Design schema',
+          status: 'verified',
+          role: 'planner',
+          assignedRunId: 'run-plan-1',
+          isolationMode: 'shared-readonly',
+          evidenceReceiptId: 'rcpt-1'
+        },
+        {
+          nodeId: 'n2',
+          title: 'Implement store',
+          status: 'pending',
+          dependsOn: ['n1'],
+          role: 'coder',
+          isolationMode: 'worktree'
+        }
       ]
     })
     expect(seeded.ok).toBe(true)
@@ -1599,11 +1613,20 @@ describe('SqliteSessionStore', () => {
       activate: true
     })
 
-    // Forked branch inherits nodes and edges independently.
+    // Forked branch inherits nodes, edges, and orchestration metadata independently.
     const forkedStore = service.getTaskGraphStore(session.id)
     const forkedBefore = await forkedStore.read()
     expect(forkedBefore.nodes.map((node) => node.nodeId)).toEqual(['n1', 'n2'])
-    expect(forkedBefore.nodes.find((node) => node.nodeId === 'n2')?.dependsOn).toEqual(['n1'])
+    expect(forkedBefore.nodes.find((node) => node.nodeId === 'n1')).toMatchObject({
+      role: 'planner',
+      assignedRunId: 'run-plan-1',
+      isolationMode: 'shared-readonly'
+    })
+    expect(forkedBefore.nodes.find((node) => node.nodeId === 'n2')).toMatchObject({
+      dependsOn: ['n1'],
+      role: 'coder',
+      isolationMode: 'worktree'
+    })
 
     const updatedFork = await forkedStore.update({
       expectedGraphRevision: forkedBefore.graphRevision,

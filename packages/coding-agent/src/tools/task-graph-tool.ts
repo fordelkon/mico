@@ -1,11 +1,11 @@
 import type { JsonObject } from '@mico/ai-providers'
-import * as z from 'zod'
 import {
   createEmptyTaskGraphSnapshot,
   getDispatchableTaskNodes,
   getReadyTaskNodes,
   READ_TASK_GRAPH,
   type TaskGraphErrorCode,
+  type TaskGraphEvidenceVerifier,
   type TaskGraphNode,
   TaskGraphNodeSchema,
   type TaskGraphNodeStatus,
@@ -20,8 +20,9 @@ import {
   UPDATE_TASK_GRAPH,
   validateAndApplyTaskGraphUpdate
 } from '@mico/protocol/schemas'
+import * as z from 'zod'
 import type { SessionTaskGraphPort as TaskGraphStore } from '../ports/task-progress-store'
-import { defineAgentTool, ToolValidationError, type AgentTool } from './contract'
+import { type AgentTool, defineAgentTool, ToolValidationError } from './contract'
 
 const ReadTaskGraphInputSchema = z.strictObject({})
 type ReadTaskGraphInput = z.infer<typeof ReadTaskGraphInputSchema>
@@ -39,10 +40,15 @@ interface SyncTaskGraphStore extends TaskGraphStore {
   update(input: TaskGraphUpdateInput): TaskGraphUpdateResult
 }
 
+interface CreateTaskGraphToolsOptions {
+  readonly verifyEvidence?: TaskGraphEvidenceVerifier
+}
+
 function serializeSnapshotDetails(
   snapshot: TaskGraphSnapshot,
   readyNodeIds: readonly string[],
-  replannedNodeIds?: readonly string[]
+  replannedNodeIds?: readonly string[],
+  verifyEvidence?: TaskGraphEvidenceVerifier
 ): JsonObject {
   const details: JsonObject = {
     graphRevision: snapshot.graphRevision,
@@ -55,13 +61,18 @@ function serializeSnapshotDetails(
         scopeFiles: [...node.scopeFiles],
         attemptCount: node.attemptCount
       }
+      if (node.role !== undefined) entry.role = node.role
+      if (node.assignedRunId !== undefined) entry.assignedRunId = node.assignedRunId
+      if (node.isolationMode !== undefined) entry.isolationMode = node.isolationMode
       if (node.acceptanceCheck !== undefined) entry.acceptanceCheck = node.acceptanceCheck
       if (node.evidenceReceiptId !== undefined) entry.evidenceReceiptId = node.evidenceReceiptId
       if (node.notes !== undefined) entry.notes = node.notes
       return entry
     }),
     readyNodeIds: [...readyNodeIds],
-    autoDispatchableNodeIds: getDispatchableTaskNodes(snapshot).map((node) => node.nodeId)
+    autoDispatchableNodeIds: getDispatchableTaskNodes(snapshot, verifyEvidence).map(
+      (node) => node.nodeId
+    )
   }
   if (replannedNodeIds !== undefined) {
     details.replannedNodeIds = [...replannedNodeIds]
@@ -110,8 +121,10 @@ function createInMemoryTaskGraphStore(
  * (serialized, CAS + DAG + Verification Gate enforced) tools for long-horizon planning.
  */
 function createTaskGraphTools(
-  store: TaskGraphStore
+  store: TaskGraphStore,
+  options?: CreateTaskGraphToolsOptions
 ): [AgentTool<ReadTaskGraphInput>, AgentTool<TaskGraphUpdateInput>] {
+  const verifyEvidence = options?.verifyEvidence
   const readTool = defineAgentTool({
     name: READ_TASK_GRAPH,
     description:
@@ -127,7 +140,7 @@ function createTaskGraphTools(
       const snapshot = await store.read()
       signal.throwIfAborted()
       const readyNodeIds = getReadyTaskNodes(snapshot).map((node) => node.nodeId)
-      const details = serializeSnapshotDetails(snapshot, readyNodeIds)
+      const details = serializeSnapshotDetails(snapshot, readyNodeIds, undefined, verifyEvidence)
       return {
         output: JSON.stringify(details),
         details,
@@ -172,7 +185,8 @@ function createTaskGraphTools(
       const details = serializeSnapshotDetails(
         applied.snapshot,
         applied.readyNodeIds,
-        applied.replannedNodeIds
+        applied.replannedNodeIds,
+        verifyEvidence
       )
       return {
         output: JSON.stringify(details),
@@ -185,7 +199,25 @@ function createTaskGraphTools(
   return [readTool, updateTool]
 }
 
+export type {
+  CreateTaskGraphToolsOptions,
+  ReadTaskGraphInput,
+  SyncTaskGraphStore,
+  TaskGraphErrorCode,
+  TaskGraphEvidenceVerifier,
+  TaskGraphNode,
+  TaskGraphNodeStatus,
+  TaskGraphNodeUpsert,
+  TaskGraphSnapshot,
+  TaskGraphStore,
+  TaskGraphUpdateInput,
+  TaskGraphUpdateResult
+}
 export {
+  createEmptyTaskGraphSnapshot,
+  createInMemoryTaskGraphStore,
+  createTaskGraphTools,
+  getReadyTaskNodes,
   READ_TASK_GRAPH,
   ReadTaskGraphInputSchema,
   TaskGraphNodeSchema,
@@ -194,21 +226,5 @@ export {
   TaskGraphSnapshotSchema,
   TaskGraphUpdateInputSchema,
   UPDATE_TASK_GRAPH,
-  createEmptyTaskGraphSnapshot,
-  createInMemoryTaskGraphStore,
-  createTaskGraphTools,
-  getReadyTaskNodes,
   validateAndApplyTaskGraphUpdate
-}
-export type {
-  ReadTaskGraphInput,
-  SyncTaskGraphStore,
-  TaskGraphErrorCode,
-  TaskGraphNode,
-  TaskGraphNodeStatus,
-  TaskGraphNodeUpsert,
-  TaskGraphSnapshot,
-  TaskGraphStore,
-  TaskGraphUpdateInput,
-  TaskGraphUpdateResult
 }

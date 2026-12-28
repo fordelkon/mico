@@ -1,5 +1,6 @@
 import { Button, IconTooltipButton, Spinner } from '@mico/ui'
 import { getDesktopApi } from '@renderer/api'
+import { useSessionSubagentSummary } from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { SessionDiagnostics } from '@shared/ipc/schemas/diagnostics'
 import type { SessionPlanState } from '@shared/ipc/schemas/plan-state'
@@ -46,6 +47,7 @@ interface PlanTabProps {
   onRefreshDiagnostics?: () => void
   isResponding?: boolean
   onSelectFile?: (relativePath: string) => void
+  onOpenAgent?: (runId: string) => void
 }
 
 const PlanTab = React.memo(function PlanTab({
@@ -54,7 +56,8 @@ const PlanTab = React.memo(function PlanTab({
   diagnostics,
   onRefreshDiagnostics,
   isResponding,
-  onSelectFile
+  onSelectFile,
+  onOpenAgent
 }: PlanTabProps): React.JSX.Element {
   const [fetchState, setFetchState] = React.useState<PlanFetchState>(() => ({
     sessionId,
@@ -73,12 +76,16 @@ const PlanTab = React.memo(function PlanTab({
       report: null
     }))
 
+  const subagentSummary = useSessionSubagentSummary(sessionId || null)
+  const subagentFingerprint = `${subagentSummary.totalCount}:${subagentSummary.queuedCount}:${subagentSummary.runningCount}:${subagentSummary.wrappingUpCount}:${subagentSummary.waitingApprovalCount}:${subagentSummary.waitingParentCount}:${subagentSummary.waitingMergeCount}:${subagentSummary.mergeConflictCount}:${subagentSummary.failedOrPartialCount}`
+
   const requestIdRef = React.useRef(0)
   const standaloneDiagRequestIdRef = React.useRef(0)
   const inFlightRef = React.useRef<InFlightPlanRequest | null>(null)
   const prevSessionIdRef = React.useRef(sessionId)
   const prevMessageCountRef = React.useRef(messages.length)
   const prevRespondingRef = React.useRef(isResponding)
+  const prevSubagentFingerprintRef = React.useRef(subagentFingerprint)
 
   // Standalone fallback: when rendered without parent-supplied diagnostics, fetch directly if available.
   React.useEffect(() => {
@@ -103,17 +110,19 @@ const PlanTab = React.memo(function PlanTab({
     }
   }, [diagnostics, refreshTrigger.nonce, sessionId])
 
-  // Quietly refresh durable plan state when new messages arrive or a response settles.
+  // Quietly refresh durable plan state when new messages arrive, a response settles, or subagents update.
   React.useEffect(() => {
     const sessionChanged = prevSessionIdRef.current !== sessionId
     const messageCountChanged = prevMessageCountRef.current !== messages.length
     const finishedResponding = prevRespondingRef.current === true && isResponding === false
+    const subagentsChanged = prevSubagentFingerprintRef.current !== subagentFingerprint
     prevSessionIdRef.current = sessionId
     prevMessageCountRef.current = messages.length
     prevRespondingRef.current = isResponding
+    prevSubagentFingerprintRef.current = subagentFingerprint
 
     if (sessionChanged) return
-    if (messageCountChanged || finishedResponding) {
+    if (messageCountChanged || finishedResponding || subagentsChanged) {
       queueMicrotask(() => {
         setRefreshTrigger((prev) => ({
           sessionId,
@@ -122,7 +131,7 @@ const PlanTab = React.memo(function PlanTab({
         }))
       })
     }
-  }, [sessionId, messages.length, isResponding])
+  }, [sessionId, messages.length, isResponding, subagentFingerprint])
 
   // Fetch durable plan state on mount, session switch, manual refresh, or quiet updates.
   React.useEffect(() => {
@@ -368,6 +377,8 @@ const PlanTab = React.memo(function PlanTab({
               <TaskGraphSection
                 goal={resolvedProgress?.goal}
                 nodes={taskGraph.nodes}
+                sessionId={sessionId}
+                onOpenAgent={onOpenAgent}
                 onSelectFile={onSelectFile}
               />
             )}

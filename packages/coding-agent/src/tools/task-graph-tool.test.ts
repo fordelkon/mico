@@ -1,4 +1,3 @@
-import { describe, expect, it } from 'vitest'
 import {
   createEmptyTaskGraphSnapshot,
   getDispatchableTaskNodes,
@@ -7,6 +6,7 @@ import {
   UPDATE_TASK_GRAPH,
   validateAndApplyTaskGraphUpdate
 } from '@mico/protocol'
+import { describe, expect, it } from 'vitest'
 import { registerTool } from './contract'
 import { ToolRegistry } from './registry'
 import { createInMemoryTaskGraphStore, createTaskGraphTools } from './task-graph-tool'
@@ -373,5 +373,194 @@ describe('TaskGraph tools and validator', () => {
     })
     expect(duplicate.ok).toBe(false)
     expect(!duplicate.ok ? duplicate.code : null).toBe('duplicate_node_id')
+  })
+
+  it('user updates orchestration fields when replanning a DAG, then evidence and run assignment follow rules', () => {
+    const seeded = validateAndApplyTaskGraphUpdate(createEmptyTaskGraphSnapshot(), {
+      expectedGraphRevision: 0,
+      upsertNodes: [
+        {
+          nodeId: 'n1',
+          title: 'Implement parser',
+          status: 'verified',
+          role: 'coder',
+          isolationMode: 'shared-workspace',
+          assignedRunId: 'run_coder_1',
+          acceptanceCheck: 'pnpm test parser',
+          evidenceReceiptId: 'subagent:run_coder_1',
+          attemptCount: 1
+        },
+        {
+          nodeId: 'n2',
+          title: 'Verify parser',
+          status: 'failed',
+          dependsOn: ['n1'],
+          role: 'verifier',
+          isolationMode: 'shared-readonly',
+          assignedRunId: 'run_verifier_1',
+          attemptCount: 1
+        },
+        {
+          nodeId: 'n3',
+          title: 'Summarize changes',
+          status: 'blocked',
+          dependsOn: ['n2'],
+          role: 'explorer',
+          assignedRunId: 'run_explorer_1'
+        }
+      ]
+    })
+    expect(seeded.ok).toBe(true)
+    if (!seeded.ok) return
+
+    // Updating assignedRunId alone MUST NOT invalidate verified evidence.
+    const reassigned = validateAndApplyTaskGraphUpdate(seeded.snapshot, {
+      expectedGraphRevision: 1,
+      upsertNodes: [
+        {
+          nodeId: 'n1',
+          title: 'Implement parser',
+          assignedRunId: 'run_coder_2'
+        }
+      ]
+    })
+    expect(reassigned.ok).toBe(true)
+    if (!reassigned.ok) return
+    const n1AfterReassign = reassigned.snapshot.nodes.find((n) => n.nodeId === 'n1')
+    expect(n1AfterReassign?.status).toBe('verified')
+    expect(n1AfterReassign?.evidenceReceiptId).toBe('subagent:run_coder_1')
+    expect(n1AfterReassign?.assignedRunId).toBe('run_coder_2')
+
+    // Replanning failed node clears assignedRunId on reset nodes while preserving role & isolationMode.
+    const replanned = validateAndApplyTaskGraphUpdate(reassigned.snapshot, {
+      expectedGraphRevision: 2,
+      replanFailedNodeId: 'n2',
+      upsertNodes: []
+    })
+    expect(replanned.ok).toBe(true)
+    if (!replanned.ok) return
+    const n2Reset = replanned.snapshot.nodes.find((n) => n.nodeId === 'n2')
+    const n3Reset = replanned.snapshot.nodes.find((n) => n.nodeId === 'n3')
+    expect(n2Reset).toMatchObject({
+      status: 'pending',
+      role: 'verifier',
+      isolationMode: 'shared-readonly'
+    })
+    expect(n2Reset?.assignedRunId).toBeUndefined()
+    expect(n3Reset).toMatchObject({
+      status: 'pending',
+      role: 'explorer'
+    })
+    expect(n3Reset?.assignedRunId).toBeUndefined()
+
+    // Changing role invalidates stale evidence.
+    const roleChanged = validateAndApplyTaskGraphUpdate(replanned.snapshot, {
+      expectedGraphRevision: 3,
+      upsertNodes: [{ nodeId: 'n1', title: 'Implement parser', role: 'verifier' }]
+    })
+    expect(roleChanged.ok).toBe(true)
+    if (!roleChanged.ok) return
+    const n1RoleChanged = roleChanged.snapshot.nodes.find((n) => n.nodeId === 'n1')
+    expect(n1RoleChanged?.status).toBe('pending')
+    expect(n1RoleChanged?.evidenceReceiptId).toBeUndefined()
+
+    // Re-verify and test changing isolationMode also invalidates stale evidence.
+    const reverified = validateAndApplyTaskGraphUpdate(roleChanged.snapshot, {
+      expectedGraphRevision: 4,
+      upsertNodes: [
+        {
+          nodeId: 'n1',
+          title: 'Implement parser',
+          status: 'verified',
+          evidenceReceiptId: 'subagent:run_coder_3'
+        }
+      ]
+    })
+    expect(reverified.ok).toBe(true)
+    if (!reverified.ok) return
+
+    const isolationChanged = validateAndApplyTaskGraphUpdate(reverified.snapshot, {
+      expectedGraphRevision: 5,
+      upsertNodes: [
+        {
+          nodeId: 'n1',
+          title: 'Implement parser',
+          isolationMode: 'worktree'
+        }
+      ]
+    })
+    expect(isolationChanged.ok).toBe(true)
+    if (!isolationChanged.ok) return
+    const n1IsolationChanged = isolationChanged.snapshot.nodes.find((n) => n.nodeId === 'n1')
+    expect(n1IsolationChanged?.status).toBe('pending')
+    expect(n1IsolationChanged?.evidenceReceiptId).toBeUndefined()
+  })
+
+  it('user verifies upstream receipts when reading the task graph, then downstream nodes unlock for dispatch', async () => {
+    const store = createInMemoryTaskGraphStore()
+    const confirmedReceipts = new Set<string>(['subagent:run_1'])
+    const [readTool, updateTool] = createTaskGraphTools(store, {
+      verifyEvidence: (node) =>
+        Boolean(node.evidenceReceiptId && confirmedReceipts.has(node.evidenceReceiptId))
+    })
+    const registry = new ToolRegistry(process.cwd(), [
+      registerTool(readTool),
+      registerTool(updateTool)
+    ])
+
+    const updated = await registry.execute(
+      {
+        toolName: UPDATE_TASK_GRAPH,
+        toolCallId: 'upd-verified',
+        input: {
+          expectedGraphRevision: 0,
+          upsertNodes: [
+            {
+              nodeId: 'n1',
+              title: 'Build core',
+              status: 'verified',
+              role: 'coder',
+              assignedRunId: 'run_1',
+              isolationMode: 'shared-workspace',
+              acceptanceCheck: 'pnpm test core',
+              evidenceReceiptId: 'subagent:run_1',
+              attemptCount: 1
+            },
+            {
+              nodeId: 'n2',
+              title: 'Verify core',
+              dependsOn: ['n1'],
+              role: 'verifier',
+              isolationMode: 'shared-readonly'
+            }
+          ]
+        }
+      },
+      new AbortController().signal
+    )
+    expect(updated.result.isError).toBe(false)
+    const parsedUpdate = JSON.parse(updated.result.output)
+    expect(parsedUpdate.autoDispatchableNodeIds).toEqual(['n2'])
+    expect(parsedUpdate.nodes[0]).toMatchObject({
+      nodeId: 'n1',
+      role: 'coder',
+      assignedRunId: 'run_1',
+      isolationMode: 'shared-workspace'
+    })
+
+    const read = await registry.execute(
+      { toolName: READ_TASK_GRAPH, toolCallId: 'read-verified', input: {} },
+      new AbortController().signal
+    )
+    expect(read.result.isError).toBe(false)
+    expect(JSON.parse(read.result.output).autoDispatchableNodeIds).toEqual(['n2'])
+
+    // Revoking host confirmation immediately locks autoDispatchableNodeIds again.
+    confirmedReceipts.clear()
+    const readRevoked = await registry.execute(
+      { toolName: READ_TASK_GRAPH, toolCallId: 'read-revoked', input: {} },
+      new AbortController().signal
+    )
+    expect(JSON.parse(readRevoked.result.output).autoDispatchableNodeIds).toEqual([])
   })
 })

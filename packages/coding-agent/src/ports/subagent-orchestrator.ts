@@ -41,6 +41,7 @@ interface SubagentSpawnEntryResult {
   readonly runId: string
   readonly workerId: string
   readonly role: SubagentRoleId
+  readonly taskNodeId?: string
   readonly state: SubagentRunState
   readonly status: 'settled' | 'running_in_background'
   readonly promotedToBackground?: boolean

@@ -1,3 +1,5 @@
+import type { SubagentIsolationMode, SubagentRoleId } from './subagent'
+
 const READ_TASK_GRAPH = 'ReadTaskGraph'
 const UPDATE_TASK_GRAPH = 'UpdateTaskGraph'
 
@@ -27,6 +29,9 @@ type TaskGraphNode = {
   status: TaskGraphNodeStatus
   dependsOn: string[]
   scopeFiles: string[]
+  role?: SubagentRoleId
+  assignedRunId?: string
+  isolationMode?: SubagentIsolationMode
   acceptanceCheck?: string
   evidenceReceiptId?: string
   attemptCount: number
@@ -39,6 +44,9 @@ type TaskGraphNodeUpsert = {
   status?: TaskGraphNodeStatus
   dependsOn?: string[]
   scopeFiles?: string[]
+  role?: SubagentRoleId
+  assignedRunId?: string
+  isolationMode?: SubagentIsolationMode
   acceptanceCheck?: string
   evidenceReceiptId?: string
   attemptCount?: number
@@ -105,6 +113,9 @@ function cloneNode(node: TaskGraphNode): TaskGraphNode {
     scopeFiles: [...node.scopeFiles],
     attemptCount: node.attemptCount
   }
+  if (node.role !== undefined) copy.role = node.role
+  if (node.assignedRunId !== undefined) copy.assignedRunId = node.assignedRunId
+  if (node.isolationMode !== undefined) copy.isolationMode = node.isolationMode
   if (node.acceptanceCheck !== undefined) copy.acceptanceCheck = node.acceptanceCheck
   if (node.evidenceReceiptId !== undefined) copy.evidenceReceiptId = node.evidenceReceiptId
   if (node.notes !== undefined) copy.notes = node.notes
@@ -125,6 +136,9 @@ function nodesEqual(left: TaskGraphNode, right: TaskGraphNode): boolean {
     left.nodeId === right.nodeId &&
     left.title === right.title &&
     left.status === right.status &&
+    left.role === right.role &&
+    left.assignedRunId === right.assignedRunId &&
+    left.isolationMode === right.isolationMode &&
     left.attemptCount === right.attemptCount &&
     left.acceptanceCheck === right.acceptanceCheck &&
     left.evidenceReceiptId === right.evidenceReceiptId &&
@@ -156,6 +170,15 @@ function mergeUpsertNode(
           : [],
     attemptCount: upsert.attemptCount ?? base?.attemptCount ?? 0
   }
+
+  const role = upsert.role ?? base?.role
+  if (role !== undefined) merged.role = role
+
+  const assignedRunId = upsert.assignedRunId ?? base?.assignedRunId
+  if (assignedRunId !== undefined) merged.assignedRunId = assignedRunId
+
+  const isolationMode = upsert.isolationMode ?? base?.isolationMode
+  if (isolationMode !== undefined) merged.isolationMode = isolationMode
 
   const acceptanceCheck = upsert.acceptanceCheck ?? base?.acceptanceCheck
   if (acceptanceCheck !== undefined) merged.acceptanceCheck = acceptanceCheck
@@ -225,6 +248,8 @@ function invalidateStaleEvidence(current: TaskGraphSnapshot, ordered: TaskGraphN
     const changedInputs =
       base.title !== node.title ||
       base.attemptCount !== node.attemptCount ||
+      base.role !== node.role ||
+      base.isolationMode !== node.isolationMode ||
       base.acceptanceCheck !== node.acceptanceCheck ||
       !sameReferences(base.scopeFiles, node.scopeFiles) ||
       !sameReferences(base.dependsOn, node.dependsOn) ||
@@ -437,6 +462,12 @@ function validateAndApplyTaskGraphUpdate(
         scopeFiles: [...affected.scopeFiles],
         attemptCount: affected.attemptCount
       }
+      if (affected.role !== undefined) {
+        resetNode.role = affected.role
+      }
+      if (affected.isolationMode !== undefined) {
+        resetNode.isolationMode = affected.isolationMode
+      }
       if (affected.acceptanceCheck !== undefined) {
         resetNode.acceptanceCheck = affected.acceptanceCheck
       }
@@ -529,8 +560,8 @@ export {
   MAX_TASK_GRAPH_SCOPE_FILES,
   MAX_TASK_GRAPH_TITLE_CHARS,
   READ_TASK_GRAPH,
-  TASK_GRAPH_NODE_STATUSES,
   sortTaskGraphNodes,
+  TASK_GRAPH_NODE_STATUSES,
   UPDATE_TASK_GRAPH,
   validateAndApplyTaskGraphUpdate
 }

@@ -11,7 +11,11 @@ import {
   WIN32_HEADER_SAFE_RIGHT_PX,
   WORKSPACE_DOCK_WIDTH_STORAGE_KEY
 } from '@renderer/lib'
-import { type SubagentSessionSummary, useSessionSubagentSummary } from '@renderer/stores'
+import {
+  type SubagentSessionSummary,
+  selectSubagent,
+  useSessionSubagentSummary
+} from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import * as React from 'react'
@@ -357,6 +361,14 @@ function WorkspaceDock({
     [onTabChange, fileScope]
   )
 
+  const handleOpenAgent = React.useCallback(
+    (runId: string): void => {
+      if (sessionId) selectSubagent(sessionId, runId)
+      onTabChange('agents')
+    },
+    [onTabChange, sessionId]
+  )
+
   const handleTabListKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>): void => {
       // Moving focus must not start a terminal. Native button activation handles Enter and Space.
@@ -513,6 +525,7 @@ function WorkspaceDock({
               isResponding={isResponding}
               messages={messages}
               sessionId={sessionId}
+              onOpenAgent={handleOpenAgent}
               onSelectFile={handleJumpToFile}
             />
           </React.Suspense>

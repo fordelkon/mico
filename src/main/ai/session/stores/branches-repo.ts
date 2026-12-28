@@ -165,11 +165,13 @@ class BranchesRepo {
       db.prepare(
         `INSERT INTO working_task_nodes (
            session_id, branch_id, node_id, graph_revision, title, status,
-           scope_files_json, acceptance_check, evidence_receipt_id,
+           scope_files_json, role, assigned_run_id, isolation_mode,
+           acceptance_check, evidence_receipt_id,
            attempt_count, notes, created_tx, updated_tx, created_at, updated_at
          )
          SELECT session_id, ?, node_id, graph_revision, title, status,
-                scope_files_json, acceptance_check, evidence_receipt_id,
+                scope_files_json, role, assigned_run_id, isolation_mode,
+                acceptance_check, evidence_receipt_id,
                 attempt_count, notes, ?, ?, ?, ?
          FROM working_task_nodes
          WHERE session_id = ? AND branch_id = ?`

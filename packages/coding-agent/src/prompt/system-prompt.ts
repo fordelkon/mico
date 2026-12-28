@@ -231,8 +231,11 @@ function delegationGuidance(
       )
     }
     if (context?.delegationMode !== 'explicit' && names.has('ReadTaskGraph')) {
+      const dispatchExample = bridge
+        ? 'agents.spawn({ agents: [{ taskNodeId, ... }] })'
+        : 'SpawnAgent({ agents: [{ taskNodeId, ... }] })'
       lines.push(
-        'With a task graph, dispatch unattended work only from autoDispatchableNodeIds; inspect prerequisites yourself for other ready nodes.'
+        `Keep simple tasks flat and direct via ${spawn} without unnecessary TaskGraph overhead. For complex multi-stage tasks, build or update a TaskGraph DAG with per-node role (explorer/planner/coder/verifier), dependsOn, scopeFiles, and acceptanceCheck; dispatch ready waves via ${dispatchExample} (automatically inheriting node metadata and syncing completion or failure back to the DAG); dispatch unattended work only from autoDispatchableNodeIds (inspect prerequisites yourself for other ready nodes); and use replanFailedNodeId for localized replanning on failures without disturbing verified upstream nodes.`
       )
     }
     if (context?.workerLimit)

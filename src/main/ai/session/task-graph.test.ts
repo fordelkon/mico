@@ -273,4 +273,66 @@ describe('SessionTaskGraphStore', () => {
       database.connection.prepare('SELECT COUNT(*) FROM working_task_edges').pluck().get()
     ).toBe(0)
   })
+
+  it('user clones and reopens a TaskGraph when nodes have roles, then orchestration fields survive intact', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mico-task-graph-orch-'))
+    temporaryDirs.push(dir)
+
+    const firstDb = await createDatabase(dir)
+    insertSession(firstDb, 'sess-orch')
+    const store = new SessionTaskGraphStore({ database: firstDb, now: () => 5_000 })
+
+    const updated = store.update('sess-orch', 'main', {
+      expectedGraphRevision: 0,
+      upsertNodes: [
+        {
+          nodeId: 'explore',
+          title: 'Explore codebase',
+          status: 'verified',
+          role: 'explorer',
+          assignedRunId: 'run_explorer_abc',
+          isolationMode: 'shared-readonly',
+          scopeFiles: ['src/index.ts'],
+          acceptanceCheck: 'Identify entry points',
+          evidenceReceiptId: 'subagent:run_explorer_abc',
+          attemptCount: 1
+        },
+        {
+          nodeId: 'implement',
+          title: 'Implement DAG wiring',
+          status: 'in_progress',
+          dependsOn: ['explore'],
+          role: 'coder',
+          assignedRunId: 'run_coder_xyz',
+          isolationMode: 'worktree',
+          scopeFiles: ['src/dag.ts'],
+          attemptCount: 1
+        }
+      ]
+    })
+    expect(updated.ok).toBe(true)
+
+    const cloned = store.cloneBranch('sess-orch', 'main', 'branch-2')
+    expect(cloned.nodes).toEqual([
+      expect.objectContaining({
+        nodeId: 'explore',
+        role: 'explorer',
+        assignedRunId: 'run_explorer_abc',
+        isolationMode: 'shared-readonly'
+      }),
+      expect.objectContaining({
+        nodeId: 'implement',
+        role: 'coder',
+        assignedRunId: 'run_coder_xyz',
+        isolationMode: 'worktree'
+      })
+    ])
+
+    firstDb.close()
+
+    const reopenedDb = await createDatabase(dir)
+    const reopenedStore = new SessionTaskGraphStore({ database: reopenedDb, now: () => 6_000 })
+    expect(reopenedStore.read('sess-orch', 'main').nodes).toEqual(cloned.nodes)
+    expect(reopenedStore.read('sess-orch', 'branch-2').nodes).toEqual(cloned.nodes)
+  })
 })
