@@ -2,7 +2,7 @@ import type { LocalBashSandboxMode } from '../../../tools/operations/types'
 import type { AntiCheatViolation } from '../../../verification/anti-cheat'
 import type { RuntimeVerdictReceipt } from '../../../verification/receipt'
 
-const DEFAULT_VERIFY_TIMEOUT_MS = 120_000
+const DEFAULT_VERIFY_TIMEOUT_MS = 300_000
 
 interface PatchVerifyCommandResult {
   readonly exitCode: number | null

@@ -118,8 +118,8 @@ const SubagentProfileSchema = z.strictObject({
   modelKey: z.string().trim().min(1).max(128).optional(),
   thinkingEffort: ThinkingSelectionSchema.optional(),
   maxSteps: workerSteps,
-  maxToolCalls: z.number().int().min(1).max(64),
-  maxInputTokens: z.number().int().min(4_096).max(256_000),
+  maxToolCalls: z.number().int().min(1).max(500),
+  maxInputTokens: z.number().int().min(4_096).max(1_000_000),
   timeoutMs: workerTimeoutMs,
   canDelegate: SubagentDelegationCapabilitySchema.optional()
 }) satisfies z.ZodType<SubagentProfile>

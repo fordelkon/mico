@@ -1,5 +1,7 @@
+import { ChildProcess } from 'node:child_process'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import {
   type ChatProvider,
   type ChatProviderStreamInput,
@@ -1377,7 +1379,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
           )
         }
         if (step === 2 && state === 'timeout') {
-          await vi.advanceTimersByTimeAsync(5_001)
+          await vi.advanceTimersByTimeAsync(7_000)
           request.signal.throwIfAborted()
         }
         return streamParts(textChunk(step === 2 ? 'Partial' : 'Reviewed'), finishPart())
@@ -1873,4 +1875,83 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       }
     }
   )
+
+  it('user sets custom worktreeBash defaultTimeoutMs when spawning a coder, then Bash calls use that timeout instead of 120s', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-bash-timeout-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-bash-timeout-pool-')
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const registry = new ToolRegistry(mainCwd, [registerTool(createBashTool())], {
+      approvalMode: 'ask',
+      requestApproval: async () => true
+    })
+    const childStarted = Promise.withResolvers<void>()
+    const toolOutputs: string[] = []
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'worker-bash-timeout',
+      parentRegistry: registry,
+      worktreePool: pool,
+      worktreeBash: {
+        sandbox: 'none',
+        failClosed: false,
+        defaultTimeoutMs: 7_000,
+        spawnProcess: () => {
+          vi.useFakeTimers()
+          const child = new ChildProcess()
+          const stdout = new PassThrough()
+          const stderr = new PassThrough()
+          Object.defineProperty(child, 'stdout', { value: stdout, configurable: true })
+          Object.defineProperty(child, 'stderr', { value: stderr, configurable: true })
+          Object.defineProperty(child, 'pid', { value: undefined, configurable: true })
+          Object.defineProperty(child, 'kill', {
+            value: (signal?: NodeJS.Signals) => {
+              Object.defineProperty(child, 'signalCode', {
+                value: signal ?? 'SIGTERM',
+                configurable: true
+              })
+              stdout.end()
+              stderr.end()
+              child.emit('exit', null, signal ?? 'SIGTERM')
+              child.emit('close', null, signal ?? 'SIGTERM')
+              return true
+            },
+            configurable: true
+          })
+          child.on('newListener', (event) => {
+            if (event === 'spawn') queueMicrotask(() => child.emit('spawn'))
+          })
+          childStarted.resolve()
+          return child
+        }
+      },
+      provider: makeProvider(async (request) => {
+        const toolMsg = request.messages.find((message) => message.role === 'tool')
+        if (toolMsg?.role === 'tool') {
+          toolOutputs.push(toolMsg.parts[0]?.output ?? '')
+          return streamParts(textChunk('Observed bash timeout.'), finishPart('stop'))
+        }
+        return streamParts(
+          toolCallChunk('bash-1', 'Bash', { command: 'sleep 30' }),
+          finishPart('tool-calls')
+        )
+      })
+    })
+    try {
+      const pending = coordinator.spawn({
+        role: 'coder',
+        task: 'Run a slow command.',
+        ownedPaths: ['app.ts'],
+        mergePolicy: 'manual'
+      })
+      await childStarted.promise
+      await vi.advanceTimersByTimeAsync(7_001)
+      vi.useRealTimers()
+      const { runs } = await pending
+      expect(runs[0].state).toBe('waiting_merge')
+      expect(toolOutputs[0]).toContain('Command timed out after 7000 milliseconds')
+    } finally {
+      vi.useRealTimers()
+      await pool.cleanupAll()
+    }
+  })
 })

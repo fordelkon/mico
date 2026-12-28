@@ -244,6 +244,25 @@ function workerLimit(host: number | undefined, role: number, requested: number):
   return Math.min(host && host > 0 ? host : Infinity, role, requested)
 }
 
+function resolveMaxOutputTokens(
+  profile: SubagentProfile,
+  options: Pick<
+    SubagentCoordinatorOptions,
+    'turnLimits' | 'managedDelegation' | 'defaultMaxOutputTokens'
+  >,
+  override?: number
+): number | undefined {
+  if (override !== undefined) return override
+  if (options.defaultMaxOutputTokens !== undefined) return options.defaultMaxOutputTokens
+  const limits = options.turnLimits
+  const unlimitedSteps =
+    profile.id === 'coder' ? limits?.unlimitedCoderSteps : limits?.unlimitedReaderSteps
+  if (unlimitedSteps || limits?.unlimitedWorkerTime || options.managedDelegation) {
+    return undefined
+  }
+  return DEFAULT_MAX_OUTPUT_TOKENS
+}
+
 function batchLimit(batch?: number, assignment?: number): number | undefined {
   if (batch === undefined || assignment === undefined) return batch ?? assignment
   return Math.min(batch, assignment)
@@ -904,7 +923,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const budget: SubagentBudgetConfig = {
       ...workerAssignmentLimits(profile, this.#options.turnLimits, undefined, existingRun.budget),
       maxInputTokens: existingRun.budget.maxInputTokens,
-      maxOutputTokens: this.#options.defaultMaxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+      maxOutputTokens: resolveMaxOutputTokens(profile, this.#options),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
 
@@ -1493,10 +1512,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const budget: SubagentBudgetConfig = {
       ...workerAssignmentLimits(profile, this.#options.turnLimits, spec),
       maxInputTokens: profile.maxInputTokens,
-      maxOutputTokens:
-        maxOutputTokensOverride ??
-        this.#options.defaultMaxOutputTokens ??
-        DEFAULT_MAX_OUTPUT_TOKENS,
+      maxOutputTokens: resolveMaxOutputTokens(profile, this.#options, maxOutputTokensOverride),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
     const forked = effectiveContextMode === 'fork'
@@ -1807,17 +1823,49 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const promotionDeferred = Promise.withResolvers<void>()
     let settled = false
     let promoted = false
+    let graceTimer: ReturnType<typeof setTimeout> | undefined
 
     const budgetGuard = new SubagentBudgetGuard({
       config: params.budget,
       onUsage: (usage) => this.#turnBudget.recordUsage(usage),
       onTimeout: () => {
-        if (!timeoutController.signal.aborted) {
-          timeoutController.abort(
-            new Error(
-              `Subagent "${params.profile.id}" active budget timeout (${params.budget.timeoutMs}ms) reached.`
-            )
-          )
+        if (settled) return
+        budgetGuard.markTimeLimitReached()
+        this.#workerUpdates.release(params.runId)
+        if (
+          !budgetGuard.hasStartedWrapUp() &&
+          !steeringQueue.some((entry) => entry.disableTools === true)
+        ) {
+          steeringQueue.push({
+            id: `wrap_${randomUUID().slice(0, 12)}`,
+            message: budgetGuard.buildWrapUpPrompt('time_limit'),
+            disableTools: true,
+            createdAt: this.#now()
+          })
+        }
+        this.appendAndEmitEvent({
+          id: `evt_${randomUUID().slice(0, 12)}`,
+          runId: params.runId,
+          sessionId: this.#options.sessionId,
+          workerId: params.workerId,
+          role: params.profile.id,
+          kind: 'budget_warning',
+          state: latestRecord.state,
+          message: 'Active time limit reached; wrapping up with a final report.',
+          timestamp: this.#now()
+        })
+        if (graceTimer === undefined && !timeoutController.signal.aborted) {
+          const graceMs = Math.min(60_000, Math.max(50, Math.round(params.budget.timeoutMs * 0.25)))
+          graceTimer = setTimeout(() => {
+            graceTimer = undefined
+            if (!settled && !timeoutController.signal.aborted) {
+              timeoutController.abort(
+                new Error(
+                  `Subagent "${params.profile.id}" active budget timeout (${params.budget.timeoutMs}ms) reached.`
+                )
+              )
+            }
+          }, graceMs)
         }
       }
     })
@@ -1864,7 +1912,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
     const pendingReply = (signal: AbortSignal) => {
       if (!updates) return
-      if (budgetGuard.hasRequestedExternalWrapUp()) {
+      if (budgetGuard.hasRequestedExternalWrapUp() || budgetGuard.hasReachedTimeLimit()) {
         updates.release(params.runId)
         return
       }
@@ -1959,7 +2007,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       !workerAbortController.signal.aborted &&
       !timeoutController.signal.aborted &&
       !budgetGuard.hasStartedWrapUp() &&
-      !budgetGuard.hasRequestedExternalWrapUp()
+      !budgetGuard.hasRequestedExternalWrapUp() &&
+      !budgetGuard.hasReachedTimeLimit()
 
     const persistOutcome = async (outcome: SubagentRunOutcome): Promise<SubagentRunOutcome> => {
       const finishedAt = this.#now()
@@ -2336,6 +2385,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         return await persistOutcome(fallbackOutcome)
       } finally {
         settled = true
+        if (graceTimer !== undefined) {
+          clearTimeout(graceTimer)
+          graceTimer = undefined
+        }
         params.staggerSlot.markFirstStepSettled()
         budgetGuard.dispose()
         detachParentAbort()

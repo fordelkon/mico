@@ -4,6 +4,7 @@ import {
   type ToolPermissionOptions
 } from '@mico/coding-agent'
 import { BUILTIN_SUBAGENT_PROFILES, READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/protocol'
+import { SubagentProfileSchema } from '@mico/protocol/schemas'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { describe, expect, it } from 'vitest'
 
@@ -263,6 +264,8 @@ describe('createAgentPolicy', () => {
       research: {
         enabled: true,
         limitWorkerStarts: true,
+        limitReaderSteps: true,
+        limitWorkerTime: true,
         tasks: 2,
         workerTokens: 3000,
         consecutiveFailures: 1,
@@ -325,10 +328,14 @@ describe('createAgentPolicy', () => {
     expect(policy.subagents?.worktreeBash?.allowlistDomains).toEqual(
       sandboxSupported && !usesMxc ? ['registry.npmjs.org'] : undefined
     )
+    expect(policy.subagents?.worktreeBash?.defaultTimeoutMs).toBe(
+      sandboxSupported ? 120_000 : undefined
+    )
     const verifyCommandRunner = expect.any(Function)
     expect(policy.subagents?.patchTransaction).toEqual(
       sandboxSupported
         ? {
+            verifyTimeoutMs: 300_000,
             verifySandboxMode: usesMxc ? 'mxc' : 'auto',
             verifySandboxFailClosed: true,
             verifyDenyNetwork: usesMxc,
@@ -337,6 +344,42 @@ describe('createAgentPolicy', () => {
           }
         : undefined
     )
+  })
+
+  it('user raises bash timeout and research ceilings when configuring policy, then workers honor them', () => {
+    const roleId = '00000000-0000-4000-8000-000000000099'
+    const settings = AgentSettingsSchema.parse({
+      bashTimeoutSeconds: 450,
+      research: {
+        steps: 200,
+        timeout: 14_400,
+        roles: [
+          {
+            id: roleId,
+            name: 'Deep Auditor',
+            instructions: 'Audit the module thoroughly.'
+          }
+        ]
+      }
+    })
+    const worker = buildWorkerSandboxPolicy(settings, [])
+    expect(worker.worktreeBash.defaultTimeoutMs).toBe(450_000)
+    expect(worker.patchTransaction.verifyTimeoutMs).toBe(450_000)
+
+    const policy = createAgentPolicy(settings, 'proj-1', { cwd: process.cwd() })
+    expect(policy.subagents?.turnLimits).toMatchObject({
+      unlimitedCoderSteps: true,
+      unlimitedReaderSteps: true,
+      unlimitedWorkerTime: true
+    })
+    const customProfile = policy.subagents?.profiles?.find((profile) => profile.id === roleId)
+    expect(customProfile).toMatchObject({
+      maxSteps: 200,
+      maxToolCalls: 400,
+      maxInputTokens: 128_000,
+      timeoutMs: 14_400_000
+    })
+    expect(SubagentProfileSchema.safeParse(customProfile).success).toBe(true)
   })
 
   it('user starts a default chat when delegation is available, then assignments have no default step or time cap', () => {

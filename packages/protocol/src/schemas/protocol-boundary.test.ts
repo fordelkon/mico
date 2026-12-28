@@ -437,14 +437,38 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     const assignment = {
       role: 'coder',
       task: 'Implement feature X',
-      maxSteps: 64,
-      timeoutMs: 1_800_000
+      maxSteps: 200,
+      timeoutMs: 14_400_000
     }
     expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(true)
     expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(true)
-    expect(SpawnAgentInputSchema.safeParse({ ...assignment, maxSteps: 65 }).success).toBe(false)
+    expect(SpawnAgentInputSchema.safeParse({ ...assignment, maxSteps: 201 }).success).toBe(false)
     expect(
-      SpawnAgentInputSchema.safeParse({ agents: [{ ...assignment, timeoutMs: 1_800_001 }] }).success
+      SpawnAgentInputSchema.safeParse({ agents: [{ ...assignment, timeoutMs: 14_400_001 }] })
+        .success
+    ).toBe(false)
+    for (const profile of Object.values(DEFAULT_SUBAGENT_PROFILES)) {
+      expect(profile.maxInputTokens).toBe(128_000)
+      expect(SubagentProfileSchema.safeParse(profile).success).toBe(true)
+    }
+    expect(
+      SubagentProfileSchema.safeParse({
+        ...DEFAULT_SUBAGENT_PROFILES.coder,
+        maxToolCalls: 500,
+        maxInputTokens: 1_000_000
+      }).success
+    ).toBe(true)
+    expect(
+      SubagentProfileSchema.safeParse({
+        ...DEFAULT_SUBAGENT_PROFILES.coder,
+        maxToolCalls: 501
+      }).success
+    ).toBe(false)
+    expect(
+      SubagentProfileSchema.safeParse({
+        ...DEFAULT_SUBAGENT_PROFILES.coder,
+        maxInputTokens: 1_000_001
+      }).success
     ).toBe(false)
     expect(
       SendAgentInputSchema.safeParse({ runId: 'r', message: 'Continue', timeoutMs: 600_000 })

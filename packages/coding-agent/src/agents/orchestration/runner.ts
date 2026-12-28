@@ -512,7 +512,9 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
             input.steeringQueue.splice(0, snapshotItems.length)
             void Promise.resolve(input.runStore.consumePendingSteering(input.runId)).catch(() => {})
             if (disableTools && !input.budgetGuard.hasStartedWrapUp()) {
-              transitionToWrapUp('stop_wrap_up')
+              transitionToWrapUp(
+                input.budgetGuard.hasRequestedExternalWrapUp() ? 'stop_wrap_up' : 'time_limit'
+              )
             }
           }
         }
@@ -593,9 +595,11 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return { action: 'wrap_up', prompt: repairPrompt }
         }
         if (!input.budgetGuard.hasStartedWrapUp()) {
-          const reason = input.budgetGuard.hasRequestedExternalWrapUp()
+          const reason: WrapUpTriggerReason = input.budgetGuard.hasRequestedExternalWrapUp()
             ? 'stop_wrap_up'
-            : 'step_limit'
+            : input.budgetGuard.hasReachedTimeLimit()
+              ? 'time_limit'
+              : 'step_limit'
           const prompt = transitionToWrapUp(reason)
           return { action: 'wrap_up', prompt }
         }
@@ -809,7 +813,10 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
               resume()
             }
             await pushProgress(
-              input.budgetGuard.hasRequestedExternalWrapUp() ? 'wrapping_up' : 'running'
+              input.budgetGuard.hasRequestedExternalWrapUp() ||
+                input.budgetGuard.hasReachedTimeLimit()
+                ? 'wrapping_up'
+                : 'running'
             )
           }
           return undefined
@@ -817,13 +824,19 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
 
         // Model produced a text-only response (no tool calls).
         if (step.toolResults.length === 0) {
-          if (input.budgetGuard.hasRequestedExternalWrapUp()) {
+          if (
+            input.budgetGuard.hasRequestedExternalWrapUp() ||
+            input.budgetGuard.hasReachedTimeLimit()
+          ) {
+            const wrapReason: WrapUpTriggerReason = input.budgetGuard.hasRequestedExternalWrapUp()
+              ? 'stop_wrap_up'
+              : 'time_limit'
             // Let getSteering consume accepted instructions and the tool-free wrap-up together.
             // At the step limit, onStepLimit supplies the final prompt instead.
             if (input.steeringQueue.some((entry) => !entry.disableTools)) {
               return { action: 'continue', disableTools: true }
             }
-            transitionToWrapUp('stop_wrap_up')
+            transitionToWrapUp(wrapReason)
             input.budgetGuard.markWrapUpCompleted()
             return { action: 'stop' }
           }
@@ -907,7 +920,13 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       }
     } else if (!trimmedReport) {
       terminalState = 'failed'
-      terminalError = 'The subagent returned an empty response.'
+      const toolCallsUsed = input.budgetGuard.getToolCallsUsed()
+      terminalError =
+        invocationSteps > 0 && toolCallsUsed > 0
+          ? `The subagent returned an empty response (completed ${invocationSteps} step(s), ${toolCallsUsed} tool call(s)).`
+          : invocationSteps > 1
+            ? `The subagent returned an empty response (completed ${invocationSteps} step(s)).`
+            : 'The subagent returned an empty response.'
       finalReport = terminalError
     } else {
       const validation = validateStructuredReport(trimmedReport)
@@ -929,7 +948,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           ? input.signal.reason.message
           : 'Subagent run was aborted.'
       finalReport = rawReport.trim() || terminalError
-    } else if (input.timeoutController.signal.aborted || input.budgetGuard.isTimedOut()) {
+    } else if (input.timeoutController.signal.aborted) {
       terminalState = 'timeout'
       terminalError = `Subagent "${input.profile.id}" timed out after ${input.budget.timeoutMs}ms of active execution.`
       finalReport = rawReport.trim() || terminalError

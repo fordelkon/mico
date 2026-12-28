@@ -292,31 +292,6 @@ function ResearchWorkersSection({
               onCheckedChange={(delegateTask) => void patch({ delegateTask })}
             />
           </SettingsRow>
-          {research.limitReaderSteps &&
-            research.limitWorkerTime &&
-            research.steps === 5 &&
-            research.timeout === 120 && (
-              <SettingsRow
-                title="Longer assignments"
-                description={`Raise active time to ${DEFAULT_AGENTS.research.timeout}s and the step limit to ${DEFAULT_AGENTS.research.steps} for ${research.limitCoderSteps ? 'all workers' : 'read-only workers'}. Workers may use more tokens.`}
-              >
-                <Button
-                  disabled={saving}
-                  ink={false}
-                  size="sm"
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    void onChangeResearch({
-                      steps: DEFAULT_AGENTS.research.steps,
-                      timeout: DEFAULT_AGENTS.research.timeout
-                    })
-                  }
-                >
-                  Use longer limits
-                </Button>
-              </SettingsRow>
-            )}
           <ResearchLimitsDisclosure onSave={onChangeResearch} research={research} saving={saving} />
         </>
       ) : null}

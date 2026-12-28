@@ -90,7 +90,13 @@ interface WritableWorkerSandboxSupportOptions {
   readonly activeSandbox?: ActiveBashSandbox
 }
 
-type WorktreeWorkerBashOperationsOptions = Omit<HardenedLocalBashOperationsOptions, 'inheritEnv'>
+type WorktreeWorkerBashOperationsOptions = Omit<
+  HardenedLocalBashOperationsOptions,
+  'inheritEnv'
+> & {
+  /** Optional default timeout in milliseconds for worker Bash tool calls when `timeout` is omitted. */
+  readonly defaultTimeoutMs?: number
+}
 
 export {
   DEFAULT_MAX_ACTIVE_WORKTREES,

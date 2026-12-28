@@ -105,8 +105,8 @@ function mapCustomResearchRolesToProfiles(research: AgentSettings['research']): 
     sandboxMode: 'read-only',
     modelKey: role.model ? `profile:${role.model}` : undefined,
     maxSteps: research.steps,
-    maxToolCalls: Math.min(64, Math.max(16, research.steps * 2)),
-    maxInputTokens: 48_000,
+    maxToolCalls: Math.min(500, Math.max(16, research.steps * 2)),
+    maxInputTokens: 128_000,
     timeoutMs: research.timeout * 1_000,
     canDelegate: false
   }))
@@ -235,6 +235,7 @@ function buildWorkerSandboxPolicy(
   const sandbox = structuredClone(settings.sandbox)
   const posture = resolveSandboxPosture(desktopSandboxOptions(sandbox))
   const windows = posture.engine === 'mxc' || sandbox.mode === 'mxc'
+  const bashTimeoutMs = settings.bashTimeoutSeconds * 1_000
   const worktreeBash = {
     sandbox: windows ? ('mxc' as const) : sandbox.mode,
     failClosed: true,
@@ -244,9 +245,11 @@ function buildWorkerSandboxPolicy(
     mxcReadGitMetadata: sandbox.mxcReadGitMetadata,
     mxcToolRoots: sandbox.mxcToolRoots,
     macToolBins: sandbox.macToolBins,
-    deniedReadPaths: [...deniedReadPaths]
+    deniedReadPaths: [...deniedReadPaths],
+    defaultTimeoutMs: bashTimeoutMs
   }
   const patchTransaction = {
+    verifyTimeoutMs: Math.max(300_000, bashTimeoutMs),
     verifySandboxMode: worktreeBash.sandbox,
     verifySandboxFailClosed: true,
     verifyDenyNetwork: worktreeBash.denyNetwork,

@@ -667,4 +667,168 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
       premiseVerdicts: { 'project/auth': 'confirmed' }
     })
   })
+
+  it.each([
+    {
+      name: 'unlimitedReaderSteps',
+      role: 'explorer' as const,
+      options: { turnLimits: { unlimitedReaderSteps: true } }
+    },
+    {
+      name: 'unlimitedCoderSteps',
+      role: 'coder' as const,
+      options: { turnLimits: { unlimitedCoderSteps: true } }
+    },
+    {
+      name: 'unlimitedWorkerTime',
+      role: 'explorer' as const,
+      options: { turnLimits: { unlimitedWorkerTime: true } }
+    },
+    { name: 'managedDelegation', role: 'explorer' as const, options: { managedDelegation: true } }
+  ])(
+    'user runs a reasoning worker with $name when no output cap is configured, then >32k output tokens do not trigger hidden wrap-up',
+    async ({ role, options }) => {
+      const cwd = await createTemporaryWorkspace('mico-unbounded-output-')
+      await writeFile(join(cwd, 'sample.txt'), 'sample data')
+      const requests: ChatProviderStreamInput[] = []
+      const coordinator = new SubagentCoordinator({
+        sessionId: 'unbounded-output',
+        parentRegistry: buildRegistry(cwd).registry,
+        ...options,
+        provider: makeProvider(async (request) => {
+          requests.push(request)
+          if (requests.length <= 2) {
+            return streamParts(
+              toolCallChunk(`read-${requests.length}`, 'Read', { file_path: 'sample.txt' }),
+              finishPart('tool-calls', { outputTokens: 25_000, reasoningTokens: 20_000 })
+            )
+          }
+          if (requests.length === 3) {
+            return streamParts(
+              textChunk('Initial deep report'),
+              finishPart('stop', { outputTokens: 15_000 })
+            )
+          }
+          if (requests.length === 4) {
+            return streamParts(
+              toolCallChunk('read-resume', 'Read', { file_path: 'sample.txt' }),
+              finishPart('tool-calls', { outputTokens: 40_000 })
+            )
+          }
+          return streamParts(textChunk('Resumed deep report'), finishPart('stop'))
+        })
+      })
+      const { runs } = await coordinator.spawn({ role, task: 'Investigate deeply.' })
+      expect(runs[0]).toMatchObject({ state: 'completed', summary: 'Initial deep report' })
+      expect(requests.slice(0, 3).every((req) => req.toolChoice !== 'none')).toBe(true)
+
+      const resumed = await coordinator.send({ runId: runs[0].runId, message: 'Continue.' })
+      expect(resumed).toMatchObject({
+        delivery: 'resumed',
+        state: 'completed',
+        summary: 'Resumed deep report'
+      })
+      expect(requests.every((req) => req.toolChoice !== 'none')).toBe(true)
+    }
+  )
+
+  it('user hits active time limit mid-step when worker finishes within grace window, then worker synthesizes a partial_budget report', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-graceful-timeout-')
+    await writeFile(join(cwd, 'notes.txt'), 'important evidence')
+    const events: SubagentStreamEvent[] = []
+    const requests: ChatProviderStreamInput[] = []
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'graceful-timeout',
+      parentRegistry: buildRegistry(cwd).registry,
+      eventSink: { emit: (event) => events.push(event) },
+      provider: makeProvider(async (request) => {
+        requests.push(request)
+        if (requests.length === 1) {
+          // Exceed timeoutMs (2_000ms) slightly, staying inside grace window (+500ms).
+          await vi.advanceTimersByTimeAsync(2_100)
+          request.signal.throwIfAborted()
+          return streamParts(
+            toolCallChunk('read-1', 'Read', { file_path: 'notes.txt' }),
+            finishPart('tool-calls')
+          )
+        }
+        // Final tool-free synthesis completes inside remaining grace window.
+        await vi.advanceTimersByTimeAsync(100)
+        request.signal.throwIfAborted()
+        return streamParts(
+          textChunk('Graceful synthesis: read notes.txt before stopping.'),
+          finishPart('stop')
+        )
+      })
+    })
+
+    const { runs } = await coordinator.spawn({
+      role: 'explorer',
+      task: 'Inspect notes.txt.',
+      timeoutMs: 2_000,
+      maxSteps: 5
+    })
+
+    expect(runs[0].state).toBe('partial_budget')
+    expect(runs[0].summary).toContain('Graceful synthesis')
+    expect(requests).toHaveLength(2)
+    expect(requests[1].toolChoice).toBe('none')
+    expect(coordinator.activeWorkerCount).toBe(0)
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'event',
+        event: expect.objectContaining({
+          kind: 'budget_warning',
+          message: 'Active time limit reached; wrapping up with a final report.'
+        })
+      })
+    )
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'event',
+        event: expect.objectContaining({
+          kind: 'state_changed',
+          state: 'wrapping_up',
+          payload: { reason: 'time_limit' }
+        })
+      })
+    )
+  })
+
+  it('user receives an empty response when a worker ran tool calls, then failure error includes completed steps and tool calls', async () => {
+    const cwd = await createTemporaryWorkspace('mico-empty-diag-')
+    await writeFile(join(cwd, 'a.txt'), 'hello')
+    let calls = 0
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'empty-diag',
+      parentRegistry: buildRegistry(cwd).registry,
+      provider: makeProvider(async () => {
+        calls += 1
+        if (calls === 1) {
+          return streamParts(
+            toolCallChunk('read-1', 'Read', { file_path: 'a.txt' }),
+            finishPart('tool-calls')
+          )
+        }
+        return streamParts(textChunk('   '), finishPart('stop'))
+      })
+    })
+    const { runs } = await coordinator.spawn({ role: 'explorer', task: 'Read a.txt.' })
+    expect(runs[0].state).toBe('failed')
+    expect(runs[0].error).toBe(
+      'The subagent returned an empty response (completed 2 step(s), 1 tool call(s)).'
+    )
+
+    // Immediate empty response with zero tools keeps the concise base error.
+    const immediateCoordinator = new SubagentCoordinator({
+      sessionId: 'empty-immediate',
+      parentRegistry: buildRegistry(cwd).registry,
+      provider: makeProvider(async () => streamParts(finishPart('stop')))
+    })
+    const immediate = await immediateCoordinator.spawn({ role: 'explorer', task: 'Quick check.' })
+    expect(immediate.runs[0].state).toBe('failed')
+    expect(immediate.runs[0].error).toBe('The subagent returned an empty response.')
+  })
 })

@@ -222,6 +222,7 @@ class SubagentBudgetGuard {
   #pauseDepth = 0
   #softWarningEmitted = false
   #externalWrapUpReason: string | undefined
+  #timeLimitReached = false
   #wrapUpReason: WrapUpTriggerReason | undefined
   #wrapUpStarted = false
   #wrapUpCompleted = false
@@ -334,6 +335,17 @@ class SubagentBudgetGuard {
     return this.#externalWrapUpReason !== undefined
   }
 
+  markTimeLimitReached(): void {
+    this.#timeLimitReached = true
+    if (this.#wrapUpReason === undefined) {
+      this.#wrapUpReason = 'time_limit'
+    }
+  }
+
+  hasReachedTimeLimit(): boolean {
+    return this.#timeLimitReached
+  }
+
   getRemainingToolCalls(): number {
     if (this.#config.maxToolCalls === 0) return Infinity
     return Math.max(0, this.#config.maxToolCalls - this.#toolCallsUsed)
@@ -431,6 +443,7 @@ class SubagentBudgetGuard {
   detectForcedWrapUpReason(loopElapsedMs?: number): WrapUpTriggerReason | undefined {
     if (this.#wrapUpStarted) return undefined
     if (this.#externalWrapUpReason !== undefined) return 'stop_wrap_up'
+    if (this.#timeLimitReached) return 'time_limit'
     if (this.getRemainingToolCalls() === 0) return 'tool_call_limit'
     if (
       this.#config.maxOutputTokens !== undefined &&

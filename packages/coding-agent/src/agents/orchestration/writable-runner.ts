@@ -197,11 +197,14 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
 
     const toolOverrides: RegisteredAgentTool[] = []
     if (input.allowedTools.includes('Bash')) {
+      const { defaultTimeoutMs, ...bashOpsOptions } = input.worktreeBash ?? {}
       const workerBashOps = createWorktreeWorkerBashOperations(worktreeLease.worktreePath, {
-        ...input.worktreeBash,
+        ...bashOpsOptions,
         deniedReadPaths: worktreeLease.deniedReadPaths
       })
-      toolOverrides.push(registerTool(createBashTool({ operations: workerBashOps })))
+      toolOverrides.push(
+        registerTool(createBashTool({ operations: workerBashOps, defaultTimeoutMs }))
+      )
     }
 
     const runnerOutcome = await input.runInsideWorktree({

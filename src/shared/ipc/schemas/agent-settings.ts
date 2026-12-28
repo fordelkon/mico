@@ -288,30 +288,21 @@ const role = z.strictObject({
 const workerStarts = z.int().min(1).max(500)
 const workerSteps = z.int().min(2).max(MAX_SUBAGENT_STEPS)
 const workerSeconds = z.int().min(5).max(MAX_SUBAGENT_TIMEOUT_SECONDS)
-const AgentResearchSchema = z
-  .strictObject({
-    workerTokens: z.int().min(0).max(2000000).default(0),
-    consecutiveFailures: z.int().min(0).max(6).default(0),
-    enabled: z.boolean().default(true),
-    limitWorkerStarts: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitWorkerStarts),
-    tasks: workerStarts.default(DEFAULT_AGENT_SETTINGS.research.tasks),
-    limitCoderSteps: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitCoderSteps),
-    limitReaderSteps: z.boolean().optional(),
-    steps: workerSteps.default(DEFAULT_AGENT_SETTINGS.research.steps),
-    limitWorkerTime: z.boolean().optional(),
-    timeout: workerSeconds.default(DEFAULT_AGENT_SETTINGS.research.timeout),
-    allowFork: z.boolean().default(true),
-    roles: z.array(role).max(20).default([]),
-    selected: z.uuid().nullable().default(null)
-  })
-  .transform((research) => ({
-    ...research,
-    // Older preferences saved numbers without switches. Preserve customized ceilings.
-    limitReaderSteps:
-      research.limitReaderSteps ?? research.steps !== DEFAULT_AGENT_SETTINGS.research.steps,
-    limitWorkerTime:
-      research.limitWorkerTime ?? research.timeout !== DEFAULT_AGENT_SETTINGS.research.timeout
-  }))
+const AgentResearchSchema = z.strictObject({
+  workerTokens: z.int().min(0).max(2000000).default(0),
+  consecutiveFailures: z.int().min(0).max(6).default(0),
+  enabled: z.boolean().default(true),
+  limitWorkerStarts: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitWorkerStarts),
+  tasks: workerStarts.default(DEFAULT_AGENT_SETTINGS.research.tasks),
+  limitCoderSteps: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitCoderSteps),
+  limitReaderSteps: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitReaderSteps),
+  steps: workerSteps.default(DEFAULT_AGENT_SETTINGS.research.steps),
+  limitWorkerTime: z.boolean().default(DEFAULT_AGENT_SETTINGS.research.limitWorkerTime),
+  timeout: workerSeconds.default(DEFAULT_AGENT_SETTINGS.research.timeout),
+  allowFork: z.boolean().default(true),
+  roles: z.array(role).max(20).default([]),
+  selected: z.uuid().nullable().default(null)
+})
 
 const AgentResearchPatchSchema = z.strictObject({
   workerTokens: z.int().min(0).max(2000000).optional(),

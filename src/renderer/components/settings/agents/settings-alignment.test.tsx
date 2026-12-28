@@ -380,7 +380,7 @@ describe('Settings alignment UI', () => {
     'user views Windows workers when the backend is %s, then Coder availability and effective step limits are shown',
     async (backend) => {
       const { preferences } = createPreferencesFake({
-        agents: AgentSettingsSchema.parse({ research: { steps: 3 } })
+        agents: AgentSettingsSchema.parse({ research: { limitReaderSteps: true, steps: 3 } })
       })
       stubWindowApi({
         preferences,
@@ -395,7 +395,7 @@ describe('Settings alignment UI', () => {
         await screen.findByText(backend === 'mxc' ? 'Isolated worktree' : 'Unavailable')
       ).toBeVisible()
       expect(screen.getAllByText(/3 steps ·/)).toHaveLength(4)
-      expect(screen.getByText('64,000 input tokens')).toBeVisible()
+      expect(screen.getByText('128,000 input tokens')).toBeVisible()
       expect(screen.queryByText(/10 steps ·/)).not.toBeInTheDocument()
       const limits = screen.getByRole('button', { name: /Worker limits/ })
       await userEvent.setup().click(limits)
@@ -405,45 +405,41 @@ describe('Settings alignment UI', () => {
     }
   )
 
-  it('user upgrades short worker limits when other budgets are customized, then only steps and time change', async () => {
-    const user = userEvent.setup()
-    const { preferences, getState } = createPreferencesFake({
+  it('user configures short worker limits when editing settings, then no legacy upgrade banner appears', async () => {
+    const { preferences } = createPreferencesFake({
       agents: AgentSettingsSchema.parse({
-        research: { steps: 5, timeout: 120, tasks: 3, workerTokens: 90000 }
+        research: {
+          limitReaderSteps: true,
+          limitWorkerTime: true,
+          steps: 5,
+          timeout: 120,
+          tasks: 3,
+          workerTokens: 90000
+        }
       })
     })
     stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
     render(<AgentsSettings />)
-    const limits = await screen.findByRole('button', { name: /Worker limits/ })
-    const timeHelp = screen.getByText(/Workers stop when the task is done/)
+    const timeHelp = await screen.findByText(/Workers stop when the task is done/)
     expect(timeHelp).toBeVisible()
     expect(timeHelp).toHaveTextContent('Waiting for approval pauses the timer.')
     expect(timeHelp).toHaveTextContent('A wait request that times out does not cancel the worker.')
-    await user.click(limits)
-    await user.click(screen.getByRole('button', { name: 'Use longer limits' }))
-    expect(getState().agents.research).toMatchObject({
-      steps: 24,
-      timeout: 600,
-      tasks: 3,
-      workerTokens: 90000
-    })
-    expect(await screen.findByText('600s · 64,000 input tokens')).toBeVisible()
-    expect(screen.getByText(/10 steps · 24 tool calls · 300s ·/)).toBeVisible()
-    expect(limits).toHaveTextContent('Up to 24 steps per read-only worker · 600s active time')
     expect(screen.queryByRole('button', { name: 'Use longer limits' })).not.toBeInTheDocument()
   })
 
   it('user enables Coder limits when using a saved step count, then reset removes the caps', async () => {
     const user = userEvent.setup()
     const { preferences, getState } = createPreferencesFake({
-      agents: AgentSettingsSchema.parse({ research: { steps: 17, timeout: 420 } })
+      agents: AgentSettingsSchema.parse({
+        research: { limitReaderSteps: true, limitWorkerTime: true, steps: 17, timeout: 420 }
+      })
     })
     stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
     render(<AgentsSettings />)
     const toggle = await screen.findByRole('switch', { name: 'Limit Coder steps and tool calls' })
     expect(toggle).not.toBeChecked()
     expect(screen.getByText('Steps per read-only worker')).toBeVisible()
-    expect(screen.getByText('420s · 64,000 input tokens')).toBeVisible()
+    expect(screen.getByText('420s · 128,000 input tokens')).toBeVisible()
     await user.click(toggle)
     expect(getState().agents.research).toMatchObject({
       limitCoderSteps: true,
@@ -463,8 +459,7 @@ describe('Settings alignment UI', () => {
     expect(
       screen.getByRole('switch', { name: 'Limit Coder steps and tool calls' })
     ).not.toBeChecked()
-    expect(screen.getByText('64,000 input tokens')).toBeVisible()
-    expect(screen.getAllByText('48,000 input tokens')).toHaveLength(4)
+    expect(screen.getAllByText('128,000 input tokens')).toHaveLength(5)
     expect(screen.queryByText('Steps per worker')).not.toBeInTheDocument()
     expect(screen.queryByText('Active time per worker')).not.toBeInTheDocument()
     await user.click(screen.getByRole('switch', { name: 'Limit read-only steps and tool calls' }))

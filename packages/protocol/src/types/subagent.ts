@@ -10,8 +10,8 @@ const DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS = 8
 /** Bounded per-session LRU capacity for resumable subagent worker snapshots. */
 const MAX_RESUMABLE_WORKERS = 8
 /** Upper bounds for a single assignment, including overrides requested by the model. */
-const MAX_SUBAGENT_STEPS = 64
-const MAX_SUBAGENT_TIMEOUT_SECONDS = 1_800
+const MAX_SUBAGENT_STEPS = 200
+const MAX_SUBAGENT_TIMEOUT_SECONDS = 14_400
 /** Outputs exceeding 8 KiB spill to CAS via an artifact handle with a bounded preview. */
 const SUBAGENT_SPILL_BYTES = 8 * 1024
 /** Inline preview ceiling when a worker report spills to CAS. */
@@ -389,7 +389,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     approvalMode: 'ask',
     maxSteps: 12,
     maxToolCalls: 32,
-    maxInputTokens: 48_000,
+    maxInputTokens: 128_000,
     timeoutMs: 300_000,
     canDelegate: false
   },
@@ -406,7 +406,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     approvalMode: 'ask',
     maxSteps: 10,
     maxToolCalls: 24,
-    maxInputTokens: 48_000,
+    maxInputTokens: 128_000,
     timeoutMs: 300_000,
     canDelegate: false
   },
@@ -423,7 +423,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     approvalMode: 'ask',
     maxSteps: 12,
     maxToolCalls: 32,
-    maxInputTokens: 48_000,
+    maxInputTokens: 128_000,
     timeoutMs: 300_000,
     canDelegate: false
   },
@@ -440,7 +440,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     approvalMode: 'ask',
     maxSteps: 12,
     maxToolCalls: 32,
-    maxInputTokens: 48_000,
+    maxInputTokens: 128_000,
     timeoutMs: 300_000,
     canDelegate: false
   },
@@ -456,7 +456,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     contextMode: 'isolated',
     maxSteps: DEFAULT_AGENT_SETTINGS.research.steps,
     maxToolCalls: 64,
-    maxInputTokens: 64_000,
+    maxInputTokens: 128_000,
     timeoutMs: DEFAULT_AGENT_SETTINGS.research.timeout * 1_000,
     canDelegate: false
   }
