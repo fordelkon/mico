@@ -1,5 +1,5 @@
 import { getEventListeners } from 'node:events'
-import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
 import { registerTool } from '../../tools/contract'
@@ -140,6 +140,154 @@ it('user waits again when a wait expires, then only the new wait tracks cancella
     })
   } finally {
     reply.resolve()
+    await coordinator.drain()
+  }
+})
+
+it('user omits wait mode in managed delegation when two background workers run, then WaitAgents waits for all while mode:any still returns first', async () => {
+  const cwd = await createTemporaryWorkspace('mico-wait-default-all-')
+  const gate1 = Promise.withResolvers<void>()
+  const gate2 = Promise.withResolvers<void>()
+  let hasReport = false
+  const provider = createFauxChatProvider({
+    responses: [fauxResponse('First done'), fauxResponse('Second done')]
+  })
+  const coordinator = new SubagentCoordinator({
+    sessionId: 'wait-default-all',
+    managedDelegation: true,
+    parentOrchestrationTools: ['SpawnAgent', 'SendAgent', 'WaitAgents'],
+    parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
+    provider: {
+      ...provider,
+      async stream(request) {
+        const text = JSON.stringify(request.messages)
+        if (text.includes('TASK_ONE')) await gate1.promise
+        if (text.includes('TASK_TWO')) await gate2.promise
+        return provider.stream(request)
+      }
+    }
+  })
+  const closeTurn = coordinator.openParentTurn(
+    () => true,
+    () => hasReport
+  )
+  try {
+    const batch = await coordinator.spawn(
+      {
+        agents: [{ task: 'TASK_ONE' }, { task: 'TASK_TWO' }],
+        background: true
+      },
+      { receiveMessages: true }
+    )
+    const [firstId, secondId] = batch.runs.map((run) => run.runId)
+
+    // Explicit mode: 'any' returns as soon as the first worker completes.
+    const anyWait = coordinator.wait({ runIds: [], mode: 'any' }, { receiveMessages: true })
+    gate1.resolve()
+    const anyResult = await anyWait
+    expect(anyResult.completed.map((run) => run.runId)).toEqual([firstId])
+    expect(anyResult.pending.map((run) => run.runId)).toEqual([secondId])
+
+    // Default mode ('all') waits for the remaining active worker even if a prior completion notice is pending.
+    hasReport = true
+    let allSettled = false
+    const allWait = coordinator.wait({ runIds: [] }, { receiveMessages: true }).then((res) => {
+      allSettled = true
+      return res
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(allSettled).toBe(false)
+
+    gate2.resolve()
+    const allResult = await allWait
+    expect(allResult).toMatchObject({
+      completed: [{ runId: secondId, state: 'completed' }],
+      pending: [],
+      timedOut: false
+    })
+  } finally {
+    gate1.resolve()
+    gate2.resolve()
+    closeTurn()
+    await coordinator.drain()
+  }
+})
+
+it('user waits with default mode:all when one worker asks a question and a sibling is slow, then the question interrupts immediately', async () => {
+  const cwd = await createTemporaryWorkspace('mico-wait-question-interrupt-')
+  const slowGate = Promise.withResolvers<void>()
+  const question = 'Which schema version should I validate?'
+  const worker1 = createFauxChatProvider({
+    responses: [
+      fauxResponse([fauxToolCall('MessageParent', { message: question, waitForReply: true })]),
+      fauxResponse('Validated v2.')
+    ]
+  })
+  const worker2 = createFauxChatProvider({
+    responses: [fauxResponse('Slow sibling finished.')]
+  })
+  const coordinator = new SubagentCoordinator({
+    sessionId: 'wait-question',
+    managedDelegation: true,
+    parentOrchestrationTools: ['SpawnAgent', 'SendAgent', 'WaitAgents'],
+    parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
+    provider: worker1,
+    resolveProvider: ({ id }) =>
+      id === 'verifier'
+        ? {
+            provider: {
+              ...worker2,
+              async stream(input) {
+                await slowGate.promise
+                return worker2.stream(input)
+              }
+            }
+          }
+        : undefined
+  })
+  const closeTurn = coordinator.openParentTurn(
+    () => true,
+    () => false
+  )
+  try {
+    const batch = await coordinator.spawn(
+      {
+        agents: [
+          { role: 'explorer', task: 'Check schema' },
+          { role: 'verifier', task: 'Run slow check' }
+        ],
+        background: true
+      },
+      { receiveMessages: true }
+    )
+    const [askId, slowId] = batch.runs.map((run) => run.runId)
+
+    // Default mode ('all') still interrupts immediately when a worker asks a waitForReply question.
+    const interrupted = await coordinator.wait({ runIds: [] }, { receiveMessages: true })
+    expect(interrupted).toMatchObject({
+      timedOut: false,
+      completed: [],
+      messages: [{ runId: askId, message: question, waitForReply: true }]
+    })
+    expect(interrupted.pending.map((run) => run.runId).sort()).toEqual([askId, slowId].sort())
+
+    // Answering the question and unblocking the slow sibling lets the next default wait collect both.
+    const messageId = interrupted.messages?.[0]?.messageId
+    await coordinator.send(
+      { runId: askId, message: 'Validate v2.', replyTo: messageId, wait: false },
+      { receiveMessages: true }
+    )
+    slowGate.resolve()
+    const final = await coordinator.wait({ runIds: [askId, slowId] }, { receiveMessages: true })
+    expect(final.pending).toEqual([])
+    expect(final.completed).toMatchObject([
+      { runId: askId, state: 'completed', summary: 'Validated v2.' },
+      { runId: slowId, state: 'completed', summary: 'Slow sibling finished.' }
+    ])
+  } finally {
+    slowGate.resolve()
+    closeTurn()
     await coordinator.drain()
   }
 })

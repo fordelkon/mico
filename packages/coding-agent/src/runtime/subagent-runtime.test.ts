@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { providerFinish, type ChatProvider, type ProviderStreamPart } from '@mico/ai-providers'
+import { type ChatProvider, type ProviderStreamPart, providerFinish } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
   fauxError,
@@ -15,7 +15,7 @@ import { InMemorySubagentRunStore } from '../agents/orchestration'
 import { createAgentSession, workspacePreset } from '../presets'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
-import { createAgentHost, type AgentHostEvent } from './agent-host'
+import { type AgentHostEvent, createAgentHost } from './agent-host'
 import { CodingAgent } from './coding-agent'
 import { createTestModels, runAgentTurn } from './test-helpers'
 
@@ -944,6 +944,171 @@ describe('runtime multi-agent orchestration wiring', () => {
     } finally {
       unsubscribe()
       await host.dispose()
+    }
+  })
+
+  it('user excludes WaitAgents when SpawnAgent and SendAgent stay active, then background completion still wakes the parent reactively', async () => {
+    const cwd = await createTemporaryWorkspace('mico-wakeup-no-wait-')
+    const release = Promise.withResolvers<void>()
+    const settled = Promise.withResolvers<void>()
+    let workerToolNames: string[] = []
+    const workerProvider = makeCustomProvider(async (input) => {
+      workerToolNames = (input.tools ?? []).map((tool) => tool.name)
+      await release.promise
+      return streamParts(
+        { type: 'text-delta', id: 'w1', delta: 'REACTIVE_WAKEUP_NO_WAIT' },
+        providerFinish({ reason: 'stop' })
+      )
+    })
+    const parentProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'SpawnAgent',
+            { role: 'explorer', task: 'Inspect asynchronously', background: true },
+            'spawn-no-wait'
+          )
+        ]),
+        () => {
+          release.resolve()
+          return fauxResponse('Working while background finishes.')
+        },
+        fauxResponse('Received reactive wakeup without WaitAgents.')
+      ]
+    })
+
+    const store = new InMemorySessionStore()
+    const created = store.createSession({ cwd })
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createTestModels(parentProvider),
+      getTitleOptions: () => ({ enabled: false, instructions: '' }),
+      requestApproval: async () => true,
+      toolProfile: 'full',
+      resolveTurnPolicy: () => ({
+        onlyBuiltInTools: ['Read', 'SpawnAgent', 'SendAgent', 'StopAgent']
+      }),
+      subagents: {
+        provider: workerProvider,
+        eventSink: {
+          emit(event) {
+            if (event.type === 'run_snapshot' && event.run.state === 'completed') settled.resolve()
+          }
+        }
+      }
+    })
+
+    try {
+      const events = await runAgentTurn(agent, created.id, 'req-no-wait', 'Launch async work')
+      await settled.promise
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+      const requests = parentProvider.getState().requests
+      expect(requests).toHaveLength(3)
+      expect(requests[0]?.tools?.map((tool) => tool.name)).not.toContain('WaitAgents')
+      expect(workerToolNames).toContain('MessageParent')
+      expect(JSON.stringify(requests[2]?.messages)).toContain('REACTIVE_WAKEUP_NO_WAIT')
+    } finally {
+      release.resolve()
+      await agent.drain()
+      agent.dispose()
+    }
+  })
+
+  it('user steers when a foreground parallel SpawnAgent batch is running, then workers promote non-destructively and wake the parent on completion', async () => {
+    const cwd = await createTemporaryWorkspace('mico-steer-fg-batch-')
+    const started: string[] = []
+    const bothStarted = Promise.withResolvers<void>()
+    const releaseWorkers = Promise.withResolvers<void>()
+
+    const workerProvider = makeCustomProvider(async (input) => {
+      const serialized = JSON.stringify(input.messages)
+      const label = serialized.includes('JOB_ONE') ? 'ONE' : 'TWO'
+      started.push(label)
+      if (started.length === 2) bothStarted.resolve()
+      await releaseWorkers.promise
+      return streamParts(
+        { type: 'text-delta', id: `w-${label}`, delta: `PROMOTED_RESULT_${label}` },
+        providerFinish({ reason: 'stop' })
+      )
+    })
+
+    const parentProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall(
+            'SpawnAgent',
+            {
+              agents: [
+                { role: 'explorer', task: 'Run JOB_ONE' },
+                { role: 'explorer', task: 'Run JOB_TWO' }
+              ]
+            },
+            'spawn-fg-batch'
+          )
+        ]),
+        () => {
+          releaseWorkers.resolve()
+          return fauxResponse('Acknowledged steering while workers finish.')
+        },
+        fauxResponse('First promoted worker reported back.'),
+        fauxResponse('All promoted workers reported back.')
+      ]
+    })
+
+    const store = new InMemorySessionStore()
+    const created = store.createSession({ cwd })
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createTestModels(parentProvider),
+      getTitleOptions: () => ({ enabled: false, instructions: '' }),
+      requestApproval: async () => true,
+      toolProfile: 'full',
+      subagents: {
+        provider: workerProvider
+      }
+    })
+
+    try {
+      const requestId = 'req-steer-fg'
+      const turn = runAgentTurn(agent, created.id, requestId, 'Run two parallel explorations')
+      await bothStarted.promise
+
+      agent.steerTurn({
+        ownerId: 'window-1',
+        request: {
+          sessionId: created.id,
+          requestId,
+          id: 'steer-fg-1',
+          text: 'Prioritize edge cases when synthesizing'
+        }
+      })
+
+      const events = await turn
+      expect(events.at(-1)).toMatchObject({ type: 'finish' })
+      const requests = parentProvider.getState().requests
+      expect(requests.length).toBeGreaterThanOrEqual(3)
+      // Step 2 immediately saw the promoted SpawnAgent result AND the user's steering message.
+      const step2Messages = requests[1]?.messages ?? []
+      expect(JSON.stringify(step2Messages)).toContain('Prioritize edge cases when synthesizing')
+      const spawnToolMsg = step2Messages.find((msg) => msg.role === 'tool')
+      const spawnOutput =
+        spawnToolMsg?.role === 'tool' ? JSON.parse(spawnToolMsg.parts[0]?.output ?? '{}') : {}
+      expect(spawnOutput).toMatchObject({
+        runs: [
+          { status: 'running_in_background', promotedToBackground: true },
+          { status: 'running_in_background', promotedToBackground: true }
+        ]
+      })
+      // Both workers completed cleanly in background and delivered their results via reactive wakeup.
+      const allRequestsText = JSON.stringify(requests.map((req) => req.messages))
+      expect(allRequestsText).toContain('PROMOTED_RESULT_ONE')
+      expect(allRequestsText).toContain('PROMOTED_RESULT_TWO')
+      const runs = await agent.listSubagentRuns(created.id)
+      expect(runs.map((run) => run.state)).toEqual(['completed', 'completed'])
+    } finally {
+      releaseWorkers.resolve()
+      await agent.drain()
+      agent.dispose()
     }
   })
 })

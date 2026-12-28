@@ -217,7 +217,7 @@ function delegationGuidance(
       Boolean(context?.writableWorkers) &&
       (!context?.workerRoles || context.workerRoles.includes('coder'))
     lines.push(
-      `Use ${spawn} with agents: [{ role, task, title? }] (or agents: [...] for parallel work) giving each worker a distinct scope and expected result. Check each run state; retry only zero-based indexes in launchErrors.`
+      `Use ${spawn} with agents: [{ role, task, title? }] (or agents: [...] for parallel work) giving each worker a distinct scope and expected result. All assignments run in parallel and return their results directly in one step without a follow-up wait. Check each run state; retry only zero-based indexes in launchErrors.`
     )
     if (context?.workerRoles?.length) {
       lines.push(`Available roles are ${context.workerRoles.join(', ')}.`)
@@ -248,23 +248,23 @@ function delegationGuidance(
         'Use workers for independent investigation and review. Apply authorized edits yourself after checking their evidence, then verify the integrated result.'
       )
     }
-    if (context?.foregroundOnly || !names.has('WaitAgents')) {
+    if (context?.foregroundOnly) {
       lines.push('Use foreground workers only.')
     } else if (context?.managedDelegation) {
       lines.push(
-        'Mico manages budgets; give concise assignments without step/time limits. Continue independent work as results arrive; use detached:true only if asked to return early.'
+        'Mico manages budgets; omit step and time limits. Pass background:true only when you have independent main-thread work to do concurrently or the user asks for background execution (detached:true only if asked to return early). While background workers run, do not poll—ending your step pauses automatically and wakes you when workers finish or ask a question.'
       )
     } else {
       lines.push(
-        'Use background:true for parallel work while continuing your own part (detached:true only if asked to return early). Omit step and time limits unless requested.'
+        'Pass background:true only when you have independent main-thread work to do concurrently or the user asks for background execution (detached:true only if asked to return early). While background workers run, do not poll—ending your step pauses automatically and wakes you when workers finish or ask a question. Omit step and time limits unless requested.'
       )
     }
   }
   if (names.has('WaitAgents'))
     lines.push(
       context?.managedDelegation && !bridge
-        ? 'When blocked, call WaitAgents with {} for the next event without polling; handle worker questions and user corrections before waiting again.'
-        : `Collect pending results with ${bridge ? 'agents.wait' : 'WaitAgents'} using runIds from runs[].runId (omit timeoutMs; never poll). Timeouts leave workers running.`
+        ? 'Use WaitAgents sparingly—only to explicitly join background runs after finishing your own work (call with {} or runIds; defaults to waiting for all targets, waking early on worker questions or user corrections; never poll).'
+        : `Use ${bridge ? 'agents.wait' : 'WaitAgents'} sparingly—only to explicitly join background runs via runs[].runId after finishing your own work (defaults to waiting for all targets unless interrupted by a worker question; omit timeoutMs and never poll). Timeouts leave workers running.`
     )
   if (names.has('SendAgent'))
     lines.push(

@@ -420,12 +420,13 @@ function buildSpawnAgentDeclarationSchema(options: SpawnAgentDeclarationOptions 
   })
 
   if (!foregroundOnly) {
-    if (!managedDelegation) {
-      declarationSchema = declarationSchema.extend({
-        background: z.boolean().optional().describe('Run in background and return runIds.')
-      })
-    }
     declarationSchema = declarationSchema.extend({
+      background: z
+        .boolean()
+        .optional()
+        .describe(
+          'Omit to run all agents in parallel and wait for their results directly. Set background:true only when you have independent work to do concurrently or the user explicitly asked for background execution.'
+        ),
       detached: z
         .boolean()
         .optional()

@@ -183,10 +183,10 @@ function createSpawnAgentTool(
 ) {
   const descriptionParts = [
     foregroundOnly
-      ? 'Run one or a parallel batch of foreground workers via agents: [{ role, task, ... }]. Retry only unstarted indices in launchErrors.'
+      ? 'Run one or a parallel batch of foreground workers via agents: [{ role, task, ... }]. All assignments run concurrently and return their results directly. Retry only unstarted indices in launchErrors.'
       : managedDelegation
-        ? 'Spawn one or a parallel batch of subagents via agents: [{ role, task, ... }]. Track pending runs by runs[].runId and retry only unstarted indices in launchErrors.'
-        : 'Spawn one or a parallel batch of subagents via agents: [{ role, task, ... }]. Set background:true for concurrent runs, track runs[].runId, and retry only unstarted indices in launchErrors.'
+        ? 'Run one or a parallel batch of subagents via agents: [{ role, task, ... }]. Runs all assignments concurrently in foreground by default and returns their results directly (no follow-up WaitAgents needed). Set background:true only when you have independent concurrent work or the user asks for background execution; background runs wake you automatically on completion or questions. Retry only unstarted indices in launchErrors.'
+        : 'Run one or a parallel batch of subagents via agents: [{ role, task, ... }]. Runs all assignments concurrently in foreground by default and returns their results directly (no follow-up WaitAgents needed). Set background:true only when you have independent concurrent work or the user asks for background execution; track pending runs via runs[].runId. Retry only unstarted indices in launchErrors.'
   ]
   if (writableWorkers) {
     descriptionParts.push(
@@ -273,9 +273,9 @@ function createWaitAgentsTool(orchestrator: AgentOrchestrationPort, managed = fa
   return defineAgentTool({
     name: 'WaitAgents',
     description: managed
-      ? 'Wait for the next worker message or completion (call with {} or filter by runIds/mode). Answer pending questions before waiting again.'
-      : 'Wait for background runs[].runId to complete or message; omit timeoutMs to avoid polling. Timeouts leave workers running.',
-    promptSnippet: 'Await completion of background subagents.',
+      ? 'Join active background subagents only after finishing your own work (call with {} or runIds; defaults to mode:"all", waking early on worker questions or user steering; never poll). Ending your step without calling this also waits automatically.'
+      : 'Join background runs[].runId only after finishing your own work (defaults to mode:"all", waking early on worker questions; omit timeoutMs and never poll). Timeouts leave workers running.',
+    promptSnippet: 'Join active background subagents (defaults to all; wakes on questions).',
     inputSchema: managed ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema,
     prepareArguments(raw) {
       const input = prepareWaitArguments(raw)

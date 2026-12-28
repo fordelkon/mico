@@ -605,5 +605,32 @@ describe('buildSystemPrompt', () => {
     })
     expect(withSummary).toContain('MCP namespaces: mcp.tracker')
     expect(withSummary).toContain('Core signatures: tools.read(args)')
+
+    const managedPrompt = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [
+        ...CORE_FOUR_TOOLS,
+        { name: 'SpawnAgent' },
+        { name: 'SendAgent' },
+        { name: 'WaitAgents' }
+      ],
+      codeMode: { managedDelegation: true }
+    })
+    expect(managedPrompt).toContain(
+      'All assignments run in parallel and return their results directly in one step'
+    )
+    expect(managedPrompt).toContain('Pass background:true only when you have independent')
+    expect(managedPrompt).toContain('ending your step pauses automatically and wakes you')
+    expect(managedPrompt).toContain('Use WaitAgents sparingly')
+
+    const noWaitPrompt = buildSystemPrompt({
+      preset: 'standard',
+      cwd: '/repo',
+      tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
+      codeMode: { managedDelegation: true }
+    })
+    expect(noWaitPrompt).not.toContain('Use foreground workers only.')
+    expect(noWaitPrompt).toContain('ending your step pauses automatically and wakes you')
   })
 })

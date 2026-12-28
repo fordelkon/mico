@@ -281,5 +281,21 @@ describe('1:1 Code Mode SDK generator', () => {
     expect(hybridSummary.promptBlock).not.toContain('Core SDK signatures:')
     expect(hybridSummary.promptBlock).toContain('mcp.github_cloud')
     expect(hybridSummary.promptBlock).toContain('Return values:')
+
+    const managedDescriptors = buildSyntheticSdkDescriptors({
+      includeAgents: ['spawn', 'wait'],
+      managedDelegation: true
+    })
+    const managedSpawn = managedDescriptors.find((item) => item.name === 'agents.spawn')!
+    const managedWait = managedDescriptors.find((item) => item.name === 'agents.wait')!
+    expect(renderCompactToolSignature(managedSpawn, { managedDelegation: true })).toContain(
+      'background?: boolean'
+    )
+    expect(renderCompactToolSignature(managedWait, { managedDelegation: true })).not.toContain(
+      'timeoutMs'
+    )
+    expect(renderCompactToolSignature(managedWait, { managedDelegation: false })).toContain(
+      'timeoutMs?: number'
+    )
   })
 })

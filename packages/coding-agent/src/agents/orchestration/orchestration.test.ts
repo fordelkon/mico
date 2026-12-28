@@ -2415,4 +2415,208 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       await pool.cleanupAll()
     }
   })
+
+  it('user spawns a managed parallel batch when background is omitted, then all workers settle in foreground', async () => {
+    const cwd = await createTemporaryWorkspace('mico-fg-parallel-batch-')
+    const { registry } = buildParentRegistry(cwd)
+    const started: string[] = []
+    const bothStarted = Promise.withResolvers<void>()
+    const releaseBoth = Promise.withResolvers<void>()
+    const seenToolNames: string[][] = []
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'fg-parallel-batch',
+      managedDelegation: true,
+      parentOrchestrationTools: ['SpawnAgent', 'SendAgent', 'WaitAgents'],
+      parentRegistry: registry,
+      forkStaggerMs: 0,
+      getForkContext: () => ({
+        messages: [
+          { role: 'system', parts: [{ type: 'text', text: 'Shared parent system.' }] },
+          { role: 'user', parts: [{ type: 'text', text: 'Warm context.' }] }
+        ]
+      }),
+      provider: makeProvider(async (request) => {
+        seenToolNames.push((request.tools ?? []).map((tool) => tool.name))
+        const text = collectTextFromRequest(request)
+        const tag = /BATCH_(\w+)/.exec(text)?.[1] ?? 'UNKNOWN'
+        started.push(tag)
+        if (started.length === 2) bothStarted.resolve()
+        if (tag === 'A' || tag === 'B') await releaseBoth.promise
+        return streamParts(textChunk(`Result ${tag}`), finishPart('stop'))
+      })
+    })
+    const closeTurn = coordinator.openParentTurn(
+      () => true,
+      () => false
+    )
+    try {
+      // Isolated parallel batch runs concurrently and settles directly in foreground.
+      const batchPromise = coordinator.spawn(
+        {
+          agents: [
+            { role: 'explorer', task: 'Run BATCH_A' },
+            { role: 'explorer', task: 'Run BATCH_B' }
+          ]
+        },
+        { receiveMessages: true }
+      )
+      await bothStarted.promise
+      expect(started.sort()).toEqual(['A', 'B'])
+      releaseBoth.resolve()
+      const isolated = await batchPromise
+      expect(isolated.runs).toMatchObject([
+        { status: 'settled', state: 'completed', summary: 'Result A' },
+        { status: 'settled', state: 'completed', summary: 'Result B' }
+      ])
+      expect(seenToolNames.slice(0, 2).every((names) => names.includes('MessageParent'))).toBe(true)
+
+      // Fork parallel batch also awaits in foreground without injecting MessageParent into the cached tool prefix.
+      seenToolNames.length = 0
+      const forked = await coordinator.spawn(
+        {
+          agents: [
+            { role: 'explorer', task: 'Run BATCH_F1', contextMode: 'fork' },
+            { role: 'explorer', task: 'Run BATCH_F2', contextMode: 'fork' }
+          ]
+        },
+        { receiveMessages: true }
+      )
+      expect(forked.runs).toMatchObject([
+        {
+          status: 'settled',
+          state: 'completed',
+          effectiveContextMode: 'fork',
+          summary: 'Result F1'
+        },
+        {
+          status: 'settled',
+          state: 'completed',
+          effectiveContextMode: 'fork',
+          summary: 'Result F2'
+        }
+      ])
+      expect(seenToolNames.every((names) => !names.includes('MessageParent'))).toBe(true)
+    } finally {
+      releaseBoth.resolve()
+      closeTurn()
+      await coordinator.drain()
+    }
+  })
+
+  it('user interrupts a foreground batch when a worker asks or steering arrives, then active siblings promote', async () => {
+    const cwd = await createTemporaryWorkspace('mico-fg-batch-promote-')
+    const { registry } = buildParentRegistry(cwd)
+    const fastSettled = Promise.withResolvers<void>()
+    const slowStarted = Promise.withResolvers<void>()
+    const slowRelease = Promise.withResolvers<void>()
+    const askRelease = Promise.withResolvers<void>()
+
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'fg-batch-promote',
+      managedDelegation: true,
+      parentOrchestrationTools: ['SpawnAgent', 'SendAgent'],
+      parentRegistry: registry,
+      provider: makeProvider(async (request) => {
+        const text = collectTextFromRequest(request)
+        if (text.includes('FAST_DONE')) {
+          return streamParts(textChunk('Fast result'), finishPart('stop'))
+        }
+        if (text.includes('ASK_PARENT')) {
+          if (!request.messages.some((m) => m.role === 'tool')) {
+            await fastSettled.promise
+            return streamParts(
+              toolCallChunk('ask-1', 'MessageParent', {
+                message: 'Need direction?',
+                waitForReply: true
+              }),
+              finishPart('tool-calls')
+            )
+          }
+          await askRelease.promise
+          return streamParts(textChunk('Answered result'), finishPart('stop'))
+        }
+        slowStarted.resolve()
+        await slowRelease.promise
+        return streamParts(textChunk('Slow result'), finishPart('stop'))
+      }),
+      eventSink: {
+        emit(event) {
+          if (
+            event.type === 'run_snapshot' &&
+            event.run.task.includes('FAST_DONE') &&
+            event.run.state === 'completed'
+          ) {
+            fastSettled.resolve()
+          }
+        }
+      }
+    })
+    const closeTurn = coordinator.openParentTurn(
+      () => true,
+      () => false
+    )
+    try {
+      // 1. Question from one worker promotes the still-running sibling while preserving the settled sibling's result.
+      const qBatch = await coordinator.spawn(
+        {
+          agents: [
+            { role: 'explorer', task: 'FAST_DONE' },
+            { role: 'explorer', task: 'ASK_PARENT' }
+          ]
+        },
+        { receiveMessages: true }
+      )
+      expect(qBatch.runs[0]).toMatchObject({
+        status: 'settled',
+        state: 'completed',
+        summary: 'Fast result'
+      })
+      expect(qBatch.runs[1]).toMatchObject({
+        status: 'running_in_background',
+        promotedToBackground: true
+      })
+      const askRunId = qBatch.runs[1].runId
+      const [pendingMsg] = coordinator.pendingWorkerMessages()
+      expect(pendingMsg).toMatchObject({
+        runId: askRunId,
+        message: 'Need direction?',
+        waitForReply: true
+      })
+      await coordinator.send(
+        { runId: askRunId, message: 'Proceed.', replyTo: pendingMsg.messageId, wait: false },
+        { receiveMessages: true }
+      )
+      askRelease.resolve()
+      expect(await coordinator.wait({ runIds: [askRunId] })).toMatchObject({
+        completed: [{ runId: askRunId, state: 'completed', summary: 'Answered result' }]
+      })
+
+      // 2. promoteForegroundWorkers() promotes active foreground workers non-destructively and returns promoted count.
+      const slowBatchPromise = coordinator.spawn(
+        {
+          agents: [{ role: 'explorer', task: 'SLOW_WORKER' }]
+        },
+        { receiveMessages: true }
+      )
+      await slowStarted.promise
+      expect(coordinator.promoteForegroundWorkers()).toBe(1)
+      expect(coordinator.promoteForegroundWorkers()).toBe(0)
+      const slowBatch = await slowBatchPromise
+      expect(slowBatch.runs[0]).toMatchObject({
+        status: 'running_in_background',
+        promotedToBackground: true
+      })
+      slowRelease.resolve()
+      expect(await coordinator.wait({ runIds: [slowBatch.runs[0].runId] })).toMatchObject({
+        completed: [{ runId: slowBatch.runs[0].runId, state: 'completed', summary: 'Slow result' }]
+      })
+    } finally {
+      fastSettled.resolve()
+      askRelease.resolve()
+      slowRelease.resolve()
+      closeTurn()
+      await coordinator.drain()
+    }
+  })
 })

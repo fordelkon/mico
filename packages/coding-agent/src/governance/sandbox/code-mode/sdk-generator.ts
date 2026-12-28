@@ -1,8 +1,8 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type { CodeModeLoadout } from '@mico/protocol'
 import {
-  ManagedSpawnAgentSpecSchema,
   ManagedSendAgentInputSchema,
+  ManagedSpawnAgentSpecSchema,
   ManagedWaitAgentsInputSchema,
   McpCallResultSchema,
   SendAgentInputSchema,
@@ -15,8 +15,8 @@ import * as z from 'zod'
 import type { CodeModeToolDescriptor } from '../../../ports/code-mode'
 import {
   jsonSchemaToTypeScript,
-  toToolOutputJsonSchema,
-  type McpStubToolDescriptor
+  type McpStubToolDescriptor,
+  toToolOutputJsonSchema
 } from './schema-to-ts'
 import type {
   CodeModeAgentOp,
@@ -97,7 +97,9 @@ function spawnDeclaration(managed: boolean) {
   const taskSchema = managed ? ManagedSpawnAgentSpecSchema : SpawnAgentSpecSchema
   const permissions = '"sandboxMode" | "approvalMode"'
   const shared = managed ? permissions : permissions + ' | "maxSteps" | "timeoutMs"'
-  const modes = managed ? '' : 'background?: boolean; runInBackground?: boolean; '
+  const modes = managed
+    ? 'background?: boolean; '
+    : 'background?: boolean; runInBackground?: boolean; '
   return [
     `  type SpawnTask = ${agentInput(taskSchema)};`,
     `  type SpawnBatch = Pick<SpawnTask, ${shared}> & { agents: SpawnTask[]; task?: never };`,
@@ -675,14 +677,15 @@ function renderCompactAgentSignature(op: CodeModeAgentOp, managed: boolean): str
     return 'agents.list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>'
   }
   if (op === 'spawn') {
-    const bg = managed ? '' : 'background?: boolean; '
-    return `agents.spawn(input: { role?: string; task?: string; agents?: SpawnTask[]; ${bg}detached?: boolean }): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; summary?: string }>; launchErrors?: Array<{ index: number; error: string }> }>`
+    return 'agents.spawn(input: { role?: string; task?: string; agents?: SpawnTask[]; background?: boolean; detached?: boolean }): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; summary?: string }>; launchErrors?: Array<{ index: number; error: string }> }>'
   }
   if (op === 'send') {
     return 'agents.send(input: { runId: string; message: string; replyTo?: string; wait?: boolean }): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>'
   }
   if (op === 'wait') {
-    return 'agents.wait(input: { runIds?: string[]; mode?: "all" | "any"; timeoutMs?: number }): Promise<{ completed: WaitResult[]; pending: WaitResult[]; timedOut: boolean }>'
+    return managed
+      ? 'agents.wait(input: { runIds?: string[]; mode?: "all" | "any" }): Promise<{ completed: WaitResult[]; pending: WaitResult[]; timedOut: boolean }>'
+      : 'agents.wait(input: { runIds: string[]; mode?: "all" | "any"; timeoutMs?: number }): Promise<{ completed: WaitResult[]; pending: WaitResult[]; timedOut: boolean }>'
   }
   return 'agents.stop(input: { runId: string; mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>'
 }
@@ -958,10 +961,15 @@ export {
   bindCodeModeDescriptors,
   buildSyntheticSdkDescriptors,
   CallMcpToolOutputSchema,
+  type CodeModePromptSummary,
   codeModeToolPath,
+  type GenerateCodeModeSdkOptions,
+  type GeneratedCodeModeSdk,
   generateCodeModeSdk,
   mcpToolDescriptor,
   normalizeLooseIdentifier,
+  type RenderCodeModePromptSummaryOptions,
+  type RenderCompactSignatureOptions,
   renderCodeModePromptSummary,
   renderCompactToolSignature,
   renderFilteredSdkDeclarations,
@@ -970,10 +978,5 @@ export {
   renderSingleToolDeclaration,
   sanitizeIdentifier,
   toCamelCaseMethodName,
-  toServerSlug,
-  type CodeModePromptSummary,
-  type GenerateCodeModeSdkOptions,
-  type GeneratedCodeModeSdk,
-  type RenderCodeModePromptSummaryOptions,
-  type RenderCompactSignatureOptions
+  toServerSlug
 }

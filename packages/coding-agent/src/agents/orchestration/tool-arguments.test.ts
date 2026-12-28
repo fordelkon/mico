@@ -82,9 +82,13 @@ describe('Subagent tool arguments', () => {
       ])
       const launch = registry.definitions.find(({ name }) => name === 'SpawnAgent')
       expect(launch?.inputSchema).toMatchObject({
-        properties: { detached: { type: 'boolean' }, agents: { type: 'array' } }
+        properties: {
+          background: { type: 'boolean' },
+          detached: { type: 'boolean' },
+          agents: { type: 'array' }
+        }
       })
-      expect(JSON.stringify(launch?.inputSchema)).not.toMatch(/maxSteps|timeoutMs|background/)
+      expect(JSON.stringify(launch?.inputSchema)).not.toMatch(/maxSteps|timeoutMs/)
     } finally {
       await coordinator?.drain()
       await worktreePool.cleanupAll()
@@ -125,13 +129,26 @@ describe('Subagent tool arguments', () => {
       { task: 'Inspect', budget: { maxSteps: 5, timeoutMs: 30_000 } },
       { task: 'Verify', budget: { maxSteps: 5, timeoutMs: 30_000 } }
     ])
+    expect(result.result.output).toContain('background')
     expect(result.result.output).toContain('detached')
-    expect(result.result.output).not.toMatch(/maxSteps|timeoutMs|background|runInBackground/)
+    expect(result.result.output).not.toMatch(/maxSteps|timeoutMs|runInBackground/)
   })
 
   it('user asks for an early reply when delegating, then work can finish later', async () => {
     const { call, store } = await createRegistry(true)
     const launched = await call('SpawnAgent', { task: 'Inspect', detached: true })
+    expect(launched.trace.details).toMatchObject({ status: 'running_in_background' })
+    const [{ runId }] = store.listRuns()
+    const report = await call('WaitAgents', { runIds: [runId] })
+    expect(report.trace.details).toMatchObject({ completed: [{ runId, summary: 'First report' }] })
+  })
+
+  it('user sets background:true in managed delegation when spawning, then background flag is preserved', async () => {
+    const { call, store } = await createRegistry(true)
+    const launched = await call('SpawnAgent', {
+      agents: [{ task: 'Inspect' }],
+      background: true
+    })
     expect(launched.trace.details).toMatchObject({ status: 'running_in_background' })
     const [{ runId }] = store.listRuns()
     const report = await call('WaitAgents', { runIds: [runId] })

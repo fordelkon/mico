@@ -741,9 +741,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const managed = this.#workerUpdates.interactive && context?.receiveMessages === true
     const runInBackground =
       !this.#options.foregroundOnly &&
-      (input.background === true ||
-        input.runInBackground === true ||
-        (managed && (specs.length > 1 || specs[0]?.contextMode === 'fork')))
+      (input.background === true || input.runInBackground === true || input.detached === true)
     const promoteOnMessage =
       !this.#options.foregroundOnly &&
       context?.receiveMessages === true &&
@@ -822,14 +820,22 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     if (!launched.length) throw failed[0].error
 
     // A foreground batch shares one tool result. Release the whole batch when a
-    // child needs the parent, including updates sent while siblings registered.
+    // child needs the parent, including updates or steering sent while siblings registered.
     const awaitBatch = async () => {
+      const promoteBatch = (): void => {
+        if (context?.signal?.aborted) return
+        for (const { handle } of launched) handle.promoteToBackground()
+      }
       const unsubscribe = promoteOnMessage
-        ? this.watchParentInput(new Set(launched.map(({ handle }) => handle.runId)), () => {
-            if (context?.signal?.aborted) return
-            for (const { handle } of launched) handle.promoteToBackground()
-          })
+        ? this.watchParentInput(new Set(launched.map(({ handle }) => handle.runId)), promoteBatch)
         : undefined
+      if (
+        !this.#options.foregroundOnly &&
+        this.#currentDepth === 0 &&
+        this.#parentSteering?.signal.aborted
+      ) {
+        promoteBatch()
+      }
       try {
         return await Promise.all(launched.map((entry) => entry.awaitForegroundOrPromotion()))
       } finally {
@@ -1201,8 +1207,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   }
 
   setParentSteeringPending(pending: boolean): void {
-    if (pending) (this.#parentSteering ??= new AbortController()).abort()
-    else this.#parentSteering = undefined
+    if (pending) {
+      ;(this.#parentSteering ??= new AbortController()).abort()
+      this.promoteForegroundWorkers()
+    } else {
+      this.#parentSteering = undefined
+    }
   }
 
   private watchParentInput(runIds: ReadonlySet<string>, wake: () => void): () => void {
@@ -1274,7 +1284,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     if (!automatic && uniqueIds.size === 0) {
       throw new ToolValidationError('WaitAgents requires at least one non-empty runId.')
     }
-    const mode = input.mode ?? (automatic ? 'any' : 'all')
+    const mode = input.mode ?? 'all'
 
     const collectSnapshot = async (
       watch?: Promise<SubagentRunOutcome>[]
@@ -1311,8 +1321,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
     if (
       activePromises.length === 0 ||
-      (mode === 'any' && initial.completed.length > 0) ||
-      (automatic && this.#workerUpdates.hasReport)
+      (mode === 'any' &&
+        (initial.completed.length > 0 || (automatic && this.#workerUpdates.hasReport)))
     ) {
       return result(initial, false)
     }
@@ -1418,6 +1428,21 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const live = this.getOwnedLiveHandle(runId.trim())
     if (!live) return false
     return live.promoteToBackground()
+  }
+
+  promoteForegroundWorkers(): number {
+    if (this.#options.foregroundOnly) return 0
+    let promoted = 0
+    for (const handle of this.#treeState.liveHandles.values()) {
+      if (
+        this.ownsRun(handle.getRecord()) &&
+        !handle.isBackground &&
+        handle.promoteToBackground()
+      ) {
+        promoted += 1
+      }
+    }
+    return promoted
   }
 
   async inspectWorktreeDiff(
@@ -2168,8 +2193,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       params.delegationDepth === 1 &&
       !this.#options.onAfterDelegate &&
       params.profile.allowedTools.includes('MessageParent') &&
-      controls?.includes('WaitAgents') &&
-      controls.includes('SendAgent')
+      controls?.includes('SendAgent') &&
+      (controls.includes('WaitAgents') || controls.includes('SpawnAgent'))
         ? this.#workerUpdates
         : undefined
     const messageParent = updates?.tool(

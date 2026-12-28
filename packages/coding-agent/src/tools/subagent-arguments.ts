@@ -75,7 +75,6 @@ function prepareSpawnArguments(raw: JsonObject, managedDelegation = false): Json
     'detached'
   ])
   if (managedDelegation) {
-    if (result.background === false) delete result.background
     if (result.detached === true && result.background === undefined) result.background = true
   }
   if (Array.isArray(result.agents)) {

@@ -9,18 +9,10 @@ import * as z from 'zod'
 import {
   InMemorySubagentRunStore,
   isSettledSubagentState,
-  subagentSettlementKey,
   type SubagentCoordinator,
-  type SubagentForkContext
+  type SubagentForkContext,
+  subagentSettlementKey
 } from '../../agents/orchestration'
-import {
-  ensureSessionCodeModeStore,
-  ensureSubagentRunStore,
-  ensureSubagentTreeState,
-  formatBackgroundSubagentNotice,
-  recordSessionCodeModeMetrics,
-  type SessionTurnState
-} from '../session-runtime'
 import { estimateTextTokens } from '../../context/context-estimator'
 import { computeFoldableSpans } from '../../context/foldable-spans'
 import type { TurnObservations } from '../../context/observations'
@@ -34,7 +26,7 @@ import type {
   SubagentEventSink,
   SubagentRunStorePort
 } from '../../ports'
-import { registerTool, type RegisteredAgentTool } from '../../tools/contract'
+import { type RegisteredAgentTool, registerTool } from '../../tools/contract'
 import type { McpTool } from '../../tools/mcp-tools'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import type {
@@ -46,15 +38,23 @@ import type {
   ToolRegistry
 } from '../../tools/registry'
 import { RECORD_TASK_PROGRESS } from '../../tools/task-progress-tool'
+import type { FileActivity } from '../../workspace/file-activity'
+import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import {
-  createWorkspaceTools,
+  ensureSessionCodeModeStore,
+  ensureSubagentRunStore,
+  ensureSubagentTreeState,
+  formatBackgroundSubagentNotice,
+  recordSessionCodeModeMetrics,
+  type SessionTurnState
+} from '../session-runtime'
+import {
   type CodeModePromptSummary,
+  createWorkspaceTools,
   type SubagentWiringOptions,
   type WorkspaceCodeModeOptions,
   type WorkspaceToolOptions
 } from '../workspace-tools'
-import type { FileActivity } from '../../workspace/file-activity'
-import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import { surfaceFileMemoryHints } from './memory-hints'
 import type { PlanFenceGate } from './plan-fence-gate'
 import { collectFoldedCallIds } from './ring-assembly'
@@ -667,13 +667,16 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       : baseRegistry
 
   const tools = registry?.definitions.map((tool) => tool.name).sort()
+  const hasSubagentOrchestration = Boolean(
+    tools?.includes('SpawnAgent') || tools?.includes('WaitAgents')
+  )
   // A later turn may use a different exit hook. Keep reviewed reports behind an explicit wait.
   if (
     configuredSubagents?.enabled !== false &&
     !configuredSubagents?.foregroundOnly &&
     !configuredSubagents?.onAfterDelegate &&
     !toolOptions.delegateTask?.onAfterDelegate &&
-    tools?.includes('WaitAgents')
+    hasSubagentOrchestration
   ) {
     // Capture the originating policy once. A later, more restricted turn must not
     // receive background output from this turn just because it shares a session.
@@ -708,5 +711,5 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   }
 }
 
-export { buildTurnToolRegistry, composeToolInterceptors }
 export type { BuiltTurnTools, ComposeToolInterceptorsOptions }
+export { buildTurnToolRegistry, composeToolInterceptors }

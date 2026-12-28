@@ -638,9 +638,10 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     )
     expect(managedText).not.toContain('$ref')
     expect(managedText).not.toContain('$defs')
+    expect(managedText).toContain('"background"')
     expect(managedText).toContain('"detached"')
     expect(managedText).toContain('"ownedPaths"')
-    expect(managedText).not.toMatch(/"(maxSteps|timeoutMs|background|premises)"/)
+    expect(managedText).not.toMatch(/"(maxSteps|timeoutMs|premises)"/)
 
     const fgSendText = JSON.stringify(
       z.toJSONSchema(ForegroundSendAgentDeclarationSchema, { io: 'input' })

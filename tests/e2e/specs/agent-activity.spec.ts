@@ -138,6 +138,7 @@ test('user reviews parallel research, handoff, and a read chain when restarting,
     name: 'SpawnAgent',
     id: 'investigate',
     input: {
+      background: true,
       agents: [
         { role: 'explorer', contextMode: 'isolated', task: 'Trace session loading' },
         { role: 'explorer', contextMode: 'isolated', task: 'Check restart coverage' }

@@ -1,26 +1,26 @@
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionCompactionDecision } from '@mico/protocol'
 import * as z from 'zod'
-import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
+import type { SubagentCoordinator, SubagentForkContext } from '../../agents/orchestration'
+import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
 import {
-  ProjectionTraceCollector,
   type ClassifyHistoryEntryOptions,
-  type ContextBuilder
+  type ContextBuilder,
+  ProjectionTraceCollector
 } from '../../context/context-builder'
 import type { TurnObservations } from '../../context/observations'
-import { prepareTurnInput, type ActiveContextFold } from '../../context/provider-input'
+import { type ActiveContextFold, prepareTurnInput } from '../../context/provider-input'
 import { ReplayAnchors } from '../../context/replay-anchors'
 import type { ExtensionRunner } from '../../extensions/runner'
 import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { ToolRegistry } from '../../tools/registry'
-import type { SubagentCoordinator, SubagentForkContext } from '../../agents/orchestration'
-import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
+import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import type { PlanFenceGate } from './plan-fence-gate'
-import { recordStepProjectionSnapshot, type ProjectionTurnBinding } from './projection-recorder'
+import { type ProjectionTurnBinding, recordStepProjectionSnapshot } from './projection-recorder'
 import { admitOptionalReferences, createInitialOptionalDecisions } from './reference-admission'
 import {
   buildInitialDynamicExtras,
@@ -168,7 +168,10 @@ function createPreparedTurnContext(
   const stagedMessages = new Set<WorkerMessage>()
   const backgroundNoticePolicy = (): string | undefined => {
     if (!deps.noticePolicyKey || activeTools?.hasAnyExecutionGate()) return
-    if (activeTools && !activeTools.getActiveTools().includes('WaitAgents')) return
+    if (activeTools) {
+      const names = activeTools.getActiveTools()
+      if (!names.includes('SpawnAgent') && !names.includes('WaitAgents')) return
+    }
     return deps.noticePolicyKey
   }
   const hasPendingNotices = (): boolean => {
