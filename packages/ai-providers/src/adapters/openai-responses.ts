@@ -13,27 +13,27 @@ import type {
   ProviderUsage
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import {
-  assertProviderResponse,
-  ProviderError,
-  providerApiError
-} from '../transport/provider-error'
-import {
-  createRequestNegotiator,
-  type OptionalRequestFeature
-} from '../transport/request-negotiator'
+import { clampPromptCacheKey } from '../replay/identifiers'
 import { parseEvent } from '../streaming/event-parse'
 import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
 import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
-import { clampPromptCacheKey } from '../replay/identifiers'
+import {
+  assertProviderResponse,
+  ProviderError,
+  providerApiError
+} from '../transport/provider-error'
 import {
   applyExtraBody,
   createOpenAIRequestHeaders,
   mergeHeaderRecords
 } from '../transport/request-context'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature
+} from '../transport/request-negotiator'
 
 type OpenAIResponsesConfiguration = Extract<
   ChatProviderConfiguration,
@@ -326,7 +326,8 @@ function createOpenAIResponsesProvider(
             }
           }
           if (maxTokens !== undefined) body.max_output_tokens = maxTokens
-          const reasoningEnabled = variant.includeThinking && thinkingEffort !== 'none'
+          const effectiveEffort = variant.thinkingEffortOverride ?? thinkingEffort
+          const reasoningEnabled = variant.includeThinking && effectiveEffort !== 'none'
           // Reasoning models reject explicit sampling controls when reasoning is enabled.
           if (!reasoningEnabled) {
             if (temperature !== undefined) body.temperature = temperature
@@ -344,7 +345,7 @@ function createOpenAIResponsesProvider(
           ) {
             body.include = ['reasoning.encrypted_content']
           }
-          if (variant.includeThinking) body.reasoning = { effort: thinkingEffort, summary: 'auto' }
+          if (variant.includeThinking) body.reasoning = { effort: effectiveEffort, summary: 'auto' }
 
           const headers = createOpenAIRequestHeaders({
             apiKey: configuration.apiKey,

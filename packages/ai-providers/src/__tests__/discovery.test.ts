@@ -239,4 +239,59 @@ describe('discoverModels', () => {
       }
     ])
   })
+
+  it('user discovers models when reasoning levels are advertised, then valid levels populate capabilities', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: 'reasoner-top',
+              supported_reasoning_levels: ['high', 'low', 'none', 'max', 'LOW', 'bogus']
+            },
+            {
+              id: 'reasoner-alias',
+              reasoning_levels: ['xhigh', 'medium']
+            },
+            {
+              id: 'reasoner-nested',
+              capabilities: { reasoning_levels: ['low', 'high'] }
+            },
+            {
+              id: 'non-reasoner',
+              supported_reasoning_levels: ['none', 'unsupported']
+            }
+          ]
+        }),
+        { headers: { 'content-type': 'application/json' } }
+      )
+    )
+
+    await expect(
+      discoverModels(
+        { provider: 'openai-compatible', baseUrl: 'https://gateway.example/v1' },
+        { fetch }
+      )
+    ).resolves.toEqual([
+      {
+        modelId: 'reasoner-top',
+        displayName: 'reasoner-top',
+        capabilities: { reasoning: true, reasoningLevels: ['low', 'high'] }
+      },
+      {
+        modelId: 'reasoner-alias',
+        displayName: 'reasoner-alias',
+        capabilities: { reasoning: true, reasoningLevels: ['medium', 'xhigh'] }
+      },
+      {
+        modelId: 'reasoner-nested',
+        displayName: 'reasoner-nested',
+        capabilities: { reasoning: true, reasoningLevels: ['low', 'high'] }
+      },
+      {
+        modelId: 'non-reasoner',
+        displayName: 'non-reasoner'
+      }
+    ])
+  })
 })

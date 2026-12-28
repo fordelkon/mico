@@ -1,16 +1,10 @@
 import type { ThinkingSelection } from '../contracts'
-import { responseHasContextOverflow } from './provider-error'
 import { isOptimisticThinkingEffort } from '../thinking-preferences'
-
-type OptionalRequestFeature =
-  | 'cacheControl'
-  | 'cacheControlTtl'
-  | 'promptCacheKey'
-  | 'promptCacheRetention'
-  | 'reasoningEncryptedContent'
-  | 'streamOptions'
-  | 'thinkingDisabled'
-  | 'toolChoiceNone'
+import {
+  inspectParameterRejection,
+  type OptionalRequestFeature,
+  type ParameterRejectionHint
+} from './provider-error'
 
 /**
  * One attempt's request aspects. Adapters apply these flags when building
@@ -103,7 +97,9 @@ function createInitialCandidate(
     isNegotiatedThinkingEffort(thinkingEffort) &&
     !memory.rejectedEfforts.has(thinkingEffort)
   const activeDowngradedEffort =
-    optimistic && !memory.thinkingFallbackRejected && thinkingEffort !== null
+    optimistic &&
+    thinkingEffort !== null &&
+    (thinkingEffort === 'none' || !memory.thinkingFallbackRejected)
       ? memory.downgradedEfforts.get(thinkingEffort)
       : undefined
   return {
@@ -118,6 +114,91 @@ function createInitialCandidate(
       commitRejectedEffort: false
     }
   }
+}
+
+function candidateKey(candidate: NegotiatedCandidate): string {
+  const disabled = [...candidate.disabledFeatures].sort().join(',')
+  return `${candidate.includeThinking ? '1' : '0'}|${candidate.useFallbackThinking ? '1' : '0'}|${candidate.thinkingEffortOverride ?? ''}|${disabled}`
+}
+
+function sameThinkingMode(a: NegotiatedCandidate, b: NegotiatedCandidate): boolean {
+  return (
+    a.includeThinking === b.includeThinking &&
+    a.useFallbackThinking === b.useFallbackThinking &&
+    a.thinkingEffortOverride === b.thinkingEffortOverride
+  )
+}
+
+function sameDisabledFeatures(a: NegotiatedCandidate, b: NegotiatedCandidate): boolean {
+  if (a.disabledFeatures.size !== b.disabledFeatures.size) return false
+  for (const feature of a.disabledFeatures) {
+    if (!b.disabledFeatures.has(feature)) return false
+  }
+  return true
+}
+
+function isExactFeatureAddition(
+  candidate: NegotiatedCandidate,
+  current: NegotiatedCandidate,
+  feature: OptionalRequestFeature
+): boolean {
+  if (current.disabledFeatures.has(feature) || !candidate.disabledFeatures.has(feature)) {
+    return false
+  }
+  if (candidate.disabledFeatures.size !== current.disabledFeatures.size + 1) return false
+  for (const existing of current.disabledFeatures) {
+    if (!candidate.disabledFeatures.has(existing)) return false
+  }
+  return true
+}
+
+function candidatePriority(
+  candidate: NegotiatedCandidate,
+  current: NegotiatedCandidate,
+  hint: ParameterRejectionHint
+): number {
+  if (hint.kind === 'thinking_disabled_unsupported' || hint.kind === 'thinking_unsupported') {
+    if (!sameThinkingMode(candidate, current) && sameDisabledFeatures(candidate, current)) return 0
+    if (
+      sameThinkingMode(candidate, current) &&
+      isExactFeatureAddition(candidate, current, 'thinkingDisabled')
+    ) {
+      return 0
+    }
+    if (
+      !sameThinkingMode(candidate, current) ||
+      candidate.disabledFeatures.has('thinkingDisabled')
+    ) {
+      return 1
+    }
+    return 2
+  }
+  if (hint.kind === 'feature') {
+    const sameThinking = sameThinkingMode(candidate, current)
+    if (sameThinking && isExactFeatureAddition(candidate, current, hint.feature)) return 0
+    if (sameThinking && candidate.disabledFeatures.has(hint.feature)) return 1
+    if (candidate.disabledFeatures.has(hint.feature)) return 2
+    return 3
+  }
+  return 0
+}
+
+function pickPrioritizedCandidate(
+  untried: readonly NegotiatedCandidate[],
+  current: NegotiatedCandidate,
+  hint: ParameterRejectionHint
+): NegotiatedCandidate | undefined {
+  let best: NegotiatedCandidate | undefined
+  let bestPriority = Number.POSITIVE_INFINITY
+  for (const candidate of untried) {
+    const priority = candidatePriority(candidate, current, hint)
+    if (priority < bestPriority) {
+      best = candidate
+      bestPriority = priority
+      if (priority === 0) break
+    }
+  }
+  return best
 }
 
 async function attemptWithAuthFallback(
@@ -155,20 +236,79 @@ async function retryParameterVariants(
   let { response, candidate } = initial
   if (response.status !== 400 && response.status !== 422) return { response, candidate }
 
-  const candidates = buildFallbackCandidates({
-    optimistic: initial.optimistic,
-    thinkingEffort: request.thinkingEffort,
-    fallbackAdaptiveEffort: request.fallbackAdaptiveEffort,
-    activeDowngradedEffort: candidate.thinkingEffortOverride,
-    supportsFallbackThinking: options.supportsFallbackThinking,
-    thinkingFallbackRejected: memory.thinkingFallbackRejected,
-    rejectedFeatures: memory.rejectedFeatures,
-    remainingFeatures: collectRemainingFeatures(request.features ?? [], memory.rejectedFeatures)
-  })
-  for (const nextCandidate of candidates) {
-    if (response.status !== 400 && response.status !== 422) break
-    if (await responseHasContextOverflow(response, request.signal)) return { response, candidate }
+  const remainingFeatures = collectRemainingFeatures(
+    request.features ?? [],
+    memory.rejectedFeatures
+  )
+  if (!initial.optimistic && remainingFeatures.length === 0) return { response, candidate }
+
+  const triedKeys = new Set<string>([candidateKey(candidate)])
+  let allowNoneLowFallback = false
+
+  const getPool = (allowNoneLow: boolean): NegotiatedCandidate[] =>
+    buildFallbackCandidates({
+      optimistic: initial.optimistic,
+      thinkingEffort: request.thinkingEffort,
+      fallbackAdaptiveEffort: request.fallbackAdaptiveEffort,
+      activeDowngradedEffort: initial.candidate.thinkingEffortOverride,
+      allowNoneLowFallback: allowNoneLow,
+      supportsFallbackThinking: options.supportsFallbackThinking,
+      thinkingFallbackRejected: memory.thinkingFallbackRejected,
+      rejectedFeatures: memory.rejectedFeatures,
+      remainingFeatures
+    })
+
+  while (response.status === 400 || response.status === 422) {
+    const couldUnlockNoneLow =
+      !allowNoneLowFallback &&
+      initial.optimistic &&
+      request.thinkingEffort === 'none' &&
+      initial.candidate.thinkingEffortOverride === undefined &&
+      candidate.includeThinking &&
+      candidate.thinkingEffortOverride === undefined
+    const potentialPool = getPool(allowNoneLowFallback || couldUnlockNoneLow)
+    const hasPotentialUntried =
+      potentialPool.some((item) => !triedKeys.has(candidateKey(item))) ||
+      remainingFeatures.some((feature) => {
+        if (candidate.disabledFeatures.has(feature)) return false
+        const disabled = new Set(candidate.disabledFeatures)
+        disabled.add(feature)
+        return !triedKeys.has(candidateKey({ ...candidate, disabledFeatures: disabled }))
+      })
+    if (!hasPotentialUntried) break
+
+    const hint = await inspectParameterRejection(response, request.signal)
+    if (hint.kind === 'context_overflow') return { response, candidate }
+    if (
+      hint.kind === 'thinking_disabled_unsupported' &&
+      initial.optimistic &&
+      request.thinkingEffort === 'none' &&
+      initial.candidate.thinkingEffortOverride === undefined
+    ) {
+      allowNoneLowFallback = true
+    }
+
+    const pool = getPool(allowNoneLowFallback)
+    if (
+      hint.kind === 'feature' &&
+      remainingFeatures.includes(hint.feature) &&
+      !candidate.disabledFeatures.has(hint.feature)
+    ) {
+      const disabled = new Set(candidate.disabledFeatures)
+      disabled.add(hint.feature)
+      const targeted: NegotiatedCandidate = { ...candidate, disabledFeatures: disabled }
+      const targetedKey = candidateKey(targeted)
+      if (!pool.some((item) => candidateKey(item) === targetedKey)) {
+        pool.push(targeted)
+      }
+    }
+
+    const untried = pool.filter((item) => !triedKeys.has(candidateKey(item)))
+    const nextCandidate = pickPrioritizedCandidate(untried, candidate, hint)
+    if (!nextCandidate) break
+
     candidate = nextCandidate
+    triedKeys.add(candidateKey(candidate))
     request.signal?.throwIfAborted()
     void response.body?.cancel().catch(() => undefined)
     response = await request.attempt(
@@ -193,6 +333,7 @@ function commitNegotiation(
   }
   if (candidate.commitFallbackThinking) memory.thinkingFallbackRejected = true
   if (candidate.commitRejectedEffort && request.thinkingEffort !== null) {
+    memory.downgradedEfforts.delete(request.thinkingEffort)
     memory.rejectedEfforts.add(request.thinkingEffort)
   }
 }
@@ -202,6 +343,7 @@ function buildFallbackCandidates(options: {
   thinkingEffort: ThinkingSelection | null
   fallbackAdaptiveEffort?: ThinkingSelection
   activeDowngradedEffort?: ThinkingSelection
+  allowNoneLowFallback: boolean
   supportsFallbackThinking: boolean
   thinkingFallbackRejected: boolean
   rejectedFeatures: ReadonlySet<OptionalRequestFeature>
@@ -268,50 +410,116 @@ function buildFallbackCandidates(options: {
     }
   }
 
-  pushFeatureStrips({
-    includeThinking: options.optimistic,
-    useFallbackThinking: options.thinkingFallbackRejected,
-    thinkingEffortOverride: options.activeDowngradedEffort,
-    includeBaseline: false,
-    commitFallbackThinking: false,
-    commitRejectedEffort: false
-  })
+  const deferInitialStrips =
+    options.optimistic &&
+    options.thinkingEffort === 'none' &&
+    options.allowNoneLowFallback &&
+    options.activeDowngradedEffort === undefined
+
+  if (!deferInitialStrips) {
+    pushFeatureStrips({
+      includeThinking: options.optimistic,
+      useFallbackThinking: options.thinkingFallbackRejected,
+      thinkingEffortOverride: options.activeDowngradedEffort,
+      includeBaseline: false,
+      commitFallbackThinking: false,
+      commitRejectedEffort: false
+    })
+  }
 
   if (options.optimistic && options.thinkingEffort !== null) {
-    if (
-      !options.thinkingFallbackRejected &&
-      options.fallbackAdaptiveEffort !== undefined &&
-      options.activeDowngradedEffort === undefined &&
-      options.fallbackAdaptiveEffort !== options.thinkingEffort
-    ) {
+    if (options.thinkingEffort === 'none') {
+      if (options.allowNoneLowFallback && options.activeDowngradedEffort === undefined) {
+        if (!options.thinkingFallbackRejected) {
+          pushFeatureStrips({
+            includeThinking: true,
+            useFallbackThinking: false,
+            thinkingEffortOverride: 'low',
+            includeBaseline: true,
+            commitFallbackThinking: false,
+            commitDowngradedEffort: 'low',
+            commitRejectedEffort: false
+          })
+        }
+        if (options.supportsFallbackThinking) {
+          pushFeatureStrips({
+            includeThinking: true,
+            useFallbackThinking: true,
+            thinkingEffortOverride: 'low',
+            includeBaseline: true,
+            commitFallbackThinking: !options.thinkingFallbackRejected,
+            commitDowngradedEffort: 'low',
+            commitRejectedEffort: false
+          })
+        }
+      } else if (
+        options.activeDowngradedEffort !== undefined &&
+        options.supportsFallbackThinking &&
+        !options.thinkingFallbackRejected
+      ) {
+        pushFeatureStrips({
+          includeThinking: true,
+          useFallbackThinking: true,
+          thinkingEffortOverride: options.activeDowngradedEffort,
+          includeBaseline: true,
+          commitFallbackThinking: true,
+          commitDowngradedEffort: options.activeDowngradedEffort,
+          commitRejectedEffort: false
+        })
+      }
       pushFeatureStrips({
-        includeThinking: true,
-        useFallbackThinking: false,
-        thinkingEffortOverride: options.fallbackAdaptiveEffort,
+        includeThinking: false,
+        useFallbackThinking: options.thinkingFallbackRejected,
         includeBaseline: true,
         commitFallbackThinking: false,
-        commitDowngradedEffort: options.fallbackAdaptiveEffort,
-        commitRejectedEffort: false
+        commitRejectedEffort: true
       })
-    }
-    let triedFallbackThinking = options.thinkingFallbackRejected
-    if (options.supportsFallbackThinking && !options.thinkingFallbackRejected) {
-      triedFallbackThinking = true
+      if (deferInitialStrips) {
+        pushFeatureStrips({
+          includeThinking: true,
+          useFallbackThinking: options.thinkingFallbackRejected,
+          thinkingEffortOverride: undefined,
+          includeBaseline: false,
+          commitFallbackThinking: false,
+          commitRejectedEffort: false
+        })
+      }
+    } else {
+      if (
+        !options.thinkingFallbackRejected &&
+        options.fallbackAdaptiveEffort !== undefined &&
+        options.activeDowngradedEffort === undefined &&
+        options.fallbackAdaptiveEffort !== options.thinkingEffort
+      ) {
+        pushFeatureStrips({
+          includeThinking: true,
+          useFallbackThinking: false,
+          thinkingEffortOverride: options.fallbackAdaptiveEffort,
+          includeBaseline: true,
+          commitFallbackThinking: false,
+          commitDowngradedEffort: options.fallbackAdaptiveEffort,
+          commitRejectedEffort: false
+        })
+      }
+      let triedFallbackThinking = options.thinkingFallbackRejected
+      if (options.supportsFallbackThinking && !options.thinkingFallbackRejected) {
+        triedFallbackThinking = true
+        pushFeatureStrips({
+          includeThinking: true,
+          useFallbackThinking: true,
+          includeBaseline: true,
+          commitFallbackThinking: true,
+          commitRejectedEffort: false
+        })
+      }
       pushFeatureStrips({
-        includeThinking: true,
-        useFallbackThinking: true,
+        includeThinking: false,
+        useFallbackThinking: triedFallbackThinking,
         includeBaseline: true,
-        commitFallbackThinking: true,
-        commitRejectedEffort: false
+        commitFallbackThinking: false,
+        commitRejectedEffort: true
       })
     }
-    pushFeatureStrips({
-      includeThinking: false,
-      useFallbackThinking: triedFallbackThinking,
-      includeBaseline: true,
-      commitFallbackThinking: false,
-      commitRejectedEffort: true
-    })
   }
 
   return candidates

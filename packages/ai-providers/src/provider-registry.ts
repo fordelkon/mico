@@ -1,17 +1,20 @@
+import * as z from 'zod'
 import { createAnthropicHeaders } from './adapters/anthropic-auth'
-import type {
-  ChatProvider,
-  ChatProviderConfiguration,
-  ChatProviderDependencies,
-  DiscoverableProviderId,
-  ModelCapabilitiesMetadata,
-  ModelDiscoveryInput,
-  ModelPricingMetadata
-} from './contracts'
 import { createAnthropicCompatibleProvider } from './adapters/anthropic-compatible'
 import { createOllamaProvider } from './adapters/ollama'
 import { createOpenAICompatibleProvider } from './adapters/openai-compatible'
 import { createOpenAIResponsesProvider } from './adapters/openai-responses'
+import {
+  type ChatProvider,
+  type ChatProviderConfiguration,
+  type ChatProviderDependencies,
+  type DiscoverableProviderId,
+  type ModelCapabilitiesMetadata,
+  type ModelDiscoveryInput,
+  type ModelPricingMetadata,
+  THINKING_EFFORTS,
+  type ThinkingEffort
+} from './contracts'
 import {
   normalizeAnthropicToolCallId,
   normalizeOpenAIResponsesToolCallId,
@@ -19,7 +22,6 @@ import {
 } from './replay/identifiers'
 import type { TransformMessagesOptions } from './replay/transform-messages'
 import { getNativeApiUrl, getVersionedApiUrl, getVersionedSiblingApiUrl } from './transport/url'
-import * as z from 'zod'
 
 type ModelCandidate = {
   modelId?: string
@@ -89,12 +91,16 @@ const OpenAIModelItemSchema = z.object({
     .optional()
     .catch(undefined),
   supported_parameters: z.array(z.string()).optional().catch(undefined),
+  supported_reasoning_levels: z.array(z.string()).optional().catch(undefined),
+  reasoning_levels: z.array(z.string()).optional().catch(undefined),
   capabilities: z
     .object({
       vision: z.boolean().optional().catch(undefined),
       tool_calling: z.boolean().optional().catch(undefined),
       function_calling: z.boolean().optional().catch(undefined),
-      reasoning: z.boolean().optional().catch(undefined)
+      reasoning: z.boolean().optional().catch(undefined),
+      supported_reasoning_levels: z.array(z.string()).optional().catch(undefined),
+      reasoning_levels: z.array(z.string()).optional().catch(undefined)
     })
     .nullable()
     .optional()
@@ -114,6 +120,13 @@ const OpenAIModelItemSchema = z.object({
     .optional()
     .catch(undefined)
 })
+
+function parseReasoningLevels(raw: readonly string[] | undefined): ThinkingEffort[] | undefined {
+  if (!raw?.length) return undefined
+  const seen = new Set(raw.map((level) => level.trim().toLowerCase()))
+  const ordered = THINKING_EFFORTS.filter((effort) => seen.has(effort))
+  return ordered.length > 0 ? ordered : undefined
+}
 
 function extractDiscoveredMetadata(item: z.infer<typeof OpenAIModelItemSchema>): ModelCandidate {
   const candidate: ModelCandidate = {
@@ -152,13 +165,22 @@ function extractDiscoveredMetadata(item: z.infer<typeof OpenAIModelItemSchema>):
   ) {
     caps.toolCalling = true
   }
+  const reasoningLevels =
+    parseReasoningLevels(item.supported_reasoning_levels) ??
+    parseReasoningLevels(item.reasoning_levels) ??
+    parseReasoningLevels(item.capabilities?.supported_reasoning_levels) ??
+    parseReasoningLevels(item.capabilities?.reasoning_levels)
   if (
     item.capabilities?.reasoning === true ||
     params.has('reasoning') ||
     params.has('include_reasoning') ||
-    params.has('reasoning_effort')
+    params.has('reasoning_effort') ||
+    (reasoningLevels !== undefined && item.capabilities?.reasoning !== false)
   ) {
     caps.reasoning = true
+  }
+  if (reasoningLevels && item.capabilities?.reasoning !== false) {
+    caps.reasoningLevels = reasoningLevels
   }
   if (Object.keys(caps).length > 0) candidate.capabilities = caps
 
@@ -327,5 +349,5 @@ const providerDescriptors = {
   }
 } satisfies ProviderDescriptorTable
 
-export { providerDescriptors }
 export type { ChatProviderDescriptor, ModelCandidate }
+export { providerDescriptors }

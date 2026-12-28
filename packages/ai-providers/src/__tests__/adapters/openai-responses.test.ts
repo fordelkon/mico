@@ -928,4 +928,68 @@ describe('OpenAI Responses provider', () => {
     expect(fetchCallHeaders(fetchMock, 0).get('x-env')).toBe('model')
     expect(fetchCallHeaders(fetchMock, 0).get('x-trace')).toBe('abc')
   })
+
+  it('user downgrades none to low when Responses rejects reasoning effort none, then suppresses sampling and remembers', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"effort":"none"')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              message: "reasoning.effort 'none' is not supported; must be low, medium, or high"
+            }
+          }),
+          { status: 400 }
+        )
+      }
+      return sseResponse('event: response.completed\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+    const input = streamInput('Plain.', {
+      thinkingEffort: 'none',
+      temperature: 0.6,
+      topP: 0.9,
+      sessionId: 'sess-resp-low',
+      cacheRetention: 'short'
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(await fetchCallRequestBody(fetchMock, 0)).toMatchObject({
+      reasoning: { effort: 'none', summary: 'auto' },
+      temperature: 0.6,
+      top_p: 0.9,
+      prompt_cache_key: 'sess-resp-low'
+    })
+    const downgraded = await fetchCallRequestBody(fetchMock, 1)
+    expect(downgraded).toMatchObject({
+      reasoning: { effort: 'low', summary: 'auto' },
+      prompt_cache_key: 'sess-resp-low'
+    })
+    expect(downgraded).not.toHaveProperty('temperature')
+    expect(downgraded).not.toHaveProperty('top_p')
+    expect(await fetchCallRequestBody(fetchMock, 2)).toEqual(downgraded)
+  })
+
+  it('user drops reasoning directly when non-reasoning Responses endpoint rejects none opaquely, then sampling survives without probing low', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"reasoning"')) return new Response('', { status: 400 })
+      return sseResponse('event: response.completed\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetchMock))
+
+    await collect(
+      await provider.stream(
+        streamInput('Plain.', { thinkingEffort: 'none', temperature: 0.6, topP: 0.9 })
+      )
+    )
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    const stripped = await fetchCallRequestBody(fetchMock, 1)
+    expect(stripped).not.toHaveProperty('reasoning')
+    expect(stripped).toMatchObject({ temperature: 0.6, top_p: 0.9 })
+  })
 })

@@ -12,27 +12,27 @@ import type {
   ProviderUsage
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import {
-  assertProviderResponse,
-  ProviderError,
-  providerApiError
-} from '../transport/provider-error'
-import {
-  createRequestNegotiator,
-  type OptionalRequestFeature
-} from '../transport/request-negotiator'
+import { clampPromptCacheKey } from '../replay/identifiers'
 import { parseEvent } from '../streaming/event-parse'
 import { createStreamSequencer } from '../streaming/sequencer'
 import { parseSse } from '../streaming/sse'
 import { createTaggedThinkingExtractor } from '../streaming/tagged-thinking'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
-import { clampPromptCacheKey } from '../replay/identifiers'
+import {
+  assertProviderResponse,
+  ProviderError,
+  providerApiError
+} from '../transport/provider-error'
 import {
   applyExtraBody,
   createOpenAIRequestHeaders,
   mergeHeaderRecords
 } from '../transport/request-context'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature
+} from '../transport/request-negotiator'
 
 type OpenAICompatibleConfiguration = Extract<
   ChatProviderConfiguration,
@@ -348,7 +348,8 @@ function createOpenAICompatibleProvider(
             if (useMaxCompletionTokens) body.max_completion_tokens = maxTokens
             else body.max_tokens = maxTokens
           }
-          const reasoningEnabled = variant.includeThinking && thinkingEffort !== 'none'
+          const effectiveEffort = variant.thinkingEffortOverride ?? thinkingEffort
+          const reasoningEnabled = variant.includeThinking && effectiveEffort !== 'none'
           // Reasoning models reject explicit sampling controls when reasoning is enabled.
           if (!reasoningEnabled) {
             if (temperature !== undefined) body.temperature = temperature
@@ -360,7 +361,7 @@ function createOpenAICompatibleProvider(
           if (seed !== undefined) body.seed = seed
           if (promptCacheKey && !variant.disabledFeatures?.has('promptCacheKey'))
             body.prompt_cache_key = promptCacheKey
-          if (variant.includeThinking) body.reasoning_effort = thinkingEffort
+          if (variant.includeThinking) body.reasoning_effort = effectiveEffort
           return dependencies.fetch(chatUrl, {
             method: 'POST',
             headers,

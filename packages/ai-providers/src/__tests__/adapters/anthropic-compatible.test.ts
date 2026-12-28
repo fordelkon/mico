@@ -464,13 +464,13 @@ describe('Anthropic-compatible provider', () => {
       await collect(await provider.stream(input))
       await collect(await provider.stream(input))
 
-      expect(fetch).toHaveBeenCalledTimes(4)
+      expect(fetch).toHaveBeenCalledTimes(3)
       expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
         thinking: { type: 'disabled' },
         temperature: 0.4,
         tools: [{ name: 'read', cache_control: { type: 'ephemeral' } }]
       })
-      const recovered = await fetchCallRequestBody(fetch, 2)
+      const recovered = await fetchCallRequestBody(fetch, 1)
       expect(recovered).not.toHaveProperty('thinking')
       expect(recovered).toMatchObject({
         temperature: 0.4,
@@ -482,7 +482,7 @@ describe('Anthropic-compatible provider', () => {
           }
         ]
       })
-      const subsequent = await fetchCallRequestBody(fetch, 3)
+      const subsequent = await fetchCallRequestBody(fetch, 2)
       expect(subsequent).not.toHaveProperty('thinking')
       expect(subsequent).toMatchObject({
         temperature: 0.4,
@@ -1146,5 +1146,118 @@ describe('Anthropic-compatible provider', () => {
       max_tokens: 8_192,
       thinking: { type: 'enabled', budget_tokens: 7_168 }
     })
+  })
+
+  it('user downgrades none to adaptive low when mandatory-thinking gateway rejects disabled type, then suppresses sampling and caches downgrade', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"type":"disabled"')) {
+        return new Response(
+          JSON.stringify({
+            error: { message: "thinking.type: 'disabled' is not supported for this model" }
+          }),
+          { status: 400 }
+        )
+      }
+      return new Response('event: message_stop\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const input = streamInput('Hi', {
+      thinkingEffort: 'none',
+      cacheRetention: 'short',
+      temperature: 0.4,
+      topK: 32
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(provider.isAdaptiveThinking?.()).toBe(true)
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      thinking: { type: 'disabled' },
+      temperature: 0.4,
+      top_k: 32
+    })
+    const recovered = await fetchCallRequestBody(fetch, 1)
+    expect(recovered).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'low' },
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Hi', cache_control: { type: 'ephemeral' } }]
+        }
+      ]
+    })
+    expect(recovered).not.toHaveProperty('temperature')
+    expect(recovered).not.toHaveProperty('top_p')
+    expect(recovered).not.toHaveProperty('top_k')
+    expect(await fetchCallRequestBody(fetch, 2)).toEqual(recovered)
+  })
+
+  it('user falls back from adaptive low to 1024-token budget when mandatory-thinking gateway rejects disabled and adaptive, then remembers budget', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"type":"disabled"')) {
+        return new Response(JSON.stringify({ error: { message: 'unsupported thinking.type' } }), {
+          status: 400
+        })
+      }
+      if (bodyText.includes('"type":"adaptive"')) {
+        return new Response(
+          JSON.stringify({ error: { message: "thinking.type: 'adaptive' is not supported" } }),
+          { status: 400 }
+        )
+      }
+      return new Response('event: message_stop\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const input = streamInput('Hi', {
+      thinkingEffort: 'none',
+      cacheRetention: 'short',
+      temperature: 0.4
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(provider.isAdaptiveThinking?.()).toBe(false)
+    expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({
+      thinking: { type: 'adaptive' },
+      output_config: { effort: 'low' }
+    })
+    const budgetBody = await fetchCallRequestBody(fetch, 2)
+    expect(budgetBody).toMatchObject({
+      thinking: { type: 'enabled', budget_tokens: 1024 },
+      messages: [
+        {
+          role: 'user',
+          content: [{ type: 'text', text: 'Hi', cache_control: { type: 'ephemeral' } }]
+        }
+      ]
+    })
+    expect(budgetBody).not.toHaveProperty('temperature')
+    expect(budgetBody).not.toHaveProperty('output_config')
+    expect(await fetchCallRequestBody(fetch, 3)).toEqual(budgetBody)
+  })
+
+  it('user strips thinking without probing low when non-reasoning gateway rejects disabled opaquely, then temperature survives', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"thinking"')) return new Response('', { status: 400 })
+      return new Response('event: message_stop\ndata: {}\n\n')
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(streamInput('Hi', { thinkingEffort: 'none', temperature: 0.6 }))
+    )
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const retried = await fetchCallRequestBody(fetch, 1)
+    expect(retried).not.toHaveProperty('thinking')
+    expect(retried).toMatchObject({ temperature: 0.6 })
   })
 })

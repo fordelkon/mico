@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { createChatProvider, type JsonValue, type ChatProviderConfiguration } from '../../index'
+import { type ChatProviderConfiguration, createChatProvider, type JsonValue } from '../../index'
+import { inspectParameterRejection, providerApiError } from '../../transport/provider-error'
 import { collectProtocol, streamDependencies } from '../test-helpers'
 
 const providers = [
@@ -679,5 +680,283 @@ describe('public provider failures', () => {
     )
     await consume(provider)
     expect(cancel).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    {
+      label: 'context overflow takes precedence',
+      status: 400,
+      body: { error: { code: 'context_length_exceeded', message: 'thinking prompt is too long' } },
+      expected: { kind: 'context_overflow' }
+    },
+    {
+      label: 'thinking.type disabled error',
+      status: 400,
+      body: { error: { message: "thinking.type: 'disabled' is not supported for this model" } },
+      expected: { kind: 'thinking_disabled_unsupported' }
+    },
+    {
+      label: 'unsupported thinking.type error',
+      status: 422,
+      body: { error: { message: 'unsupported thinking.type' } },
+      expected: { kind: 'thinking_disabled_unsupported' }
+    },
+    {
+      label: 'unsupported thinking.type adaptive stays thinking_unsupported',
+      status: 400,
+      body: { error: { message: 'unsupported thinking.type: adaptive' } },
+      expected: { kind: 'thinking_unsupported' }
+    },
+    {
+      label: 'reasoning_effort none unsupported via param and message',
+      status: 400,
+      body: {
+        error: {
+          param: 'reasoning_effort',
+          message: "Invalid value: 'none'. Supported values are: 'low', 'medium', 'high'."
+        }
+      },
+      expected: { kind: 'thinking_disabled_unsupported' }
+    },
+    {
+      label: 'reasoning_effort none must be message',
+      status: 400,
+      body: {
+        error: { message: "reasoning_effort 'none' must be one of low, medium, high" }
+      },
+      expected: { kind: 'thinking_disabled_unsupported' }
+    },
+    {
+      label: 'generic reasoning_effort error',
+      status: 400,
+      body: { error: { param: 'reasoning_effort', message: 'Unknown parameter' } },
+      expected: { kind: 'thinking_unsupported' }
+    },
+    {
+      label: 'budget_tokens error',
+      status: 400,
+      body: { error: { message: 'budget_tokens is not allowed' } },
+      expected: { kind: 'thinking_unsupported' }
+    },
+    {
+      label: 'output_config error',
+      status: 400,
+      body: { error: { message: 'output_config.effort max is unsupported' } },
+      expected: { kind: 'thinking_unsupported' }
+    },
+    {
+      label: 'stream_options feature hint',
+      status: 400,
+      body: { error: { param: 'stream_options', message: 'include_usage not supported' } },
+      expected: { kind: 'feature', feature: 'streamOptions' }
+    },
+    {
+      label: 'prompt_cache_key feature hint',
+      status: 400,
+      body: { error: { message: 'Unknown parameter: prompt_cache_key' } },
+      expected: { kind: 'feature', feature: 'promptCacheKey' }
+    },
+    {
+      label: 'prompt_cache_retention feature hint',
+      status: 400,
+      body: { error: { message: 'prompt_cache_retention 24h is invalid' } },
+      expected: { kind: 'feature', feature: 'promptCacheRetention' }
+    },
+    {
+      label: 'cache_control ttl feature hint',
+      status: 400,
+      body: { error: { message: 'cache_control.ttl 1h is not supported' } },
+      expected: { kind: 'feature', feature: 'cacheControlTtl' }
+    },
+    {
+      label: 'cache_control feature hint without ttl',
+      status: 400,
+      body: { error: { message: 'cache_control is not supported by this gateway' } },
+      expected: { kind: 'feature', feature: 'cacheControl' }
+    },
+    {
+      label: 'tool_choice feature hint',
+      status: 400,
+      body: { error: { param: 'tool_choice', message: 'tool_choice none is unsupported' } },
+      expected: { kind: 'feature', feature: 'toolChoiceNone' }
+    },
+    {
+      label: 'reasoning.encrypted_content feature hint',
+      status: 400,
+      body: { error: { message: 'include item reasoning.encrypted_content is unsupported' } },
+      expected: { kind: 'feature', feature: 'reasoningEncryptedContent' }
+    },
+    {
+      label: 'opaque unrelated 400',
+      status: 400,
+      body: { error: { message: 'secret bad payload' } },
+      expected: { kind: 'unknown' }
+    }
+  ])(
+    'user receives $label when inspecting parameter rejections, then gets privacy-safe hint',
+    async ({ status, body, expected }) => {
+      const hint = await inspectParameterRejection(new Response(JSON.stringify(body), { status }))
+      expect(hint).toEqual(expected)
+      expect(JSON.stringify(hint)).not.toContain('secret')
+    }
+  )
+
+  it.each([
+    { code: 'AccountQuotaExceeded' },
+    { code: 'FreeUsageLimitError' },
+    { code: 'credit_balance_exhausted' },
+    { code: 'organization_usage_limit_exceeded' },
+    { code: 'api_key_spend_limit_exceeded' },
+    { code: 'project_spend_limit_exceeded' },
+    { code: 'organization_spend_limit_exceeded' },
+    { code: 'spend_limit_reached' },
+    { code: 'usage_limit_reached' },
+    { code: 'usage_not_included' },
+    { code: 'subscription_sharing_usage_limit_exceeded' },
+    { code: 'subscription_sharing_workplace_individual_usage_limit_exceeded' }
+  ])(
+    'user hits HTTP 429 with hardened quota code $code when sending, then gets quota classification',
+    async ({ code }) => {
+      await expect(
+        consume(
+          providerWithResponse(
+            'openai-compatible',
+            new Response(JSON.stringify({ error: { code, message: 'limit hit' } }), { status: 429 })
+          )
+        )
+      ).rejects.toMatchObject({ kind: 'quota', status: 429 })
+    }
+  )
+
+  it.each([
+    'Your hourly usage limit has been reached.',
+    'Your 5-hour quota has been reached.',
+    'Rolling usage limit exceeded for this workspace.',
+    '账户余额不足，请充值',
+    '当前额度已用完',
+    '账号用量已达上限'
+  ])(
+    'user hits HTTP 429 with extended quota wording %s when sending, then gets quota classification',
+    async (message) => {
+      await expect(
+        consume(
+          providerWithResponse(
+            'openai-compatible',
+            new Response(JSON.stringify({ error: { message } }), { status: 429 })
+          )
+        )
+      ).rejects.toMatchObject({ kind: 'quota', status: 429 })
+    }
+  )
+
+  it('user receives an in-stream quota error when reading SSE, then quota precedes rate limit and preserves retryAt', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 28, 7, 0, 0))
+      const error = providerApiError({
+        error: {
+          type: 'rate_limit_error',
+          code: 'usage_limit_reached',
+          message: 'Your 5-hour quota resets in 2h 15m.'
+        }
+      })
+      expect(error).toMatchObject({
+        name: 'ProviderError',
+        kind: 'quota',
+        retryAfterMs: 8_100_000,
+        retryAt: Date.UTC(2026, 11, 28, 9, 15, 0)
+      })
+      expect(error.message).not.toContain('5-hour')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user receives multi-source retry timing headers and Ark reset message when sending, then picks max future deadline safely', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(Date.UTC(2026, 11, 28, 7, 0, 0))
+      const arkResetUtc = Date.UTC(2026, 11, 28, 9, 3, 55)
+
+      const arkResponse = new Response(
+        JSON.stringify({
+          error: {
+            code: 'AccountQuotaExceeded',
+            message:
+              'Account quota exceeded for secret-org. It will reset at 2026-12-28 17:03:55 +0800 CST.'
+          }
+        }),
+        {
+          status: 429,
+          headers: {
+            'retry-after': '1.5',
+            'retry-after-ms': '750',
+            'anthropic-ratelimit-tokens-remaining': '0',
+            'anthropic-ratelimit-tokens-reset': '2026-12-28T07:05:00Z',
+            'anthropic-ratelimit-requests-remaining': '5',
+            'anthropic-ratelimit-requests-reset': '2026-12-28T12:00:00Z',
+            'x-ratelimit-reset-tokens': '6m0s'
+          }
+        }
+      )
+      const arkError = await consume(providerWithResponse('openai-compatible', arkResponse)).catch(
+        (cause: unknown) => cause
+      )
+      expect(arkError).toMatchObject({
+        name: 'ProviderError',
+        kind: 'quota',
+        status: 429,
+        retryAt: arkResetUtc,
+        retryAfterMs: arkResetUtc - Date.UTC(2026, 11, 28, 7, 0, 0)
+      })
+      expect(String(arkError)).not.toContain('secret-org')
+
+      const headerOnlyResponse = new Response(
+        JSON.stringify({ error: { message: 'Rate limited; try again in 2s.' } }),
+        {
+          status: 429,
+          headers: {
+            'retry-after': '1.5',
+            'retry-after-ms': '2500',
+            'x-ratelimit-remaining-requests': '4',
+            'x-ratelimit-reset-requests': '60s',
+            'x-ratelimit-remaining-tokens': '0',
+            'x-ratelimit-reset-tokens': '12s'
+          }
+        }
+      )
+      await expect(
+        consume(providerWithResponse('openai-compatible', headerOnlyResponse))
+      ).rejects.toMatchObject({
+        kind: 'rate_limit',
+        status: 429,
+        retryAfterMs: 12_000,
+        retryAt: Date.UTC(2026, 11, 28, 7, 0, 12)
+      })
+
+      const fractionalResponse = new Response('', {
+        status: 503,
+        headers: { 'retry-after': '1.5' }
+      })
+      await expect(
+        consume(providerWithResponse('ollama', fractionalResponse))
+      ).rejects.toMatchObject({
+        kind: 'http',
+        status: 503,
+        retryAfterMs: 1_500,
+        retryAt: Date.UTC(2026, 11, 28, 7, 0, 1, 500)
+      })
+
+      const badRequestResponse = new Response(
+        JSON.stringify({ error: { message: 'Invalid field; try again in 30s.' } }),
+        { status: 400 }
+      )
+      const badRequestError = await consume(
+        providerWithResponse('openai-compatible', badRequestResponse)
+      ).catch((cause: unknown) => cause)
+      expect(badRequestError).toMatchObject({ kind: 'http', status: 400, retryAt: undefined })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

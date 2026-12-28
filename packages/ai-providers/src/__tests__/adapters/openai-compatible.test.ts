@@ -808,4 +808,76 @@ describe('OpenAI-compatible provider', () => {
     await collect(await subsetProvider.stream(streamInput('Hi', { thinkingEffort: 'xhigh' })))
     expect(await fetchCallRequestBody(fetch, 1)).toMatchObject({ reasoning_effort: 'high' })
   })
+
+  it('user downgrades none to low when Chat Completions rejects reasoning_effort none, then omits sampling controls and remembers', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"reasoning_effort":"none"')) {
+        return new Response(
+          JSON.stringify({
+            error: {
+              param: 'reasoning_effort',
+              message: "Invalid value: 'none'. Supported values are: 'low', 'medium', 'high'."
+            }
+          }),
+          { status: 400 }
+        )
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      )
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+    const input = streamInput('Hi', {
+      thinkingEffort: 'none',
+      temperature: 0.4,
+      topP: 0.9,
+      collectPerformanceMetrics: true,
+      sessionId: 'sess-low',
+      cacheRetention: 'short'
+    })
+
+    await collect(await provider.stream(input))
+    await collect(await provider.stream(input))
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(await fetchCallRequestBody(fetch, 0)).toMatchObject({
+      reasoning_effort: 'none',
+      temperature: 0.4,
+      top_p: 0.9,
+      stream_options: { include_usage: true },
+      prompt_cache_key: 'sess-low'
+    })
+    const downgraded = await fetchCallRequestBody(fetch, 1)
+    expect(downgraded).toMatchObject({
+      reasoning_effort: 'low',
+      stream_options: { include_usage: true },
+      prompt_cache_key: 'sess-low'
+    })
+    expect(downgraded).not.toHaveProperty('temperature')
+    expect(downgraded).not.toHaveProperty('top_p')
+    expect(await fetchCallRequestBody(fetch, 2)).toEqual(downgraded)
+  })
+
+  it('user drops reasoning_effort directly when non-reasoning Chat Completions rejects none opaquely, then sampling survives without probing low', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async (_url, init) => {
+      const bodyText = await requestInitText(init)
+      if (bodyText.includes('"reasoning_effort"')) return new Response('', { status: 400 })
+      return new Response(
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+      )
+    })
+    const provider = createChatProvider(providerConfig(), streamDependencies(fetch))
+
+    await collect(
+      await provider.stream(
+        streamInput('Hi', { thinkingEffort: 'none', temperature: 0.5, topP: 0.8 })
+      )
+    )
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const stripped = await fetchCallRequestBody(fetch, 1)
+    expect(stripped).not.toHaveProperty('reasoning_effort')
+    expect(stripped).toMatchObject({ temperature: 0.5, top_p: 0.8 })
+  })
 })

@@ -463,4 +463,176 @@ describe('request negotiator', () => {
     expect(variants.at(-2)?.disabledFeatures).toEqual(new Set(['thinkingDisabled']))
     expect(variants.at(-1)?.disabledFeatures).toEqual(new Set(['thinkingDisabled']))
   })
+
+  it('user omits thinking before stripping optional features when thinking_unsupported hint arrives, then features survive', async () => {
+    const { variants, attempt } = createRecorder((variant) =>
+      variant.includeThinking
+        ? statusResponse(
+            400,
+            JSON.stringify({
+              error: { param: 'reasoning_effort', message: 'Unknown parameter: reasoning_effort' }
+            })
+          )
+        : statusResponse(200)
+    )
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+    const features: OptionalRequestFeature[] = ['streamOptions', 'promptCacheKey']
+
+    const first = await negotiate({ thinkingEffort: 'high', features, attempt })
+    const second = await negotiate({ thinkingEffort: 'high', features, attempt })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(variants).toEqual([
+      {
+        includeThinking: true,
+        useFallbackThinking: false,
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      },
+      {
+        includeThinking: false,
+        useFallbackThinking: false,
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      },
+      {
+        includeThinking: false,
+        useFallbackThinking: false,
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      }
+    ])
+    expect(negotiate.isFeatureRejected('streamOptions')).toBe(false)
+    expect(negotiate.isFeatureRejected('promptCacheKey')).toBe(false)
+  })
+
+  it('user isolates hinted features in order when multiple features are rejected, then remaining features survive', async () => {
+    const { variants, attempt } = createRecorder((variant) => {
+      if (!variant.disabledFeatures?.has('promptCacheKey')) {
+        return statusResponse(
+          400,
+          JSON.stringify({ error: { message: 'Unknown parameter: prompt_cache_key' } })
+        )
+      }
+      if (!variant.disabledFeatures?.has('streamOptions')) {
+        return statusResponse(
+          400,
+          JSON.stringify({ error: { message: 'Unsupported stream_options.include_usage' } })
+        )
+      }
+      return statusResponse(200)
+    })
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: false
+    })
+    const features: OptionalRequestFeature[] = ['toolChoiceNone', 'streamOptions', 'promptCacheKey']
+
+    const response = await negotiate({ thinkingEffort: 'high', features, attempt })
+
+    expect(response.status).toBe(200)
+    expect(variants.map((variant) => [...(variant.disabledFeatures ?? [])])).toEqual([
+      [],
+      ['promptCacheKey'],
+      ['promptCacheKey', 'streamOptions']
+    ])
+    expect(negotiate.isFeatureRejected('toolChoiceNone')).toBe(false)
+    expect(negotiate.isFeatureRejected('promptCacheKey')).toBe(true)
+    expect(negotiate.isFeatureRejected('streamOptions')).toBe(true)
+  })
+
+  it('user probes bounded low when none fails with thinking_disabled_unsupported, then remembers low on subsequent sends', async () => {
+    const { variants, attempt } = createRecorder((variant) => {
+      if (variant.includeThinking && variant.thinkingEffortOverride === undefined) {
+        return statusResponse(
+          400,
+          JSON.stringify({ error: { message: "thinking.type 'disabled' is not supported" } })
+        )
+      }
+      if (variant.includeThinking && !variant.useFallbackThinking) {
+        return statusResponse(
+          400,
+          JSON.stringify({ error: { message: "thinking.type 'adaptive' is not supported" } })
+        )
+      }
+      return statusResponse(200)
+    })
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const first = await negotiate({
+      thinkingEffort: 'none',
+      features: ['cacheControl'],
+      attempt
+    })
+    const second = await negotiate({
+      thinkingEffort: 'none',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(first.status).toBe(200)
+    expect(second.status).toBe(200)
+    expect(negotiate.usesFallbackThinking()).toBe(true)
+    expect(negotiate.isFeatureRejected('cacheControl')).toBe(false)
+    expect(variants).toEqual([
+      {
+        includeThinking: true,
+        useFallbackThinking: false,
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      },
+      {
+        includeThinking: true,
+        useFallbackThinking: false,
+        thinkingEffortOverride: 'low',
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      },
+      {
+        includeThinking: true,
+        useFallbackThinking: true,
+        thinkingEffortOverride: 'low',
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      },
+      {
+        includeThinking: true,
+        useFallbackThinking: true,
+        thinkingEffortOverride: 'low',
+        useFallbackAuth: false,
+        disabledFeatures: new Set()
+      }
+    ])
+  })
+
+  it('user skips low probes when none fails with unknown or thinking_unsupported, then no duplicate variant is ever sent', async () => {
+    const { variants, attempt } = createRecorder(() =>
+      statusResponse(400, JSON.stringify({ error: { message: 'thinking parameter invalid' } }))
+    )
+    const negotiate = createRequestNegotiator({
+      supportsFallbackAuth: false,
+      supportsFallbackThinking: true
+    })
+
+    const response = await negotiate({
+      thinkingEffort: 'none',
+      features: ['cacheControl'],
+      attempt
+    })
+
+    expect(response.status).toBe(400)
+    expect(variants.some((variant) => variant.thinkingEffortOverride === 'low')).toBe(false)
+    const keys = variants.map(
+      (variant) =>
+        `${variant.includeThinking}|${variant.useFallbackThinking}|${variant.thinkingEffortOverride ?? ''}|${[...(variant.disabledFeatures ?? [])].sort().join(',')}`
+    )
+    expect(new Set(keys).size).toBe(keys.length)
+  })
 })

@@ -1,7 +1,5 @@
 import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
-
-import { createAnthropicHeaders } from './anthropic-auth'
 import type {
   CacheRetention,
   ChatProvider,
@@ -18,24 +16,25 @@ import type {
   ThinkingSelection
 } from '../contracts'
 import { providerFinish } from '../contracts'
-import {
-  assertProviderResponse,
-  ProviderError,
-  providerApiError
-} from '../transport/provider-error'
-import {
-  createRequestNegotiator,
-  type OptionalRequestFeature,
-  type RequestVariant
-} from '../transport/request-negotiator'
+import { clampPromptCacheKey } from '../replay/identifiers'
+import { safeParseJsonObject } from '../replay/transform-messages'
 import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
 import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
 import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
-import { clampPromptCacheKey } from '../replay/identifiers'
-import { safeParseJsonObject } from '../replay/transform-messages'
+import {
+  assertProviderResponse,
+  ProviderError,
+  providerApiError
+} from '../transport/provider-error'
 import { applyExtraBody, mergeHeaderRecords } from '../transport/request-context'
+import {
+  createRequestNegotiator,
+  type OptionalRequestFeature,
+  type RequestVariant
+} from '../transport/request-negotiator'
+import { createAnthropicHeaders } from './anthropic-auth'
 
 type AnthropicConfiguration = Extract<
   ChatProviderConfiguration,
@@ -396,22 +395,18 @@ function createAnthropicCompatibleProvider(
         cacheRetention === 'long' && !negotiate.isFeatureRejected('cacheControl')
       const sessionAffinityId =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
-      const wantsThinkingDisabled = thinkingEffort === 'none'
       const features: OptionalRequestFeature[] = []
       if (baseTools && toolChoice === 'none') features.push('toolChoiceNone')
       if (wantsCacheControlTtl) features.push('cacheControlTtl')
       if (wantsCacheControl) features.push('cacheControl')
-      if (wantsThinkingDisabled) features.push('thinkingDisabled')
       const negotiatedThinkingEffort =
-        thinkingEffort !== undefined &&
-        thinkingEffort !== 'none' &&
-        thinkingEffort !== 'default' &&
-        thinkingEffort !== 'auto'
+        thinkingEffort !== undefined && thinkingEffort !== 'default' && thinkingEffort !== 'auto'
           ? thinkingEffort
           : null
       const fallbackAdaptiveEffort =
         thinkingBudget === undefined &&
         negotiatedThinkingEffort !== null &&
+        negotiatedThinkingEffort !== 'none' &&
         toAdaptiveEffort(negotiatedThinkingEffort) === 'max'
           ? ('high' as const)
           : undefined
@@ -448,11 +443,24 @@ function createAnthropicCompatibleProvider(
             body.tool_choice = { type: 'none' }
           }
         }
+        const effectiveEffort = variant.thinkingEffortOverride ?? negotiatedThinkingEffort
         let thinkingEnabled = false
-        if (wantsThinkingDisabled && !variant.disabledFeatures?.has('thinkingDisabled')) {
-          body.thinking = { type: 'disabled' }
-        } else if (variant.includeThinking && negotiatedThinkingEffort !== null) {
-          if (thinkingBudget !== undefined) {
+        if (variant.includeThinking && effectiveEffort !== null) {
+          if (effectiveEffort === 'none') {
+            body.thinking = { type: 'disabled' }
+          } else if (negotiatedThinkingEffort === 'none') {
+            // Mandatory-thinking bounded fallback from 'none' -> 'low':
+            // try adaptive low first, then minimal 1024-token budget.
+            if (!variant.useFallbackThinking) {
+              body.thinking = { type: 'adaptive' }
+              const effort = toAdaptiveEffort(effectiveEffort)
+              if (effort) body.output_config = { effort }
+              thinkingEnabled = true
+            } else if (effectiveMaxTokens > MIN_THINKING_BUDGET) {
+              body.thinking = { type: 'enabled', budget_tokens: MIN_THINKING_BUDGET }
+              thinkingEnabled = true
+            }
+          } else if (thinkingBudget !== undefined) {
             const resolved = resolveExplicitThinkingBudget(
               thinkingBudget,
               effectiveMaxTokens,
@@ -465,13 +473,11 @@ function createAnthropicCompatibleProvider(
             }
           } else if (!variant.useFallbackThinking) {
             body.thinking = { type: 'adaptive' }
-            const effort = toAdaptiveEffort(
-              variant.thinkingEffortOverride ?? negotiatedThinkingEffort
-            )
+            const effort = toAdaptiveEffort(effectiveEffort)
             if (effort) body.output_config = { effort }
             thinkingEnabled = true
           } else {
-            const budgetTokens = getThinkingBudget(negotiatedThinkingEffort, effectiveMaxTokens)
+            const budgetTokens = getThinkingBudget(effectiveEffort, effectiveMaxTokens)
             if (budgetTokens) {
               body.thinking = { type: 'enabled', budget_tokens: budgetTokens }
               thinkingEnabled = true

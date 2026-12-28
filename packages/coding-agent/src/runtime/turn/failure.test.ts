@@ -101,6 +101,53 @@ describe('toTurnFailure', () => {
       }
     },
     {
+      label: 'quota exhaustion with retryAt deadline',
+      error: () =>
+        new ProviderError('quota', {
+          status: 429,
+          retryAt: Date.UTC(2026, 11, 28, 9, 3, 55)
+        }),
+      expected: {
+        code: 'provider_error',
+        message:
+          'The provider quota is exhausted. Check your account billing or limits before trying again. Resets at 2026-12-28 09:03:55 UTC.'
+      }
+    },
+    {
+      label: 'rate limit with retryAt deadline',
+      error: () =>
+        new ProviderError('rate_limit', {
+          status: 429,
+          retryAt: Date.UTC(2026, 11, 28, 9, 3, 55)
+        }),
+      expected: {
+        code: 'provider_error',
+        message:
+          'The provider rate limit was reached. Wait before trying again. Resets at 2026-12-28 09:03:55 UTC.'
+      }
+    },
+    {
+      label: 'quota exhaustion without retryAt deadline',
+      error: () => new ProviderError('quota', { status: 429 }),
+      expected: {
+        code: 'provider_error',
+        message:
+          'The provider quota is exhausted. Check your account billing or limits before trying again.'
+      }
+    },
+    {
+      label: 'HTTP 503 with retryAt keeps outage message',
+      error: () =>
+        new ProviderError('http', {
+          status: 503,
+          retryAt: Date.UTC(2026, 11, 28, 9, 3, 55)
+        }),
+      expected: {
+        code: 'provider_error',
+        message: 'The provider is temporarily unavailable. Please try again shortly.'
+      }
+    },
+    {
       label: 'unknown internal Error',
       error: () => new Error('raw stack secret'),
       expected: {

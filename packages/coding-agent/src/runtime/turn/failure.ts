@@ -1,6 +1,6 @@
-import type { TurnFailure } from '@mico/protocol'
 import { OutputTokenLimitError, StepLimitError, ToolLoopError } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
+import type { TurnFailure } from '@mico/protocol'
 import { ModelSelectionError } from '../../models/model-selection'
 
 class SkillInvocationError extends Error {}
@@ -39,6 +39,19 @@ function toTurnFailure(error: Error): TurnFailure {
   return { code: 'provider_error', message: providerFailureMessage(error) }
 }
 
+function formatUtcTimestamp(unixMs: number): string | undefined {
+  if (!Number.isFinite(unixMs)) return undefined
+  const date = new Date(unixMs)
+  if (Number.isNaN(date.getTime())) return undefined
+  const yyyy = String(date.getUTCFullYear()).padStart(4, '0')
+  const mm = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(date.getUTCDate()).padStart(2, '0')
+  const hh = String(date.getUTCHours()).padStart(2, '0')
+  const min = String(date.getUTCMinutes()).padStart(2, '0')
+  const ss = String(date.getUTCSeconds()).padStart(2, '0')
+  return `${yyyy}-${mm}-${dd} ${hh}:${min}:${ss} UTC`
+}
+
 function providerFailureMessage(error: Error): string {
   const status = error instanceof ProviderError ? error.status : undefined
   if (status === 401 || status === 403)
@@ -49,7 +62,13 @@ function providerFailureMessage(error: Error): string {
     return 'The provider is rate limiting requests. Please try again shortly.'
   if (status !== undefined && status >= 500)
     return 'The provider is temporarily unavailable. Please try again shortly.'
-  if (error instanceof ProviderError) return error.message
+  if (error instanceof ProviderError) {
+    if ((error.kind === 'quota' || error.kind === 'rate_limit') && error.retryAt !== undefined) {
+      const formatted = formatUtcTimestamp(error.retryAt)
+      if (formatted) return `${error.message} Resets at ${formatted}.`
+    }
+    return error.message
+  }
   if (error instanceof TypeError)
     return "Couldn't connect to the API endpoint. Check the API URL, network, VPN, or proxy."
   return "Couldn't generate a response. Please try again."
