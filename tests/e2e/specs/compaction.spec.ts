@@ -67,7 +67,8 @@ test('user runs /compact when an empty summary falls back and a checkpoint succe
   provider
 }) => {
   await prepareConversation(app.window, provider)
-  // An empty cached-context summary falls back to a separate JSONL request.
+  // An empty cached-context summary falls back to cold JSONL compaction plus one corrective retry.
+  provider.enqueue({ type: 'text', text: '' })
   provider.enqueue({ type: 'text', text: '' })
   provider.enqueue({ type: 'text', text: '' })
   await runCompactCommand(app.window)
