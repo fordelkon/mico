@@ -13,7 +13,6 @@ import type { AppearancePreferences } from '@main/desktop/appearance-preferences
 import type { OpenExternalAppInput } from '@main/desktop/external-apps'
 import type { MainWindow } from '@main/desktop/main-window'
 import type { PreferencesStore } from '@main/desktop/preferences'
-import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import type { SystemSettings } from '@main/desktop/system-settings'
 import {
   type TerminalProcessHandle,
@@ -31,6 +30,7 @@ import {
 import { IpcChannel } from '@shared/IpcChannel'
 import type { ApprovalGrantsChangedEvent } from '@shared/ipc/schemas/approvals'
 import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
+import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { SecretViewSchema } from '@shared/ipc/schemas/secrets'
 import Database from 'better-sqlite3'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
@@ -2490,6 +2490,71 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       expect(
         sender.send.mock.calls.filter(([channel]) => channel === IpcChannel.Agents_Event)
       ).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user receives tool deltas when milestones contain secrets, then IPC forwards toolCallId and redacts secrets', async () => {
+    vi.useFakeTimers()
+    try {
+      const { handlers, agents } = createHarness()
+      const { event, sender } = createEvent({ id: 206 })
+
+      await handlers.get(IpcChannel.Agents_ListRuns)?.(event, { sessionId: 'session-1' })
+
+      agents.emitSubagentEvent('session-1', {
+        type: 'output_delta',
+        runId: 'srun-1',
+        workerId: 'worker-1',
+        stream: 'stdout',
+        toolCallId: 'tc-bash-1',
+        delta: 'curl https://api.example.com?api_key=Ab3dEf9gHi2jKl8m\n',
+        timestamp: 100
+      })
+      agents.emitSubagentEvent('session-1', {
+        type: 'event',
+        event: {
+          id: 'evt-secret-1',
+          runId: 'srun-1',
+          sessionId: 'session-1',
+          workerId: 'worker-1',
+          role: 'coder',
+          kind: 'tool_call',
+          toolCallId: 'tc-bash-1',
+          toolName: 'Bash',
+          message: 'Ran token=ghp_1234567890abcdef1234567890abcdef1234',
+          payload: {
+            phase: 'end',
+            target: 'curl https://api.example.com?api_key=Ab3dEf9gHi2jKl8m',
+            summary: 'api_key=Ab3dEf9gHi2jKl8m',
+            errorLine: 'failed with ghp_1234567890abcdef1234567890abcdef1234',
+            command: 'API_KEY=Ab3dEf9gHi2jKl8m pnpm test',
+            input: {
+              command: 'API_KEY=Ab3dEf9gHi2jKl8m pnpm test'
+            }
+          },
+          timestamp: 110
+        }
+      })
+
+      const frames = sender.send.mock.calls
+        .filter(([channel]) => channel === IpcChannel.Agents_Event)
+        .map(([, payload]) => payload)
+
+      expect(frames).toHaveLength(2)
+      expect(frames[0]).toMatchObject({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'srun-1',
+        workerId: 'worker-1',
+        toolCallId: 'tc-bash-1',
+        stream: 'stdout',
+        delta: expect.stringContaining('[REDACTED_SECRET]')
+      })
+      const serialized = JSON.stringify(frames)
+      expect(serialized).not.toContain('Ab3dEf9gHi2jKl8m')
+      expect(serialized).not.toContain('ghp_1234567890abcdef1234567890abcdef1234')
     } finally {
       vi.useRealTimers()
     }

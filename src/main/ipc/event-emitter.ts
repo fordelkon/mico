@@ -350,7 +350,8 @@ function matchesPendingSubagentDelta(
     pending.subagentRunId === next.subagentRunId &&
     pending.stream === next.stream &&
     pending.step === next.step &&
-    pending.workerId === next.workerId
+    pending.workerId === next.workerId &&
+    pending.toolCallId === next.toolCallId
   )
 }
 
@@ -358,9 +359,9 @@ function matchesPendingSubagentDelta(
  * Coalesces `subagent.delta` frames in a per-`(sessionId, subagentRunId)` map
  * within a 16ms window or 2,048-character cap so concurrent subagents never
  * defeat each other's coalescing. Within the same run, changing `workerId`,
- * `stream`, or `step` flushes that run's buffered frame first, and any
- * `subagent.upsert`, `subagent.event`, or `subagent.removed` flushes pending
- * output strictly beforehand so renderer state ordering stays exact.
+ * `toolCallId`, `stream`, or `step` flushes that run's buffered frame first,
+ * and any `subagent.upsert`, `subagent.event`, or `subagent.removed` flushes
+ * pending output strictly beforehand so renderer state ordering stays exact.
  */
 function createCoalescedSubagentEventSender(
   sender: EventSender,

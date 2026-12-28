@@ -17,7 +17,9 @@ import {
   AgentsWorktreeDiffRequestSchema,
   AgentsWorktreeDiffResponseSchema,
   AgentsWrapUpRequestSchema,
-  SubagentIpcEventSchema
+  SUBAGENT_DELTA_STREAMS,
+  SubagentIpcEventSchema,
+  SubagentTranscriptPartSchema
 } from './agents'
 
 const SAMPLE_RUN = {
@@ -160,6 +162,43 @@ describe('Agents IPC schemas', () => {
       AgentsGetRunDetailResponseSchema.safeParse({
         ...detail,
         transcript: [{ ...detail.transcript[0], providerMetadata: { signature: 'opaque' } }]
+      }).success
+    ).toBe(false)
+
+    const toolPart = {
+      kind: 'tool' as const,
+      text: 'Read',
+      toolCallId: 'tc-1',
+      isError: false,
+      toolInput: { file_path: 'src/index.ts', offset: 1, limit: 40 },
+      toolOutput: 'export const x = 1\n',
+      toolDetail: 'src/index.ts',
+      toolSummary: '1 line',
+      durationMs: 12
+    }
+    expect(SubagentTranscriptPartSchema.parse(toolPart)).toEqual(toolPart)
+    expect(
+      SubagentTranscriptPartSchema.safeParse({
+        ...toolPart,
+        toolOutput: 'x'.repeat(16_385)
+      }).success
+    ).toBe(false)
+    expect(
+      SubagentTranscriptPartSchema.safeParse({
+        ...toolPart,
+        toolDetail: 'x'.repeat(513)
+      }).success
+    ).toBe(false)
+    expect(
+      SubagentTranscriptPartSchema.safeParse({
+        ...toolPart,
+        toolSummary: 'x'.repeat(513)
+      }).success
+    ).toBe(false)
+    expect(
+      SubagentTranscriptPartSchema.safeParse({
+        ...toolPart,
+        durationMs: -1
       }).success
     ).toBe(false)
   })
@@ -372,6 +411,26 @@ describe('Agents IPC schemas', () => {
     }
 
     expect(SubagentIpcEventSchema.parse(deltaFrame)).toEqual(deltaFrame)
+    expect(SUBAGENT_DELTA_STREAMS).toContain('preview')
+    const previewDeltaFrame = {
+      ...deltaFrame,
+      stream: 'preview' as const,
+      toolCallId: 'tc-preview-1',
+      delta: 'line 1\n'
+    }
+    expect(SubagentIpcEventSchema.parse(previewDeltaFrame)).toEqual(previewDeltaFrame)
+    expect(
+      SubagentIpcEventSchema.safeParse({
+        ...deltaFrame,
+        toolCallId: '   '
+      }).success
+    ).toBe(false)
+    expect(
+      SubagentIpcEventSchema.safeParse({
+        ...deltaFrame,
+        toolCallId: 'x'.repeat(201)
+      }).success
+    ).toBe(false)
     expect(SubagentIpcEventSchema.parse(upsertFrame)).toEqual(upsertFrame)
     expect(SubagentIpcEventSchema.parse(eventFrame)).toEqual(eventFrame)
     expect(SubagentIpcEventSchema.parse(removedFrame)).toEqual(removedFrame)

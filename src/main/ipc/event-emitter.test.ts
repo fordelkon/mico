@@ -630,6 +630,7 @@ describe('createCoalescedSubagentEventSender', () => {
 
   it.each([
     { field: 'worker', change: { workerId: 'worker-2' } },
+    { field: 'toolCallId', change: { toolCallId: 'tc-2' } },
     { field: 'stream', change: { stream: 'reasoning' } },
     { field: 'step', change: { step: 2 } }
   ] as const)(
@@ -643,6 +644,7 @@ describe('createCoalescedSubagentEventSender', () => {
         sessionId: 'session-1',
         subagentRunId: 'srun-1',
         workerId: 'worker-1',
+        toolCallId: 'tc-1',
         stream: 'text',
         step: 1,
         delta: 'First',
@@ -656,6 +658,74 @@ describe('createCoalescedSubagentEventSender', () => {
       expect(sent).toEqual([first, next])
     }
   )
+
+  it('user streams preview deltas when tool calls switch in one run, then only matching toolCallIds coalesce', () => {
+    const { sender } = createFakeSender()
+    const sent: SubagentIpcEvent[] = []
+    const coalescer = createCoalescedSubagentEventSender(sender, (event) => sent.push(event))
+
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-1',
+      toolCallId: 'tc-1',
+      stream: 'preview',
+      step: 1,
+      delta: 'Part A ',
+      timestamp: 100
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-1',
+      toolCallId: 'tc-1',
+      stream: 'preview',
+      step: 1,
+      delta: 'Part B',
+      timestamp: 102
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-1',
+      toolCallId: 'tc-2',
+      stream: 'preview',
+      step: 1,
+      delta: 'Other tool',
+      timestamp: 104
+    })
+
+    expect(sent).toEqual([
+      {
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: 'srun-1',
+        workerId: 'worker-1',
+        toolCallId: 'tc-1',
+        stream: 'preview',
+        step: 1,
+        delta: 'Part A Part B',
+        timestamp: 102
+      }
+    ])
+
+    vi.advanceTimersByTime(DEFAULT_SUBAGENT_COALESCE_WINDOW_MS)
+    expect(sent).toHaveLength(2)
+    expect(sent[1]).toEqual({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'worker-1',
+      toolCallId: 'tc-2',
+      stream: 'preview',
+      step: 1,
+      delta: 'Other tool',
+      timestamp: 104
+    })
+  })
 
   it('user runs concurrent subagents across runs or sessions when deltas interleave, then each run coalesces independently', () => {
     const { sender } = createFakeSender()

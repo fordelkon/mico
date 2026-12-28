@@ -37,7 +37,12 @@ const SubagentTranscriptPartSchema = z.strictObject({
   kind: z.enum(['text', 'reasoning', 'tool', 'instruction']),
   text: z.string().max(32_768),
   toolCallId: z.string().optional(),
-  isError: z.boolean().optional()
+  isError: z.boolean().optional(),
+  toolInput: z.record(z.string(), z.json()).optional(),
+  toolOutput: z.string().max(16_384).optional(),
+  toolDetail: z.string().max(512).optional(),
+  toolSummary: z.string().max(512).optional(),
+  durationMs: z.number().int().nonnegative().optional()
 })
 type SubagentTranscriptPart = z.output<typeof SubagentTranscriptPartSchema>
 
@@ -141,7 +146,14 @@ const AgentsDiscardWorktreeResponseSchema = z.strictObject({
   run: SubagentRunRecordSchema
 })
 
-const SUBAGENT_DELTA_STREAMS = ['text', 'reasoning', 'output', 'stdout', 'stderr'] as const
+const SUBAGENT_DELTA_STREAMS = [
+  'text',
+  'reasoning',
+  'output',
+  'stdout',
+  'stderr',
+  'preview'
+] as const
 const SubagentDeltaStreamSchema = z.enum(SUBAGENT_DELTA_STREAMS)
 
 const SubagentDeltaFrameSchema = z.strictObject({
@@ -149,6 +161,7 @@ const SubagentDeltaFrameSchema = z.strictObject({
   sessionId: SessionIdSchema,
   subagentRunId: SubagentRunIdSchema,
   workerId: SubagentWorkerIdSchema.optional(),
+  toolCallId: z.string().trim().min(1).max(200).optional(),
   stream: SubagentDeltaStreamSchema,
   step: z.number().int().nonnegative(),
   delta: z.string(),
@@ -205,6 +218,32 @@ type SubagentEventFrame = z.output<typeof SubagentEventFrameSchema>
 type SubagentRemovedFrame = z.output<typeof SubagentRemovedFrameSchema>
 type SubagentIpcEvent = z.output<typeof SubagentIpcEventSchema>
 
+export type {
+  AgentsAbortRequest,
+  AgentsDiscardWorktreeRequest,
+  AgentsDiscardWorktreeResponse,
+  AgentsGetRunDetailRequest,
+  AgentsGetRunDetailResponse,
+  AgentsListRunsRequest,
+  AgentsListRunsResponse,
+  AgentsMergeWorktreeRequest,
+  AgentsMergeWorktreeResponse,
+  AgentsResumeRequest,
+  AgentsSteerRequest,
+  AgentsSteerResponse,
+  AgentsStopResponse,
+  AgentsWorktreeDiffFile,
+  AgentsWorktreeDiffRequest,
+  AgentsWorktreeDiffResponse,
+  AgentsWrapUpRequest,
+  SubagentDeltaFrame,
+  SubagentDeltaStream,
+  SubagentEventFrame,
+  SubagentIpcEvent,
+  SubagentRemovedFrame,
+  SubagentTranscriptPart,
+  SubagentUpsertFrame
+}
 export {
   AgentsAbortRequestSchema,
   AgentsDiscardWorktreeRequestSchema,
@@ -229,31 +268,6 @@ export {
   SubagentEventFrameSchema,
   SubagentIpcEventSchema,
   SubagentRemovedFrameSchema,
+  SubagentTranscriptPartSchema,
   SubagentUpsertFrameSchema
-}
-export type {
-  SubagentTranscriptPart,
-  AgentsAbortRequest,
-  AgentsDiscardWorktreeRequest,
-  AgentsDiscardWorktreeResponse,
-  AgentsGetRunDetailRequest,
-  AgentsGetRunDetailResponse,
-  AgentsListRunsRequest,
-  AgentsListRunsResponse,
-  AgentsMergeWorktreeRequest,
-  AgentsMergeWorktreeResponse,
-  AgentsResumeRequest,
-  AgentsSteerRequest,
-  AgentsSteerResponse,
-  AgentsStopResponse,
-  AgentsWorktreeDiffFile,
-  AgentsWorktreeDiffRequest,
-  AgentsWorktreeDiffResponse,
-  AgentsWrapUpRequest,
-  SubagentDeltaFrame,
-  SubagentDeltaStream,
-  SubagentEventFrame,
-  SubagentIpcEvent,
-  SubagentRemovedFrame,
-  SubagentUpsertFrame
 }
