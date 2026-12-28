@@ -178,9 +178,21 @@ test('user selects a sidebar project when leaving a conversation, then its empty
   await expect(assistantMessages(app.window).getByTestId('answer-content').last()).toContainText(
     'Answer saved in the selected project.'
   )
+  const headerProject = app.window
+    .getByRole('group', { name: 'Conversation workspace', exact: true })
+    .getByRole('button', { name: `Workspace: ${projectName} (${app.workspaceDir})`, exact: true })
+  await expect(headerProject).toBeVisible()
+  await expect(headerProject).not.toHaveAttribute('title')
+  await headerProject.focus()
+  await headerProject.hover()
+  await expect(app.window.getByRole('tooltip')).toHaveCount(0)
+  await headerProject.click()
+  await expect(app.window.getByLabel('Empty conversation', { exact: true })).toBeVisible()
   await expect(
-    app.window
-      .getByRole('group', { name: 'Conversation workspace', exact: true })
-      .getByRole('button', { name: `Workspace: ${projectName} (${app.workspaceDir})`, exact: true })
+    app.window.getByRole('button', {
+      name: `Workspace: ${projectName} (${app.workspaceDir})`,
+      exact: true
+    })
   ).toBeVisible()
+  await expect(composer(app.window)).toBeFocused()
 })

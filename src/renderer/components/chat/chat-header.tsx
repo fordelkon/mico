@@ -9,8 +9,8 @@ import {
 } from '@renderer/hooks/chat'
 import { useSessionContextMeasurement, useSessionSubagentSummary } from '@renderer/stores'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
+import { FolderIcon } from 'lucide-react'
 import * as React from 'react'
-import { ProjectSelector } from './composer/project-selector'
 import { SessionControls } from './conversation/session-controls'
 import { extractChatEditedFileCount } from './workspace-dock/chat-file-activity'
 import {
@@ -136,7 +136,7 @@ const ConversationWorkspaceControls = React.memo(function ConversationWorkspaceC
   // floor, optional branch label, and SessionControls independently of the
   // previous frame's panel pills so ResizeObserver never oscillates.
   const titleReserve = sessionId ? Math.min(120, headerWidth / 3) : 0
-  // ProjectSelector (16px padding + 14px icon + 6px gap + label, max 176px) + '/' & gaps (~18px).
+  // Project button (16px padding + 14px icon + 6px gap + label, max 176px) + '/' & gaps (~18px).
   const projectReserve =
     sessionId && activeProject
       ? Math.min(176, 36 + estimateTextWidth(activeProject.name, 140)) + 18
@@ -352,6 +352,7 @@ const ChatHeader = React.memo(function ChatHeader({
   }, [headerMode, showDesktopDock])
 
   if (session.activeConversation) {
+    const activeProject = session.activeProject
     const branchName = session.activeConversation.branchName
     const showBranchName = Boolean(branchName) && branchTier !== 'hidden'
     const tightBranch = branchTier === 'tight'
@@ -364,17 +365,20 @@ const ChatHeader = React.memo(function ChatHeader({
         role="group"
       >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          {session.activeProject && (
+          {activeProject && (
             <>
               <div className="min-w-0 max-w-44 shrink">
-                <ProjectSelector
-                  canAddProject={false}
-                  projectId={session.activeProject.id}
-                  projectLabel={session.activeProject.name}
-                  projectPath={session.activeProject.rootPath}
-                  projects={session.projects}
-                  side="bottom"
-                />
+                <Button
+                  aria-label={`Workspace: ${activeProject.name}${activeProject.rootPath ? ` (${activeProject.rootPath})` : ''}`}
+                  className="h-7 max-w-full gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                  ink={false}
+                  type="button"
+                  variant="ghost"
+                  onClick={() => session.startNewChat(activeProject)}
+                >
+                  <FolderIcon aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="min-w-0 truncate">{activeProject.name}</span>
+                </Button>
               </div>
               <span
                 aria-hidden="true"

@@ -84,7 +84,7 @@ function createSessionSlice(): ChatActiveSessionSlice {
     refreshProjects: vi.fn<() => Promise<void>>(),
     addProjectToNewChat: vi.fn<() => Promise<void>>(),
     selectProjectForNewChat: vi.fn<(project: WorkspaceProject) => void>(),
-    startNewChat: vi.fn<() => void>(),
+    startNewChat: vi.fn<ChatActiveSessionSlice['startNewChat']>(),
     selectConversation:
       vi.fn<(conversationId: string, options?: { focusComposer?: boolean }) => void>()
   }
@@ -724,7 +724,7 @@ describe('ChatMain', () => {
     expect(screen.queryByRole('group', { name: 'Pending tool approval' })).not.toBeInTheDocument()
   })
 
-  it('user opens a bound conversation when a workspace exists, then its entry appears once at the top', async () => {
+  it('user clicks the header workspace when viewing a bound chat, then it opens that project empty chat without tooltips or cards', async () => {
     const user = userEvent.setup()
     const session = createSessionSlice()
     session.activeProject = {
@@ -734,18 +734,37 @@ describe('ChatMain', () => {
       isDefault: false,
       available: true
     }
-    renderChatMain({ session })
+    render(
+      <TooltipProvider delayDuration={0}>
+        <ProviderLibraryProvider>
+          <ChatMain
+            compactions={createCompactions()}
+            responses={createResponseSlice()}
+            session={session}
+          />
+        </ProviderLibraryProvider>
+      </TooltipProvider>
+    )
     const workspace = screen.getByRole('group', { name: 'Conversation workspace' })
-    expect(
-      within(workspace).getByRole('button', { name: 'Workspace: Project one (/projects/one)' })
-    ).toBeVisible()
+    const projectButton = within(workspace).getByRole('button', {
+      name: 'Workspace: Project one (/projects/one)'
+    })
+    expect(projectButton).toBeVisible()
+    expect(projectButton).not.toHaveAttribute('title')
     expect(
       screen.getAllByRole('button', { name: 'Workspace: Project one (/projects/one)' })
     ).toHaveLength(1)
-    await user.click(
-      within(workspace).getByRole('button', { name: 'Workspace: Project one (/projects/one)' })
-    )
-    expect(screen.getByText('This workspace is set for the current conversation.')).toBeVisible()
+
+    fireEvent.focus(projectButton)
+    await user.hover(projectButton)
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+
+    await user.click(projectButton)
+    expect(session.startNewChat).toHaveBeenCalledExactlyOnceWith(session.activeProject)
+    expect(
+      screen.queryByText('This workspace is set for the current conversation.')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('menuitem', { name: 'Add workspace' })).not.toBeInTheDocument()
   })
 
