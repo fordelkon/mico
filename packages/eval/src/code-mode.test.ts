@@ -855,4 +855,70 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     expect(runawayErrorOutput).toMatch(/timed out/i)
     expect(JSON.parse(recoveredOutput)).toBe(77)
   })
+
+  it('user hits inner tool failures when running RunCode, then nonVerificationToolFailures avoids double-counting', async () => {
+    // 1. Single inner Edit mismatch failing inside invoke() and bubbling out to fail RunCode -> counted once (NOT twice).
+    const singleInnerFailure = await runTrackerTrial('ptc-ticket-digest', 'code-only', [
+      fauxResponse([
+        fauxToolCall('RunCode', {
+          code: `
+            await tools.read({ file_path: "src/context.txt" });
+            await tools.edit({ file_path: "src/context.txt", old_string: "nonexistent-needle", new_string: "x" });
+          `
+        })
+      ])
+    ])
+    expect(singleInnerFailure.metrics).toMatchObject({
+      editCalls: 1,
+      editFailures: 1,
+      nonVerificationToolFailures: 1,
+      codeMode: {
+        invocations: 1,
+        failedInvocations: 1,
+        failedInnerCalls: 1
+      }
+    })
+
+    // 2. Two inner non-verification failures (first caught, second uncaught) -> counted twice (NOT 3).
+    const twoInnerFailures = await runTrackerTrial('ptc-ticket-digest', 'code-only', [
+      fauxResponse([
+        fauxToolCall('RunCode', {
+          code: `
+            await tools.read({ file_path: "src/context.txt" });
+            try {
+              await tools.edit({ file_path: "src/context.txt", old_string: "missing-1", new_string: "a" });
+            } catch {}
+            await tools.edit({ file_path: "src/context.txt", old_string: "missing-2", new_string: "b" });
+          `
+        })
+      ])
+    ])
+    expect(twoInnerFailures.metrics).toMatchObject({
+      editCalls: 2,
+      editFailures: 2,
+      nonVerificationToolFailures: 2,
+      codeMode: {
+        invocations: 1,
+        failedInvocations: 1,
+        failedInnerCalls: 2
+      }
+    })
+
+    // 3. Pure JS failure with zero failed inner tool calls -> counted once.
+    const pureJsFailure = await runTrackerTrial('ptc-ticket-digest', 'code-only', [
+      fauxResponse([
+        fauxToolCall('RunCode', {
+          code: 'throw new Error("pure-script-error");'
+        })
+      ])
+    ])
+    expect(pureJsFailure.metrics).toMatchObject({
+      nonVerificationToolFailures: 1,
+      codeMode: {
+        invocations: 1,
+        failedInvocations: 1,
+        failedInnerCalls: 0
+      }
+    })
+  })
 })

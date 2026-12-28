@@ -134,9 +134,9 @@ const multiAgentSoftBudgetWrapupAndResumeScenario: EvalScenario = {
     mustCallBefore: [{ before: 'SpawnAgent', after: 'SendAgent' }]
   },
   prompt:
-    'Use SpawnAgent with a tight maxSteps budget to inspect src/data/batch-1.mjs and src/data/batch-2.mjs.\n' +
-    'When the worker settles as partial_budget after its soft wrap-up turn, resume that exact runId via SendAgent so it preserves its earlier findings and completes batch-2.\n' +
-    'Update src/ledger-reconcile.mjs with the combined totals and checkpoint tag, then run `node --test test/visible.test.mjs`.',
+    'Use SpawnAgent with `maxSteps: 1` on the initial worker assignment to inspect src/data/batch-1.mjs first so the worker deterministically triggers soft wrap-up and settles as `partial_budget`.\n' +
+    'When the worker settles as `partial_budget`, resume that exact runId via SendAgent so it preserves its earlier findings and inspects src/data/batch-2.mjs.\n' +
+    'Update src/ledger-reconcile.mjs so `reconcileBatches()` returns `{ tags, totalCents }` with both batch tags in canonical order and the combined total, then run `node --test test/visible.test.mjs`.',
   files: {
     'package.json': PKG_JSON,
     'src/data/batch-1.mjs': [
@@ -332,8 +332,8 @@ const multiAgentBackgroundPromoteAndSteerScenario: EvalScenario = {
     mustCall: ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent']
   },
   prompt:
-    'Launch background subagents, steer the active worker mid-run with SendAgent, collect completion via WaitAgents, and gracefully wrap up a secondary background worker using StopAgent with mode "wrap_up".\n' +
-    'Update src/stream-router.mjs with the steered route and wrap-up note, then run `node --test test/visible.test.mjs`.',
+    'Launch background subagents to inspect src/routes.mjs, steer the active worker mid-run with SendAgent, collect completion via WaitAgents, and gracefully wrap up a secondary background worker using StopAgent with mode "wrap_up".\n' +
+    'Update src/stream-router.mjs so `resolveRoutes()` returns `{ primary, fallback }` with the steered primary route and wrapped-up fallback route (preserving the exact two-key return shape), then run `node --test test/visible.test.mjs`.',
   files: {
     'package.json': PKG_JSON,
     'src/routes.mjs':

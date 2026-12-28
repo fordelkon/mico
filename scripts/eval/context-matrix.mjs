@@ -37,7 +37,9 @@ export function planContextMatrix(args, selections) {
 
 // Compare accepted requests with the corresponding steps. Compaction has its own effort.
 function matchesRequests(trial, report) {
-  const accepted = trial.attempts.filter(({ status }) => status >= 200 && status < 300)
+  const accepted = trial.attempts.filter(
+    ({ status, aborted }) => status >= 200 && status < 300 && aborted !== true
+  )
   if (!accepted.length || accepted.length !== trial.steps.length) return false
   return trial.steps.every((step, index) => {
     const request = accepted[index]
@@ -76,6 +78,7 @@ const savedCell = z.object({
       attempts: z.array(
         z.object({
           status: z.number().nullable(),
+          aborted: z.boolean().optional(),
           model: z.string().nullish(),
           effort: z.string().nullish(),
           thinkingType: z.string().nullish()

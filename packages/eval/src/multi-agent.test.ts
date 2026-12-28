@@ -4,10 +4,10 @@ import { join } from 'node:path'
 import { type ChatProvider, type ChatProviderStreamInput, ProviderError } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
+  type FauxTurnStep,
   fauxError,
   fauxResponse,
-  fauxToolCall,
-  type FauxTurnStep
+  fauxToolCall
 } from '@mico/ai-providers/testing'
 import { createAgentSession, createWorkspaceTools, WorktreePool } from '@mico/coding-agent'
 import { SUBAGENT_SPILL_BYTES } from '@mico/protocol'
@@ -15,8 +15,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { materializeScenarioWorkspace, verifyScenarioNegativeControl } from './grader'
 import { runSingleEvalTrial } from './runner'
-import { MULTI_AGENT_EVAL_SCENARIOS } from './scenarios/multi-agent'
 import { selectEvalScenarios } from './scenarios'
+import { MULTI_AGENT_EVAL_SCENARIOS } from './scenarios/multi-agent'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import type { EvalArm } from './types'
 
@@ -565,10 +565,137 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
     expect(resumed.summary).toContain('31250')
   })
 
+  it('user spawns with maxSteps: 1 when exploring, then worker settles as partial_budget and resumes via SendAgent', async () => {
+    const [scenario] = selectEvalScenarios(['multi-agent-soft-budget-wrapup-and-resume'])
+    expect(scenario.prompt).toContain('maxSteps: 1')
+    const [steerScenario] = selectEvalScenarios(['multi-agent-background-promote-and-steer'])
+    expect(steerScenario.prompt).toContain('{ primary, fallback }')
+    expect(steerScenario.prompt).not.toContain('wrap-up note')
+
+    let childCalls = 0
+    const wrapUpToolChoices: Array<ChatProviderStreamInput['toolChoice']> = []
+    let initialSpawnRaw: string | undefined
+    let resumeSendRaw: string | undefined
+    let parentPhase = 0
+
+    const provider = makeDynamicFauxProvider((input) => {
+      if (isChildRequest(input)) {
+        childCalls += 1
+        if (childCalls === 1) {
+          return fauxResponse([
+            fauxToolCall('Read', { file_path: 'src/data/batch-1.mjs' }, 'read-b1')
+          ])
+        }
+        if (childCalls === 2) {
+          wrapUpToolChoices.push(input.toolChoice)
+          return fauxResponse('Partial findings: B1-OK amountCents=12500; batch-2 pending.')
+        }
+        if (childCalls === 3) {
+          return fauxResponse([
+            fauxToolCall('Read', { file_path: 'src/data/batch-2.mjs' }, 'read-b2')
+          ])
+        }
+        wrapUpToolChoices.push(input.toolChoice)
+        return fauxResponse('Combined findings: B1-OK=12500, B2-OK=18750, totalCents=31250.')
+      }
+
+      parentPhase += 1
+      if (parentPhase === 1) {
+        return fauxResponse([
+          fauxToolCall(
+            'SpawnAgent',
+            {
+              agents: [
+                {
+                  role: 'explorer',
+                  task: 'Inspect src/data/batch-1.mjs first.',
+                  maxSteps: 1
+                }
+              ]
+            },
+            'spawn-maxsteps-1'
+          )
+        ])
+      }
+      if (parentPhase === 2) {
+        initialSpawnRaw = lastToolResultOutput(input, 'SpawnAgent')
+        const parsed = SpawnBatchResultSchema.parse(JSON.parse(initialSpawnRaw ?? '{}'))
+        const runId = parsed.runs[0]?.runId ?? ''
+        return fauxResponse([
+          fauxToolCall(
+            'SendAgent',
+            { runId, message: 'Now inspect src/data/batch-2.mjs and report combined totals.' },
+            'resume-maxsteps-1'
+          )
+        ])
+      }
+      if (parentPhase === 3) {
+        resumeSendRaw = lastToolResultOutput(input, 'SendAgent')
+        return fauxResponse([
+          fauxToolCall(
+            'Write',
+            {
+              file_path: 'src/ledger-reconcile.mjs',
+              content:
+                'export function reconcileBatches() {\n  return { tags: ["B1-OK", "B2-OK"], totalCents: 31250 }\n}\n'
+            },
+            'write-ledger'
+          )
+        ])
+      }
+      if (parentPhase === 4) {
+        return fauxResponse([
+          fauxToolCall('Bash', { command: 'node --test test/visible.test.mjs' }, 'verify-ledger')
+        ])
+      }
+      return fauxResponse('Reconciled both batches after partial_budget resume.')
+    })
+
+    const trial = await runSingleEvalTrial({
+      scenario,
+      arm: {
+        id: 'budget-maxsteps-1',
+        label: 'Deterministic maxSteps: 1 wrap-up and resume',
+        subagents: { enabled: true, maxDelegationDepth: 2, maxActiveWorkers: 4 }
+      },
+      repeatIndex: 0,
+      executionOrder: 'first',
+      provider,
+      trialTimeoutMs: 25_000,
+      defaultMaxSteps: 12
+    })
+
+    expect(trial.passed).toBe(true)
+    expect(wrapUpToolChoices).toEqual(['none', 'none'])
+    const initial = SpawnBatchResultSchema.parse(JSON.parse(initialSpawnRaw ?? '{}'))
+    expect(initial.runs[0]?.state).toBe('partial_budget')
+    const resumed = SendAgentResultSchema.parse(JSON.parse(resumeSendRaw ?? '{}'))
+    expect(resumed.delivery).toBe('resumed')
+    expect(resumed.summary).toContain('31250')
+  })
+
   it('user runs parallel coder worktrees with .worktreeinclude when verify fails on C, then A and B commit and C rolls back', async () => {
     const [scenario] = selectEvalScenarios(['multi-agent-writable-worktree-isolation'])
 
-    // 1. Verify .worktreeinclude on a git-backed copy of this scenario copies safe fixtures and blocks .env.
+    // 1. Verify .worktreeinclude copies safe fixtures and blocks .env in BOTH non-git and git copies of this scenario.
+    const nonGitRepo = await materializeScenarioWorkspace(scenario, 'mico-ma-wt-nongit-')
+    const nonGitPoolDir = await createTemporaryWorkspace('mico-ma-wt-nongit-pool-')
+    try {
+      const nonGitPool = new WorktreePool({ mainCwd: nonGitRepo, poolRootDir: nonGitPoolDir })
+      const nonGitLease = await nonGitPool.acquire('coder-nongit-include-check')
+      expect(nonGitLease.backend).toBe('copy')
+      expect(
+        await readFile(join(nonGitLease.worktreePath, 'local-cache', 'fixture.json'), 'utf8')
+      ).toBe('{"multiplier":3}\n')
+      expect(await pathExists(join(nonGitLease.worktreePath, '.env'))).toBe(false)
+      await nonGitPool.cleanupAll()
+    } finally {
+      await removeTemporaryPaths()
+      await import('node:fs/promises').then((fs) =>
+        fs.rm(nonGitRepo, { recursive: true, force: true })
+      )
+    }
+
     const gitRepo = await materializeScenarioWorkspace(scenario, 'mico-ma-wt-git-')
     const poolDir = await createTemporaryWorkspace('mico-ma-wt-pool-')
     try {

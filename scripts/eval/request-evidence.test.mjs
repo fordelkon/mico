@@ -97,4 +97,46 @@ describe('eval request evidence', () => {
     await generate(provider, 'high')
     expect(attempts).toEqual([omitted])
   })
+
+  it('user aborts a stalled HTTP 200 stream before completion, then attempt is marked aborted while completed attempts stay clean', async () => {
+    const attempts = []
+    const stalledController = new AbortController()
+    const completedController = new AbortController()
+    let call = 0
+    const provider = createObservedProvider(createChatProvider, config, attempts, () => {
+      call += 1
+      if (call === 1) {
+        return new Response(new ReadableStream({ start() {} }), { status: 200 })
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { status: 200 }
+      )
+    })
+
+    const stalledStream = await provider.stream({
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'stall' }] }],
+      thinkingEffort: 'high',
+      signal: stalledController.signal
+    })
+    const iterator = stalledStream[Symbol.asyncIterator]()
+    const pending = iterator.next().catch(() => undefined)
+    stalledController.abort(new Error('stalled'))
+    await iterator.return?.()
+    await pending
+
+    const completedStream = await provider.stream({
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'ok' }] }],
+      thinkingEffort: 'high',
+      signal: completedController.signal
+    })
+    await Array.fromAsync(completedStream)
+    // Aborting after completion must not retroactively mark a finished attempt aborted.
+    completedController.abort(new Error('late abort'))
+
+    expect(attempts).toEqual([
+      { ...omitted, status: 200, effort: 'high', aborted: true },
+      { ...omitted, status: 200, effort: 'high' }
+    ])
+  })
 })

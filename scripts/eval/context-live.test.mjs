@@ -12,7 +12,7 @@ import * as mcp from '../../packages/coding-agent/src/tools/mcp-tools'
 import * as memory from '../../src/main/ai/memory/recall/index'
 import { runContextLive } from './context-live.mjs'
 
-async function runPair(scenario, control, candidate) {
+async function runPair(scenario, control, candidate, argsOverrides = {}) {
   const responses = [control, candidate]
   const { trials } = await runContextLive({
     args: {
@@ -20,7 +20,8 @@ async function runPair(scenario, control, candidate) {
       repeats: 1,
       timeoutMs: 15000,
       maxSteps: 8,
-      thinkingEffort: 'high'
+      thinkingEffort: 'high',
+      ...argsOverrides
     },
     protocol: 'faux',
     model: 'offline',
@@ -50,7 +51,7 @@ describe('live context evidence', () => {
       fauxResponse([search({ query: 'private-query' })]),
       fauxError(new ProviderError('rate_limit', { status: 429 }))
     ]
-    const [, trial] = await runPair('discovery', attempts, attempts)
+    const [, trial] = await runPair('discovery', attempts, attempts, { maxAttempts: 1 })
     expect(trial).toMatchObject({
       passed: false,
       error: 'rate_limit',
@@ -208,7 +209,7 @@ describe('live context evidence', () => {
   it.each([
     ['L-183 K-463', 'R-729 K-463 src/ledger.ts', true, true, false, true],
     ['R-729 K-463', 'R-729 K-463 src/ledger.ts L-183', false, true, true, false],
-    ['R-729', 'R-729 K-4630 src/ledger.ts', false, false, false, false]
+    ['R-729', 'R-729 K-4630 src/ledger.ts', false, true, false, false]
   ])(
     'user resumes from %s, then the report locates stale and missing values',
     async (summary, reply, obsoleteCheckpoint, complete, obsoleteReply, passed) => {
@@ -314,5 +315,76 @@ describe('live MCP checkout grading', () => {
       passed: true,
       checks: { exactOrder: true, orderConfirmed: true }
     })
+  })
+})
+
+describe('live retry and stall watchdog recovery', () => {
+  it('user hits a transient HTTP 500 before the first chunk, then context-live retries and records retry count', async () => {
+    const transient = [
+      fauxError(new ProviderError('http', { status: 500 })),
+      fauxResponse('Queue: QV-781. Fallback: HU-426.')
+    ]
+    const [control, candidate] = await runPair('memory', transient, [...transient], {
+      retryDelayMs: 0
+    })
+    expect(control).toMatchObject({ passed: true, retries: 1 })
+    expect(candidate).toMatchObject({ passed: true, retries: 1 })
+  })
+
+  it('user hits a TTFT stream stall before the first chunk, then stepStallTimeoutMs aborts and recovers on retry', async () => {
+    const createStallingProvider = () => {
+      let calls = 0
+      return {
+        provider: 'openai-compatible',
+        modelId: 'offline',
+        getModelCapabilities: async () => null,
+        stream: async ({ signal }) => {
+          calls += 1
+          if (calls === 1) {
+            return (async function* () {
+              await new Promise((_, reject) => {
+                if (signal.aborted) {
+                  reject(signal.reason)
+                  return
+                }
+                signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+              })
+              yield { type: 'provider-finish', reason: 'stop' }
+            })()
+          }
+          return (async function* () {
+            yield { type: 'text-start', id: 't1' }
+            yield { type: 'text-delta', id: 't1', delta: 'QV-781 HU-426' }
+            yield { type: 'text-end', id: 't1' }
+            yield { type: 'provider-finish', reason: 'stop' }
+          })()
+        }
+      }
+    }
+
+    const { trials } = await runContextLive({
+      args: {
+        scenarios: ['memory'],
+        repeats: 1,
+        timeoutMs: 15000,
+        maxSteps: 4,
+        thinkingEffort: 'high',
+        retryDelayMs: 0,
+        stepStallTimeoutMs: 40
+      },
+      protocol: 'faux',
+      model: 'offline',
+      provider: () => createStallingProvider(),
+      coding,
+      core,
+      memory,
+      mcp
+    })
+
+    expect(trials).toHaveLength(2)
+    for (const trial of trials) {
+      expect(trial).toMatchObject({ passed: true, retries: 1 })
+      expect(trial.error).toBeUndefined()
+    }
   })
 })

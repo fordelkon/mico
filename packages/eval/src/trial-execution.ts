@@ -156,7 +156,10 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     else if (trace.toolName === 'ApplyEditPlan') readKeysByPath.clear()
   }
 
-  function recordMetrics(trace: ToolObservation): boolean {
+  function recordMetrics(
+    trace: ToolObservation,
+    options?: { readonly skipNonVerificationFailure?: boolean }
+  ): boolean {
     const isVerification = trace.toolName === 'Bash' && isVerificationInput(trace.input)
     if (trace.toolName === 'Read') recordRead(trace)
     if (
@@ -170,19 +173,27 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     if (isVerification) {
       verificationRuns += 1
       verifiedAfterLastEdit = !trace.isError
-    } else if (trace.isError) {
+    } else if (trace.isError && !options?.skipNonVerificationFailure) {
       nonVerificationToolFailures += 1
     }
     return isVerification
   }
+
+  // Track RunCode invocations that already recorded an inner non-verification failure so an
+  // uncaught inner error bubbling out of RunCode is not double-counted on outer completion.
+  const programsWithInnerNonVerificationFailure = new Set<string>()
 
   function record(event: AgentEvent): void {
     if (event.type === 'retry') collector.recordRetry()
     if (event.type === 'step_start') currentStep = event.step
     if (event.type !== 'tool_execution_end') return
     const { trace } = event.execution
-    if (trace.toolName === 'RunCode') recordProgram(trace)
-    const isVerification = recordMetrics(trace)
+    let skipNonVerificationFailure = false
+    if (trace.toolName === 'RunCode') {
+      recordProgram(trace)
+      skipNonVerificationFailure = programsWithInnerNonVerificationFailure.delete(trace.toolCallId)
+    }
+    const isVerification = recordMetrics(trace, { skipNonVerificationFailure })
     trajectory.push(trajectoryStep(workspaceDir, trace, currentTurn, currentStep, isVerification))
   }
 
@@ -212,8 +223,12 @@ function createTrialRecorder(workspaceDir: string, collector: TelemetryCollector
     const input = liveInputs.get(toolCallId)
     if (!input) return
     liveInputs.delete(toolCallId)
-    if (status !== 'completed') codeMode.failedInnerCalls++
-    recordMetrics({ toolName, input, isError: status !== 'completed' })
+    const isError = status !== 'completed'
+    if (isError) codeMode.failedInnerCalls++
+    const isVerification = recordMetrics({ toolName, input, isError })
+    if (isError && !isVerification) {
+      programsWithInnerNonVerificationFailure.add(event.toolCallId)
+    }
   }
 
   return {

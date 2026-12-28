@@ -33,9 +33,77 @@ export function createObservedProvider(createChatProvider, config, attempts, tra
       const attempt = readAttempt(init, config)
       // Record in send order, including attempts that never receive an HTTP response.
       if (attempt) attempts.push(attempt)
-      const response = await transport(input, init)
+      const signal = init?.signal
+      let settled = false
+      let cancelStream
+      const markAborted = () => {
+        if (attempt && !settled) attempt.aborted = true
+        cancelStream?.()
+      }
+      const detach = () => {
+        settled = true
+        cancelStream = undefined
+        signal?.removeEventListener('abort', markAborted)
+      }
+      if (signal) {
+        if (signal.aborted) markAborted()
+        else signal.addEventListener('abort', markAborted, { once: true })
+      }
+      let response
+      try {
+        response = await transport(input, init)
+      } catch (error) {
+        if (signal?.aborted) markAborted()
+        detach()
+        throw error
+      }
       if (attempt) attempt.status = response.status
-      return response
+      if (signal?.aborted) {
+        markAborted()
+        detach()
+        return response
+      }
+      if (!response.ok || !response.body || !signal) {
+        detach()
+        return response
+      }
+      const reader = response.body.getReader()
+      cancelStream = () => {
+        void reader.cancel(signal.reason).catch(() => undefined)
+      }
+      const body = new ReadableStream({
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read()
+            if (done) {
+              if (signal.aborted) {
+                markAborted()
+                detach()
+                controller.error(signal.reason)
+                return
+              }
+              detach()
+              controller.close()
+              return
+            }
+            controller.enqueue(value)
+          } catch (error) {
+            if (signal.aborted) markAborted()
+            detach()
+            controller.error(error)
+          }
+        },
+        cancel(reason) {
+          if (signal.aborted) markAborted()
+          detach()
+          return reader.cancel(reason)
+        }
+      })
+      return new Response(body, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers
+      })
     }
   })
 }

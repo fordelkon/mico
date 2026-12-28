@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as core from '@mico/agent-core'
@@ -267,6 +267,116 @@ describe('context matrix', () => {
       }
     } finally {
       await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('user recovers from a stalled HTTP 200 retry, then aborted attempt is excluded while none->low downgrades stay unverified', async () => {
+    const completed = { status: 200, model: 'example', effort: 'high' }
+    const stalled = { status: 200, aborted: true, model: 'example', effort: 'high' }
+    const step = { kind: 'model_step:1', thinkingEffort: 'high' }
+    const makeTrial = (arm, attempts, thinkingEffort = 'high') => ({
+      scenario: 'memory',
+      repeat: 1,
+      arm,
+      attempts,
+      steps: [{ ...step, thinkingEffort }],
+      passed: true,
+      durationMs: 100,
+      usage: { usageStatus: 'missing', totalTokens: null }
+    })
+
+    const recoveredReport = {
+      model: 'example',
+      thinking: 'high',
+      scenarios: ['memory'],
+      repeats: 1,
+      trials: [makeTrial('control', [stalled, completed]), makeTrial('candidate', [completed])]
+    }
+    expect(summarizeContextCell(recoveredReport)).toMatchObject({
+      comparablePairs: 1,
+      unverifiedPairs: 0,
+      controlPassed: 1,
+      candidatePassed: 1,
+      requests: 3
+    })
+
+    // Strict honesty: a 'none' request downgraded to 'low' must remain unverified.
+    const downgradedReport = {
+      model: 'example',
+      thinking: 'none',
+      scenarios: ['memory'],
+      repeats: 1,
+      trials: [
+        makeTrial(
+          'control',
+          [
+            { status: 400, model: 'example', effort: 'none' },
+            { status: 200, model: 'example', effort: 'low' }
+          ],
+          'none'
+        ),
+        makeTrial('candidate', [{ status: 200, model: 'example', effort: 'none' }], 'none')
+      ]
+    }
+    expect(summarizeContextCell(downgradedReport)).toMatchObject({
+      comparablePairs: 0,
+      unverifiedPairs: 1
+    })
+
+    // End-to-end TTFT stall recovery with createObservedProvider + runContextLive.
+    const report = await runContextLive({
+      args: {
+        ...settings,
+        scenarios: ['memory'],
+        repeats: 1,
+        thinkingEffort: 'high',
+        retryDelayMs: 0,
+        stepStallTimeoutMs: 40
+      },
+      protocol: 'openai-compatible',
+      model: 'example',
+      provider: (attempts) => {
+        let calls = 0
+        return createObservedProvider(
+          createChatProvider,
+          {
+            provider: 'openai-compatible',
+            modelId: 'example',
+            baseUrl: 'https://gateway.invalid',
+            apiKey: 'private-key'
+          },
+          attempts,
+          () => {
+            calls += 1
+            if (calls === 1) {
+              return new Response(new ReadableStream({ start() {} }), { status: 200 })
+            }
+            return new Response(
+              'data: ' +
+                JSON.stringify({
+                  choices: [{ delta: { content: 'QV-781 HU-426' }, finish_reason: 'stop' }]
+                }) +
+                '\n\ndata: [DONE]\n\n',
+              { status: 200 }
+            )
+          }
+        )
+      },
+      core,
+      coding,
+      memory
+    })
+    expect(summarizeContextCell(report)).toMatchObject({
+      comparablePairs: 1,
+      unverifiedPairs: 0,
+      controlPassed: 1,
+      candidatePassed: 1
+    })
+    for (const trial of report.trials) {
+      expect(trial.retries).toBe(1)
+      expect(trial.attempts[0]).toMatchObject({ status: 200, aborted: true, effort: 'high' })
+      expect(trial.attempts[1]).toMatchObject({ status: 200, effort: 'high' })
+      expect(trial.attempts[1].aborted).toBeUndefined()
     }
   })
 })

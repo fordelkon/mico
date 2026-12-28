@@ -672,13 +672,33 @@ async function main() {
         )
         const arm = {
           id: prefix,
-          label: baseline ? 'Phase A Baseline (standard, no cache/middleware)' : args.suite,
+          label: baseline
+            ? 'Phase A Baseline (standard, no cache/middleware)'
+            : `${args.suite} (Frontier cached + verification gate)`,
           toolProfile: baseline ? 'standard' : 'full',
           sandbox: sandboxOverride,
           promptPreset: 'standard',
           thinkingEffort: args.thinkingEffort,
-          cacheRetention: 'none',
+          cacheRetention: baseline ? 'none' : 'short',
           maxSteps: args.maxSteps
+        }
+        if (!baseline) {
+          arm.declaredExtensions = [
+            'local-context-snapshot',
+            'edit-feedback-and-breaker',
+            'pre-completion-verification-gate'
+          ]
+          arm.createExtensions = ({ timeoutMs }) =>
+            codingMod.createFrontierHarnessExtensions({
+              localContext: {},
+              editFeedback: {},
+              verificationGate: {
+                budgetMs: timeoutMs,
+                urgencyMode: args.urgencyMode
+              },
+              reasoningSandwich: false,
+              specCritic: false
+            })
         }
         const pricing = resolvePricingSelection(
           evalMod,

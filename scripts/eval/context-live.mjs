@@ -686,12 +686,18 @@ async function runTrial(runtime, scenario, arm, repeat) {
       telemetry: collector.context,
       thinkingEffort: args.thinkingEffort,
       maxSteps: args.maxSteps,
-      maxAttempts: 1,
+      maxAttempts: args.maxAttempts ?? 3,
+      stepStallTimeoutMs:
+        args.stepStallTimeoutMs ??
+        Math.min(45_000, Math.max(15_000, Math.floor(args.timeoutMs * 0.45))),
       ...probe.options,
       approval: async (request, approvalSignal) => {
         approvals++
         return probeApproval ? probeApproval(request, approvalSignal) : false
       }
+    }
+    if (args.retryDelayMs !== undefined && options.retryDelayMs === undefined) {
+      options.retryDelayMs = args.retryDelayMs
     }
     session = await coding.createAgentSession(options)
     // Keep settled work even when a later model step throws. Omit arguments and results.
@@ -722,6 +728,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
   const snapshot = collector.snapshot()
   trial.durationMs = Date.now() - started
   trial.approvals = approvals
+  trial.retries = snapshot.retries
   trial.compactionRequests = snapshot.spans.filter((s) => s.name === 'compaction').length
   trial.steps = snapshot.spans
     .filter((s) => s.kind === 'model_step')
