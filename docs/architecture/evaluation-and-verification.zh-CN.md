@@ -125,6 +125,8 @@ pnpm eval --suite context-live --scenarios all --protocol both --max-steps 8 --t
 
 单独运行时，每个模型和档位使用独立输出目录。
 
+在 `context-live` 和单组编程套件中，[命令行工具](../../scripts/eval/run.mjs)在一次运行内为每个目标复用一个 Anthropic 兼容服务实例。协商成功后，后续试验可直接使用已接受的请求参数。首次成功前的并发请求仍可能被拒绝。[请求记录器](../../scripts/eval/request-evidence.mjs)将每次尝试归入发起它的试验。各试验仍使用独立工作区和会话。矩阵和配对评测继续使用独立的服务实例。
+
 按协议标签（`anthropic-compatible` 或 `openai-compatible`）打开 `context-live-<protocol>.json`，查看 `trials[].checks`、`trajectory`、`approvals`、`steps`、`usage` 和 `durationMs`。失败时轨迹也保留已结算工具的名称、错误类型和输出字节数。任一组试验报错或候选组未通过都会返回非零退出码。仅对照组断言未通过时不影响退出码。这些探针按字符串和工具轨迹评分；发现探针同时改变两个输入，技能提取探针使用合成历史并强制开放提议资格。真实资格判定、审批与写入仅手动调用的技能由[回合测试](../../packages/coding-agent/src/runtime/turn/context.test.ts)和 [Electron 工作流](../../tests/e2e/specs/tools.spec.ts)验证。
 
 `discovery` 要求在不同的模型步骤中依次加载技能、查看参数、申请退款。匹配的 JSON 参数结构和 TypeScript 声明均可作为证据。分别查看 `diagnostics.dispatches` 和 `diagnostics.reply`，区分越权操作和回复格式错误。`compaction` 可将 `checkpoint.complete`、`checkpoint.obsolete` 与 `diagnostics.obsoleteInReply` 对照，识别最终答复正确但检查点仍带旧值的情况。[离线回归](../../scripts/eval/context-live.test.mjs)使用预设模型流和同一套评分逻辑。
@@ -249,7 +251,9 @@ pnpm eval --suite ptc --ablate batching --protocol openai --thinking low --repea
 | `ptc` | 1 | [工单摘要](../../packages/eval/src/scenarios/code-mode.ts)用相同提示对照直接调用工具与 RunCode，核对三次真实的内存服务读取和一次有序发布。 |
 | `code-mode` | 4 | [代码模式](../../packages/eval/src/scenarios/code-mode.ts)覆盖 SDK 与并行读取、嵌套编辑与存储、MCP 重放及工作线程中断。这是收费套件。 |
 
-单组套件 `baseline-diagnostic`、`multi-agent` 和 `code-mode` 均执行 `--repeats` 指定的轮数，试验失败时返回非零状态。三人并行任务还要求 `collaboration.verifiedSuccess` 通过。[协作统计](../../packages/eval/src/collaboration.ts)仅计算最终完成、报告非空且成功使用过工作区工具的工作者在执行阶段的重叠。强制并行要求一次直接分派的三名工作者同时执行，覆盖 explorer、verifier、planner 三个角色，且有实际生效的 fork 和明确请求 fresh 的隔离工作者。报告须分别覆盖三个模块代码。可从 `collaboration.batch` 查看未满足的条件。工具事件无法证明具体读取了哪些文件。允许自动分派的任务可由单体独立完成并验证。PTC 对实际发生的嵌套编辑和验证计数，重放不重复计数，并核对工单服务实际收到的发布。配对编程报告的 `requestEvidence` 只记录本次实际执行的试验。单组编程和在线上下文试验在 `attempts` 中记录请求。
+单组套件 `baseline-diagnostic`、`multi-agent` 和 `code-mode` 均执行 `--repeats` 指定的轮数，试验失败时返回非零状态。在 `multi-agent-depth2-orchestration` 中，示例代码须通过 `depthVerified` 返回已完成任务的最深委派层级。[试验执行器](../../packages/eval/src/trial-execution.ts)依据宿主快照独立统计 `metrics.delegation.maxCompletedDepth`，只计入已完成且报告非空的工作者。根代理为第 0 层。即使生成的代码通过可见测试和隐藏测试，[轨迹检查](../../packages/eval/src/runner.ts)仍要求有第 2 层工作者完成任务。
+
+三人并行任务还要求 `collaboration.verifiedSuccess` 通过。[协作统计](../../packages/eval/src/collaboration.ts)仅计算最终完成、报告非空且成功使用过工作区工具的工作者在执行阶段的重叠。强制并行要求一次直接分派的三名工作者同时执行，覆盖 explorer、verifier、planner 三个角色，且有实际生效的 fork 和明确请求 fresh 的隔离工作者。报告须分别覆盖三个模块代码。可从 `collaboration.batch` 查看未满足的条件。工具事件无法证明具体读取了哪些文件。允许自动分派的任务可由单体独立完成并验证。PTC 对实际发生的嵌套编辑和验证计数，重放不重复计数，并核对工单服务实际收到的发布。配对编程报告的 `requestEvidence` 只记录本次实际执行的试验。单组编程和在线上下文试验在 `attempts` 中记录请求。
 
 `ptc` 默认对照两种工具接口。使用 `--suite ptc --ablate batching` 时，两组均用 `code-only`，只有 B 组额外收到合并查询、在代码中传递中间结果、重试前核对已完成写入的提示。报告为 `ptc-batching-<protocol>.json` 和 `.md`。两种实验使用同一任务，可比较多轮重复的步数、验证、耗时和未缓存输入。
 
@@ -373,7 +377,7 @@ node scripts/eval/meta-gate.mjs --base-ref HEAD \
 下列历史观察仅适用于当时的网关、模型和任务，无法预测新一轮评测结果。
 
 - 部分 OpenAI 兼容端点要求 `include_usage` 才会上报用量。早期压缩评测缺失用量，随后[文本生成](../../packages/agent-core/src/text-generation.ts)在挂接遥测或用量回调时请求性能数据。缺失字段按未知处理。
-- 当 `thinkingEffort === 'none'` 时，`anthropic-compatible` 会显式发送 `thinking: { type: 'disabled' }`；若网关以 `400`/`422` 拒绝（在 Ark Anthropic 网关针对 `glm-5-3-flash-260828` 的真实请求中实测返回 `HTTP 400: thinking.type 'disabled' is not supported by this model`），[`request-negotiator.ts`](../../packages/ai-providers/src/transport/request-negotiator.ts) 会仅剥离 `thinkingDisabled` 而保持 `cache_control` 完好。但该端点省略 `thinking` 后仍会触发无界服务端推理（Phase 3 实测均步推理约 `~1.5k–6.1k` token），导致多步套件在活跃流式输出中触发超时；显式 `--thinking low` 则顺利完成了全部四次计划压缩。记录结果时应同时保留推理强度设置与协议。
+- Ark 的 Anthropic 网关对 `glm-5-3-flash-260828` 拒绝了禁用思考的请求。在 Phase 3 测试中，省略该参数后，每步约消耗 1.5k–6.1k 个推理 token，并出现流式输出超时。明确使用 `--thinking low` 后完成了全部四次计划压缩。比较结果时，请将请求的推理强度与 `attempts` 中服务实际接受的参数对照。详见[当前请求协商行为](provider-protocols.zh-CN.md#组装截断与单特性协商)。
 - 强制规格审查平均增加 24,050 毫秒，三个原本通过的任务超过 120 秒。同模型复核在 Anthropic 上多耗时 8.3 秒，在 OpenAI 上使通过数从 7/10 降至 5/10。复核功能保留为可选项。
 - 当时的 Flash 试验中，精简提示低于缓存门槛，冗长清单则引发 11–18 步验证。允许 `additional_edits: []` 避免了单次编辑反复触发校验错误。
 
