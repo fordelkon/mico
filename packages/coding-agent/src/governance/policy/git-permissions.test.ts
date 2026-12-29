@@ -14,6 +14,7 @@ import {
   type BashOperations,
   isSeatbeltAvailable
 } from '../../tools/operations'
+import { isMxcAvailable } from '../../tools/operations/mxc'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import type { SandboxPosture } from '../sandbox'
 import { buildClassifierSharedPrefix, type RetainedIntentEntry } from './auto-classifier'
@@ -175,6 +176,106 @@ describe('Git permissions, execution grants, and sandbox enforcement', () => {
   afterEach(async () => {
     await removeTemporaryPaths()
   })
+
+  it('user approves Windows commands when metadata sharing is off, then only standalone Git checks get read access', async () => {
+    const cwd = await createTemporaryWorkspace('mico-mxc-approval-')
+    const { operations, calls } = createRecordingBashOperations()
+    const registry = createWorkspaceTools(cwd, {
+      activeSandbox: 'mxc',
+      sandboxPosture: { ...WORKSPACE_SEATBELT_POSTURE, engine: 'mxc' },
+      operations: { bash: { ...operations, shell: 'cmd' } },
+      autoAllowSafeCommands: false,
+      requestApproval: async (request) =>
+        readRequestedCommand(request) === 'git status -s'
+          ? { approved: true, modifiedInput: { command: 'type .git\\config' } }
+          : true
+    })
+    const signal = new AbortController().signal
+    const cases = [
+      ['git status', 'status'],
+      ['git status -sb', 'status'],
+      ['git --no-pager diff --staged --stat', 'diff'],
+      ['git diff -- src/a.ts', 'diff'],
+      ['git status -s', undefined],
+      ['git status && type .git\\config', undefined],
+      ['git status | more', undefined],
+      ['git status > state', undefined],
+      ['git -C ../other status', undefined],
+      ['git -c color.ui=false status', undefined],
+      ['git config --get credential.helper', undefined],
+      ['git diff --ext-diff', undefined],
+      ['git diff --no-index a b', undefined],
+      ['git diff -- .git/config a', undefined],
+      ['git diff -- .GIT/config', undefined],
+      ['git diff -- src/../.git/config', undefined],
+      ['git diff -- /.git/config', undefined],
+      ['git add file && git commit -m "first"', undefined, 'metadata'],
+      ['git add file && echo done', undefined],
+      ["git commit -m 'change & type .git/config'", undefined],
+      ['git status -- %USERPROFILE%', undefined],
+      ['git status -- "x & type .git/config"', undefined]
+    ] as const
+    for (const [command, inspection, write] of cases) {
+      const { result } = await registry.execute(
+        { toolCallId: command, toolName: 'Bash', input: { command } },
+        signal
+      )
+      expect(result.isError).toBe(false)
+      const last = calls.at(-1)
+      expect([last?.command, last?.options.gitInspection, last?.options.gitWriteAccess]).toEqual([
+        command === 'git status -s' ? 'type .git\\config' : command,
+        inspection,
+        write
+      ])
+    }
+  })
+
+  it.runIf(isMxcAvailable())(
+    'user approves Git writes when starting an MXC workspace, then separate calls can inspect, stage and commit',
+    async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-init-')
+      await writeFile(join(cwd, 'tracked.txt'), 'original\n')
+      const prompted: string[] = []
+      const registry = createWorkspaceTools(cwd, {
+        approvalMode: 'ask',
+        sandboxMode: 'workspace-write',
+        activeSandbox: 'mxc',
+        autoAllowSafeCommands: true,
+        requestApproval: async (request) => {
+          prompted.push(readRequestedCommand(request))
+          return true
+        }
+      })
+      const signal = new AbortController().signal
+      async function run(command: string) {
+        const { result } = await registry.execute(
+          { toolCallId: command, toolName: 'Bash', input: { command } },
+          signal
+        )
+        expect(result.isError).toBe(false)
+        expect(result.output).not.toContain('Permission denied')
+        return result.output
+      }
+
+      await run('git init')
+      await expect(access(join(cwd, '.git', 'hooks', 'pre-commit.sample'))).rejects.toThrow(
+        /ENOENT/
+      )
+      expect(await run('git status --short')).toContain('?? tracked.txt')
+      await run('git add tracked.txt')
+      expect(await run('git diff --cached --name-only')).toContain('tracked.txt')
+      const commit = 'git -c user.name=Mico -c user.email=test@mico.local commit -m first'
+      await run(commit)
+      expect(gitSync(cwd, ['log', '-1', '--pretty=%s'])).toBe('first')
+      expect(prompted).toEqual(['git init', 'git add tracked.txt', commit])
+      const { result } = await registry.execute(
+        { toolCallId: 'raw-config', toolName: 'Bash', input: { command: 'type .git\\config' } },
+        signal
+      )
+      expect(result.isError).toBe(true)
+      expect(result.output).not.toContain('[core]')
+    }
+  )
 
   it.runIf(isSeatbeltAvailable())(
     'user runs Git operations when macOS Seatbelt sandbox is active, then approved Git writes and Code Mode succeed while hooks and read-only mode stay protected',
@@ -890,7 +991,7 @@ describe('Git permissions, execution grants, and sandbox enforcement', () => {
       }
     })
     expect(mxcTool.description).toContain(
-      'Git status and diff require Read Git metadata; approved standalone Git write commands can update repository metadata while hooks remain protected.'
+      'Run git status and git diff as separate commands for read-only access'
     )
   })
 })

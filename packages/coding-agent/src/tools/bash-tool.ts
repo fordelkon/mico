@@ -22,6 +22,7 @@ import {
   type ToolOperation
 } from './contract'
 import { type BashExecOptions, type BashOperations, createLocalBashOperations } from './operations'
+import { classifyCmdGitInspection, isCmdGitChain } from './operations/cmd'
 import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 
 // Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal
@@ -249,14 +250,20 @@ async function executeShell(
     if (delta) emitToolOutputDelta(context, { stream, delta: redactSecrets(delta).text })
   }
 
-  const gitWriteAccess = context.executionGrant?.gitWriteAccess
+  // Keep the original approval requirement even when cmd.exe cannot safely
+  // execute the reviewed command with Git write access.
+  const grant = context.executionGrant
+  const stripWrite =
+    operations.shell === 'cmd' &&
+    grant?.gitWriteAccess &&
+    !isCmdGitChain(command, analyzeGitCommandAccess(command).subcommands.length)
   const execOptions: BashExecOptions = {
+    ...(stripWrite ? undefined : grant),
     timeoutMs,
     signal: context.signal,
     onStdout: (text) => append('stdout', text),
     onStderr: (text) => append('stderr', text)
   }
-  if (gitWriteAccess) execOptions.gitWriteAccess = gitWriteAccess
   const execResult = await operations.exec(command, context.cwd, execOptions)
 
   const durationMs = Math.max(0, Math.round(performance.now() - startedPerf))
@@ -387,7 +394,7 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
     name: 'Bash',
     description:
       operations.shell === 'cmd'
-        ? "Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax and explicit relative paths for workspace executables. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. Git status and diff require Read Git metadata; approved standalone Git write commands can update repository metadata while hooks remain protected. timeout is in milliseconds. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
+        ? "Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax and explicit relative paths for workspace executables. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. Run git status and git diff as separate commands for read-only access to a regular workspace-root .git directory. Approved Git writes can update metadata while hooks stay protected. timeout is in milliseconds. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
         : "Execute a foreground shell command starting in the project workspace. timeout is in milliseconds. Background tasks are not supported. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'.",
     promptSnippet:
       operations.shell === 'cmd'
@@ -415,6 +422,10 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
       }
       if (classified.riskNotice) {
         operation.riskNotice = classified.riskNotice
+      }
+      if (operations.shell === 'cmd' && classified.intent === 'read_only') {
+        const inspection = classifyCmdGitInspection(command)
+        if (inspection) operation.gitInspection = inspection
       }
       if (gitAccess.writeScope !== 'none') {
         operation.gitWriteScope = gitAccess.writeScope

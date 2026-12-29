@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { type AddressInfo, createServer } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createWorktreeWorkerBashOperations } from '../../agents/isolation/worktree-pool/sandbox'
 import { buildHardenedGitEnv, runGit } from '../../workspace/snapshot'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createLocalBashOperations, resolveSandboxPosture } from './bash'
@@ -73,6 +74,112 @@ describe('Microsoft MXC', () => {
       )
       expect(result.exitCode).toBe(128)
       expect(out.output()).toContain('no .git directory')
+    })
+
+    it('user stages a repository when MXC grants metadata writes, then Git can read but cannot edit protected files', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-stage-')
+      const git = { cwd, env: buildHardenedGitEnv() }
+      await runGit('git', ['init', '--quiet'], git)
+      await mkdir(join(cwd, '.git', 'info'), { recursive: true })
+      await mkdir(join(cwd, '.git', 'hooks'), { recursive: true })
+      await writeFile(join(cwd, '.git', 'info', 'attributes'), '*.txt text\n')
+      await writeFile(join(cwd, '.git', 'config.worktree'), '[core]\n')
+      await writeFile(join(cwd, '.gitattributes'), '*.txt eol=lf\n')
+      await writeFile(join(cwd, 'tracked.txt'), 'original\n')
+      const ops = createLocalBashOperations({ sandbox: 'mxc' })
+      const add = capture()
+      const staged = await ops.exec('git add .', cwd, {
+        ...add.options,
+        gitWriteAccess: 'metadata'
+      })
+      expect(staged.exitCode).toBe(0)
+      expect(add.output()).not.toContain('Permission denied')
+      expect(await runGit('git', ['diff', '--cached', '--name-only'], git)).toContain(
+        '.gitattributes'
+      )
+      // Probe the kernel policy directly, independently of the shell classifier.
+      const protectedPaths = [
+        '.git/config',
+        '.git/config.worktree',
+        '.git/info/attributes',
+        '.gitattributes'
+      ]
+      await writeFile(
+        join(cwd, 'check.cjs'),
+        [
+          "const fs = require('node:fs')",
+          `const readable = ${JSON.stringify(protectedPaths)}`,
+          'for (const p of readable) fs.readFileSync(p)',
+          "for (const p of [...readable, '.git/config.lock', '.git/hooks/pre-commit']) {",
+          "  try { fs.writeFileSync(p, 'changed') } catch (e) {",
+          "    if (e.code === 'EACCES' || e.code === 'EPERM') continue",
+          '    throw e',
+          '  }',
+          '  throw Error(p)',
+          '}'
+        ].join('\n')
+      )
+      const probe = capture()
+      const result = await ops.exec('node check.cjs', cwd, {
+        ...probe.options,
+        gitWriteAccess: 'metadata'
+      })
+      expect(probe.output()).toBe('')
+      expect(result.exitCode).toBe(0)
+    })
+
+    it('user inspects Git when a path is blocked or a worker is isolated, then neither scope exposes the repository', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-blocked-')
+      await runGit('git', ['init', '--quiet'], { cwd, env: buildHardenedGitEnv() })
+      await writeFile(join(cwd, 'file.txt'), 'change\n')
+      const config = { sandbox: 'mxc', mxcReadGitMetadata: true } as const
+      const blocked = createLocalBashOperations({ ...config, deniedReadPaths: ['.git/config'] })
+      const worker = createWorktreeWorkerBashOperations(cwd, config)
+      for (const ops of [blocked, worker]) {
+        const status = capture()
+        const read = await ops.exec('git status', cwd, {
+          ...status.options,
+          gitInspection: 'status'
+        })
+        expect(read.exitCode).toBe(128)
+        expect(status.output()).toContain('blocked paths')
+        const write = await ops.exec('git add file.txt', cwd, {
+          ...capture().options,
+          gitWriteAccess: 'metadata'
+        })
+        expect(write.exitCode).toBe(128)
+      }
+      const readOnly = createLocalBashOperations({ sandbox: 'mxc', sandboxMode: 'read-only' })
+      const status = capture()
+      const inspected = await readOnly.exec('git status', cwd, {
+        ...status.options,
+        gitInspection: 'status'
+      })
+      expect(inspected.exitCode).toBe(0)
+      expect(status.output()).toContain('file.txt')
+      const add = await readOnly.exec('git add file.txt', cwd, {
+        ...capture().options,
+        gitWriteAccess: 'metadata'
+      })
+      expect(add.exitCode).not.toBe(0)
+      await expect(readFile(join(cwd, '.git', 'index'))).rejects.toThrow(/ENOENT/)
+    })
+
+    it('user initializes Git when an isolated worker is already running, then later calls still cannot read metadata', async () => {
+      const cwd = await createTemporaryWorkspace('mico-mxc-worker-init-')
+      const worker = createWorktreeWorkerBashOperations(cwd, {
+        sandbox: 'mxc',
+        mxcReadGitMetadata: true
+      })
+      expect((await worker.exec('echo ready', cwd, capture().options)).exitCode).toBe(0)
+      await runGit('git', ['init', '--quiet'], { cwd, env: buildHardenedGitEnv() })
+      const out = capture()
+      const result = await worker.exec('git status', cwd, {
+        ...out.options,
+        gitInspection: 'status'
+      })
+      expect(result.exitCode).toBe(128)
+      expect(out.output()).toContain('Git metadata is protected')
     })
 
     it('user allows Git reads when a worktree points elsewhere, then the pointer stays protected', async () => {

@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, parse, relative } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 import { utf8CmdArgs } from './cmd'
-import { contains, resolveMxcTools } from './mxc-tools'
+import { resolveMxcTools } from './mxc-tools'
 import {
   isPathCoveredByDeniedTargets,
   isTier0ProtectedFileName,
@@ -63,6 +63,7 @@ function isMxcAvailable(): boolean {
 
 export interface MxcExecutionPolicy {
   readonly readOnly: boolean
+  readonly gitInspection?: BashExecOptions['gitInspection']
   readonly mxcToolRoots?: readonly string[]
   readonly mxcReadGitMetadata?: boolean
   readonly deniedReadPaths?: readonly string[]
@@ -70,10 +71,9 @@ export interface MxcExecutionPolicy {
 }
 
 export interface MxcGitFilesystemPlan {
-  readonly skipDenyGitRoot: boolean
-  readonly addReadonlyGitRoot: boolean
-  readonly extraDeniedPaths: readonly string[]
-  readonly emptyGitTemplateDir: boolean
+  readonly access: 'denied' | 'read-only' | 'metadata' | 'config'
+  readonly readonlyPaths: readonly string[]
+  readonly deniedPaths: readonly string[]
 }
 
 type DirectoryEntryLike = {
@@ -81,89 +81,69 @@ type DirectoryEntryLike = {
   isDirectory(): boolean
 }
 
+// A more specific MXC grant can override a parent denial. Never add grants
+// through a reparse point, including an existing parent of a missing leaf.
+function directGitPath(path: string, kind: 'file' | 'directory'): boolean {
+  try {
+    const entry = lstatSync(path, { throwIfNoEntry: false })
+    if (!entry) return true
+    return (
+      (kind === 'file' ? entry.isFile() : entry.isDirectory()) &&
+      relative(path, realpathSync.native(path)) === ''
+    )
+  } catch {
+    return false
+  }
+}
+
 function resolveMxcGitFilesystemPlan(
   root: string,
   entries: readonly DirectoryEntryLike[],
   denied: ReadonlySet<string>,
-  policy: Pick<MxcExecutionPolicy, 'readOnly' | 'mxcReadGitMetadata' | 'gitWriteAccess'>
+  policy: MxcExecutionPolicy
 ): MxcGitFilesystemPlan {
   const git = join(root, '.git')
-  const deniedList = [...denied]
-  const hasDotGitEntry = entries.some((entry) => entry.name.toLowerCase() === '.git')
-  // Never follow a linked worktree pointer or junction into another project.
-  const hasRegularGitDir =
-    entries.some((entry) => entry.name.toLowerCase() === '.git' && entry.isDirectory()) &&
-    (() => {
-      try {
-        return relative(git, realpathSync.native(git)) === ''
-      } catch {
-        return false
-      }
-    })()
+  const locked: MxcGitFilesystemPlan = { access: 'denied', readonlyPaths: [], deniedPaths: [git] }
+  const write = policy.readOnly ? 'none' : policy.gitWriteAccess
+  const allowWrite = write === 'metadata' || write === 'config'
+  const allowRead = policy.gitInspection || policy.mxcReadGitMetadata
+  if (!allowRead && !allowWrite) return locked
+  const entry = entries.find(({ name }) => name.toLowerCase() === '.git')
+  if (entry && (!entry.isDirectory() || !directGitPath(git, 'directory'))) return locked
+  if (isPathCoveredByDeniedTargets(git, [...denied], true)) return locked
 
-  const allowGitWrite =
-    !policy.readOnly && (policy.gitWriteAccess === 'metadata' || policy.gitWriteAccess === 'config')
-  const coveredByDenied = isPathCoveredByDeniedTargets(git, deniedList)
+  if (!entry && write !== 'config') return locked
+  if (!allowWrite) return { access: 'read-only', readonlyPaths: [git], deniedPaths: [] }
 
-  if (allowGitWrite && hasRegularGitDir && !coveredByDenied) {
-    const extraDeniedPaths = [join(git, 'hooks')]
-    if (policy.gitWriteAccess === 'metadata') {
-      extraDeniedPaths.push(
-        join(git, 'config'),
-        join(git, 'config.lock'),
-        join(git, 'config.worktree'),
-        join(git, 'info', 'attributes')
-      )
-    }
-    return {
-      skipDenyGitRoot: true,
-      addReadonlyGitRoot: false,
-      extraDeniedPaths,
-      emptyGitTemplateDir: policy.gitWriteAccess === 'config'
-    }
+  const hooks = join(git, 'hooks')
+  if (write === 'config') {
+    return { access: 'config', readonlyPaths: [], deniedPaths: entry ? [hooks] : [] }
   }
-
+  // Git reads these files while updating the index. A deny rule would also
+  // prevent Git from probing a missing file in a newly initialized repository.
+  const readonlyPaths = [
+    join(git, 'config'),
+    join(git, 'config.worktree'),
+    join(git, 'info', 'attributes')
+  ]
   if (
-    !policy.readOnly &&
-    policy.gitWriteAccess === 'config' &&
-    !hasDotGitEntry &&
-    !coveredByDenied
-  ) {
-    return {
-      skipDenyGitRoot: true,
-      addReadonlyGitRoot: false,
-      extraDeniedPaths: [],
-      emptyGitTemplateDir: true
-    }
-  }
-
-  const readGit =
-    Boolean(policy.mxcReadGitMetadata) &&
-    hasRegularGitDir &&
-    !deniedList.some((path) => contains(path, git))
-  if (readGit) {
-    return {
-      skipDenyGitRoot: true,
-      addReadonlyGitRoot: true,
-      extraDeniedPaths: [],
-      emptyGitTemplateDir: false
-    }
-  }
-
+    !directGitPath(join(git, 'info'), 'directory') ||
+    !readonlyPaths.every((path) => directGitPath(path, 'file'))
+  )
+    return locked
   return {
-    skipDenyGitRoot: false,
-    addReadonlyGitRoot: false,
-    extraDeniedPaths: [],
-    emptyGitTemplateDir: false
+    access: 'metadata',
+    readonlyPaths,
+    deniedPaths: [hooks, join(git, 'config.lock')]
   }
 }
 
 // PSEC accepts a missing leaf but rejects missing parent directories. Protect
 // the first missing segment so the command cannot create the protected path.
-function denyTarget(target: string): string {
+function protectedTarget(target: string): string {
   let current = target
   while (!existsSync(dirname(current))) {
-    if (dirname(current) === current) throw new Error('Cannot resolve a denied Windows path.')
+    if (dirname(current) === current) throw new Error('Cannot resolve a protected Windows path.')
     current = dirname(current)
   }
   return current
@@ -191,21 +171,35 @@ async function workspaceRequest(
     )
   )
   const entries = await readdir(root, { withFileTypes: true })
-  const git = join(root, '.git')
   const gitPlan = resolveMxcGitFilesystemPlan(root, entries, denied, policy)
-  for (const name of [...PROTECTED_SUBPATHS, ...PROTECTED_FILES]) {
-    if (name !== '.git' || !gitPlan.skipDenyGitRoot) denied.add(join(root, name))
-  }
-  for (const extraDenied of gitPlan.extraDeniedPaths) denied.add(extraDenied)
-  for (const parts of PROTECTED_SEGMENT_SEQUENCES) denied.add(join(root, ...parts))
+  const readable = new Set([windows, ...gitPlan.readonlyPaths.map(protectedTarget)])
+  const scopedGit =
+    gitPlan.access === 'metadata' ||
+    gitPlan.access === 'config' ||
+    (gitPlan.access === 'read-only' && policy.gitInspection !== undefined)
+  const protectedNames = new Set([...PROTECTED_SUBPATHS, ...PROTECTED_FILES])
   for (const { name } of entries) {
-    if (isTier0ProtectedFileName(name)) denied.add(join(root, name))
+    if (isTier0ProtectedFileName(name)) protectedNames.add(name)
   }
-  const deniedPaths = [...new Set([...denied].map(denyTarget))]
+  const attributes = join(root, '.gitattributes')
+  if (
+    scopedGit &&
+    !isPathCoveredByDeniedTargets(attributes, [...denied], true) &&
+    directGitPath(attributes, 'file')
+  ) {
+    readable.add(attributes)
+  }
+  for (const name of protectedNames) {
+    if (name === '.git' || (name.toLowerCase() === '.gitattributes' && readable.has(attributes)))
+      continue
+    denied.add(join(root, name))
+  }
+  for (const path of gitPlan.deniedPaths) denied.add(path)
+  for (const parts of PROTECTED_SEGMENT_SEQUENCES) denied.add(join(root, ...parts))
+  const deniedPaths = [...new Set([...denied].map(protectedTarget))]
   // Tool discovery must not add a writable project directory to the trusted PATH.
   const tools = await resolveMxcTools([...deniedPaths, root], process, policy.mxcToolRoots)
-  const readable = new Set([windows, ...tools.readonlyPaths])
-  if (gitPlan.addReadonlyGitRoot) readable.add(git)
+  for (const path of tools.readonlyPaths) readable.add(path)
   const writable = [scratch]
   if (policy.readOnly) readable.add(root)
   else writable.push(root)
@@ -230,8 +224,21 @@ async function workspaceRequest(
     GIT_OPTIONAL_LOCKS: '0',
     GIT_TERMINAL_PROMPT: '0'
   }
-  if (gitPlan.emptyGitTemplateDir) {
+  if (gitPlan.access === 'config') {
     environment.GIT_TEMPLATE_DIR = ''
+  }
+  if (scopedGit) {
+    // Reading repository config must not launch its filesystem monitor.
+    environment.GIT_CONFIG_COUNT = policy.gitInspection ? '2' : '1'
+    environment.GIT_CONFIG_KEY_0 = 'core.fsmonitor'
+    environment.GIT_CONFIG_VALUE_0 = 'false'
+  }
+  if (policy.gitInspection && scopedGit) {
+    environment.GIT_CONFIG_KEY_1 = 'core.hooksPath'
+    environment.GIT_CONFIG_VALUE_1 = 'NUL'
+    if (policy.gitInspection === 'diff') {
+      environment.MICO_CMD = command.replace(/\bdiff\b/, 'diff --no-ext-diff --no-textconv')
+    }
   }
   return {
     containment: { type: 'processcontainer' },
@@ -251,6 +258,26 @@ async function workspaceRequest(
     // Console programs like Node need Win32k for DLL initialization.
     ui: { disable: false, clipboard: 'none', allowInputInjection: false }
   }
+}
+
+function gitAccessHint(cwd: string, policy: MxcExecutionPolicy): string {
+  const git = join(cwd, '.git')
+  if (!existsSync(git)) {
+    return 'MXC: This workspace has no .git directory. Open a repository or request git init in a writable workspace.\n'
+  }
+  if (!directGitPath(git, 'directory')) {
+    return 'MXC: Git metadata is protected. Open a workspace with a regular .git directory at its root. Worktree pointers and junctions are unsupported.\n'
+  }
+  if (
+    policy.gitInspection ||
+    policy.mxcReadGitMetadata ||
+    policy.gitWriteAccess === 'metadata' ||
+    policy.gitWriteAccess === 'config' ||
+    isPathCoveredByDeniedTargets(git, resolveDeniedReadTargets(policy.deniedReadPaths, cwd), true)
+  ) {
+    return 'MXC: Git metadata is protected. Check blocked paths, redirected Git files and isolated worker restrictions.\n'
+  }
+  return 'MXC: Git metadata is protected. Run git status or git diff separately with basic options. Other queries require Read Git metadata. Git writes require separate authorization in a writable workspace.\n'
 }
 
 async function runMxc(
@@ -294,11 +321,7 @@ async function runMxc(
           if (stream.status === 'rejected') throw stream.reason
         }
         if (/^fatal: error reading '[^\r\n]*[\\/]\.git'/im.test(gitError)) {
-          onStderr(
-            !existsSync(join(cwd, '.git'))
-              ? 'MXC: This workspace has no .git directory. Open a repository to use Git status or diff.\n'
-              : 'MXC: Git metadata is protected. Check Read Git metadata and blocked paths. Only regular .git directories at the workspace root are supported.\n'
-          )
+          onStderr(gitAccessHint(cwd, policy))
         }
       }
       return { exitCode: result.exitCode, timedOut: result.timedOut }

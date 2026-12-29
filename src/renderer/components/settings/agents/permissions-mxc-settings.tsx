@@ -132,7 +132,7 @@ function MxcGitAccess({
     <>
       <SettingsRow
         title="Read Git metadata"
-        help="Give MXC commands read-only access to the .git directory at each workspace root. Git configuration and history may contain credentials."
+        help="Let every MXC command read Git history and configuration in all workspaces. Basic standalone git status and git diff commands work with this off."
       >
         <Toggle
           aria-label="Read Git metadata"
@@ -149,8 +149,8 @@ function MxcGitAccess({
             <AlertDialogDescription>
               Any command in MXC can read repository history and configuration, which may contain
               credentials. Only regular .git directories at workspace roots are supported. This
-              setting only grants read-only access; approved Git commands are authorized separately
-              and cannot modify .git/hooks.
+              setting grants read-only access. Git writes require separate authorization and cannot
+              modify .git/hooks.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

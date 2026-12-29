@@ -198,8 +198,11 @@ function deriveExecutionGrant(
   operation: ToolOperation,
   options: ToolPermissionOptions
 ): ToolExecutionGrant | undefined {
+  if (operation.kind !== 'command') return undefined
+  if (operation.intent === 'read_only' && operation.gitInspection) {
+    return { gitInspection: operation.gitInspection }
+  }
   if (
-    operation.kind === 'command' &&
     (operation.gitWriteScope === 'metadata' || operation.gitWriteScope === 'config') &&
     options.sandboxPosture?.mode !== 'read-only'
   ) {

@@ -221,6 +221,8 @@ function formatCommandApprovalReason(
       } else {
         base = `Runs in the ${sandbox} sandbox with scoped write access to Git metadata and config (.git; hooks remain protected).`
       }
+    } else if (activeSandbox === 'mxc' && operation.gitInspection) {
+      base = `Runs in the ${sandbox} sandbox with read-only access to the workspace and its Git metadata for this command.`
     } else {
       base = `Runs in the ${sandbox} sandbox.`
     }

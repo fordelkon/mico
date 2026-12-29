@@ -545,114 +545,102 @@ describe('OS sandbox scoped .git write support', () => {
   })
 
   describe('MXC Git filesystem plan', () => {
-    it('user resolves MXC Git filesystem plans when running scoped Git commands, then only regular root .git or missing init unlocks safely', async () => {
-      const regularDir = await createTemporaryWorkspace('mico-mxc-git-plan-')
-      const canonicalDir = await realpath(regularDir)
-      const gitPath = join(canonicalDir, '.git')
-
-      // Missing `.git`: only `config` unlocks init and sets empty GIT_TEMPLATE_DIR.
-      const emptyEntries = await readdir(canonicalDir, { withFileTypes: true })
-      expect(
-        resolveMxcGitFilesystemPlan(canonicalDir, emptyEntries, new Set(), {
-          readOnly: false,
-          gitWriteAccess: 'metadata'
-        })
-      ).toEqual({
-        skipDenyGitRoot: false,
-        addReadonlyGitRoot: false,
-        extraDeniedPaths: [],
-        emptyGitTemplateDir: false
+    it('user starts a repository when .git is missing, then only config access permits initialization', async () => {
+      const root = await realpath(await createTemporaryWorkspace('mico-mxc-git-init-'))
+      const git = join(root, '.git')
+      const entries = await readdir(root, { withFileTypes: true })
+      const config = { readOnly: false, gitWriteAccess: 'config' } as const
+      const locked = { access: 'denied', readonlyPaths: [], deniedPaths: [git] }
+      expect(resolveMxcGitFilesystemPlan(root, entries, new Set(), config)).toEqual({
+        access: 'config',
+        readonlyPaths: [],
+        deniedPaths: []
       })
       expect(
-        resolveMxcGitFilesystemPlan(canonicalDir, emptyEntries, new Set(), {
+        resolveMxcGitFilesystemPlan(root, entries, new Set(), {
           readOnly: false,
-          gitWriteAccess: 'config'
+          gitWriteAccess: 'metadata',
+          mxcReadGitMetadata: true
         })
-      ).toEqual({
-        skipDenyGitRoot: true,
-        addReadonlyGitRoot: false,
-        extraDeniedPaths: [],
-        emptyGitTemplateDir: true
-      })
-
-      // Regular `.git` directory.
-      await mkdir(gitPath, { recursive: true })
-      const repoEntries = await readdir(canonicalDir, { withFileTypes: true })
-
+      ).toEqual(locked)
       expect(
-        resolveMxcGitFilesystemPlan(canonicalDir, repoEntries, new Set(), {
-          readOnly: false,
-          mxcReadGitMetadata: true,
-          gitWriteAccess: 'metadata'
+        resolveMxcGitFilesystemPlan(root, entries, new Set(), {
+          ...config,
+          readOnly: true
         })
-      ).toEqual({
-        skipDenyGitRoot: true,
-        addReadonlyGitRoot: false,
-        extraDeniedPaths: [
-          join(gitPath, 'hooks'),
-          join(gitPath, 'config'),
-          join(gitPath, 'config.lock'),
-          join(gitPath, 'config.worktree'),
-          join(gitPath, 'info', 'attributes')
+      ).toEqual(locked)
+      expect(
+        resolveMxcGitFilesystemPlan(root, entries, new Set([join(git, 'config')]), config)
+      ).toEqual(locked)
+    })
+
+    it('user stages files when .git exists, then config and attributes stay readable while hooks stay blocked', async () => {
+      const root = await realpath(await createTemporaryWorkspace('mico-mxc-git-plan-'))
+      const git = join(root, '.git')
+      await mkdir(git)
+      const entries = await readdir(root, { withFileTypes: true })
+      const metadata = { readOnly: false, gitWriteAccess: 'metadata' } as const
+      expect(resolveMxcGitFilesystemPlan(root, entries, new Set(), metadata)).toEqual({
+        access: 'metadata',
+        readonlyPaths: [
+          join(git, 'config'),
+          join(git, 'config.worktree'),
+          join(git, 'info', 'attributes')
         ],
-        emptyGitTemplateDir: false
+        deniedPaths: [join(git, 'hooks'), join(git, 'config.lock')]
       })
-
       expect(
-        resolveMxcGitFilesystemPlan(canonicalDir, repoEntries, new Set(), {
+        resolveMxcGitFilesystemPlan(root, entries, new Set(), {
           readOnly: false,
           gitWriteAccess: 'config'
         })
       ).toEqual({
-        skipDenyGitRoot: true,
-        addReadonlyGitRoot: false,
-        extraDeniedPaths: [join(gitPath, 'hooks')],
-        emptyGitTemplateDir: true
+        access: 'config',
+        readonlyPaths: [],
+        deniedPaths: [join(git, 'hooks')]
       })
-
-      // Read-only mode never grants write access (falls back to read-only if mxcReadGitMetadata).
       expect(
-        resolveMxcGitFilesystemPlan(canonicalDir, repoEntries, new Set(), {
+        resolveMxcGitFilesystemPlan(root, entries, new Set(), {
           readOnly: true,
-          mxcReadGitMetadata: true,
-          gitWriteAccess: 'config'
+          gitWriteAccess: 'config',
+          mxcReadGitMetadata: true
         })
       ).toEqual({
-        skipDenyGitRoot: true,
-        addReadonlyGitRoot: true,
-        extraDeniedPaths: [],
-        emptyGitTemplateDir: false
+        access: 'read-only',
+        readonlyPaths: [git],
+        deniedPaths: []
       })
 
-      // Denied target covering `.git` blocks unlock fail-closed.
+      const blocked = new Set([join(git, 'config')])
+      const locked = { access: 'denied', readonlyPaths: [], deniedPaths: [git] }
+      expect(resolveMxcGitFilesystemPlan(root, entries, blocked, metadata)).toEqual(locked)
       expect(
-        resolveMxcGitFilesystemPlan(canonicalDir, repoEntries, new Set([join(gitPath, 'config')]), {
-          readOnly: false,
-          gitWriteAccess: 'config'
+        resolveMxcGitFilesystemPlan(root, entries, blocked, {
+          readOnly: true,
+          gitInspection: 'status'
         })
-      ).toEqual({
-        skipDenyGitRoot: false,
-        addReadonlyGitRoot: false,
-        extraDeniedPaths: [],
-        emptyGitTemplateDir: false
-      })
+      ).toEqual(locked)
+      const other = await createTemporaryWorkspace('mico-mxc-git-other-')
+      await symlink(other, join(git, 'info'), 'junction')
+      expect(resolveMxcGitFilesystemPlan(root, entries, new Set(), metadata)).toEqual(locked)
+    })
 
-      // Linked worktree `.git` pointer file fails closed in MXC.
-      const wtDir = await createTemporaryWorkspace('mico-mxc-git-wt-')
-      const canonicalWt = await realpath(wtDir)
-      await writeFile(join(canonicalWt, '.git'), 'gitdir: ../other/.git/worktrees/wt\n')
-      const wtEntries = await readdir(canonicalWt, { withFileTypes: true })
-      expect(
-        resolveMxcGitFilesystemPlan(canonicalWt, wtEntries, new Set(), {
-          readOnly: false,
-          gitWriteAccess: 'config'
-        })
-      ).toEqual({
-        skipDenyGitRoot: false,
-        addReadonlyGitRoot: false,
-        extraDeniedPaths: [],
-        emptyGitTemplateDir: false
-      })
+    it('user grants Git access when .git is a worktree pointer or junction, then MXC keeps it blocked', async () => {
+      const other = await createTemporaryWorkspace('mico-mxc-git-main-')
+      for (const kind of ['pointer', 'junction']) {
+        const root = await realpath(await createTemporaryWorkspace('mico-mxc-git-link-'))
+        const git = join(root, '.git')
+        if (kind === 'pointer') await writeFile(git, 'gitdir: ../other/.git/worktrees/wt\n')
+        else await symlink(other, git, 'junction')
+        const entries = await readdir(root, { withFileTypes: true })
+        expect(
+          resolveMxcGitFilesystemPlan(root, entries, new Set(), {
+            readOnly: false,
+            gitWriteAccess: 'config',
+            mxcReadGitMetadata: true
+          })
+        ).toEqual({ access: 'denied', readonlyPaths: [], deniedPaths: [git] })
+      }
     })
   })
 

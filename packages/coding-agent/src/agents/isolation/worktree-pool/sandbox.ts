@@ -254,7 +254,9 @@ function createWorktreeWorkerBashOperations(
       ])
       const mergedDeniedReadPaths: string[] = []
       if (process.platform === 'win32') {
-        mergedDeniedReadPaths.push(...protectedInfo.protectedPaths)
+        // The worker can outlive a repository initialization. Resolve this
+        // denial against the cwd of every command, even if .git is absent now.
+        mergedDeniedReadPaths.push('.git', ...protectedInfo.protectedPaths)
       } else if (protectedInfo.commonGitDir !== null) {
         mergedDeniedReadPaths.push(join(protectedInfo.commonGitDir, 'hooks'))
       }
@@ -297,7 +299,11 @@ function createWorktreeWorkerBashOperations(
           `Worktree worker Bash refused cwd "${cwd}" outside assigned worktree "${resolvedWorktreePath}".`
         )
       }
-      return bashOps.exec(command, cwd, { ...execOptions, gitWriteAccess: 'none' })
+      return bashOps.exec(command, cwd, {
+        ...execOptions,
+        gitInspection: undefined,
+        gitWriteAccess: 'none'
+      })
     }
   }
 }

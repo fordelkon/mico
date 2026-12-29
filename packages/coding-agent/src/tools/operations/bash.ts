@@ -192,9 +192,10 @@ function createLocalBashOperations(
           command,
           cwd,
           {
-            readOnly: sandboxMode === 'read-only',
+            readOnly: sandboxMode === 'read-only' || execution.gitInspection !== undefined,
             mxcToolRoots: options.mxcToolRoots,
             mxcReadGitMetadata: options.mxcReadGitMetadata,
+            gitInspection: execution.gitInspection,
             deniedReadPaths: options.deniedReadPaths,
             gitWriteAccess:
               sandboxMode === 'read-only' ? 'none' : (execution.gitWriteAccess ?? 'none')

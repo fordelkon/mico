@@ -359,7 +359,7 @@ function PermissionsSettings(): React.JSX.Element {
                   help="In Request mode, allow read-only commands and sandboxed checks without asking."
                   htmlFor={autoAllowId}
                   title="Skip prompts for routine checks"
-                  tooltip="Includes git status, git diff, ls and rg. Version checks like node -v also require an active sandbox with restricted networking. Approval does not change which folders the sandbox can read."
+                  tooltip="Includes git status, git diff, ls and rg. Version checks like node -v also require an active sandbox with restricted networking. Blocked paths still apply."
                 >
                   <Toggle
                     aria-label="Skip prompts for routine checks"

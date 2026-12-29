@@ -348,8 +348,8 @@ function GitSettings({ initialProjectId }: { initialProjectId?: string }): React
       {isWindowsPlatform() && navigate ? (
         <SettingsSectionCard title="Sandbox access" padded={false}>
           <SettingsRow
-            title="Git status and diff"
-            help="Review whether Windows MXC commands can read repository history and configuration."
+            title="Git metadata"
+            help="Basic git status and git diff checks work on their own. Review whether all Windows MXC commands can read Git history and configuration."
           >
             <Button
               ink={false}

@@ -2,7 +2,11 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import type { SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
 
 import type { EgressProxyDecision } from '../../governance/sandbox/egress-proxy'
-import type { ActiveBashSandbox, GitWriteScope } from '../../ports/tool-contract'
+import type {
+  ActiveBashSandbox,
+  GitWriteScope,
+  ToolExecutionGrant
+} from '../../ports/tool-contract'
 
 type ReadWindowResult = {
   text: string
@@ -32,17 +36,11 @@ type EditOperations = {
   writeFile(targetPath: string, content: string): Promise<void>
 }
 
-type BashExecOptions = {
+type BashExecOptions = ToolExecutionGrant & {
   timeoutMs: number
   signal: AbortSignal
   onStdout: (text: string) => void
   onStderr: (text: string) => void
-  /**
-   * Scoped `.git` write grant passed only by the authorization layer for verified
-   * pure-Git commands in `workspace-write` mode. Ignored in `read-only` mode and
-   * stripped in isolated subagent worktrees.
-   */
-  gitWriteAccess?: GitWriteScope
 }
 
 type BashExecResult = {
@@ -138,7 +136,7 @@ type LocalBashSandboxOptions = {
   mxcToolRoots?: readonly string[]
   /** Prefer these bin directories only when discovered on this Mac. */
   macToolBins?: readonly string[]
-  /** Allow read-only access to a regular workspace-root .git directory in MXC. */
+  /** Allow all MXC commands to read a regular workspace-root .git, subject to blocked paths. */
   mxcReadGitMetadata?: boolean
   /**
    * Filesystem containment tier:

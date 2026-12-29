@@ -8,7 +8,7 @@ type BashCommandIntent = 'read_only' | 'workspace_verify' | 'standard' | 'danger
 /**
  * Scoped Git repository write access required by an approved pure-Git command
  * inside a `workspace-write` OS sandbox:
- * - `'none'`: `.git` stays completely read-only inside the sandbox.
+ * - `'none'`: blocks writes. MXC checks read access separately.
  * - `'metadata'`: allows writing repository Git metadata (`.git/index`, `objects`, `refs`,
  *   `HEAD`, `logs`) while keeping `.git/hooks`, `.git/config`, and all other Tier-0 paths locked.
  * - `'config'`: additionally allows writing `.git/config` (and initializing `.git`) while
@@ -50,6 +50,8 @@ type ToolInput = JsonObject
 
 /** Authorized execution privileges granted by `ToolRegistry` strictly after permission checks pass. */
 type ToolExecutionGrant = {
+  /** A single authorized Windows Git query, never a general metadata read grant. */
+  readonly gitInspection?: 'status' | 'diff'
   readonly gitWriteAccess?: GitWriteScope
 }
 
@@ -63,6 +65,7 @@ type ToolOperation =
       intent?: BashCommandIntent
       riskNotice?: string
       requiresSandboxForAutoApproval?: boolean
+      gitInspection?: ToolExecutionGrant['gitInspection']
       gitWriteScope?: GitWriteScope
       gitRemote?: boolean
       analyzed?: PrecomputedShellCommandFacts
