@@ -129,12 +129,10 @@ describe('code-mode eval scenarios', { timeout: 30_000 }, () => {
     for (const prompt of ['Count tickets.', 'Review the previous count.']) {
       const session = await createAgentSession({
         cwd,
-        sessionFile,
         provider,
-        mcp,
-        toolProfile: 'full',
-        codeMode: 'code-only',
-        approval: 'auto-approve'
+        storage: { sessionFile },
+        tools: { profile: 'full', codeMode: 'code-only', mcp },
+        policy: { approval: 'auto-approve' }
       })
       try {
         await session.prompt(prompt)

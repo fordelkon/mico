@@ -2662,8 +2662,8 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       approvalMode: 'auto',
       requestApproval: async () => true,
       taskGraphStore,
+      sessionId: 'sess-dag',
       subagents: {
-        sessionId: 'sess-dag',
         provider,
         store: runStore,
         onCoordinatorCreated: (created) => {
@@ -2874,8 +2874,8 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       approvalMode: 'auto',
       requestApproval: async () => true,
       taskGraphStore,
+      sessionId: 'sess-wt-dag',
       subagents: {
-        sessionId: 'sess-wt-dag',
         provider,
         store: runStore,
         worktreePool: pool,

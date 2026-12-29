@@ -12,7 +12,7 @@ Start with the host. A desktop request reaches [SessionHost](../../src/main/ai/s
 | --- | --- | --- |
 | Provider request, discovery or stream format | [Protocol registry](../../packages/ai-providers/src/provider-registry.ts) and [adapters](../../packages/ai-providers/src/adapters/) | [Replay normalization](../../packages/ai-providers/src/replay/transform-messages.ts) keeps call IDs paired across models. |
 | Retry, continuation or tool settlement order | [Model loop](../../packages/agent-core/src/loop/model-loop.ts) and [tool batch](../../packages/agent-core/src/loop/tool-batch.ts) | [ExecutionJournal](../../packages/agent-core/src/contracts.ts) receives facts before publication. |
-| Headless defaults, prompts or cancellation | [Factory](../../packages/coding-agent/src/presets/create-agent-session.ts) and [session adapter](../../packages/coding-agent/src/runtime/agent-host.ts) | [Host tests](../../packages/coding-agent/src/runtime/agent-host.test.ts) exercise approval, queueing and cleanup. |
+| Headless defaults, prompts or cancellation | [Factory](../../packages/coding-agent/src/presets/create-agent-session.ts) and [session adapter](../../packages/coding-agent/src/runtime/agent-session.ts) | [Host tests](../../packages/coding-agent/src/runtime/agent-session.test.ts) exercise approval, queueing and cleanup. |
 | Model selection, retries or pending input | [Admission](../../packages/coding-agent/src/runtime/turn/admission.ts) and [model profile](../../packages/coding-agent/src/models/model-profile.ts) | [ThreadStore](../../packages/coding-agent/src/ports/thread-store.ts) separates preview from `beginTurn`. |
 | Instructions, observation pressure or checkpoints | [Context capture](../../packages/coding-agent/src/runtime/turn/context.ts), [step preparation](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) and [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | Check [context and memory](context-and-memory.md) before moving content across the replay boundary. |
 | Tool availability, approval or path safety | [Tool composition](../../packages/coding-agent/src/runtime/workspace-tools.ts), [registry](../../packages/coding-agent/src/tools/registry.ts), [policy](../../packages/coding-agent/src/governance/policy/evaluator.ts) and [path checks](../../packages/coding-agent/src/workspace/fs/path-policy.ts) | [Tool execution](../diagrams/mico-tool-execution.html) distinguishes declared, authorized and started calls. |
@@ -21,7 +21,7 @@ Start with the host. A desktop request reaches [SessionHost](../../src/main/ai/s
 | Authorization and plan validity | [Execution modes](../../packages/protocol/src/types/permissions.ts), [approval grants](../../src/main/ai/session/stores/approval-grants-repo.ts) and [PlanFence v3](../../packages/coding-agent/src/runtime/turn/plan-fence-gate.ts) | Check the scope of a grant and whether changed dependencies require replanning. |
 | Replay, branching, recovery or durability | [Session ports](../../packages/coding-agent/src/ports/index.ts), [in-memory store](../../packages/coding-agent/src/session/memory-session-store.ts) and [SQLite store](../../src/main/ai/session/sqlite-session-store.ts) | Follow the [journal](../../src/main/ai/session/journal/) and [recovery map](../diagrams/mico-durability-recovery.html) for interrupted calls. |
 | Desktop requests or events | [Protocol types](../../packages/protocol/src/types/), [runtime schemas](../../packages/protocol/src/schemas/) and [IPC contracts](../../src/shared/ipc/contracts.ts) | [Desktop host](desktop-host.md) owns validation, sender identity and window delivery. |
-| Evaluation scenarios, grading or scripted sessions | [Trial execution](../../packages/eval/src/trial-execution.ts), [grader](../../packages/eval/src/grader.ts) and [test helper](../../packages/eval/src/test-harness.ts) | Keep evaluation dependencies outside production execution. See [verification](evaluation-and-verification.md). |
+| Evaluation scenarios, grading or scripted sessions | [Trial execution](../../packages/eval/src/trial-execution.ts), [grader](../../packages/eval/src/grader.ts) and [test helper](../../packages/coding-agent/src/testing.ts) | Keep evaluation dependencies outside production execution. See [verification](evaluation-and-verification.md). |
 
 ## Choosing a layer
 
@@ -83,7 +83,7 @@ This example supplies no registry, so a model request to execute a tool fails. I
 
 ### Levels 2 and 3 · Session configuration
 
-For a small read-only investigation see the [headless example](../../packages/coding-agent/README.md#run-a-headless-session). The factory defaults to minimal tools and prompt, no implicit guidance or skill discovery and `approval: 'deny-all'`. This policy declines pending approval requests while allowing ordinary reads. For a longer investigation, opt into workspace discovery, persist the conversation and add an extension to preserve check names during compaction.
+For a small read-only investigation see the [headless example](../../packages/coding-agent/README.md#run-a-headless-session). The factory defaults to minimal tools and prompt, no implicit guidance or skill discovery and `policy.approval` = `'deny-all'`. This policy declines pending approval requests while allowing ordinary reads. For a longer investigation, opt into workspace discovery, persist the conversation and add an extension to preserve check names during compaction.
 
 ```ts
 import type { ChatProvider } from '@mico/ai-providers'
@@ -100,17 +100,17 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
   return createAgentSession({
     provider,
     cwd,
-    sessionFile,
-    toolProfile: 'full',
-    codeMode: 'off',
+    storage: { sessionFile },
+    tools: {
+      profile: 'full',
+      codeMode: 'off',
+      includeTools: ['Read', 'Glob', 'Grep', 'SearchSkills', 'LoadSkill', 'ReadToolResult']
+    },
     subagents: { enabled: false },
-    promptPreset: 'standard',
-    discoverGuidance: true,
-    discoverSkills: true,
-    includeTools: ['Read', 'Glob', 'Grep', 'SearchSkills', 'LoadSkill', 'ReadToolResult'],
-    approval: 'deny-all',
+    context: { promptPreset: 'standard', discoverGuidance: true, discoverSkills: true },
+    policy: { approval: 'deny-all' },
     extensions: [keepChecks],
-    maxSteps: 8
+    limits: { maxSteps: 8 }
   })
 }
 ```
@@ -119,7 +119,7 @@ The caller owns the returned session. Await `prompt()`, check `result.aborted` a
 
 ![Branching, replay and checkpoint coverage](../diagrams/harness/04-session-tree-compaction.svg)
 
-Three operations affect different state. [`branch()`](../../packages/coding-agent/src/session/session-tree.ts) changes the replay path. `compact()` summarizes completed history for future requests. `rewindWorkspace()` can restore files from a [snapshot](../../packages/coding-agent/src/workspace/snapshot.ts) and move the tree back to the saved leaf. The session retains up to 16 such checkpoints in memory. A JSONL tree alone cannot restore those files.
+Three operations affect different state. [`history.branch()`](../../packages/coding-agent/src/session/session-tree.ts) changes the replay path. `history.compact()` summarizes completed history for future requests. `workspace.rewind()` can restore files from a [snapshot](../../packages/coding-agent/src/workspace/snapshot.ts) and move the tree back to the saved leaf. The session retains up to 16 such checkpoints in memory. A JSONL tree alone cannot restore those files.
 
 ### Level 4 · Desktop composition
 
@@ -129,7 +129,7 @@ Desktop resolves the filesystem scope (`sandboxMode`) separately from its approv
 
 ### Level 5 · Deterministic tests
 
-The [test helper](../../packages/eval/src/test-harness.ts) creates a temporary workspace and uses a scripted provider. It defaults to auto-approval. Set the intended policy explicitly when testing denial. Verify both the trace and the file because scripted prose cannot establish whether a write occurred.
+The [test helper](../../packages/coding-agent/src/testing.ts) creates a temporary workspace and uses a scripted provider. It defaults to auto-approval. Set the intended policy explicitly when testing denial. Verify both the trace and the file because scripted prose cannot establish whether a write occurred.
 
 ```ts
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
@@ -137,7 +137,7 @@ import { createTestHarness } from '@mico/eval'
 
 const harness = await createTestHarness({
   files: { 'status.txt': 'pending' },
-  approval: 'deny-all',
+  policy: { approval: 'deny-all' },
   responses: [
     fauxResponse([fauxToolCall('Write', { file_path: 'status.txt', content: 'done' })]),
     fauxResponse('The write was denied.')
@@ -166,7 +166,7 @@ The host migration kept one execution path. These are the public entry points fo
 | Previous responsibility | Current owner | Check when migrating |
 | --- | --- | --- |
 | Controller-managed model history | `runModelLoop` for a single run or `createAgentSession` for managed history | Consumers needing a final string should use the session result or bounded text generation. |
-| Separate minimal and workspace harnesses | `createAgentSession` with explicit options | Check discovery, persistence and approval defaults. The package root exposes options and session types. Preset constants and the host factory are internal. |
+| Separate minimal and workspace harnesses | `createAgentSession` with explicit options | `SessionOptions` groups related settings. Desktop and headless sessions share `CodingAgent`. |
 | Shared coding-agent contracts | `@mico/protocol` and `@mico/protocol/schemas` | Keep runtime schema imports out of preload and renderer. |
 | Test harness and faux responses | `@mico/eval` and `@mico/ai-providers/testing` | Keep scripts and fixtures on the test side of the dependency graph. |
 

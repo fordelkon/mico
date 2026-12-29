@@ -278,11 +278,11 @@ describe('SessionHost', () => {
       const reopened = new SqliteSessionStore({ database })
       expect(reopened.loadSession(sessionId).steering).toEqual([applied])
       for (const outcome of ['error', 'finish']) {
-        const retryRunId = reopened.loadSession(sessionId).recovery?.runId
+        const runId = reopened.loadSession(sessionId).recovery!.runId
         const retry = await runTurn(sessionHost.agent, {
           sessionId,
           requestId: 'retry-' + outcome,
-          retryRunId,
+          source: { kind: 'retry', runId },
           userMessage: userMessage('Copy notes')
         })
         expect(retry.at(-1)?.type).toBe(outcome)
@@ -360,9 +360,15 @@ describe('SessionHost', () => {
     expect((await pending).at(-1)?.type).toBe('error')
     await sessionHost.agent.drain()
     const reopened = createHost({ database, models })
-    const retryRunId = reopened.sessions.loadSession(sessionId).recovery?.runId
+    const runId = reopened.sessions.loadSession(sessionId).recovery!.runId
     expect(
-      (await runTurn(reopened.agent, { ...request, requestId: 'retry', retryRunId })).at(-1)?.type
+      (
+        await runTurn(reopened.agent, {
+          ...request,
+          requestId: 'retry',
+          source: { kind: 'retry', runId }
+        })
+      ).at(-1)?.type
     ).toBe('finish')
     await reopened.agent.drain()
     const expected = [
@@ -426,7 +432,11 @@ describe('SessionHost', () => {
       const reopened = new SqliteSessionStore({ database })
       expect(reopened.listSteering(sessionId)).toEqual([expired])
       expect(
-        reopened.previewTurn(sessionId, 'new', userMessage('Start again')).replayMessages
+        reopened.previewTurn({
+          sessionId,
+          requestId: 'new',
+          userMessage: userMessage('Start again')
+        }).replayMessages
       ).not.toContainEqual(userMessage(receipt.text))
     }
   )
@@ -444,7 +454,12 @@ describe('SessionHost', () => {
     }).id
     const item = { id: 'later', text: 'Review tests' }
     sessionHost.sessions.updateFollowUps({ sessionId, action: 'add', ...item })
-    const request = { sessionId, requestId: 'follow-up:later', userMessage: userMessage(item.text) }
+    const request = {
+      sessionId,
+      requestId: 'follow-up:later',
+      source: { kind: 'queued' as const, itemId: item.id },
+      userMessage: userMessage(item.text)
+    }
     const turn = runTurn(sessionHost.agent, request)
     sessionHost.agent.beginShutdown()
     await turn
@@ -913,7 +928,7 @@ describe('SessionHost', () => {
         await runTurn(sessionHost.agent, {
           ...request,
           requestId: 'retry',
-          retryRunId: recovery!.runId
+          source: { kind: 'retry', runId: recovery!.runId }
         })
       ).at(-1)?.type
     ).toBe('finish')
@@ -973,7 +988,7 @@ describe('SessionHost', () => {
     const events = await runTurn(sessionHost.agent, {
       ...request,
       requestId: 'retry',
-      retryRunId: failed!.runId
+      source: { kind: 'retry', runId: failed!.runId }
     })
     expect(events.at(-1)?.type).toBe('finish')
     expect(calledModels).toEqual(['qwen3:8b', 'qwen3:8b'])

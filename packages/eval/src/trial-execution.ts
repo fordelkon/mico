@@ -12,7 +12,7 @@ import {
 import type { ChatProvider } from '@mico/ai-providers'
 import {
   type AgentSessionCompactionResult,
-  type AgentSessionOptions,
+  type SessionOptions,
   createAgentSession,
   createLocalBashOperations,
   type Extension,
@@ -301,30 +301,35 @@ function trialSessionOptions(
   const observePrograms = effectiveToolProfile === 'full' && codeMode !== 'off'
   if (observePrograms) baseExtensions.push(recorder.nestedResults)
 
-  const sessionOptions: AgentSessionOptions = {
+  const { mcpTools } = scenario
+  const sessionOptions: SessionOptions = {
     provider,
     cwd: workspaceDir,
     sessionId,
-    toolProfile: effectiveToolProfile,
-    promptPreset: arm.promptPreset ?? 'standard',
     thinkingEffort: arm.thinkingEffort ?? 'none',
-    approval: config.approval,
-    discoverGuidance: config.discoverGuidance,
-    discoverSkills: config.discoverSkills,
-    maxSteps: effectiveMaxSteps,
-    stepStallTimeoutMs: config.stepStallTimeoutMs,
-    cacheRetention: config.cacheRetention,
-    enableObservations: arm.enableObservations,
-    applicationInputBudgetTokens: arm.applicationInputBudgetTokens,
-    autoCompaction: arm.autoCompaction,
-    appendSystemPrompt: arm.appendSystemPrompt,
+    tools: {
+      profile: effectiveToolProfile,
+      codeMode,
+      onCodeModeEvent: observePrograms ? recorder.onCodeModeEvent : undefined,
+      mcp: mcpTools?.length ? { snapshot: () => mcpTools } : undefined,
+      operations
+    },
+    policy: { approval: config.approval },
+    limits: { maxSteps: effectiveMaxSteps, stepStallTimeoutMs: config.stepStallTimeoutMs },
+    context: {
+      promptPreset: arm.promptPreset ?? 'standard',
+      discoverGuidance: config.discoverGuidance,
+      discoverSkills: config.discoverSkills,
+      cacheRetention: config.cacheRetention,
+      enableObservations: arm.enableObservations,
+      applicationInputBudgetTokens: arm.applicationInputBudgetTokens,
+      autoCompaction: arm.autoCompaction,
+      appendSystemPrompt: arm.appendSystemPrompt,
+      onStepContextMeasurement
+    },
     extensionHookTimeoutMs: arm.extensionHookTimeoutMs,
     extensions: baseExtensions.length > 0 ? baseExtensions : undefined,
-    codeMode: observePrograms
-      ? { loadout: codeMode, onCodeModeEvent: recorder.onCodeModeEvent }
-      : codeMode,
-    telemetry,
-    onStepContextMeasurement: (measurement) => onStepContextMeasurement(measurement)
+    telemetry
   }
   const delegation = { runs: 0, peakActive: 0 }
   const collaboration = scenario.collaboration && createCollaborationTracker(scenario.collaboration)
@@ -350,14 +355,6 @@ function trialSessionOptions(
       })
     }
   }
-  if (scenario.mcpTools !== undefined && scenario.mcpTools.length > 0) {
-    const mcpTools = scenario.mcpTools
-    sessionOptions.mcp = { snapshot: () => mcpTools }
-  }
-  if (operations !== undefined) {
-    sessionOptions.operations = operations
-  }
-
   return {
     sessionOptions,
     effectiveMaxSteps,
@@ -475,7 +472,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
         turnSnapshots.push(await captureEditableFilesSnapshot(scenario, workspaceDir))
       }
       if (!compactTurns.has(turn)) continue
-      const compacted = await session.compact({ signal: controller.signal })
+      const compacted = await session.history.compact({ signal: controller.signal })
       if (compacted.compacted) {
         compactedAfterTurns.push(turn)
         checkpoint = checkpointMetrics(compacted)
@@ -483,10 +480,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     }
 
     // Automatic compaction can add checkpoints between scheduled cuts.
-    const entries = session
-      .getTree()
-      .getBranch()
-      .filter((entry) => entry.type === 'compaction')
+    const entries = session.history.tree.getBranch().filter((entry) => entry.type === 'compaction')
     const latest = entries.at(-1)
     if (latest && entries.length > compactedAfterTurns.length)
       checkpoint = checkpointMetrics(latest)

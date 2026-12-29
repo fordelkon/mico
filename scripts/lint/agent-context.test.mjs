@@ -276,7 +276,7 @@ describe('Project context hook', () => {
     expect(f.run('packages/protocol/src/ipc-result.ts')).toContain(
       'Project context from packages/protocol/README.md:'
     )
-    expect(f.run('packages/eval/src/test-harness.ts')).toContain(
+    expect(f.run('packages/eval/src/trial-execution.ts')).toContain(
       'Project context from packages/eval/README.md:'
     )
   })

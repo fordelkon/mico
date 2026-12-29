@@ -3,10 +3,9 @@ export * from './auto-classifier'
 export {
   authorizeTool,
   buildToolApprovalRequest,
-  getMcpSchemaDigest,
+  matchToolPolicy,
   reviewToolPermission,
   rememberDenials,
-  toolPolicyBlockReason,
   validateModifiedToolOperation
 } from './evaluator'
 export {

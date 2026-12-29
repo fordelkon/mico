@@ -341,8 +341,8 @@ class CodingAgent {
     this.sessionStates.forTurn(sessionId).activeTools.setActiveTools(names, options)
   }
 
-  getActiveTools(sessionId: string, fallbackAvailable?: readonly string[]): string[] {
-    return this.sessionStates.forTurn(sessionId).activeTools.getActiveTools(fallbackAvailable)
+  getActiveTools(sessionId: string, preview?: () => readonly string[]): string[] {
+    return this.sessionStates.forTurn(sessionId).activeTools.getActiveTools(preview)
   }
 
   setToolCallPredicate(

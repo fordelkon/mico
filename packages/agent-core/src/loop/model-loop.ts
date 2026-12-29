@@ -61,48 +61,39 @@ type PreparedStepInput = Pick<
   thinkingEffort?: ThinkingSelection
 }
 
-interface ModelLoopPrepareStepContext {
-  readonly step: number
-  readonly toolsAllowed: boolean
-  readonly maxSteps?: number
-  readonly remainingSteps?: number
-  readonly elapsedMs?: number
-  readonly pausedMs?: number
-  readonly totalUsage?: AggregatedUsage
-  readonly toolCallsCount?: number
-}
-
-interface NextStepContext {
-  step: number
-  history: readonly ChatProviderMessage[]
-  lastStep: AgentStep
-  toolsAllowed: boolean
-  maxSteps?: number
-  remainingSteps?: number
-  elapsedMs?: number
-  readonly pausedMs: number
-  readonly totalUsage: AggregatedUsage
-  readonly toolCallsCount: number
-}
-
-interface AfterStepContext {
-  history: readonly ChatProviderMessage[]
-  usage?: ProviderUsage
-  maxSteps?: number
-  remainingSteps?: number
-  elapsedMs?: number
-  readonly pausedMs: number
-  readonly totalUsage: AggregatedUsage
-  readonly toolCallsCount: number
-}
-
-interface StepLimitContext {
-  readonly step: number
-  readonly maxSteps: number
+interface LoopProgress {
   readonly elapsedMs: number
   readonly pausedMs: number
   readonly totalUsage: AggregatedUsage
   readonly toolCallsCount: number
+}
+
+interface StepProgress extends Omit<LoopProgress, 'elapsedMs'> {
+  readonly elapsedMs?: number
+  readonly maxSteps?: number
+  readonly remainingSteps?: number
+}
+
+interface ModelLoopPrepareStepContext extends Partial<StepProgress> {
+  readonly step: number
+  readonly toolsAllowed: boolean
+}
+
+interface NextStepContext extends StepProgress {
+  step: number
+  history: readonly ChatProviderMessage[]
+  lastStep: AgentStep
+  toolsAllowed: boolean
+}
+
+interface AfterStepContext extends StepProgress {
+  history: readonly ChatProviderMessage[]
+  usage?: ProviderUsage
+}
+
+interface StepLimitContext extends LoopProgress {
+  readonly step: number
+  readonly maxSteps: number
   readonly messages: readonly ChatProviderMessage[]
 }
 
@@ -165,31 +156,6 @@ function buildStepEndEvent(step: AgentStep, usage: ProviderUsage | undefined): A
   return usage === undefined ? { type: 'step_end', step } : { type: 'step_end', step, usage }
 }
 
-function buildAfterStepContext(
-  history: readonly ChatProviderMessage[],
-  usage: ProviderUsage | undefined,
-  maxSteps: number | undefined,
-  completedSteps: number,
-  elapsedMs: number,
-  pausedMs: number,
-  totalUsage: AggregatedUsage,
-  toolCallsCount: number
-): AfterStepContext {
-  const context: AfterStepContext = {
-    history,
-    elapsedMs,
-    pausedMs,
-    totalUsage: { ...totalUsage },
-    toolCallsCount
-  }
-  if (usage !== undefined) context.usage = usage
-  if (maxSteps !== undefined) {
-    context.maxSteps = maxSteps
-    context.remainingSteps = Math.max(0, maxSteps - completedSteps)
-  }
-  return context
-}
-
 function noopEmit(): void {}
 
 async function runModelLoop({
@@ -248,6 +214,14 @@ async function runModelLoop({
   let finished = false
   let lastStep: AgentStep | undefined
 
+  // The step can suggest recovery before a stop or cancellation vetoes it.
+  // Only continuations actually appended to history belong in the journal.
+  const appendContinuation = (index: number, text: string): void => {
+    journal?.recordContinuationPrompt?.({ index, text })
+    history = [...history, { role: 'user', parts: [{ type: 'text', text }] }]
+    onEvent?.({ type: 'continuation_injected', step: index, text })
+  }
+
   const emitAgentEnd = (): void => {
     onEvent?.({
       type: 'agent_end',
@@ -268,8 +242,21 @@ async function runModelLoop({
     accumulatedPausedMs + (pauseStartedAtMs !== undefined ? Math.max(0, now - pauseStartedAtMs) : 0)
   const getPausedMs = (now: number = telemetryNowMs()): number =>
     Math.max(0, Math.round(getRawPausedMs(now)))
-  const getElapsedMs = (now: number = telemetryNowMs()): number =>
-    Math.max(0, Math.round(now - turnStartedAtMs - getRawPausedMs(now)))
+  // Snapshot at each hook. Work done by an async hook counts towards the next check.
+  const progress = (): LoopProgress => {
+    const now = telemetryNowMs()
+    return {
+      elapsedMs: Math.max(0, Math.round(now - turnStartedAtMs - getRawPausedMs(now))),
+      pausedMs: getPausedMs(now),
+      totalUsage: { ...totalUsage },
+      toolCallsCount
+    }
+  }
+
+  const stepProgress = (): StepProgress =>
+    maxSteps === undefined
+      ? progress()
+      : { ...progress(), maxSteps, remainingSteps: Math.max(0, maxSteps - responseCount) }
 
   const pauseTimer = (reason: string): (() => void) => {
     let resumed = false
@@ -334,14 +321,10 @@ async function runModelLoop({
       }
       if (maxSteps !== undefined && responseCount >= maxSteps) {
         if (!stepLimitWrapUpUsed && onStepLimit !== undefined) {
-          const limitNow = telemetryNowMs()
           const decision = await onStepLimit({
+            ...progress(),
             step: responseCount,
             maxSteps,
-            elapsedMs: getElapsedMs(limitNow),
-            pausedMs: getPausedMs(limitNow),
-            totalUsage: { ...totalUsage },
-            toolCallsCount,
             messages: [...history]
           })
           signal.throwIfAborted()
@@ -349,9 +332,7 @@ async function runModelLoop({
           if (wrapUpPrompt.length > 0) {
             stepLimitWrapUpUsed = true
             toolsWithdrawn = true
-            journal?.recordContinuationPrompt?.({ index: responseCount, text: wrapUpPrompt })
-            history = [...history, { role: 'user', parts: [{ type: 'text', text: wrapUpPrompt }] }]
-            onEvent?.({ type: 'continuation_injected', step: responseCount, text: wrapUpPrompt })
+            appendContinuation(responseCount, wrapUpPrompt)
           } else {
             throw new StepLimitError(
               `The agent reached its step limit (${maxSteps} steps). Review progress and continue if more work is needed.`
@@ -374,54 +355,22 @@ async function runModelLoop({
             (text): ChatProviderMessage => ({ role: 'user', parts: [{ type: 'text', text }] })
           )
         : []
-      const stepHistory = steeringMessages.length > 0 ? [...history, ...steeringMessages] : history
+      if (steeringMessages.length) history = [...history, ...steeringMessages]
+      const stepNumber = responseCount + 1
       const toolsAllowed = !toolsWithdrawn && failures.toolsAllowed
       if (lastStep !== undefined && prepareNextStep !== undefined) {
-        const nextNow = telemetryNowMs()
-        const nextStepContext: NextStepContext = {
-          step: responseCount + 1,
-          history: stepHistory,
+        const nextHistory = await prepareNextStep({
+          ...stepProgress(),
+          step: stepNumber,
+          history,
           lastStep,
-          toolsAllowed,
-          elapsedMs: getElapsedMs(nextNow),
-          pausedMs: getPausedMs(nextNow),
-          totalUsage: { ...totalUsage },
-          toolCallsCount
-        }
-        if (maxSteps !== undefined) {
-          nextStepContext.maxSteps = maxSteps
-          nextStepContext.remainingSteps = Math.max(0, maxSteps - responseCount)
-        }
-        const nextHistory = await prepareNextStep(nextStepContext)
+          toolsAllowed
+        })
         signal.throwIfAborted()
         if (nextHistory) history = [...nextHistory]
-        else if (steeringMessages.length > 0) history = stepHistory
-      } else if (steeringMessages.length > 0) {
-        history = stepHistory
       }
-      const stepNumber = responseCount + 1
       currentStepNumber = stepNumber
-      const prepareNow = telemetryNowMs()
-      const prepareContext: ModelLoopPrepareStepContext =
-        maxSteps !== undefined
-          ? {
-              step: stepNumber,
-              toolsAllowed,
-              maxSteps,
-              remainingSteps: Math.max(0, maxSteps - responseCount),
-              elapsedMs: getElapsedMs(prepareNow),
-              pausedMs: getPausedMs(prepareNow),
-              totalUsage: { ...totalUsage },
-              toolCallsCount
-            }
-          : {
-              step: stepNumber,
-              toolsAllowed,
-              elapsedMs: getElapsedMs(prepareNow),
-              pausedMs: getPausedMs(prepareNow),
-              totalUsage: { ...totalUsage },
-              toolCallsCount
-            }
+      const prepareContext = { ...stepProgress(), step: stepNumber, toolsAllowed }
       // Projection runs once per logical step; retries reuse this exact request.
       const preparedStep = prepareStep(history, toolsAllowed, prepareContext)
       const request: ChatProviderStreamInput = {
@@ -497,21 +446,9 @@ async function runModelLoop({
             ? 'The model requested tools during a text-only continuation. No calls were executed.'
             : 'The model kept requesting tools after repeated tool failures. Review the failed calls and provide more details before continuing.'
         )
-      const afterNow = telemetryNowMs()
-      const afterDecision = await onAfterStep?.(
-        step,
-        buildAfterStepContext(
-          history,
-          usage,
-          maxSteps,
-          responseCount,
-          getElapsedMs(afterNow),
-          getPausedMs(afterNow),
-          totalUsage,
-          toolCallsCount
-        ),
-        pauseTimer
-      )
+      const afterContext: AfterStepContext = { ...stepProgress(), history }
+      if (usage !== undefined) afterContext.usage = usage
+      const afterDecision = await onAfterStep?.(step, afterContext, pauseTimer)
       signal.throwIfAborted()
       lastStep = step
       if (afterDecision?.action === 'stop') {
@@ -524,23 +461,14 @@ async function runModelLoop({
           throw new OutputTokenLimitError(
             'The model reached its output token limit twice. Lower thinking effort or increase the model output limit and try again.'
           )
-        history = [
-          ...history,
-          { role: 'user', parts: [{ type: 'text', text: OUTPUT_TOKEN_RECOVERY_MESSAGE }] }
-        ]
+        appendContinuation(step.index, OUTPUT_TOKEN_RECOVERY_MESSAGE)
         outputTokenRecoveries += 1
         continue
       }
-      if (prompt) {
-        history = [...history, { role: 'user', parts: [{ type: 'text', text: prompt }] }]
-      }
+      if (prompt) appendContinuation(step.index, prompt)
       if (afterDecision?.action === 'continue') {
         const injected = afterDecision.continuationPrompt?.trim()
-        if (injected) {
-          journal?.recordContinuationPrompt?.({ index: step.index, text: injected })
-          history = [...history, { role: 'user', parts: [{ type: 'text', text: injected }] }]
-          onEvent?.({ type: 'continuation_injected', step: step.index, text: injected })
-        }
+        if (injected) appendContinuation(step.index, injected)
       }
       if (!batch && afterDecision?.action !== 'continue') {
         if (!getSteering) {

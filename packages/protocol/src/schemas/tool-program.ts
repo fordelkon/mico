@@ -1,26 +1,25 @@
 import * as z from 'zod'
 import {
   type ItemRef,
-  MAX_ARGUMENT_CHARS,
-  MAX_FOR_EACH_ITEMS,
-  MAX_PROGRAM_STEPS,
-  MAX_SELECT_JSON_PATHS,
-  MAX_SELECT_LINE_CHARS,
-  MAX_SELECT_REGEX_CHARS,
-  MAX_SELECT_TAIL,
-  MAX_SELECT_TAKE,
-  MAX_TEMPLATE_REFS,
-  PROGRAM_TAINT_LABELS,
   type StepRef,
   type TemplateValue,
   TOOL_PROGRAM_TOOLS,
   type ToolProgramForEach,
-  type ToolProgramInput,
   type ToolProgramSelect,
   type ToolProgramStep,
   type ToolProgramValue,
   type ToolProgramWhen
 } from '../types/tool-program'
+
+const MAX_PROGRAM_STEPS = 12
+const MAX_FOR_EACH_ITEMS = 16
+const MAX_ARGUMENT_CHARS = 4_096
+const MAX_SELECT_JSON_PATHS = 16
+const MAX_SELECT_REGEX_CHARS = 256
+const MAX_SELECT_TAKE = 2_000
+const MAX_SELECT_TAIL = 2_000
+const MAX_SELECT_LINE_CHARS = 4_096
+const MAX_TEMPLATE_REFS = 16
 
 const StepRefSchema = z.strictObject({
   from_step: z.number().int().min(1).max(MAX_PROGRAM_STEPS),
@@ -51,8 +50,6 @@ const TemplateValueSchema = z.strictObject({
     )
     .optional()
 }) satisfies z.ZodType<TemplateValue>
-
-const ProgramTaintLabelSchema = z.enum(PROGRAM_TAINT_LABELS)
 
 const ToolProgramToolSchema = z.enum(TOOL_PROGRAM_TOOLS)
 
@@ -136,26 +133,4 @@ const ToolProgramStepSchema = z.strictObject({
 
 const ToolProgramStepsSchema = z.array(ToolProgramStepSchema).min(1).max(MAX_PROGRAM_STEPS)
 
-const ToolProgramInputSchema = z.strictObject({
-  steps: ToolProgramStepsSchema,
-  return_steps: z
-    .array(z.number().int().min(1).max(MAX_PROGRAM_STEPS))
-    .min(1)
-    .max(MAX_PROGRAM_STEPS)
-    .optional()
-}) satisfies z.ZodType<ToolProgramInput>
-
-export {
-  ItemRefSchema,
-  ProgramTaintLabelSchema,
-  StepRefSchema,
-  TemplateValueSchema,
-  ToolProgramForEachSchema,
-  ToolProgramInputSchema,
-  ToolProgramSelectSchema,
-  ToolProgramStepSchema,
-  ToolProgramStepsSchema,
-  ToolProgramToolSchema,
-  ToolProgramValueSchema,
-  ToolProgramWhenSchema
-}
+export { ToolProgramStepsSchema }

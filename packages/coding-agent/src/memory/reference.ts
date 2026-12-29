@@ -60,6 +60,11 @@ interface TurnMemory {
   openContext(binding: TurnMemoryBinding): MemoryContext
 }
 
+interface AttemptMemory {
+  preview(history: readonly ChatProviderMessage[]): ChatProviderMessage[]
+  pin(history: readonly ChatProviderMessage[]): ChatProviderMessage[]
+}
+
 /**
  * Captures the per-turn memory reference with optional `MemoryQueryOptions` (`cwd`)
  * so live-turn preference recall can run symbol/file staleness verification
@@ -96,12 +101,15 @@ async function captureMemoryReference(
 
   return {
     preview: project,
-    // Each accepted attempt freezes even an empty result. Later writes arrive via tool receipts.
-    forAttempt() {
+    forAttempt(): AttemptMemory {
       let pinned: ChatProviderMessage[] | undefined
-      return (history: readonly ChatProviderMessage[]) => (pinned ??= project(history))
+      // Only a selected history can freeze the reference, including an empty result.
+      return {
+        preview: (history) => pinned ?? project(history),
+        pin: (history) => (pinned ??= project(history))
+      }
     }
   }
 }
 
-export { captureMemoryReference, type TurnMemory, type TurnMemoryBinding }
+export { captureMemoryReference, type AttemptMemory, type TurnMemory, type TurnMemoryBinding }

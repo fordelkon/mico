@@ -1,5 +1,5 @@
 ---- MODULE HeadlessTurnAdmission ----
-\* Maps to AgentSession.prompt, abort and steer in src/runtime/agent-host.ts.
+\* Maps to AgentSession.prompt, abort and steer in src/runtime/agent-session.ts.
 \* A request can be cancelled before the initial store flush returns or while
 \* admission awaits agent_start. SteeringQueue checks FIFO within the journal.
 EXTENDS Integers, FiniteSets

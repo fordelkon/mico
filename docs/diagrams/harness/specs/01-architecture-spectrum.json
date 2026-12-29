@@ -455,15 +455,22 @@
       "code": "minimal · deny-all",
       "sources": [
         "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/agent-host.ts",
-        "packages/coding-agent/src/runtime/workspace-tools.ts"
+        "packages/coding-agent/src/runtime/agent-session.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
-      "symbols": ["createAgentSession", "resolveApprovalHandler"],
+      "symbols": [
+        "createAgentSession",
+        "CodingAgent",
+        "openAgentSession",
+        "resolveApprovalHandler"
+      ],
       "invariants": {
         "en": [
-          "The session factory binds a provider, a working directory and an approval policy to the same CodingAgent used on desktop."
+          "createAgentSession constructs CodingAgent and returns an AgentSession. Its prompt() method starts turns on that agent."
         ],
-        "zh": ["会话工厂把模型、工作目录和审批策略接入与桌面端共用的 CodingAgent。"]
+        "zh": [
+          "createAgentSession 创建 CodingAgent 并返回 AgentSession。调用 prompt() 时由该智能体启动回合。"
+        ]
       },
       "x": 52,
       "y": 628,
@@ -552,7 +559,6 @@
         "buildSystemPrompt",
         "buildAttributedContextMessages",
         "buildSystemPromptSections",
-        "diffPromptSections",
         "PromptPreset"
       ],
       "invariants": {
@@ -587,19 +593,21 @@
         "en": "Opt into guidance, skills and JSONL history independently.",
         "zh": "分别启用项目指引、技能与 JSONL 历史。"
       },
-      "code": "AgentSessionOptions",
+      "code": "SessionOptions",
       "sources": [
+        "packages/coding-agent/src/presets/session-options.ts",
         "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/agent-host.ts",
         "packages/coding-agent/src/session/memory-session-store.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts"
       ],
-      "symbols": ["AgentSessionOptions", "createAgentSession"],
+      "symbols": ["SessionOptions", "createAgentSession"],
       "invariants": {
         "en": [
-          "Choosing the full tool profile does not turn on guidance or skill discovery. Set each option explicitly."
+          "Even with tools.profile set to full, enable context.discoverGuidance and context.discoverSkills separately. Set storage.sessionFile to save JSONL history."
         ],
-        "zh": ["即使选择完整工具集，仍需分别开启指引与技能发现。"]
+        "zh": [
+          "即使 tools.profile 设为 full，仍需分别开启 context.discoverGuidance 和 context.discoverSkills。设置 storage.sessionFile 可保存 JSONL 历史。"
+        ]
       },
       "x": 52,
       "y": 858,
@@ -1041,7 +1049,7 @@
       },
       "code": "createTestHarness",
       "sources": [
-        "packages/eval/src/test-harness.ts",
+        "packages/coding-agent/src/testing.ts",
         "packages/eval/src/index.ts",
         "scripts/eval/run.mjs",
         "scripts/formal/verify-tla.mjs"
@@ -1049,9 +1057,11 @@
       "symbols": ["createTestHarness", "createFauxChatProvider"],
       "invariants": {
         "en": [
-          "Only the isolated test helper defaults to auto-approval. Name an offline suite explicitly to avoid paid endpoints."
+          "@mico/eval re-exports createTestHarness from @mico/coding-agent/testing. Only this helper defaults to automatic approval. Select an offline suite to avoid paid endpoints."
         ],
-        "zh": ["仅隔离测试助手默认自动批准。显式指定离线套件以免调用收费端点。"]
+        "zh": [
+          "@mico/eval 从 @mico/coding-agent/testing 重新导出 createTestHarness。仅该助手默认自动批准。显式指定离线套件以免调用收费端点。"
+        ]
       },
       "x": 960,
       "y": 858,
@@ -1079,6 +1089,7 @@
       "sources": [
         "packages/protocol/src/index.ts",
         "packages/protocol/src/ipc-result.ts",
+        "packages/protocol/src/types/context-measurement.ts",
         "packages/protocol/src/schemas/index.ts",
         "scripts/lint/architecture.mjs"
       ],

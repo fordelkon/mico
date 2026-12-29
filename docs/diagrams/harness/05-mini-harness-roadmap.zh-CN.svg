@@ -194,7 +194,7 @@
       <rect x="66" y="348" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
       <text x="66" y="384.5" class="node-title">最小会话</text>
-      <text x="66" y="403.5" class="node-subtitle">传入 cwd 和模型服务。默认拒绝审批请求。</text>
+      <text x="66" y="403.5" class="node-subtitle">传入 provider 和 cwd，再调用会话的 prompt()。</text>
       <rect x="66" y="413.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="425.2" class="node-code">createAgentSession</text>
     </g>
@@ -204,9 +204,9 @@
       <rect x="66" y="514" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L3</text>
       <text x="66" y="550.5" class="node-title">工作区会话</text>
-      <text x="66" y="569.5" class="node-subtitle">使用同一会话工厂，选择工具、指引与技能发现。</text>
+      <text x="66" y="569.5" class="node-subtitle">配置 tools、policy、context、storage 和 limits。</text>
       <rect x="66" y="579.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="591.2" class="node-code">AgentSessionOptions</text>
+      <text x="72" y="591.2" class="node-code">SessionOptions</text>
     </g>
     <g id="n-l4">
       <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -264,7 +264,7 @@
       <rect x="466" y="812" width="40" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="824.2" class="node-badge" fill="var(--tone-amber-badge-fg)">试验</text>
       <text x="466" y="848.5" class="node-title">运行同一循环</text>
-      <text x="466" y="867.5" class="node-subtitle">隔离的测试助手选择自动批准和脚本化模型。</text>
+      <text x="466" y="867.5" class="node-subtitle">测试助手使用脚本化模型，默认自动批准。</text>
       <rect x="466" y="877.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="889.2" class="node-code">createAgentSession</text>
     </g>
@@ -341,6 +341,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 23 处已校验源码路径</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 个组件 · 25 处已校验源码路径</text>
   </g>
 </svg>

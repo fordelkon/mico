@@ -716,6 +716,7 @@
       },
       "code": "parseOps / landmarks(16) / deadEnds",
       "sources": [
+        "packages/coding-agent/src/session/types.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
         "packages/coding-agent/src/workspace/sources.ts",

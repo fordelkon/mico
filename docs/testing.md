@@ -53,8 +53,7 @@ Retain public API, protocol, config, migration, storage, security, platform, def
 | Need | Helper | Scope |
 | --- | --- | --- |
 | Scripted streams and errors | [`createFauxChatProvider`](../packages/ai-providers/src/faux-provider.ts) | Import from `@mico/ai-providers/testing`. |
-| Isolated agent runs in evaluation | [`createTestHarness`](../packages/eval/src/test-harness.ts) | Exported by `@mico/eval`. Respect the [package import rules](../scripts/lint/architecture.mjs). |
-| Session tests within coding-agent | [`createTestAgentSession`](../packages/coding-agent/src/__tests__/session-test-helper.ts) | Keep this helper local to the package. |
+| Isolated sessions in coding-agent and eval | [`createTestHarness`](../packages/coding-agent/src/testing.ts) | Import from `@mico/coding-agent/testing` or its re-export in `@mico/eval`. |
 
 Both temporary-workspace helpers call `createAgentSession` with minimal tools and prompts. By default, they auto-approve requests and disable guidance and skill discovery. Override the relevant defaults when testing permissions or discovery. Await `cleanup()` even on failure.
 

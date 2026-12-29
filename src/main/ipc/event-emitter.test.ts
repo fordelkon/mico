@@ -507,6 +507,27 @@ describe('createCoalescedTurnEventSender', () => {
     expect(sent).toEqual([huge, consoleFrame])
   })
 
+  it('user streams tool output when a merge would exceed the limit, then both chunks arrive', () => {
+    const { sender } = createFakeSender()
+    const sent: TurnStreamEvent[] = []
+    const coalescer = createCoalescedTurnEventSender(sender, (item) => sent.push(item))
+    const frame = (delta: string): TurnStreamEvent => ({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stdout', delta }
+      }
+    })
+    const first = frame('x')
+    const second = frame('y'.repeat(65_536))
+    coalescer.emit(first)
+    coalescer.emit(second)
+    coalescer.flush()
+    expect(sent).toHaveLength(2)
+    expect(sent).toEqual([first, second])
+  })
+
   it('user streams tool output deltas when a command runs, then matching chunks coalesce and flush on settlement', () => {
     const { sender } = createFakeSender()
     const sent: TurnStreamEvent[] = []

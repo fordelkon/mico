@@ -1,8 +1,7 @@
-import { SessionIdSchema } from '@mico/protocol/schemas'
+import { FollowUpIdSchema as id, SessionIdSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import { FOLLOW_UP_LIMIT, FOLLOW_UP_PREFIX, FOLLOW_UP_TEXT_LIMIT } from '../constants/follow-ups'
+import { FOLLOW_UP_LIMIT, FOLLOW_UP_TEXT_LIMIT } from '../constants/follow-ups'
 
-const id = z.string().trim().min(1).max(64)
 const text = z.string().trim().min(1).max(FOLLOW_UP_TEXT_LIMIT)
 const FollowUpsSchema = z.array(z.object({ id, text })).max(FOLLOW_UP_LIMIT)
 const FollowUpRequestSchema = z.discriminatedUnion('action', [
@@ -23,11 +22,9 @@ type FollowUpRequest = z.output<typeof FollowUpRequestSchema>
 
 export {
   FOLLOW_UP_LIMIT,
-  FOLLOW_UP_PREFIX,
   FOLLOW_UP_TEXT_LIMIT,
   type FollowUp,
   type FollowUpRequest,
   FollowUpRequestSchema,
-  FollowUpsSchema,
-  id as FollowUpIdSchema
+  FollowUpsSchema
 }

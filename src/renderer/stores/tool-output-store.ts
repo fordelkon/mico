@@ -1,3 +1,4 @@
+import type { ToolOutputDeltaData, ToolOutputNestedCall } from '@mico/protocol'
 import { createFrameBatcher } from '@renderer/lib'
 import * as React from 'react'
 
@@ -6,7 +7,7 @@ const MAX_TOOL_OUTPUT_STREAM_CHARS = 256 * 1024
 const MAX_TOOL_OUTPUT_CHUNKS = 512
 const TOOL_OUTPUT_SLAB_CHARS = 4 * 1024
 
-type ToolOutputStreamKind = 'preview' | 'stderr' | 'stdout'
+type ToolOutputStreamKind = ToolOutputDeltaData['stream']
 
 type ToolLiveOutputChunk = {
   readonly stream: 'stdout' | 'stderr'
@@ -19,12 +20,14 @@ type ToolLiveOutput = {
   readonly stderr: string
   readonly stdout: string
   readonly lastStream?: ToolOutputStreamKind
+  readonly nestedCall?: ToolOutputNestedCall
   readonly truncated: boolean
 }
 
 type DirtyToolOutputSegment = {
   stream: ToolOutputStreamKind
   text: string
+  nestedCall?: ToolOutputNestedCall
 }
 
 const outputByToolCallId = new Map<string, ToolLiveOutput>()
@@ -167,8 +170,11 @@ function materializeDirtyToolOutput(toolCallId: string): void {
   let chunks = current?.chunks
   let truncated = current?.truncated ?? false
   let lastStream = current?.lastStream
+  let nestedCall = current?.nestedCall
 
   for (const segment of segments) {
+    if (segment.nestedCall) nestedCall = segment.nestedCall
+    if (!segment.text) continue
     lastStream = segment.stream
     if (segment.stream === 'preview') {
       const updated = appendBoundedStream(preview, segment.text)
@@ -197,6 +203,7 @@ function materializeDirtyToolOutput(toolCallId: string): void {
     stderr,
     stdout,
     lastStream,
+    nestedCall,
     truncated
   })
 
@@ -210,9 +217,10 @@ function materializeDirtyToolOutput(toolCallId: string): void {
 function appendToolOutputDelta(
   toolCallId: string,
   stream: ToolOutputStreamKind,
-  text: string
+  text: string,
+  nestedCall?: ToolOutputNestedCall
 ): void {
-  if (!toolCallId || !text) return
+  if (!toolCallId || (!text && !nestedCall)) return
   let queue = dirtySegmentsByToolCallId.get(toolCallId)
   if (!queue) {
     if (
@@ -224,14 +232,15 @@ function appendToolOutputDelta(
         materializeDirtyToolOutput(oldestDirtyKey)
       }
     }
-    queue = [{ stream, text }]
+    queue = [{ stream, text, nestedCall }]
     dirtySegmentsByToolCallId.set(toolCallId, queue)
   } else {
     const last = queue[queue.length - 1]
     if (last && last.stream === stream) {
       last.text += text
+      if (nestedCall) last.nestedCall = nestedCall
     } else {
-      queue.push({ stream, text })
+      queue.push({ stream, text, nestedCall })
     }
   }
   scheduleToolOutputNotify(toolCallId)

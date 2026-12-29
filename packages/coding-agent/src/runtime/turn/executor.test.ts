@@ -55,7 +55,7 @@ function createMockRuntime(
   } = {}
 ) {
   return {
-    previewTurn: vi.fn<SessionStore['previewTurn']>((_sessionId, _requestId, userMessage) => ({
+    previewTurn: vi.fn<SessionStore['previewTurn']>(({ userMessage }) => ({
       existing: false,
       profile: undefined,
       cwd: null,

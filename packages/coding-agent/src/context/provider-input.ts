@@ -23,6 +23,18 @@ import {
 import { estimatePreparedContextTokens, type EstimateContextOptions } from './context-estimator'
 import { HOT_OBSERVATION_MIN_BYTES, HOT_WINDOW_STEPS } from './observations'
 
+/** Budget checks may run for multiple candidate histories before a step is selected. */
+function estimateTurnInput(input: Omit<TurnInput, 'trace'>): PreparedProviderInput['measurement'] {
+  const { toolContext } = input
+  return prepareTurnInput({
+    ...input,
+    toolContext: toolContext && {
+      ...toolContext,
+      observations: toolContext.observations?.forkForEstimate()
+    }
+  }).measurement
+}
+
 /**
  * Projects accepted history into one provider request across the 4-stage working-view
  * compression pipeline (Stage 4 range folds -> Stage 1 ingest/dedup/idle-TTL sweep ->
@@ -130,6 +142,7 @@ export {
   HOT_OBSERVATION_MIN_BYTES,
   HOT_WINDOW_STEPS,
   PHASE2_SAWTOOTH_TARGET_RATIO,
+  estimateTurnInput,
   prepareTextInput,
   prepareTurnInput,
   ProviderInputLimitExceeded,

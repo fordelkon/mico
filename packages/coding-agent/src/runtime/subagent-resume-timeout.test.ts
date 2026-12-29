@@ -1,7 +1,7 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SubagentCoordinator } from '../agents/orchestration'
-import { createAgentSession, workspacePreset } from '../presets'
+import { createAgentSession } from '../presets'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 
 afterEach(() => {
@@ -29,12 +29,8 @@ it('user resumes with a short wait when work takes longer, then the report arriv
   })
   let coordinator: SubagentCoordinator | undefined
   const session = await createAgentSession({
-    ...workspacePreset,
     cwd: await createTemporaryWorkspace('mico-resume-timeout-'),
-    discoverGuidance: false,
-    discoverSkills: false,
     provider: parent,
-    approval: 'auto-approve',
     subagents: {
       createRunId: () => runId,
       onCoordinatorCreated: (instance) => {
@@ -50,6 +46,17 @@ it('user resumes with a short wait when work takes longer, then the report arriv
           return worker.stream(request)
         }
       }
+    },
+    context: {
+      promptPreset: 'standard',
+      discoverSkills: false,
+      discoverGuidance: false
+    },
+    policy: {
+      approval: 'auto-approve'
+    },
+    tools: {
+      profile: 'full'
     }
   })
   try {

@@ -150,7 +150,7 @@ describe('Session diagnostics', () => {
     const { runtime } = await createSessionStore({ now: () => now })
     const sessionId = runtime.createSession({ title: 'one', defaultProfile: profile }).id
     const other = runtime.createSession({ title: 'two', defaultProfile: profile }).id
-    const options = { sessionId, profile, userMessage, retry: false }
+    const options = { sessionId, profile, userMessage }
     const run = runtime.beginTurn({ ...options, requestId: 'first' })
     run.recordModelStep({
       index: 1,
@@ -159,7 +159,11 @@ describe('Session diagnostics', () => {
     })
     now = 32
     run.fail({ code: 'provider_error', message: 'private error' })
-    const retry = runtime.beginTurn({ ...options, requestId: 'second', retry: true })
+    const retry = runtime.beginTurn({
+      ...options,
+      requestId: 'second',
+      source: { kind: 'retry', runId: run.runId }
+    })
     retry.recordModelStep({ index: 1, assistant, usage: { totalTokens: 0 } })
     const during = runtime.getSessionDiagnostics(sessionId)
     expect(during).toMatchObject({
@@ -190,8 +194,7 @@ describe('Session diagnostics', () => {
       sessionId: other,
       requestId: 'missing-usage',
       profile,
-      userMessage,
-      retry: false
+      userMessage
     })
     noUsageRun.recordModelStep({ index: 1, assistant })
     noUsageRun.complete(assistant)
@@ -222,8 +225,7 @@ describe('Session diagnostics', () => {
       sessionId,
       requestId: 'oversized-usage',
       profile,
-      userMessage,
-      retry: false
+      userMessage
     })
     const hugeText = 'y'.repeat(300 * 1024)
     run.recordModelStep({
@@ -305,8 +307,7 @@ describe('Session diagnostics', () => {
       sessionId,
       requestId: 'structured-denials',
       profile,
-      userMessage,
-      retry: false
+      userMessage
     })
 
     run.recordModelStep({
@@ -464,8 +465,7 @@ describe('Session diagnostics', () => {
       sessionId,
       requestId: 'turn-1',
       profile,
-      userMessage,
-      retry: false
+      userMessage
     })
     first.recordModelStep({
       index: 1,
@@ -495,8 +495,7 @@ describe('Session diagnostics', () => {
       sessionId,
       requestId: 'turn-2',
       profile,
-      userMessage,
-      retry: false
+      userMessage
     })
     second.recordModelStep({
       index: 1,
@@ -579,8 +578,7 @@ describe('Session diagnostics', () => {
       sessionId,
       requestId: 'turn-with-aux',
       profile,
-      userMessage,
-      retry: false
+      userMessage
     })
     run.recordModelStep({
       index: 1,

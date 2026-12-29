@@ -611,7 +611,7 @@ class SessionHost {
         const effectiveApprovalMode: ApprovalMode = isScheduledReadonly
           ? 'dont-ask'
           : (turnModes?.approvalMode ?? sessionMeta?.approval_mode ?? settings.defaultApprovalMode)
-        const { roles, selected } = settings.research
+        const { roles } = settings.research
         const resolveSubagentProvider: SubagentWiringOptions['resolveProvider'] | undefined =
           !isScheduledReadonly && roles.some((role) => role.model)
             ? (profile) => {
@@ -689,8 +689,6 @@ class SessionHost {
             ),
             codeMode: { loadout: 'off' },
             subagents: { ...subagents, ...network?.retry },
-            delegateTask: undefined,
-            disableResearch: !subagents.enabled,
             classifyPermission: undefined,
             classifyPermissionTimeoutMs: undefined,
             autoAllowSafeCommands: false,
@@ -698,31 +696,6 @@ class SessionHost {
             blockDangerousCommands: true,
             maxSteps,
             maxDurationMs
-          }
-        }
-        if (roles.some((role) => role.model)) {
-          base.resolveResearchProvider = (roleId) => {
-            const target = roleId ?? selected
-            if (!target) return undefined
-            const profile = roles.find((role) => role.id === target)
-            if (!profile) throw new Error('Unknown research profile.')
-            if (!profile.model) return undefined
-            const selection = resolveBackgroundModel?.(profile.model)
-            if (!selection) throw new Error('Research model unavailable.')
-            // Two endpoints can expose identical protocol and model names. An explicit
-            // route must never inherit the conversation's cached message prefix.
-            return {
-              provider: selection.provider,
-              modelKey: 'profile:' + selection.modelEntryId,
-              providerId: selection.configuration.provider,
-              modelId: selection.configuration.modelId
-            }
-          }
-        }
-        if (sessionId && base.codeMode && base.codeMode.loadout !== 'off') {
-          base.codeMode = {
-            ...base.codeMode,
-            store: runtime.getCodeModeStore(sessionId)
           }
         }
         return base
@@ -745,7 +718,7 @@ class SessionHost {
 
     const rawStartTurn = agent.startTurn.bind(agent)
     agent.startTurn = (input, emit, onTitleUpdated, hooks) => {
-      const { sessionId, sandboxMode, approvalMode, retry, retryRunId } = input.request
+      const { sessionId, sandboxMode, approvalMode } = input.request
       const hasTurnModes = sandboxMode !== undefined || approvalMode !== undefined
       const previousModes = this.activeTurnModes.get(sessionId)
       if (hasTurnModes) {
@@ -772,7 +745,7 @@ class SessionHost {
         }
         throw error
       }
-      if (!retry && retryRunId === undefined) {
+      if (input.request.source?.kind !== 'retry') {
         this.defaultAutoClassifiers.get(sessionId)?.instance.breaker.onTurnStart()
       }
     }

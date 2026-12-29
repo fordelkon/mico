@@ -156,7 +156,9 @@
         "packages/coding-agent/src/search/hybrid-bm25.ts",
         "packages/coding-agent/src/skills/lint.ts",
         "packages/coding-agent/src/skills/trust.ts",
-        "packages/coding-agent/src/session/session-store.ts",
+        "packages/coding-agent/src/ports/thread-store.ts",
+        "packages/protocol/src/types/turn.ts",
+        "src/main/ai/session/stores/turn-handle.ts",
         "packages/protocol/src/context-budget.ts"
       ],
       "symbols": [
@@ -165,6 +167,7 @@
         "compactPendingContext",
         "previewTurn",
         "beginTurn",
+        "TurnSource",
         "resolveModelInputLimit",
         "searchHybridBm25",
         "lintSkillDocument",
@@ -172,10 +175,12 @@
       ],
       "invariants": {
         "en": [
+          "TurnSource identifies new, queued and retry requests. Only a newly admitted run receives an execution handle.",
           "For a new turn, the known window minus output replaces the 48,000-token fallback; on hard overflow, tries at most one eligible compaction before rejecting.",
           "Hybrid BM25 (negative-trigger splitting, CJK bigrams, abstention) ranks skills, MCP tools & memory; 6-rule skills/lint + skills/trust (REJECT auto-disables model invocation) gate untrusted skills."
         ],
         "zh": [
+          "TurnSource 区分新请求、排队消息和重试请求。只有新接纳的运行才能取得执行句柄。",
           "新回合采用已知窗口减去输出预留（未知时回退 48,000 token）；硬超限时最多尝试一次合规压缩，仍超限则拒绝。",
           "混合 BM25（负向触发切分、CJK 二元组与弃权机制）统一排序技能、MCP 与记忆；6 规则 skills/lint 与 skills/trust（REJECT 自动禁用模型调用）守卫技能入口。"
         ]
@@ -632,7 +637,11 @@
       "sources": [
         "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-        "packages/coding-agent/src/runtime/compaction/automatic.ts"
+        "packages/coding-agent/src/runtime/compaction/automatic.ts",
+        "packages/coding-agent/src/context/compression/snip-and-archive.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/extensions/runner.ts",
+        "packages/coding-agent/src/extensions/builtin/reasoning-sandwich.ts"
       ],
       "symbols": [
         "prepareNextStep",
@@ -681,6 +690,7 @@
         "src/renderer/hooks/chat/follow-up-queue.ts",
         "src/main/ai/session/follow-ups.ts",
         "src/main/ai/session/runs.ts",
+        "src/main/ai/session/stores/turn-handle.ts",
         "src/main/ipc/renderer-sender-gate.ts"
       ],
       "symbols": [

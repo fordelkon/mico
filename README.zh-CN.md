@@ -32,7 +32,7 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 | 入口 | 到达运行时的路径 | 历史与授权 |
 | --- | --- | --- |
 | 桌面 | React → [渲染端 API](src/renderer/api/) → 隔离预加载层 → [主进程 IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | 四个 SQLite 数据库分别保存会话、记忆、目录和模型配置。所属窗口负责交互审批。已启动的工具结果未知时，原回合不能重试。 |
-| 无界面 | [createAgentSession](packages/coding-agent/README.zh-CN.md#入口选型) → 内部宿主 | 默认使用内存会话树与最小工具配置，可选 JSONL。默认拒绝需要审批的操作。 |
+| 无界面 | [createAgentSession](packages/coding-agent/README.zh-CN.md#入口选型) → [AgentSession](packages/coding-agent/src/runtime/agent-session.ts) | 默认使用内存会话树与最小工具配置，可选 JSONL。默认拒绝需要审批的操作。 |
 | 测试 | [@mico/eval](packages/eval/README.zh-CN.md) 的 `createTestHarness` → 同一会话工厂 | 在临时工作区使用脚本化模型。此测试助手默认自动批准。 |
 
 **跟踪一次请求。** 对话传输层先订阅，再发起请求。主进程校验发送方和参数。文本可在模型步骤完成前显示，最终工具结果先写入日志再发布。MCP 检索读取本地目录，实际调用另行授权并复核目录。

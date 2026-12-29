@@ -183,7 +183,6 @@ async function findMatchingDurableGrant(
   if (matcherKind === 'mcp_tool' && schemaDigest && matched.schemaDigest !== schemaDigest) {
     return null
   }
-  await store.recordUse(matched.id)
   return matched
 }
 
@@ -394,6 +393,55 @@ function toolPolicyBlockReason(
   return toolName === 'Bash' ? workspaceBashBlockReason(options.sandboxPosture) : undefined
 }
 
+type ToolPolicyMatch =
+  | { kind: 'block'; reason: string }
+  | { kind: 'allow'; authorization: ToolAuthorizationResult; reason: string }
+  | { kind: 'review'; canReuse: boolean }
+
+/** Both preflight and dispatch evaluate the current policy. Only dispatch consumes a grant. */
+async function matchToolPolicy(
+  call: ToolCall,
+  cwd: string,
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  options: ToolPermissionOptions,
+  hookAskReason?: string
+): Promise<ToolPolicyMatch> {
+  const blocked = toolPolicyBlockReason(call.toolName, operation, target, options)
+  if (blocked) return { kind: 'block', reason: blocked }
+  if (canAutoApprove(operation, target, options, hookAskReason)) {
+    return {
+      kind: 'allow',
+      authorization: { decision: 'auto_approved' },
+      reason: `Auto-approved ${call.toolName} by active permission policy.`
+    }
+  }
+  if (requiresPerCallApproval(operation, options, hookAskReason)) {
+    return { kind: 'review', canReuse: false }
+  }
+  const rule = await options.sessionRules?.matches(call, cwd, operation, target)
+  if (rule) {
+    return {
+      kind: 'allow',
+      authorization: { decision: 'session_rule_approved', sessionRule: rule },
+      reason: `Approved ${call.toolName} via session rule (${rule.scope}: ${rule.value}).`
+    }
+  }
+  const grant = await findMatchingDurableGrant(call, cwd, operation, target, options)
+  if (!grant) return { kind: 'review', canReuse: true }
+  const authorization: ToolAuthorizationResult = {
+    decision: 'session_rule_approved',
+    grantId: grant.id
+  }
+  const sessionRule = toSessionRuleFromGrant(grant)
+  if (sessionRule) authorization.sessionRule = sessionRule
+  return {
+    kind: 'allow',
+    authorization,
+    reason: `Approved ${call.toolName} via durable grant ${grant.id} (${grant.scope} ${grant.matcherKind}: ${grant.matcherValue}).`
+  }
+}
+
 /** Apply the same reviewer, deadline and turn denials in RunCode and direct dispatch. */
 function reviewToolPermission(
   input: Pick<ApprovalRequestInput, 'call' | 'cwd' | 'operation' | 'target' | 'options'> & {
@@ -442,68 +490,37 @@ async function authorizeTool(
       deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
     })
   }
-  const blocked = toolPolicyBlockReason(call.toolName, operation, target, options)
-  if (blocked) {
+  let match = await matchToolPolicy(call, cwd, operation, target, options, hookAskReason)
+  signal.throwIfAborted()
+  if (match.kind === 'allow' && match.authorization.grantId !== undefined) {
+    // A store can return void on success. Null means it lost the grant to revocation or expiry.
+    const used = options.approvalGrants
+      ? await options.approvalGrants.recordUse(match.authorization.grantId)
+      : null
+    if (used === null) {
+      match = {
+        kind: 'block',
+        reason: `The approval grant for ${call.toolName} is no longer active. The operation was not executed.`
+      }
+    }
+  }
+  if (match.kind !== 'review') {
+    const authorization = match.kind === 'allow' ? match.authorization : undefined
     emitAuthorizationDecision(
       options,
       buildAuditRecord(call, operation, options, {
-        decision: 'policy_blocked',
-        reason: blocked,
+        decision: authorization?.decision ?? 'policy_blocked',
+        reason: match.reason,
         argsSha256,
-        approvalMode: effectiveApprovalMode
+        approvalMode: effectiveApprovalMode,
+        grantId: authorization?.grantId,
+        ruleScope: authorization?.sessionRule
       })
     )
-    throw new ToolPermissionDeniedError(blocked)
+    if (!authorization) throw new ToolPermissionDeniedError(match.reason)
+    return authorization
   }
-  if (canAutoApprove(operation, target, options, hookAskReason)) {
-    emitAuthorizationDecision(
-      options,
-      buildAuditRecord(call, operation, options, {
-        decision: 'auto_approved',
-        reason: `Auto-approved ${call.toolName} by active permission policy.`,
-        argsSha256,
-        approvalMode: effectiveApprovalMode
-      })
-    )
-    return { decision: 'auto_approved' }
-  }
-  const canReuse = !requiresPerCallApproval(operation, options, hookAskReason)
-  if (canReuse && options.sessionRules) {
-    const matchedRule = await options.sessionRules.matches(call, cwd, operation, target)
-    if (matchedRule) {
-      emitAuthorizationDecision(
-        options,
-        buildAuditRecord(call, operation, options, {
-          decision: 'session_rule_approved',
-          reason: `Approved ${call.toolName} via session rule (${matchedRule.scope}: ${matchedRule.value}).`,
-          argsSha256,
-          approvalMode: effectiveApprovalMode,
-          ruleScope: matchedRule
-        })
-      )
-      return { decision: 'session_rule_approved', sessionRule: matchedRule }
-    }
-  }
-  if (canReuse && options.approvalGrants) {
-    const matchedGrant = await findMatchingDurableGrant(call, cwd, operation, target, options)
-    if (matchedGrant) {
-      const ruleScope = toSessionRuleFromGrant(matchedGrant)
-      emitAuthorizationDecision(
-        options,
-        buildAuditRecord(call, operation, options, {
-          decision: 'session_rule_approved',
-          reason: `Approved ${call.toolName} via durable grant ${matchedGrant.id} (${matchedGrant.scope} ${matchedGrant.matcherKind}: ${matchedGrant.matcherValue}).`,
-          argsSha256,
-          approvalMode: effectiveApprovalMode,
-          grantId: matchedGrant.id,
-          ruleScope
-        })
-      )
-      return ruleScope
-        ? { decision: 'session_rule_approved', grantId: matchedGrant.id, sessionRule: ruleScope }
-        : { decision: 'session_rule_approved', grantId: matchedGrant.id }
-    }
-  }
+  const { canReuse } = match
 
   const classifierOutcome = await reviewToolPermission({
     call,
@@ -690,9 +707,8 @@ async function authorizeTool(
 export {
   authorizeTool,
   buildToolApprovalRequest,
-  getMcpSchemaDigest,
+  matchToolPolicy,
   rememberDenials,
   reviewToolPermission,
-  toolPolicyBlockReason,
   validateModifiedToolOperation
 }

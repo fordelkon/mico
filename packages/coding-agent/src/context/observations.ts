@@ -259,17 +259,30 @@ class TurnObservations {
   readonly #outputs = new Map<string, string>()
   readonly #meta = new Map<string, ObservationStoreMeta>()
   readonly #persistedHandles = new Set<string>()
-  readonly #latchedBudgets = new Map<string, BudgetLatch>()
-  readonly #latchedSnips = new Map<string, string>()
-  readonly #archivedWrites = new Set<string>()
-  readonly #appliedFoldKeys = new Set<string>()
-  readonly #firstSeenSteps = new Map<string, number>()
-  readonly #invalidatedResponseIds = new Set<string>()
+  #latchedBudgets = new Map<string, BudgetLatch>()
+  #latchedSnips = new Map<string, string>()
+  #archivedWrites = new Set<string>()
+  #appliedFoldKeys = new Set<string>()
+  #firstSeenSteps = new Map<string, number>()
+  #invalidatedResponseIds = new Set<string>()
 
   constructor(backingStore?: ObservationBackingStore) {
     if (backingStore !== undefined) {
       this.#backingStore = backingStore
     }
+  }
+
+  /** Copy only bounded projection metadata. Candidate histories derive handles
+   * from their own parts and must never publish artifacts to the session store. */
+  forkForEstimate(): TurnObservations {
+    const preview = new TurnObservations()
+    preview.#latchedBudgets = new Map(this.#latchedBudgets)
+    preview.#latchedSnips = new Map(this.#latchedSnips)
+    preview.#archivedWrites = new Set(this.#archivedWrites)
+    preview.#appliedFoldKeys = new Set(this.#appliedFoldKeys)
+    preview.#firstSeenSteps = new Map(this.#firstSeenSteps)
+    preview.#invalidatedResponseIds = new Set(this.#invalidatedResponseIds)
+    return preview
   }
 
   /** Stable deterministic identity surviving structuredClone and cross-turn replay. */

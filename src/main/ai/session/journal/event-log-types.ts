@@ -33,6 +33,7 @@ type SessionNodeKind =
   | 'turn_context_recorded'
   | 'model_request_started'
   | 'model_step_accepted'
+  | 'continuation_injected'
   | 'agent_step_recorded'
   | 'tool_execution_started'
   | 'tool_execution_settled'

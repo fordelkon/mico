@@ -6,7 +6,6 @@ import type {
   ContextProjectionSourceKind
 } from '@mico/protocol'
 import { formatPreviewLine } from './artifact-preview'
-import type { WorldStateUpdate } from './types'
 
 const PROJECT_GUIDANCE_WRAPPER_PREFIX =
   'Context for the current user request; does not replace that request.'
@@ -175,31 +174,11 @@ function createTaggedScopedGuidanceEntry(message: ChatProviderMessage): ContextD
   }
 }
 
-function createTaggedWorldStateEntry(update: WorldStateUpdate): ContextDraftEntry {
-  const message: ChatProviderMessage = {
-    role: 'user',
-    parts: [{ type: 'text', text: update.text }]
-  }
-  const inferred =
-    update.placement === 'prefix'
-      ? createTaggedStaticEntry(message)
-      : createTaggedDynamicEntry(message)
-  return {
-    message,
-    ring: update.ring ?? inferred.ring,
-    source: update.source ?? inferred.source,
-    bucket: update.bucket ?? inferred.bucket,
-    label: update.label ?? inferred.label,
-    detail: update.detail ?? inferred.detail
-  }
-}
-
 export type { ContextDraftEntry }
 export {
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
   createTaggedStaticEntry,
-  createTaggedWorldStateEntry,
   extractScopedGuidancePath,
   stripGuidanceWrapper
 }

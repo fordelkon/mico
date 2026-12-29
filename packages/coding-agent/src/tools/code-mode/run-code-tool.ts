@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { TelemetryContext } from '@mico/agent-core'
+import type { TelemetryContext, ToolOutputDelta } from '@mico/agent-core'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type {
   CodeModeExecutionEvent,
@@ -832,6 +832,13 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
         untrustedIngested: initial?.untrustedExternalIngested === true
       }
 
+      // Forward lifecycle metadata only. Inner tool text and summaries stay inside RunCode.
+      const reportProgress = ({ nestedCall }: ToolOutputDelta): void => {
+        if (!nestedCall || nestedCall.phase === 'delta') return
+        const { summary: _summary, ...progress } = nestedCall
+        context.onOutputDelta?.({ stream: 'preview', delta: '', nestedCall: progress })
+      }
+
       const bridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
         async needsApproval(rpc, replayCtx) {
           const request = resolveAgentAlias(rpc, agentOps)
@@ -874,9 +881,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
             toolName: request.toolName,
             input: request.args,
             signal,
-            onOutputDelta: (delta) => {
-              context.onOutputDelta?.({ stream: delta.stream, delta: delta.delta })
-            },
+            onOutputDelta: reportProgress,
             telemetry: options.telemetry,
             seq: replayCtx.seq,
             namespace: request.namespace,
@@ -1110,6 +1115,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                 input: request.args,
                 signal: rpcSignal,
                 preApproved,
+                onOutputDelta: reportProgress,
                 telemetry: options.telemetry,
                 seq,
                 namespace: request.namespace,

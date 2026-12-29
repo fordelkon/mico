@@ -1,20 +1,24 @@
-import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
+import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import type { ContextProjectionCompactionDecision } from '@mico/protocol'
 import * as z from 'zod'
 import type { SubagentCoordinator, SubagentForkContext } from '../../agents/orchestration'
 import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
 import {
   type ClassifyHistoryEntryOptions,
-  type ContextBuilder,
   ProjectionTraceCollector
 } from '../../context/context-builder'
 import type { TurnObservations } from '../../context/observations'
-import { type ActiveContextFold, prepareTurnInput } from '../../context/provider-input'
+import {
+  type ActiveContextFold,
+  estimateTurnInput,
+  prepareTurnInput,
+  type TurnInput
+} from '../../context/provider-input'
 import { ReplayAnchors } from '../../context/replay-anchors'
 import type { ExtensionRunner } from '../../extensions/runner'
+import type { AttemptMemory } from '../../memory/reference'
 import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
-import type { PromptPreset } from '../../prompt/system-prompt'
 import type { ToolRegistry } from '../../tools/registry'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
@@ -23,9 +27,10 @@ import type { PlanFenceGate } from './plan-fence-gate'
 import { type ProjectionTurnBinding, recordStepProjectionSnapshot } from './projection-recorder'
 import { admitOptionalReferences, createInitialOptionalDecisions } from './reference-admission'
 import {
+  assembleRingContext,
   buildInitialDynamicExtras,
   latchTailNotices,
-  type Ring1PrefixBundle
+  type TurnRings
 } from './ring-assembly'
 import {
   applyReportedStepUsage,
@@ -38,7 +43,7 @@ import type { PreparedTurnContext } from './turn-types'
 
 const WaitSettlementDetailsSchema = z.object({ completedSettlementKeys: z.array(z.string()) })
 
-interface TurnStepContextDeps {
+interface TurnStepContextDeps extends TurnRings {
   readonly signal: AbortSignal
   readonly sessionId: string | undefined
   readonly sessionState: SessionTurnState | undefined
@@ -53,7 +58,6 @@ interface TurnStepContextDeps {
   readonly userRequestText: string
   readonly contextMessages: readonly ChatProviderMessage[]
   readonly effectiveCacheRetention: CacheRetention
-  readonly effectivePreset: PromptPreset
   readonly wireProtocol: string | undefined
   readonly runtimeMeter: boolean | undefined
   readonly maxDurationMs: number | undefined
@@ -61,7 +65,6 @@ interface TurnStepContextDeps {
   readonly extensions: ExtensionRunner | undefined
   readonly mcpToolCount: number
   readonly catalogFailed: boolean
-  readonly persistedConstraintCount: number
   readonly taskPhase: MemoryTaskPhase
   readonly foldContextAvailable: boolean
   readonly mutatedCodeModeCallIds?: ReadonlySet<string>
@@ -71,27 +74,9 @@ interface TurnStepContextDeps {
     | undefined
   readonly activity: FileActivity
   readonly planFence: PlanFenceGate
-  readonly ring1: Ring1PrefixBundle
   readonly activeFolds: ActiveContextFold[]
-  readonly latchedScopedGuidance: LatchedScopedGuidance[]
-  readonly pinnedMemory: (history: readonly ChatProviderMessage[]) => ChatProviderMessage[]
-  readonly toolContext: Parameters<typeof prepareTurnInput>[0]['toolContext']
-  readonly assembleContext: (
-    history: readonly ChatProviderMessage[],
-    boundary?: number,
-    staticExtras?: readonly ChatProviderMessage[],
-    dynamicExtras?: readonly ChatProviderMessage[],
-    mapHistoryIndex?: (originalIndex: number) => number,
-    classifyOptions?: ClassifyHistoryEntryOptions,
-    tailNotices?: readonly LatchedScopedGuidance[]
-  ) => ContextBuilder
-  readonly prepareMessages: (
-    history: readonly ChatProviderMessage[],
-    boundary?: number,
-    staticExtras?: readonly ChatProviderMessage[],
-    dynamicExtras?: readonly ChatProviderMessage[],
-    mapHistoryIndex?: (originalIndex: number) => number
-  ) => ChatProviderMessage[]
+  readonly attemptMemory: AttemptMemory
+  readonly toolContext: TurnInput['toolContext']
   readonly setLatestFoldHistory: (history: readonly ChatProviderMessage[]) => void
   readonly setLatestForkContext: (context: SubagentForkContext) => void
 }
@@ -151,14 +136,51 @@ function createPreparedTurnContext(
     sessionState: deps.sessionState
   }
 
-  const withSessionCalibration = (
-    input: Parameters<typeof prepareTurnInput>[0]
-  ): Parameters<typeof prepareTurnInput>[0] => {
-    if (deps.activeFolds.length > 0) input.activeFolds = deps.activeFolds
-    if (deps.sessionState && deps.sessionState.usageCalibration.samples > 0) {
-      input.calibrationFactor = deps.sessionState.usageCalibration.factor
+  const keepToolsForCache = deps.effectiveCacheRetention !== 'none'
+
+  // Both candidate and selected histories use the same compression policy and insertion slots.
+  const stepInput = (
+    history: readonly ChatProviderMessage[],
+    thinkingEffort: ThinkingSelection,
+    toolsAllowed: boolean,
+    stepBoundary: number | undefined,
+    memoryMessages: readonly ChatProviderMessage[]
+  ) => {
+    const now = Date.now()
+    const prevStepAtMs = deps.sessionState ? deps.sessionState.lastStepAtMs : localLastStepAtMs
+    const idleElapsedMs =
+      prevStepAtMs !== undefined ? Math.max(0, Math.round(now - prevStepAtMs)) : undefined
+    const idleTtlExpired =
+      idleElapsedMs !== undefined && cacheTtlMs !== undefined && idleElapsedMs > cacheTtlMs
+    const boundary = Math.max(0, Math.min(stepBoundary ?? currentBoundary, history.length))
+    const calibration = deps.sessionState?.usageCalibration
+    const input: Omit<TurnInput, 'prepareMessages'> = {
+      history,
+      thinkingEffort,
+      signal: deps.signal,
+      toolContext: deps.toolContext,
+      toolsAllowed: keepToolsForCache || toolsAllowed,
+      applicationInputBudgetTokens: deps.applicationInputBudgetTokens,
+      activeFolds: deps.activeFolds.length ? deps.activeFolds : undefined,
+      calibrationFactor: calibration?.samples ? calibration.factor : undefined,
+      idleTtlExpired,
+      snipSuperseded: midTurnSnipEnabled || idleTtlExpired
     }
-    return input
+    const assemble = (
+      messages: readonly ChatProviderMessage[],
+      mapHistoryIndex?: (index: number) => number,
+      classifyOptions?: ClassifyHistoryEntryOptions
+    ) =>
+      assembleRingContext(deps, {
+        history: messages,
+        boundary,
+        staticExtras,
+        dynamicExtras: [...dynamicExtras, ...memoryMessages],
+        mapHistoryIndex,
+        classifyOptions,
+        tailNotices: latchedTailNotices
+      })
+    return { input, assemble, now, boundary, idleElapsedMs, idleTtlExpired }
   }
 
   // Preparing an input can fail or be retried. Leave the session queue intact until
@@ -295,37 +317,19 @@ function createPreparedTurnContext(
       for (const key of parsed.data.completedSettlementKeys) pendingNotices.delete(key)
     },
     estimateMidTurnBudget(history, thinkingEffort, toolsAllowed, stepBoundary) {
-      const effectiveBoundary = Math.max(
-        0,
-        Math.min(stepBoundary ?? currentBoundary, history.length)
+      const { input, assemble } = stepInput(
+        history,
+        thinkingEffort,
+        toolsAllowed,
+        stepBoundary,
+        deps.attemptMemory.preview(history)
       )
-      const turnReferences = [...dynamicExtras, ...deps.pinnedMemory(history)]
-      const dryRun = prepareTurnInput(
-        withSessionCalibration({
-          prepareMessages: (messages, mapHistoryIndex) =>
-            deps.prepareMessages(
-              messages,
-              effectiveBoundary,
-              staticExtras,
-              turnReferences,
-              mapHistoryIndex
-            ),
-          toolContext: deps.toolContext,
-          signal: deps.signal,
-          history,
-          thinkingEffort,
-          toolsAllowed: deps.effectiveCacheRetention !== 'none' ? true : toolsAllowed,
-          applicationInputBudgetTokens: deps.applicationInputBudgetTokens,
-          snipSuperseded: true
-        })
-      )
-      if (dryRun.measurement.applicationInputBudgetTokens !== undefined) {
-        return {
-          estimatedInputTokens: dryRun.measurement.estimatedInputTokens,
-          applicationInputBudgetTokens: dryRun.measurement.applicationInputBudgetTokens
-        }
-      }
-      return { estimatedInputTokens: dryRun.measurement.estimatedInputTokens }
+      const { estimatedInputTokens, applicationInputBudgetTokens } = estimateTurnInput({
+        ...input,
+        stepIndex: (deps.sessionState?.modelStepCount ?? localModelStepCount) + 1,
+        prepareMessages: (messages, map) => assemble(messages, map).builder.getMessages()
+      })
+      return { estimatedInputTokens, applicationInputBudgetTokens }
     },
     applyMidTurnCompaction(retainedHandles, compactionDecision) {
       if (retainedHandles && retainedHandles.length > 0 && deps.observations) {
@@ -355,15 +359,6 @@ function createPreparedTurnContext(
     },
     prepareStep(history, thinkingEffort, toolsAllowed, stepBoundary, stepContext, diagnostics) {
       deps.setLatestFoldHistory(history)
-      const now = Date.now()
-      const prevStepAtMs = deps.sessionState ? deps.sessionState.lastStepAtMs : localLastStepAtMs
-      const idleElapsedMs =
-        prevStepAtMs !== undefined ? Math.max(0, Math.round(now - prevStepAtMs)) : undefined
-      const idleTtlExpired =
-        idleElapsedMs !== undefined && cacheTtlMs !== undefined && idleElapsedMs > cacheTtlMs
-      if (deps.sessionState) deps.sessionState.lastStepAtMs = now
-      else localLastStepAtMs = now
-
       const activeToolStep = activeTools?.prepareStep(deps.effectiveCacheRetention)
       latchTailNotices({
         history,
@@ -381,79 +376,46 @@ function createPreparedTurnContext(
             ? (deps.sessionState.modelStepCount += 1)
             : (localModelStepCount += 1)
           : undefined
-      const effectiveBoundary = Math.max(
-        0,
-        Math.min(stepBoundary ?? currentBoundary, history.length)
-      )
-      const memoryMessages = deps.pinnedMemory(history)
-      const turnReferences = [...dynamicExtras, ...memoryMessages]
-      const classifyOptions: ClassifyHistoryEntryOptions | undefined =
-        diagnostics?.extensionInjectedMessages || diagnostics?.continuationPromptTexts
-          ? {
-              extensionInjectedMessages: diagnostics.extensionInjectedMessages,
-              continuationPromptTexts: diagnostics.continuationPromptTexts
-            }
-          : undefined
-      const keepToolsForCache = deps.effectiveCacheRetention !== 'none'
-      const captureProjection = stepContext !== undefined
-      const trace = captureProjection ? new ProjectionTraceCollector() : undefined
-      let stepBuilder: ContextBuilder | undefined
-      let mappedHistoryForAdmit: readonly ChatProviderMessage[] = history
-      let mappedBoundaryForAdmit = effectiveBoundary
-      const turnInput = withSessionCalibration({
-        prepareMessages: (messages, mapHistoryIndex) => {
-          mappedHistoryForAdmit = messages
-          mappedBoundaryForAdmit = mapHistoryIndex
-            ? Math.max(0, Math.min(mapHistoryIndex(effectiveBoundary), messages.length))
-            : effectiveBoundary
-          const builder = deps.assembleContext(
-            messages,
-            effectiveBoundary,
-            staticExtras,
-            turnReferences,
-            mapHistoryIndex,
-            classifyOptions,
-            latchedTailNotices
-          )
-          if (captureProjection || admission.referencesPending) stepBuilder = builder
-          return builder.getMessages()
-        },
-        toolContext: deps.toolContext,
-        signal: deps.signal,
+      const memoryMessages = deps.attemptMemory.pin(history)
+      const { input, assemble, now, boundary, idleElapsedMs, idleTtlExpired } = stepInput(
         history,
         thinkingEffort,
-        toolsAllowed: keepToolsForCache ? true : stepToolsAllowed,
-        applicationInputBudgetTokens: deps.applicationInputBudgetTokens,
-        idleTtlExpired,
-        snipSuperseded: midTurnSnipEnabled || idleTtlExpired
+        stepToolsAllowed,
+        stepBoundary,
+        memoryMessages
+      )
+      if (deps.sessionState) deps.sessionState.lastStepAtMs = now
+      else localLastStepAtMs = now
+      const captureProjection = stepContext !== undefined
+      const trace = captureProjection ? new ProjectionTraceCollector() : undefined
+      let assembled: ReturnType<typeof assemble> | undefined
+      const prepared = prepareTurnInput({
+        ...input,
+        stepIndex,
+        trace,
+        prepareMessages: (messages, mapHistoryIndex) => {
+          assembled = assemble(messages, mapHistoryIndex, diagnostics)
+          return assembled.builder.getMessages()
+        }
       })
-      if (trace) turnInput.trace = trace
-      if (stepIndex !== undefined) turnInput.stepIndex = stepIndex
-      const prepared = prepareTurnInput(turnInput)
-      if (deps.sessionState) {
-        deps.sessionState.lastEstimatedInputTokens = prepared.measurement.estimatedInputTokens
-      }
+      const stepBuilder = assembled?.builder
       const toolsPinnedForCache = Boolean(
         !stepToolsAllowed && keepToolsForCache && prepared.request.tools?.length
       )
       if (toolsPinnedForCache) prepared.request.toolChoice = 'none'
 
       const { messages } = prepared.request
-      if (admission.referencesPending) {
+      if (admission.referencesPending && assembled) {
         admitOptionalReferences({
           state: admission,
           prepared,
-          history: mappedHistoryForAdmit,
-          boundary: mappedBoundaryForAdmit,
+          ...assembled,
           toolsAllowed: stepToolsAllowed,
           stepNumber: stepContext?.step ?? 1,
           ring1: deps.ring1,
           handoff,
           staticExtras,
           dynamicExtras,
-          latchedScopedGuidance: deps.latchedScopedGuidance,
-          latchedTailNotices,
-          builder: stepBuilder,
           trace
         })
       }
@@ -461,7 +423,7 @@ function createPreparedTurnContext(
         messages,
         prepared.measurement,
         history,
-        effectiveBoundary,
+        boundary,
         stepToolsAllowed,
         stepBuilder
       )
@@ -550,6 +512,8 @@ function createPreparedTurnContext(
       }
 
       lastStepFinalEstimatedTokens = prepared.measurement.estimatedInputTokens
+      if (deps.sessionState)
+        deps.sessionState.lastEstimatedInputTokens = lastStepFinalEstimatedTokens
       return prepared
     }
   }

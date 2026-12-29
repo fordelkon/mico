@@ -1,11 +1,10 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionOptionalDecision } from '@mico/protocol'
-import type { LatchedScopedGuidance } from '../session-runtime'
 import type { ContextBuilder, ProjectionTraceCollector } from '../../context/context-builder'
 import { insertOptionalReference } from '../../context/optional-input'
 import type { PreparedProviderInput } from '../../context/provider-input'
 import { needsHandoff, type OptionalReferenceItem } from './plan-fence-gate'
-import { resolveSafeGuidanceSlot, type Ring1PrefixBundle } from './ring-assembly'
+import type { Ring1PrefixBundle } from './ring-assembly'
 
 interface OptionalReferenceAdmissionState {
   referencesPending: boolean
@@ -115,9 +114,7 @@ interface AdmitOptionalReferencesInput {
   readonly handoff: OptionalReferenceItem | null
   readonly staticExtras: ChatProviderMessage[]
   readonly dynamicExtras: ChatProviderMessage[]
-  readonly latchedScopedGuidance: readonly LatchedScopedGuidance[]
-  readonly latchedTailNotices: readonly LatchedScopedGuidance[]
-  readonly builder: ContextBuilder | undefined
+  readonly builder: ContextBuilder
   readonly trace: ProjectionTraceCollector | undefined
 }
 
@@ -140,8 +137,6 @@ function admitOptionalReferences({
   handoff,
   staticExtras,
   dynamicExtras,
-  latchedScopedGuidance,
-  latchedTailNotices,
   builder,
   trace
 }: AdmitOptionalReferencesInput): void {
@@ -149,7 +144,7 @@ function admitOptionalReferences({
   if (ring1.catalog) {
     if (insertOptionalReference(messages, measurement, ring1.catalog, prefixEnd)) {
       staticExtras.push(ring1.catalog.message)
-      builder?.insertAt(prefixEnd, {
+      builder.insertAt(prefixEnd, {
         message: ring1.catalog.message,
         ring: 'ring1_static',
         source: 'skill_catalog',
@@ -175,19 +170,7 @@ function admitOptionalReferences({
       }
     }
   }
-  const turnStart =
-    builder !== undefined
-      ? builder.dynamicInsertIndex
-      : prefixEnd +
-        staticExtras.length +
-        (ring1.quarantinedConstraints ? 1 : 0) +
-        boundary +
-        latchedScopedGuidance.filter(
-          (entry) => resolveSafeGuidanceSlot(history, entry.insertAt) < boundary
-        ).length +
-        latchedTailNotices.filter(
-          (entry) => resolveSafeGuidanceSlot(history, entry.insertAt) < boundary
-        ).length
+  const turnStart = builder.dynamicInsertIndex
   if (handoff) {
     if (!needsHandoff(history, boundary)) {
       state.handoffDecision = {
@@ -200,7 +183,7 @@ function admitOptionalReferences({
     } else if (insertOptionalReference(messages, measurement, handoff, turnStart)) {
       // Unshift so handoff stays ahead of initialDynamicExtras identically on Step 1 & Step 2.
       dynamicExtras.unshift(handoff.message)
-      builder?.insertAt(turnStart, {
+      builder.insertAt(turnStart, {
         message: handoff.message,
         ring: 'dynamic',
         source: 'task_handoff',
@@ -237,7 +220,7 @@ function admitOptionalReferences({
       }
     } else if (insertOptionalReference(messages, measurement, ring1.matches, turnStart)) {
       dynamicExtras.unshift(ring1.matches.message)
-      builder?.insertAt(turnStart, {
+      builder.insertAt(turnStart, {
         message: ring1.matches.message,
         ring: 'dynamic',
         source: 'skill_suggestions',

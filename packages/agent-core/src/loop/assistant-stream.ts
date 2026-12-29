@@ -5,6 +5,7 @@ import type {
   ChatProviderStreamInput,
   ChatProviderToolResultPart,
   JsonObject,
+  ProviderStreamPart,
   ProviderUsage
 } from '@mico/ai-providers'
 import { isProviderFinish, ProviderError } from '@mico/ai-providers'
@@ -88,6 +89,48 @@ function appendTextPart(parts: ChatProviderAssistantMessage['parts'], delta: str
   parts.push({ type: 'text', text: delta })
 }
 
+/** Assign the same step-local ID to a call's preview, journal entry, execution and replay. */
+class StepToolCallIds {
+  readonly originals: Record<string, string> = {}
+  private readonly used = new Set<string>()
+  private readonly open = new Map<string, { id: string; name: string }>()
+  private serial = 0
+
+  constructor(private readonly step: number) {}
+
+  normalize(chunk: ProviderStreamPart): ProviderStreamPart | undefined {
+    if (chunk.type === 'tool-input-delta') {
+      // Some adapters suppress a second start for a reused ID. Drop unowned
+      // previews. Dispatch uses the complete arguments on the terminal chunk.
+      const active = this.open.get(chunk.toolCallId)
+      if (!active) return undefined
+      return active.id === chunk.toolCallId ? chunk : { ...chunk, toolCallId: active.id }
+    }
+    if (
+      chunk.type !== 'tool-input-start' &&
+      chunk.type !== 'tool-input-available' &&
+      chunk.type !== 'tool-input-error'
+    )
+      return chunk
+
+    const raw = chunk.toolCallId
+    const active = this.open.get(raw)
+    if (active && (chunk.type === 'tool-input-start' || active.name !== chunk.toolName)) {
+      // Overlapping streams with the same ID have no unambiguous owner.
+      throw new ProviderError('provider')
+    }
+    let id = active?.id ?? raw
+    if (!active) {
+      while (this.used.has(id)) id = `call_mico_${this.step}_${++this.serial}`
+      this.used.add(id)
+      if (id !== raw) this.originals[id] = raw
+    }
+    if (chunk.type === 'tool-input-start') this.open.set(raw, { id, name: chunk.toolName })
+    else this.open.delete(raw)
+    return id === raw ? chunk : { ...chunk, toolCallId: id }
+  }
+}
+
 /** Consume one logical request and retain its replay facts separately from live output. */
 async function readAssistantStream({
   provider,
@@ -100,6 +143,7 @@ async function readAssistantStream({
 }: AssistantStreamInput): Promise<AssistantResponse> {
   const span = startModelStepSpan(telemetry, `model_step:${stepNumber}`, stepNumber)
   const stream = retry.stream(provider, request, span?.startAttempt)
+  const callIds = new StepToolCallIds(stepNumber)
   const toolEntries: AssistantResponse['toolEntries'] = []
   const parts: ChatProviderAssistantMessage['parts'] = []
   const reasoningParts = new Map<string, ChatProviderReasoningPart>()
@@ -109,7 +153,9 @@ async function readAssistantStream({
   let status: TelemetrySpanStatus = 'ok'
   let errorKind: TelemetrySpanEnd['errorKind']
   try {
-    for await (const chunk of stream) {
+    for await (const rawChunk of stream) {
+      const chunk = callIds.normalize(rawChunk)
+      if (!chunk) continue
       if (
         chunk.type === 'text-delta' ||
         chunk.type === 'reasoning-delta' ||
@@ -241,6 +287,12 @@ async function readAssistantStream({
   }
   if (provider.provider !== undefined) assistant.provider = provider.provider
   if (provider.modelId !== undefined) assistant.modelId = provider.modelId
+  if (Object.keys(callIds.originals).length) {
+    assistant.providerMetadata = { mico: { originalToolCallIds: callIds.originals } }
+    // The server's saved response has the ambiguous IDs. Replay the corrected
+    // assistant calls together with their results instead of sending results alone.
+    if (continuation?.provider === 'openai-responses') continuation = undefined
+  }
   if (continuation) assistant.replay = continuation
   return { assistant, toolEntries, finishReason, usage, toolTelemetry: span?.children }
 }

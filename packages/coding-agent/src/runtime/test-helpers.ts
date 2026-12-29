@@ -77,6 +77,8 @@ export async function runAgentTurn(
 
 export function createMockTurnHandle(cwd: string | null): TurnRunHandle {
   return {
+    turnId: 'turn-1',
+    runId: 'run-1',
     cwd,
     projectId: cwd ? 'project' : null,
     replayMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect files' }] }],

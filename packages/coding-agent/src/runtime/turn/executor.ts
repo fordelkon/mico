@@ -323,7 +323,6 @@ class TurnExecutor {
         policy,
         telemetry,
         detachSubagentStream: detachStream,
-        getApprovalWaitMs,
         contextWindow,
         maxTokens
       } = await this.accept({
@@ -452,11 +451,8 @@ class TurnExecutor {
           }
         },
         prepareStep: (history, toolsAllowed, stepContext) => {
-          const effectiveElapsedMs = Math.max(
-            0,
-            (stepContext?.elapsedMs ?? 0) - getApprovalWaitMs()
-          )
-          if (policy?.maxDurationMs && effectiveElapsedMs >= policy.maxDurationMs) {
+          // The loop already excludes overlapping approval waits from elapsedMs.
+          if (policy?.maxDurationMs && (stepContext.elapsedMs ?? 0) >= policy.maxDurationMs) {
             throw new StepLimitError(
               'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.'
             )
@@ -464,9 +460,6 @@ class TurnExecutor {
           const { messages, thinkingEffort } = projection.take(history)
           const stepBoundary = transformedBoundary
           transformedBoundary = undefined
-          const adjustedStepContext = stepContext
-            ? { ...stepContext, elapsedMs: effectiveElapsedMs }
-            : undefined
           const originalHistorySet = extensionRunner ? new Set(history) : undefined
           const extensionInjectedMessages =
             originalHistorySet && messages !== history
@@ -498,7 +491,7 @@ class TurnExecutor {
             resolvedThinkingEffort,
             toolsAllowed,
             stepBoundary,
-            adjustedStepContext,
+            stepContext,
             diagnostics
           )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
@@ -748,8 +741,7 @@ class TurnExecutor {
           afterContext.remainingSteps !== 0
         ) {
           const remaining = policy?.maxDurationMs
-            ? policy.maxDurationMs -
-              Math.max(0, (afterContext.elapsedMs ?? 0) - getApprovalWaitMs())
+            ? Math.max(0, policy.maxDurationMs - (afterContext.elapsedMs ?? 0))
             : undefined
           if (await context.awaitBackgroundNotices(remaining)) {
             turn.assembler.continueAfterWorkerUpdate()

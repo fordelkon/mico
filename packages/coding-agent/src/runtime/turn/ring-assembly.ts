@@ -314,35 +314,42 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
   }
 }
 
-interface AssembleRingContextInput {
+interface TurnRings {
   readonly ring1: Ring1PrefixBundle
   readonly effectivePreset: PromptPreset
   readonly extensionSectionCount: number
   readonly persistedConstraintCount: number
-  readonly latchedScopedGuidance: readonly LatchedScopedGuidance[]
+  readonly latchedScopedGuidance: LatchedScopedGuidance[]
+}
+
+interface StepRings {
   readonly history: readonly ChatProviderMessage[]
   readonly boundary: number
-  readonly staticExtras: readonly ChatProviderMessage[]
+  readonly staticExtras?: readonly ChatProviderMessage[]
   readonly dynamicExtras: readonly ChatProviderMessage[]
   readonly mapHistoryIndex?: (originalIndex: number) => number
   readonly classifyOptions?: ClassifyHistoryEntryOptions
-  readonly tailNotices: readonly LatchedScopedGuidance[]
+  readonly tailNotices?: readonly LatchedScopedGuidance[]
 }
 
-function assembleRingContext({
-  ring1,
-  effectivePreset,
-  extensionSectionCount,
-  persistedConstraintCount,
-  latchedScopedGuidance,
-  history,
-  boundary,
-  staticExtras,
-  dynamicExtras,
-  mapHistoryIndex,
-  classifyOptions,
-  tailNotices
-}: AssembleRingContextInput): ContextBuilder {
+function assembleRingContext(
+  {
+    ring1,
+    effectivePreset,
+    extensionSectionCount,
+    persistedConstraintCount,
+    latchedScopedGuidance
+  }: TurnRings,
+  {
+    history,
+    boundary,
+    staticExtras = [],
+    dynamicExtras,
+    mapHistoryIndex,
+    classifyOptions,
+    tailNotices = []
+  }: StepRings
+) {
   const builder = new ContextBuilder()
   for (const msg of ring1.prefix) {
     builder.add({
@@ -388,7 +395,7 @@ function assembleRingContext({
     for (let i = clampedBoundary; i < history.length; i += 1) {
       builder.add(classifyHistoryEntry(history[i], i, clampedBoundary, counters, classifyOptions))
     }
-    return builder
+    return { builder, history, boundary: clampedBoundary }
   }
   const guidanceByIndex = new Map<number, ChatProviderMessage[]>()
   for (const entry of latchedScopedGuidance) {
@@ -438,7 +445,7 @@ function assembleRingContext({
       )
     }
   }
-  return builder
+  return { builder, history, boundary: clampedBoundary }
 }
 
 export {
@@ -450,7 +457,6 @@ export {
   estimateMessagesTokens,
   latchTailNotices,
   prepareRing1Prefix,
-  resolveSafeGuidanceSlot,
   textMessage
 }
-export type { Ring1PrefixBundle, ScopedConstraint }
+export type { Ring1PrefixBundle, ScopedConstraint, TurnRings }

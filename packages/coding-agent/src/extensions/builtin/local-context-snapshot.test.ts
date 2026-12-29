@@ -1,13 +1,13 @@
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { createLocalContextSnapshotExtension } from './index'
-import { createTestAgentSession } from '../../__tests__/session-test-helper'
+import { createTestHarness } from '../../testing'
 import { buildHardenedGitEnv, runGit } from '../../workspace/snapshot'
 import { createExtensionRunner } from '../runner'
 
 describe('local-context-snapshot', () => {
   it('user opens a repository when Git status is optional, then only an explicit unrestricted snapshot includes safe paths', async () => {
-    const harness = await createTestAgentSession({
+    const harness = await createTestHarness({
       files: { 'src/demo.ts': 'export const publicValue = 1', '.env.local': 'secret' }
     })
     try {
@@ -41,7 +41,7 @@ describe('local-context-snapshot', () => {
   })
 
   it('user enables LocalContextSnapshot when starting a turn, then an immutable user-role workspace snapshot stays out of system prompt', async () => {
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'package.json': JSON.stringify({ name: 'demo', scripts: { test: 'node --test' } }),
         'src/app.js': 'export const ok = true\n'
@@ -82,7 +82,7 @@ describe('local-context-snapshot', () => {
   })
 
   it('user opens a workspace with one verbose file when snapshot budget is tight, then fair water-filling preserves other file outlines', async () => {
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'package.json': JSON.stringify({ name: 'budget-demo', scripts: { test: 'node --test' } }),
         'src/a.ts': 'export function alpha() {}\n',

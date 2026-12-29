@@ -3,7 +3,7 @@ import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { toProviderReplayContext } from '@mico/coding-agent'
+import { type SessionStore, toProviderReplayContext } from '@mico/coding-agent'
 import {
   type ChatMessage,
   type ExecutionProfileSnapshot,
@@ -11,7 +11,6 @@ import {
   SessionRecoverySchema,
   type TurnFailure
 } from '@mico/protocol/schemas'
-import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
 import type { SessionFollowUps } from './follow-ups'
 import { DEFAULT_BRANCH_ID, goalRequestId } from './goal-runner/types'
 import { digest } from './journal/event-integrity'
@@ -29,27 +28,15 @@ type StartedRun = {
   shouldGenerateTitle: boolean
   profile: ExecutionProfileSnapshot
 }
-type StartTurnInput = {
-  sessionId: string
-  requestId: string
-  userMessage: ChatMessage
-  profile: ExecutionProfileSnapshot
-}
-type RetryTurnInput = {
-  sessionId: string
-  requestId: string
-  userMessage: ChatMessage
-  retryRunId?: string
-}
+type BeginTurnInput = Parameters<SessionStore['beginTurn']>[0]
 type RunOutcome =
   | { status: 'completed'; assistant: ChatMessage }
   | { status: 'failed'; failure: TurnFailure; assistant?: ChatMessage }
   | { status: 'cancelled'; assistant?: ChatMessage }
 
-type AcceptedRun = {
-  started: StartedRun
-  replay?: ReturnType<typeof getSessionReplay>
-}
+type AcceptedRun =
+  | { kind: 'existing'; started: StartedRun }
+  | { kind: 'created'; started: StartedRun; replay: ReturnType<typeof getSessionReplay> }
 
 type PrevalidatedStartReplay = {
   readonly latestCheckpointId: string | null
@@ -118,14 +105,14 @@ class SessionRuns {
   }
 
   /** Start and retry run inside the session admission transaction. */
-  start(input: StartTurnInput, prevalidated?: PrevalidatedStartReplay): AcceptedRun {
-    const { sessionId, requestId, userMessage, profile } = input
+  start(input: BeginTurnInput, prevalidated?: PrevalidatedStartReplay): AcceptedRun {
+    const { sessionId, requestId, userMessage, profile, source } = input
     const existing = this.eventLog.findRunByRequestId(sessionId, requestId)
     if (existing) {
       if (existing.attempt !== 1)
         throw new Error('Request ID was already used to retry an existing turn.')
       this.assertStartTurnReplay(existing, input)
-      return { started: this.toStartedRun(existing) }
+      return { kind: 'existing', started: this.toStartedRun(existing) }
     }
     this.assertIdle(sessionId)
 
@@ -133,8 +120,7 @@ class SessionRuns {
     const turnId = this.dependencies.createId()
     const runId = this.dependencies.createId()
     const turnOrdinal = this.nextTurnOrdinal(sessionId)
-    if (requestId.startsWith(FOLLOW_UP_PREFIX))
-      this.followUps.consume(sessionId, requestId, userMessage)
+    if (source?.kind === 'queued') this.followUps.consume(sessionId, source.itemId, userMessage)
     const checkpointEventId = prevalidated
       ? prevalidated.latestCheckpointId
       : this.eventLog.checkpoints.latestId(sessionId)
@@ -200,23 +186,21 @@ class SessionRuns {
     )
   }
 
-  retry({ sessionId, requestId, userMessage, retryRunId }: RetryTurnInput): AcceptedRun {
+  retry({ sessionId, requestId, userMessage }: BeginTurnInput, retryRunId: string): AcceptedRun {
     const existing = this.eventLog.findRunByRequestId(sessionId, requestId)
     if (existing) {
       if (existing.attempt === 1)
         throw new Error('Request ID was already used to start a new turn.')
       this.assertRetryReplay(existing, userMessage)
-      if (retryRunId) {
-        const expectedSourceId =
-          existing.retry_source_run_id ??
-          prepareCached<[string, number], { id: string }>(
-            this.dependencies.database.connection,
-            'SELECT id FROM runs WHERE turn_id = ? AND attempt = ?'
-          ).get(existing.turn_id, existing.attempt - 1)?.id
-        if (!expectedSourceId || expectedSourceId !== retryRunId)
-          throw new Error('Request ID was already used with a different retry source.')
-      }
-      return { started: this.toStartedRun(existing) }
+      const expectedSourceId =
+        existing.retry_source_run_id ??
+        prepareCached<[string, number], { id: string }>(
+          this.dependencies.database.connection,
+          'SELECT id FROM runs WHERE turn_id = ? AND attempt = ?'
+        ).get(existing.turn_id, existing.attempt - 1)?.id
+      if (expectedSourceId !== retryRunId)
+        throw new Error('Request ID was already used with a different retry source.')
+      return { kind: 'existing', started: this.toStartedRun(existing) }
     }
 
     const failed = this.assertRetrySource(sessionId, retryRunId)
@@ -367,7 +351,7 @@ class SessionRuns {
     const replay =
       request.prevalidatedReplay ??
       getSessionReplay(this.dependencies.database, this.eventLog, this.journal, run)
-    return { started: this.toStartedRun(run), replay }
+    return { kind: 'created', started: this.toStartedRun(run), replay }
   }
 
   finish(runId: string, outcome: RunOutcome): void {
@@ -519,7 +503,7 @@ class SessionRuns {
     )
   }
 
-  getRetryProfile(sessionId: string, retryRunId?: string): ExecutionProfileSnapshot {
+  getRetryProfile(sessionId: string, retryRunId: string): ExecutionProfileSnapshot {
     return this.eventLog.getExecutionProfile(this.assertRetrySource(sessionId, retryRunId).id)
   }
 
@@ -559,16 +543,16 @@ class SessionRuns {
     return SessionRecoverySchema.parse(recovery)
   }
 
-  private assertRetrySource(sessionId: string, retryRunId?: string): RunRow {
+  private assertRetrySource(sessionId: string, retryRunId: string): RunRow {
     const recovery = this.getRecovery(sessionId)
-    if (!recovery || (retryRunId && recovery.runId !== retryRunId))
+    if (!recovery || recovery.runId !== retryRunId)
       throw new Error('Retry requires the latest failed or interrupted attempt in this session.')
     if (!recovery.canRetry) throw new Error(recovery.blockedReason)
     this.assertIdle(sessionId)
     return this.get(recovery.runId)
   }
 
-  private assertStartTurnReplay(run: RunRow, input: StartTurnInput): void {
+  private assertStartTurnReplay(run: RunRow, input: BeginTurnInput): void {
     const storedMessage = this.eventLog.getTurnUserMessage(run.turn_id)
     const storedProfile = this.eventLog.getExecutionProfile(run.id)
     if (
@@ -614,5 +598,5 @@ class SessionRuns {
   }
 }
 
-export type { PrevalidatedStartReplay, RetryTurnInput, RunOutcome, StartedRun, StartTurnInput }
+export type { BeginTurnInput, PrevalidatedStartReplay, RunOutcome, StartedRun }
 export { SessionRuns }

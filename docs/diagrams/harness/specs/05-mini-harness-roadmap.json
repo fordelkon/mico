@@ -142,18 +142,23 @@
         "zh": "最小会话"
       },
       "subtitle": {
-        "en": "Set cwd and provider. Keep approval requests closed by default.",
-        "zh": "传入 cwd 和模型服务。默认拒绝审批请求。"
+        "en": "Pass provider and cwd, then call prompt() on the session.",
+        "zh": "传入 provider 和 cwd，再调用会话的 prompt()。"
       },
       "code": "createAgentSession",
       "sources": [
         "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/agent-host.ts"
+        "packages/coding-agent/src/runtime/agent-session.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
-      "symbols": ["createAgentSession"],
+      "symbols": ["createAgentSession", "openAgentSession", "CodingAgent"],
       "invariants": {
-        "en": ["Both tool and prompt profiles default to minimal."],
-        "zh": ["工具和提示配置均默认为 minimal。"]
+        "en": [
+          "tools.profile and context.promptPreset default to minimal. policy.approval defaults to deny-all."
+        ],
+        "zh": [
+          "tools.profile 和 context.promptPreset 均默认为 minimal。policy.approval 默认为 deny-all。"
+        ]
       },
       "x": 52,
       "y": 338,
@@ -174,18 +179,19 @@
         "zh": "工作区会话"
       },
       "subtitle": {
-        "en": "Use one session factory. Select tools, guidance and skill discovery.",
-        "zh": "使用同一会话工厂，选择工具、指引与技能发现。"
+        "en": "Configure tools, policy, context, storage and limits.",
+        "zh": "配置 tools、policy、context、storage 和 limits。"
       },
-      "code": "AgentSessionOptions",
+      "code": "SessionOptions",
       "sources": [
+        "packages/coding-agent/src/presets/session-options.ts",
         "packages/coding-agent/src/presets/create-agent-session.ts",
         "packages/coding-agent/src/runtime/workspace-tools.ts"
       ],
-      "symbols": ["AgentSessionOptions"],
+      "symbols": ["SessionOptions", "createAgentSession"],
       "invariants": {
-        "en": ["Use sessionFile for optional JSONL persistence."],
-        "zh": ["按需设置 sessionFile，保存 JSONL。"]
+        "en": ["Set storage.sessionFile to save the session tree as JSONL."],
+        "zh": ["按需设置 storage.sessionFile，以 JSONL 格式保存会话树。"]
       },
       "x": 52,
       "y": 504,
@@ -243,11 +249,15 @@
         "zh": "隔离工作区并编排模型响应。"
       },
       "code": "createTestHarness",
-      "sources": ["packages/eval/src/test-harness.ts", "packages/eval/src/index.ts"],
+      "sources": ["packages/coding-agent/src/testing.ts", "packages/eval/src/index.ts"],
       "symbols": ["createTestHarness"],
       "invariants": {
-        "en": ["Use cleanup() to dispose of the session and temporary files."],
-        "zh": ["使用 cleanup() 释放会话与临时文件。"]
+        "en": [
+          "Import createTestHarness from @mico/coding-agent/testing or @mico/eval. Call cleanup() to dispose of the session and remove the temporary files."
+        ],
+        "zh": [
+          "从 @mico/coding-agent/testing 或 @mico/eval 导入 createTestHarness。调用 cleanup() 释放会话并删除临时文件。"
+        ]
       },
       "x": 52,
       "y": 836,
@@ -366,16 +376,16 @@
         "zh": "运行同一循环"
       },
       "subtitle": {
-        "en": "The isolated test helper chooses automatic approval and a faux provider.",
-        "zh": "隔离的测试助手选择自动批准和脚本化模型。"
+        "en": "Tests use a scripted provider and default to auto-approval.",
+        "zh": "测试助手使用脚本化模型，默认自动批准。"
       },
       "code": "createAgentSession",
       "sources": [
-        "packages/eval/src/test-harness.ts",
+        "packages/coding-agent/src/testing.ts",
         "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/agent-host.ts"
+        "packages/coding-agent/src/runtime/agent-session.ts"
       ],
-      "symbols": ["createAgentSession"],
+      "symbols": ["createTestHarness", "createAgentSession", "openAgentSession"],
       "invariants": {
         "en": ["Keep automatic approval inside a controlled fixture."],
         "zh": ["自动批准仅用于受控夹具。"]

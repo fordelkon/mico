@@ -1,9 +1,8 @@
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
 import type { ChatMessage, ChatSkillInvocationPart } from '@mico/protocol'
 import type { SubagentForkContext } from '../../agents/orchestration'
-import type { ClassifyHistoryEntryOptions, ContextBuilder } from '../../context/context-builder'
 import { TurnObservations } from '../../context/observations'
-import { type ActiveContextFold, prepareTurnInput } from '../../context/provider-input'
+import { type ActiveContextFold, estimateTurnInput } from '../../context/provider-input'
 import { captureMemoryReference, type TurnMemoryBinding } from '../../memory/reference'
 import type { MemoryQueryOptions } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
@@ -171,9 +170,7 @@ async function captureTurnContext(
     wireProtocol,
     getCompactionDecision,
     sessionId,
-    turnId,
     sessionState,
-    subagentRunStore,
     subagentEventSink,
     codeModeStore,
     codeModeReplay,
@@ -192,7 +189,8 @@ async function captureTurnContext(
   } = options
 
   hydrateSessionTaint(sessionState, readSessionTaint)
-  declassifyTurnBoundaryTaint(sessionState, turnId)
+  // Preview can be discarded. Only admission establishes a human turn identity.
+  let turnId: string | undefined
   const syncSessionTaint = createSessionTaintSync(sessionState, recordSessionTaint)
   const preferences = cwd ? skillPreferences?.() : undefined
   const unrestricted = onlyBuiltInTools === undefined
@@ -292,9 +290,8 @@ async function captureTurnContext(
     cwd,
     projectId,
     sessionId,
-    turnId,
+    getTurnId: () => turnId,
     sessionState,
-    subagentRunStore,
     subagentEventSink,
     codeModeStore,
     codeModeReplay,
@@ -354,11 +351,7 @@ async function captureTurnContext(
     parentReadOnly: toolOptions.sandboxMode === 'read-only' || toolOptions.approvalMode === 'plan',
     writableWorkers:
       toolOptions.approvalMode !== 'plan' &&
-      hasWritableSubagentProfile(
-        toolOptions.subagents,
-        toolOptions.delegateTask,
-        toolOptions.sandboxMode
-      ),
+      hasWritableSubagentProfile(toolOptions.subagents, toolOptions.sandboxMode),
     workerRoles: toolOptions.subagents?.replaceBuiltInProfiles
       ? toolOptions.subagents.profiles?.map((role) => role.id)
       : undefined,
@@ -385,37 +378,13 @@ async function captureTurnContext(
     overrideSystemPrompt
   })
 
-  const assembleContext = (
-    history: readonly ChatProviderMessage[],
-    boundary = history.length,
-    staticExtras: readonly ChatProviderMessage[] = [],
-    dynamicExtras: readonly ChatProviderMessage[] = [],
-    mapHistoryIndex?: (originalIndex: number) => number,
-    classifyOptions?: ClassifyHistoryEntryOptions,
-    tailNotices: readonly LatchedScopedGuidance[] = []
-  ): ContextBuilder =>
-    assembleRingContext({
-      ring1,
-      effectivePreset,
-      extensionSectionCount: extensionPromptSections.length,
-      persistedConstraintCount: persistedConstraints.length,
-      latchedScopedGuidance,
-      history,
-      boundary,
-      staticExtras,
-      dynamicExtras,
-      mapHistoryIndex,
-      classifyOptions,
-      tailNotices
-    })
-  const prepareMessages = (
-    history: readonly ChatProviderMessage[],
-    boundary = history.length,
-    staticExtras: readonly ChatProviderMessage[] = [],
-    dynamicExtras: readonly ChatProviderMessage[] = [],
-    mapHistoryIndex?: (originalIndex: number) => number
-  ): ChatProviderMessage[] =>
-    assembleContext(history, boundary, staticExtras, dynamicExtras, mapHistoryIndex).getMessages()
+  const rings = {
+    ring1,
+    effectivePreset,
+    extensionSectionCount: extensionPromptSections.length,
+    persistedConstraintCount: persistedConstraints.length,
+    latchedScopedGuidance
+  }
   const withAcceptedContext = (replay: ChatProviderMessage[]): ChatProviderMessage[] =>
     contextMessages.length ? [...replay, ...contextMessages] : replay
 
@@ -423,21 +392,25 @@ async function captureTurnContext(
     estimate: (replay, thinkingEffort) => {
       const full = withAcceptedContext(replay)
       const dynamic = memoryReference.preview(full)
-      return prepareTurnInput({
+      return estimateTurnInput({
         prepareMessages: (messages, mapHistoryIndex) =>
-          prepareMessages(messages, full.length, [], dynamic, mapHistoryIndex),
-        toolContext: toolContext && {
-          ...toolContext,
-          observations: cwd ? new TurnObservations() : undefined
-        },
+          assembleRingContext(rings, {
+            history: messages,
+            boundary: full.length,
+            dynamicExtras: dynamic,
+            mapHistoryIndex
+          }).builder.getMessages(),
+        toolContext,
         signal,
         history: full,
         thinkingEffort
-      }).measurement.estimatedInputTokens
+      }).estimatedInputTokens
     },
     accept: (acceptedHandle) => {
       sourceEvent = acceptedHandle.getSourceEventSeq
       signal.throwIfAborted()
+      turnId = acceptedHandle.turnId
+      declassifyTurnBoundaryTaint(sessionState, turnId)
       if (acceptedHandle.contextMessages === undefined) {
         acceptedHandle.recordContext(contextMessages)
       }
@@ -457,7 +430,7 @@ async function captureTurnContext(
           userRequestText,
           contextMessages,
           effectiveCacheRetention,
-          effectivePreset,
+          ...rings,
           wireProtocol,
           runtimeMeter,
           maxDurationMs,
@@ -465,7 +438,6 @@ async function captureTurnContext(
           extensions,
           mcpToolCount: mcpTools?.length ?? 0,
           catalogFailed,
-          persistedConstraintCount: persistedConstraints.length,
           taskPhase,
           foldContextAvailable,
           mutatedCodeModeCallIds,
@@ -473,13 +445,9 @@ async function captureTurnContext(
           getCompactionDecision,
           activity,
           planFence,
-          ring1,
           activeFolds,
-          latchedScopedGuidance,
-          pinnedMemory: memoryReference.forAttempt(),
+          attemptMemory: memoryReference.forAttempt(),
           toolContext,
-          assembleContext,
-          prepareMessages,
           setLatestFoldHistory: (history) => {
             latestFoldHistory = history
           },

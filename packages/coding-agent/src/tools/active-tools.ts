@@ -99,7 +99,7 @@ interface ActiveToolStepState {
  * `cacheRetention === 'none'`, or previously unseen tools are added.
  */
 class ActiveToolController {
-  private availableToolNames: string[] = []
+  private availableToolNames?: string[]
   private activeToolNames: string[] | null = null
   private prefixToolNames: string[] | null = null
   private gatedActiveToolNames: ReadonlySet<string> | null = null
@@ -123,10 +123,11 @@ class ActiveToolController {
     return this.prefixToolNames ? [...this.prefixToolNames] : null
   }
 
-  getActiveTools(availableNames?: readonly string[]): string[] {
-    const base = availableNames ? [...availableNames] : this.availableToolNames
+  getActiveTools(preview?: () => readonly string[]): string[] {
+    // A synchronized empty registry is authoritative, even when a preview was available.
+    const base = this.availableToolNames ?? preview?.()
+    if (base === undefined) return [...(this.activeToolNames ?? [])]
     if (this.activeToolNames === null) return [...base]
-    if (base.length === 0) return [...this.activeToolNames]
     const allowed = new Set(this.activeToolNames)
     return base.filter((name) => allowed.has(name))
   }
@@ -147,12 +148,10 @@ class ActiveToolController {
     cacheRetention: CacheRetention = this.lastCacheRetention
   ): void {
     const requestedSet = new Set(names)
-    const effectiveActiveNames =
-      this.availableToolNames.length > 0
-        ? this.availableToolNames.filter((name) => requestedSet.has(name))
-        : [...names]
-    const currentPrefixList =
-      this.prefixToolNames !== null ? this.prefixToolNames : this.availableToolNames
+    const effectiveActiveNames = this.availableToolNames?.filter((name) =>
+      requestedSet.has(name)
+    ) ?? [...names]
+    const currentPrefixList = this.prefixToolNames ?? this.availableToolNames ?? []
     const currentPrefixSet = new Set(currentPrefixList)
     const addsUnseenTool =
       currentPrefixSet.size > 0 && effectiveActiveNames.some((name) => !currentPrefixSet.has(name))
@@ -250,6 +249,7 @@ class ActiveToolController {
   }
 
   reset(): void {
+    this.availableToolNames = undefined
     this.hasRunFirstStep = false
     this.gatedActiveToolNames = null
     this.toolCallPredicate = null

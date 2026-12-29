@@ -1,7 +1,7 @@
 import { access } from 'node:fs/promises'
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
-import { createTestHarness } from './test-harness'
+import { createTestHarness } from '@mico/coding-agent/testing'
 
 describe('createTestHarness', () => {
   it('user runs a scripted turn when using createTestHarness, then files, auto-approved tools, events, usage, and cleanup work', async () => {
@@ -58,7 +58,7 @@ describe('createTestHarness', () => {
 
   it('user sets approval to deny-all when calling createTestHarness, then mutating tools are denied', async () => {
     const harness = await createTestHarness({
-      approval: 'deny-all',
+      policy: { approval: 'deny-all' },
       files: { 'src/note.txt': 'original\n' },
       responses: [
         fauxResponse([

@@ -103,8 +103,7 @@ describe('SessionPlanState', () => {
       sessionId: session.id,
       requestId: 'plan-turn-1',
       userMessage,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     run.recordModelStep({
       index: 1,

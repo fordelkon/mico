@@ -62,7 +62,7 @@
 
 ### 回合准入与结算
 
-1. [`SessionRuns`](../../src/main/ai/session/runs.ts) 将回合绑定到输入、执行配置与检查点。数据库保证会话内请求 ID 唯一，回合内尝试序号唯一，每个会话至多有一次尝试处于运行状态。
+1. [`SessionRuns`](../../src/main/ai/session/runs.ts) 将回合绑定到输入、执行配置与检查点。数据库保证会话内请求 ID 唯一，回合内尝试序号唯一，每个会话至多有一次尝试处于运行状态。 [`beginTurn`](../../src/main/ai/session/stores/turn-handle.ts) 在同一事务内消费队首、标记请求并创建执行句柄。失败时一并回滚。重复提交只能查询原回执，不能再次获得执行权。
 2. [`SessionEventLog`](../../src/main/ai/session/journal/event-log.ts) 向分支头追加有序的 `session_nodes`。[写入器](../../src/main/ai/session/journal/event-log-writers.ts)维护规范化记录。[重放](../../src/main/ai/session/journal/replay.ts)重建模型历史，[会话记录](../../src/main/ai/session/journal/transcript.ts)单独组装展示数据。
 3. [引导消息](../../src/main/ai/session/journal/steering.ts)记录对当前回合的更正，[后续消息](../../src/main/ai/session/follow-ups.ts)排队等待独立回合。[检查点](../../src/main/ai/session/journal/checkpoints.ts)校验覆盖范围与源摘要。回合内提交还需确保会话中没有处于 `accepted`、`started` 或 `unknown_pending_reconcile` 的工具。
 

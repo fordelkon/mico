@@ -181,7 +181,7 @@ After compaction, up to 16 referenced handles are pinned in `artifact_handles` (
 
 ## 7. What a checkpoint preserves
 
-Use `/compact` when the session is idle. Desktop and [headless sessions](../../packages/coding-agent/src/runtime/agent-host.ts) share the [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts), [summarizer](../../packages/coding-agent/src/context/compaction/summarizer.ts) and configured `onBeforeCompact` / `onAfterCompact` hooks.
+Use `/compact` when the session is idle. Desktop and [headless sessions](../../packages/coding-agent/src/runtime/agent-session.ts) share the [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts), [summarizer](../../packages/coding-agent/src/context/compaction/summarizer.ts) and configured `onBeforeCompact` / `onAfterCompact` hooks.
 
 ![Append-Only SessionTree, JsonlSessionStore & Cut-Point Compaction](../diagrams/harness/04-session-tree-compaction.svg)
 

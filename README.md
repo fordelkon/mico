@@ -32,7 +32,7 @@ Desktop and headless sessions both run [CodingAgent](packages/coding-agent/src/r
 | Entry point | Path to the runtime | History and consent |
 | --- | --- | --- |
 | Desktop | React → [renderer API](src/renderer/api/) → isolated preload → [main IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | Separate SQLite databases hold sessions, memory, catalogs and provider settings. The owning window handles interactive approval. An unknown tool outcome blocks retry of that turn. |
-| Headless | [createAgentSession](packages/coding-agent/README.md#entry-points) → internal host | An in-memory tree supports optional JSONL persistence. The default session uses minimal tools and denies requests for approval. |
+| Headless | [createAgentSession](packages/coding-agent/README.md#entry-points) → [AgentSession](packages/coding-agent/src/runtime/agent-session.ts) | An in-memory tree supports optional JSONL persistence. The default session uses minimal tools and denies requests for approval. |
 | Tests | [@mico/eval](packages/eval/README.md) supplies `createTestHarness` → same session factory | A temporary workspace and scripted provider isolate the test. This helper defaults to automatic approval. |
 
 **Trace a request.** The transport subscribes before sending. Main checks the sender and input. Text can appear while the model step is in progress. The host records final tool results before publishing them. MCP lookup reads a local catalog. Calling the server requires authorization and catalog checks.

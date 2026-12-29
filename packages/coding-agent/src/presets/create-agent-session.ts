@@ -1,89 +1,31 @@
-import type { TelemetryContext } from '@mico/agent-core'
 import type {
-  CacheRetention,
   ChatProvider,
   ChatProviderConfiguration,
-  ChatProviderModelParameters,
-  ThinkingSelection
+  ChatProviderModelParameters
 } from '@mico/ai-providers'
 import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   resolveModelInputLimit,
-  type CodeModeLoadout,
-  type ContextMeasurement,
-  type ExecutionProfileSnapshot,
-  type ApprovalMode
+  type ExecutionProfileSnapshot
 } from '@mico/protocol'
 import { InMemorySubagentRunStore } from '../agents/orchestration'
 import { TurnObservations } from '../context/observations'
 import { createExtensionRunner } from '../extensions/runner'
-import type { Extension, ExtensionErrorEvent } from '../extensions/types'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../governance/policy'
-import type { TurnMemory } from '../memory/reference'
 import type { SessionModels } from '../models/model-profile'
-import type { PromptPreset } from '../prompt/system-prompt'
-import { createAgentHost, type AgentSession } from '../runtime/agent-host'
-import {
-  createWorkspaceTools,
-  type SubagentWiringOptions,
-  type ToolProfile,
-  type WorkspaceCodeModeOptions
-} from '../runtime/workspace-tools'
+import { type AgentSession, openAgentSession } from '../runtime/agent-session'
+import { CodingAgent } from '../runtime/coding-agent'
+import { createWorkspaceTools } from '../runtime/workspace-tools'
 import { JsonlSessionStore } from '../session/jsonl-session-store'
 import { InMemorySessionStore } from '../session/memory-session-store'
-import type { SessionTree } from '../session/session-tree'
-import { registerTool, type RegisteredAgentTool } from '../tools/contract'
-import type { McpToolSource } from '../tools/mcp-tools'
-import type { WorkspaceOperations } from '../tools/operations'
+import { SessionTree } from '../session/session-tree'
+import { registerTool } from '../tools/contract'
 import { createReadToolResult } from '../tools/read-tool-result'
-import type { AgentSessionApprovalPolicy, AgentSessionAutoCompactionOptions } from './presets'
-
-interface AgentSessionOptions {
-  provider: ChatProvider
-  cwd: string | null
-  projectId?: string | null
-  sessionId?: string
-  modelId?: string
-  toolProfile?: ToolProfile
-  promptPreset?: PromptPreset
-  projectGuidance?: string
-  appendSystemPrompt?: string
-  systemPrompt?: string
-  discoverGuidance?: boolean
-  discoverSkills?: boolean
-  userHome?: string
-  enableObservations?: boolean
-  /** Defaults to `'deny-all'` (fail-closed) unless explicitly overridden. */
-  approval?: AgentSessionApprovalPolicy
-  approvalMode?: ApprovalMode
-  extensions?: readonly Extension[]
-  onExtensionError?: (event: ExtensionErrorEvent) => void
-  extensionHookTimeoutMs?: number
-  customTools?: readonly RegisteredAgentTool[]
-  includeTools?: readonly string[]
-  excludeTools?: readonly string[]
-  operations?: WorkspaceOperations
-  codeMode?: CodeModeLoadout | WorkspaceCodeModeOptions
-  subagents?: SubagentWiringOptions
-  mcp?: McpToolSource
-  memories?: TurnMemory
-  sessionFile?: string
-  tree?: SessionTree
-  jsonlStore?: JsonlSessionStore
-  maxSteps?: number
-  maxAttempts?: number
-  retryDelayMs?: number
-  stepStallTimeoutMs?: number
-  thinkingEffort?: ThinkingSelection
-  cacheRetention?: CacheRetention
-  runtimeMeter?: boolean
-  telemetry?: TelemetryContext
-  validateResponse?: (text: string) => string | null
-  applicationInputBudgetTokens?: number | false
-  autoCompaction?: AgentSessionAutoCompactionOptions
-  maxSummaryChars?: number
-  onStepContextMeasurement?: (measurement: ContextMeasurement, stepIndex: number) => void
-}
+import type {
+  AgentSessionApprovalPolicy,
+  AgentSessionAutoCompactionOptions,
+  SessionOptions
+} from './session-options'
 
 function resolveApprovalHandler(
   policy: AgentSessionApprovalPolicy = 'deny-all'
@@ -178,220 +120,164 @@ function buildModelParameters(
   return hasAny ? params : undefined
 }
 
-function resolveCompactionBudgetConfig(options: AgentSessionOptions, enableObservations: boolean) {
-  const auto = options.autoCompaction
-  const hardWindowLimit =
-    auto?.contextWindow !== undefined
-      ? resolveModelInputLimit(auto.contextWindow, auto.reserveTokens)
-      : undefined
-
-  let applicationInputBudgetTokens: number | false
+function resolveCompactionBudgetConfig(
+  {
+    autoCompaction: auto,
+    applicationInputBudgetTokens: explicitBudget
+  }: NonNullable<SessionOptions['context']>,
+  enableObservations: boolean
+) {
+  const hardLimit =
+    auto?.contextWindow === undefined
+      ? undefined
+      : resolveModelInputLimit(auto.contextWindow, auto.reserveTokens)
+  const defaultBudget = auto?.enabled
+    ? (hardLimit ?? auto.budgetTokens ?? DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS)
+    : auto === undefined && enableObservations
+      ? DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS
+      : false
+  const applicationInputBudgetTokens = explicitBudget ?? defaultBudget
   let autoCompactionPercent: number | false | undefined
-  let disableMidTurnCompaction: boolean
-
-  if (options.applicationInputBudgetTokens !== undefined) {
-    applicationInputBudgetTokens = options.applicationInputBudgetTokens
-    if (auto?.enabled) {
-      disableMidTurnCompaction = auto.midTurn === false
-      if (
-        applicationInputBudgetTokens !== false &&
-        auto.budgetTokens !== undefined &&
-        auto.budgetTokens < applicationInputBudgetTokens
-      ) {
-        autoCompactionPercent = Math.max(
-          1,
-          Math.min(99, Math.floor((auto.budgetTokens / applicationInputBudgetTokens) * 100))
-        )
-      }
-    } else {
-      autoCompactionPercent = false
-      disableMidTurnCompaction = true
-    }
-  } else if (auto !== undefined) {
-    if (!auto.enabled) {
-      applicationInputBudgetTokens = false
-      autoCompactionPercent = false
-      disableMidTurnCompaction = true
-    } else if (hardWindowLimit !== undefined) {
-      applicationInputBudgetTokens = hardWindowLimit
-      disableMidTurnCompaction = auto.midTurn === false
-      if (auto.budgetTokens !== undefined && auto.budgetTokens < hardWindowLimit) {
-        autoCompactionPercent = Math.max(
-          1,
-          Math.min(99, Math.floor((auto.budgetTokens / hardWindowLimit) * 100))
-        )
-      }
-    } else if (auto.budgetTokens !== undefined) {
-      applicationInputBudgetTokens = auto.budgetTokens
-      disableMidTurnCompaction = auto.midTurn === false
-    } else {
-      applicationInputBudgetTokens = DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS
-      disableMidTurnCompaction = auto.midTurn === false
-    }
-  } else if (enableObservations) {
-    applicationInputBudgetTokens = DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS
+  if (!auto?.enabled) {
     autoCompactionPercent = false
-    disableMidTurnCompaction = true
-  } else {
-    applicationInputBudgetTokens = false
-    autoCompactionPercent = false
-    disableMidTurnCompaction = true
+  } else if (
+    applicationInputBudgetTokens !== false &&
+    auto.budgetTokens !== undefined &&
+    auto.budgetTokens < applicationInputBudgetTokens
+  ) {
+    autoCompactionPercent = Math.max(
+      1,
+      Math.min(99, Math.floor((auto.budgetTokens / applicationInputBudgetTokens) * 100))
+    )
   }
-
   return {
     applicationInputBudgetTokens,
     autoCompactionPercent,
-    disableMidTurnCompaction
+    disableMidTurnCompaction: !auto?.enabled || auto.midTurn === false
   }
 }
 
-/**
- * Single ergonomic factory for headless, CLI, eval, and test agent sessions
- * backed 100% by the unified `AgentHost` + `CodingAgent` production runtime.
- *
- * Defaults to fail-closed `approval: 'deny-all'`. Compose with `minimalPreset` or
- * `workspacePreset`, or override individual options explicitly.
- */
-function normalizeSessionCodeMode(
-  option: AgentSessionOptions['codeMode'],
-  toolProfile: ToolProfile
-): WorkspaceCodeModeOptions | undefined {
-  if (option === undefined) {
-    return toolProfile === 'full' ? { loadout: 'hybrid' } : undefined
+/** Open a headless session with the same turn executor and policy checks as the desktop host. */
+async function createAgentSession(options: SessionOptions): Promise<AgentSession> {
+  const { cwd, policy = {}, storage, context = {} } = options
+  const {
+    profile: toolProfile = 'minimal',
+    codeMode,
+    onCodeModeEvent,
+    ...toolOptions
+  } = options.tools ?? {}
+  const { maxDurationMs, ...limits } = options.limits ?? {}
+  if (maxDurationMs !== undefined && (!Number.isSafeInteger(maxDurationMs) || maxDurationMs < 1)) {
+    throw new RangeError('maxDurationMs must be a positive safe integer.')
   }
-  if (option === 'off' || option === 'hybrid' || option === 'code-only') {
-    return { loadout: option }
-  }
-  return option
-}
-
-async function createAgentSession(options: AgentSessionOptions): Promise<AgentSession> {
-  const cwd = options.cwd
-  const toolProfile: ToolProfile = options.toolProfile ?? 'minimal'
-  const codeModeOptions = normalizeSessionCodeMode(options.codeMode, toolProfile)
-  const promptPreset: PromptPreset = options.promptPreset ?? 'minimal'
-  const discoverGuidance = options.discoverGuidance ?? false
-  const discoverSkills = options.discoverSkills ?? false
-  const enableObservations = options.enableObservations ?? toolProfile === 'full'
-  const cacheRetention: CacheRetention = options.cacheRetention ?? 'short'
-  const approvalHandler = resolveApprovalHandler(options.approval ?? 'deny-all')
-
+  const enableObservations = context.enableObservations ?? toolProfile === 'full'
   const jsonlStore =
-    options.jsonlStore ??
-    (options.sessionFile
-      ? await JsonlSessionStore.open(options.sessionFile, { cwd, id: options.sessionId })
-      : undefined)
+    storage && 'sessionFile' in storage
+      ? await JsonlSessionStore.open(storage.sessionFile, { cwd, id: options.sessionId })
+      : undefined
+  let tree: SessionTree | undefined
+  if (storage && 'messages' in storage) {
+    tree = new SessionTree({ id: options.sessionId, cwd })
+    for (const message of storage.messages) tree.appendMessage(message)
+  }
 
   const extensionRunner = await createExtensionRunner(options.extensions ?? [], {
     onError: options.onExtensionError,
     hookTimeoutMs: options.extensionHookTimeoutMs
   })
 
-  const modelParameters = buildModelParameters(options.autoCompaction)
   const models = createSingleProviderModels(
     options.provider,
     options.modelId ?? 'default',
-    modelParameters
+    buildModelParameters(context.autoCompaction)
   )
-
-  const budgetConfig = resolveCompactionBudgetConfig(options, enableObservations)
-
-  const subagentRunStore = options.subagents?.store ?? new InMemorySubagentRunStore()
-  const subagentsOptions: SubagentWiringOptions | undefined =
-    options.subagents !== undefined
-      ? { ...options.subagents, store: subagentRunStore }
-      : toolProfile === 'full'
-        ? { store: subagentRunStore }
-        : undefined
-
-  // Compute initial tool name list so `getActiveTools()` is accurate before Turn 1 starts.
-  const probeCustomTools: RegisteredAgentTool[] = [
-    ...extensionRunner.getCustomTools(),
-    ...(options.customTools ?? [])
-  ]
-  if (
-    enableObservations &&
-    cwd &&
-    toolProfile !== 'full' &&
-    !probeCustomTools.some((tool) => tool.definition.name === 'ReadToolResult')
-  ) {
-    probeCustomTools.push(registerTool(createReadToolResult(new TurnObservations())))
-  }
-  const probeRegistry =
-    cwd || options.memories || probeCustomTools.length > 0
-      ? createWorkspaceTools(cwd, {
-          toolProfile,
-          codeMode: codeModeOptions,
-          includeTools: options.includeTools,
-          excludeTools: options.excludeTools,
-          customTools: probeCustomTools,
-          observations: cwd && enableObservations ? new TurnObservations() : undefined,
-          subagents:
-            toolProfile === 'full' && subagentsOptions?.enabled !== false
-              ? {
-                  ...subagentsOptions,
-                  provider: subagentsOptions?.provider ?? options.provider,
-                  store: subagentRunStore
-                }
-              : undefined
-        })
+  const budgetConfig = resolveCompactionBudgetConfig(context, enableObservations)
+  const subagentsOptions =
+    options.subagents !== undefined || toolProfile === 'full'
+      ? { ...options.subagents, store: options.subagents?.store ?? new InMemorySubagentRunStore() }
       : undefined
-  const initialToolNames = probeRegistry
-    ? probeRegistry.definitions.map((definition) => definition.name)
-    : []
+  const tools = {
+    ...toolOptions,
+    toolProfile,
+    codeMode: { loadout: codeMode, onCodeModeEvent },
+    subagents: subagentsOptions
+  }
+
+  // Only callers inspecting tools before admission need a preview registry.
+  let preview: readonly string[] | undefined
+  const initialToolNames = (): readonly string[] => {
+    if (preview) return preview
+    const customTools = [...extensionRunner.getCustomTools(), ...(tools.customTools ?? [])]
+    const observations = cwd && enableObservations ? new TurnObservations() : undefined
+    if (
+      observations &&
+      toolProfile !== 'full' &&
+      !customTools.some((tool) => tool.definition.name === 'ReadToolResult')
+    ) {
+      customTools.push(registerTool(createReadToolResult(observations)))
+    }
+    const registry =
+      cwd || context.memories || customTools.length > 0
+        ? createWorkspaceTools(cwd, {
+            ...tools,
+            customTools,
+            observations,
+            subagents:
+              toolProfile === 'full' && subagentsOptions?.enabled !== false
+                ? { ...subagentsOptions, provider: subagentsOptions?.provider ?? options.provider }
+                : undefined
+          })
+        : undefined
+    preview = registry?.definitions.map((tool) => tool.name) ?? []
+    return preview
+  }
 
   const store = new InMemorySessionStore()
-  const host = createAgentHost({
-    store,
+  const agent = new CodingAgent({
+    runtime: store,
     models,
     getTitleOptions: () => ({ enabled: false, instructions: '' }),
-    requestApproval: (request, signal) => approvalHandler(request, signal),
+    requestApproval: resolveApprovalHandler(policy.approval),
+    resolveTurnPolicy:
+      policy.sandboxMode !== undefined || maxDurationMs !== undefined
+        ? () => ({ sandboxModeOverride: policy.sandboxMode, maxDurationMs })
+        : undefined,
     telemetry: options.telemetry,
     getExtensionRunner: () => Promise.resolve(extensionRunner),
-    toolProfile,
-    codeMode: codeModeOptions,
-    includeTools: options.includeTools,
-    excludeTools: options.excludeTools,
-    customTools: options.customTools,
-    operations: options.operations,
-    subagents: subagentsOptions,
-    mcp: options.mcp,
-    memories: options.memories,
-    promptPreset,
-    appendSystemPrompt: options.appendSystemPrompt,
-    overrideSystemPrompt: options.systemPrompt,
-    projectGuidance: options.projectGuidance,
-    discoverGuidance,
-    discoverSkills,
-    userHome: options.userHome,
+    ...tools,
+    ...limits,
+    promptPreset: context.promptPreset ?? 'minimal',
+    projectGuidance: context.projectGuidance,
+    appendSystemPrompt: context.appendSystemPrompt,
+    overrideSystemPrompt: context.systemPrompt,
+    discoverGuidance: context.discoverGuidance ?? false,
+    discoverSkills: context.discoverSkills ?? false,
+    userHome: context.userHome,
     enableObservations,
-    runtimeMeter: options.runtimeMeter,
-    cacheRetention,
-    maxSteps: options.maxSteps,
-    maxAttempts: options.maxAttempts,
-    retryDelayMs: options.retryDelayMs,
-    stepStallTimeoutMs: options.stepStallTimeoutMs,
+    memories: context.memories,
+    cacheRetention: context.cacheRetention ?? 'short',
+    runtimeMeter: context.runtimeMeter,
     validateResponse: options.validateResponse,
     applicationInputBudgetTokens: budgetConfig.applicationInputBudgetTokens,
     getAutoCompactionPercent: () => budgetConfig.autoCompactionPercent,
     disableMidTurnCompaction: budgetConfig.disableMidTurnCompaction,
-    maxSummaryChars: options.autoCompaction?.maxSummaryChars ?? options.maxSummaryChars,
+    maxSummaryChars: context.autoCompaction?.maxSummaryChars,
     resolveCapabilitiesThinking: false
   })
 
-  return host.openSession({
+  return openAgentSession({
+    agent,
+    store,
     sessionId: options.sessionId,
     cwd,
     projectId: options.projectId,
-    tree: options.tree,
+    tree,
     jsonlStore,
-    approvalMode: options.approvalMode,
+    approvalMode: policy.approvalMode,
     thinkingEffort: options.thinkingEffort ?? 'none',
     initialToolNames,
-    onStepContextMeasurement: options.onStepContextMeasurement,
-    ownsHost: true
+    onStepContextMeasurement: context.onStepContextMeasurement
   })
 }
 
 export { createAgentSession }
-export type { AgentSessionOptions }

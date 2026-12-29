@@ -71,7 +71,6 @@ export {
   TurnHandleCoordinator
 } from './turn-handle'
 export type {
-  BeginTurnInput,
   SessionAuthorizationDecisionInput,
   TurnHandleCoordinatorDependencies,
   TurnRunHandle

@@ -19,8 +19,7 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
       sessionId,
       requestId: 'req-aux-1',
       profile: TEST_PROFILE,
-      userMessage,
-      retry: false
+      userMessage
     })
 
     const store = new AuxiliaryUsageStore(database, { now: () => now })
@@ -114,8 +113,7 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
       sessionId,
       requestId: 'req-sink-1',
       profile: TEST_PROFILE,
-      userMessage,
-      retry: false
+      userMessage
     })
 
     const store = new AuxiliaryUsageStore(database)
@@ -254,8 +252,7 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
       sessionId,
       requestId: 'req-cls-1',
       profile: TEST_PROFILE,
-      userMessage,
-      retry: false
+      userMessage
     })
 
     const store = new AuxiliaryUsageStore(database)

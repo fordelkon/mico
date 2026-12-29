@@ -15,7 +15,7 @@
 
 1. **准备。** 循环复制输入历史。每次继续之前，检查 `maxSteps`，获取纠正快照并等待 `prepareNextStep`。同步的 `prepareStep` 生成请求视图。只有准备成功后，`steering.apply()` 才会提交已包含的纠正。
 2. **流式接收。** 首个分片前出现可重试错误时，[ModelStepRetry](src/loop/model-step-retry.ts) 复用已准备的请求。整次运行共享 `maxAttempts - 1` 次重试额度。`maxRetryAfterMs` 限制服务端指定的等待时长。可选的 `stepStallTimeoutMs` 监控流创建耗时及分片之间的停顿。收到分片后再发生停顿会结束尝试，不自动重放。
-3. **写日志。** [流收集器](src/loop/assistant-stream.ts)保留 provider 和模型来源，并保留可见文本为空的签名推理或已脱敏推理。循环先记录已接受的模型步骤再派发工具。
+3. **写日志。** [流收集器](src/loop/assistant-stream.ts)保留 provider 和模型来源，并保留可见文本为空的签名推理或已脱敏推理。循环先记录已接受的模型步骤再派发工具。 同一步内重复出现的工具调用 ID 会获得独立标识，原始映射保存在助手消息元数据中。无法区分的交错输入在派发前拒绝。
 4. **结算。** [工具批次](src/loop/tool-batch.ts)调用 `ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks, pauseTimer })`。宿主在副作用前报告开始。每个结算结果先写日志再通知观察者和界面。批次结束时补发缺失的结算通知，`AgentStep.toolResults` 保持助手提交顺序。
 5. **继续或停止。** `onAfterStep` 在 `onStep` 之后运行。返回 `{ action: 'stop' }` 结束，返回 `{ action: 'continue', continuationPrompt, disableTools: true }` 发起纯文本纠正。可选日志记录注入的提示。缓存中的工具声明可以随 `toolChoice: 'none'` 保留，运行时仍会阻止执行。
 

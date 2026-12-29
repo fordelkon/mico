@@ -17,11 +17,7 @@ type TurnSteerRequest = {
   text: string
 }
 
-type SteeringReceipt = {
-  sessionId: string
-  requestId: string
-  id: string
-  text: string
+interface SteeringReceipt extends TurnSteerRequest {
   turnId: string
   turnOrdinal: number
   status: SteeringReceiptStatus
@@ -60,19 +56,7 @@ type SessionRecovery = {
   blockedReason?: string
 }
 
-type PersistedSession = {
-  id: string
-  branchId?: string
-  branchName?: string
-  title: string
-  projectId?: string | null
-  cwd?: string | null
-  defaultProfile: ExecutionProfileSnapshot | null
-  sandboxMode?: SandboxMode
-  approvalMode?: ApprovalMode
-  createdAt: number
-  updatedAt: number
-  lastActivityAt: number
+interface PersistedSession extends SessionSummary {
   messages: ChatMessage[]
   steering?: SteeringReceipt[]
   recovery?: SessionRecovery | null

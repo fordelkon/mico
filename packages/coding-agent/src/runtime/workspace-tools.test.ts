@@ -488,7 +488,7 @@ describe('createWorkspaceTools', () => {
       subagents: {
         provider: subagentProvider
       },
-      onProgramTaintObserved: (summary) => observedTaints.push(summary),
+      onTaintObserved: (summary) => observedTaints.push(summary),
       requestApproval: async () => true
     })
 
@@ -741,7 +741,7 @@ describe('createWorkspaceTools', () => {
         // Deny subagent worker call, approve parent's own direct Read call.
         return !request.sourceSubagent
       },
-      onProgramTaintObserved: (summary) => observedTaints.push(summary)
+      onTaintObserved: (summary) => observedTaints.push(summary)
     })
 
     const signal = new AbortController().signal
@@ -863,8 +863,7 @@ describe('createWorkspaceTools', () => {
       responses: [fail, fauxResponse('Success'), fail, fail]
     })
     const registry = createWorkspaceTools(cwd, {
-      maxConsecutiveResearchFailures: 2,
-      subagents: { provider, maxAttempts: 1 }
+      subagents: { provider, maxAttempts: 1, turnLimits: { maxConsecutiveFailures: 2 } }
     })
     const signal = new AbortController().signal
     const spawn = (id: string) =>
@@ -979,7 +978,7 @@ describe('createWorkspaceTools', () => {
     expect(statuses).toEqual(['running', 'blocked'])
   })
 
-  it('user runs RunCode with a write requiring approval when approvalReplay is enabled, then VM pauses prompts replays and commits store', async () => {
+  it('user approves a RunCode write when it pauses, then the read replays and the store commits once', async () => {
     const cwd = await createTemporaryWorkspace('mico-workspace-code-mode-replay-')
     await writeFile(join(cwd, 'input.txt'), 'seed-value\n', 'utf8')
     const events: CodeModeExecutionEvent[] = []
@@ -997,7 +996,6 @@ describe('createWorkspaceTools', () => {
       codeMode: {
         loadout: 'hybrid',
         store: testStore,
-        approvalReplay: { enabled: true },
         onCodeModeEvent: (event) => events.push(event)
       },
       interceptors: {

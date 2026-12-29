@@ -45,11 +45,31 @@ function createStore() {
 }
 
 describe('InMemorySessionStore', () => {
+  it('user submits a queue item when no queue exists, then no turn is recorded', () => {
+    const store = createStore()
+    const { id: sessionId } = store.createSession()
+    const input = {
+      sessionId,
+      requestId: 'follow-up:q1',
+      userMessage: userChat('Review'),
+      profile: baseProfile
+    }
+    expect(() => store.previewTurn(input)).toThrow(/follow-up store/)
+    expect(() => store.beginTurn({ ...input, source: { kind: 'queued', itemId: 'q1' } })).toThrow(
+      /follow-up store/
+    )
+    expect(store.getDisplayMessages(sessionId)).toEqual([])
+  })
+
   it('user completes a tool-using turn when running against InMemorySessionStore, then replay and display messages reflect the committed turn', () => {
     const store = createStore()
     const created = store.createSession({ cwd: '/workspace/app', projectId: 'proj-1' })
 
-    const preview1 = store.previewTurn(created.id, 'req-1', userChat('Read main.ts'))
+    const preview1 = store.previewTurn({
+      sessionId: created.id,
+      requestId: 'req-1',
+      userMessage: userChat('Read main.ts')
+    })
     expect(preview1.existing).toBe(false)
     expect(preview1.cwd).toBe('/workspace/app')
     expect(preview1.projectId).toBe('proj-1')
@@ -61,8 +81,7 @@ describe('InMemorySessionStore', () => {
       sessionId: created.id,
       requestId: 'req-1',
       userMessage: userChat('Read main.ts'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     expect(handle.shouldGenerateTitle).toBe(true)
     expect(handle.turnContextEnd).toBe(1)
@@ -118,7 +137,11 @@ describe('InMemorySessionStore', () => {
       assistantChat('main.ts exports x = 1.')
     ])
 
-    const preview2 = store.previewTurn(created.id, 'req-2', userChat('Thanks'))
+    const preview2 = store.previewTurn({
+      sessionId: created.id,
+      requestId: 'req-2',
+      userMessage: userChat('Thanks')
+    })
     expect(preview2.replayMessages).toEqual([
       { role: 'user', parts: [{ type: 'text', text: 'Read main.ts' }] },
       { role: 'user', parts: [{ type: 'text', text: 'Loaded skill context' }] },
@@ -171,8 +194,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-1',
       userMessage: prompt,
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     attempt1.recordContext([{ role: 'user', parts: [{ type: 'text', text: 'Skill body' }] }])
     attempt1.recordModelStep({
@@ -211,7 +233,7 @@ describe('InMemorySessionStore', () => {
     })
     attempt1.fail({ code: 'provider_error', message: 'Temporary failure' })
 
-    expect(store.getRetryProfile(session.id)).toEqual(baseProfile)
+    expect(store.getRetryProfile(session.id, attempt1.runId)).toEqual(baseProfile)
     expect(store.getTree(session.id).size).toBe(0)
 
     const attempt2 = store.beginTurn({
@@ -219,8 +241,10 @@ describe('InMemorySessionStore', () => {
       requestId: 'req-2',
       userMessage: prompt,
       profile: altProfile,
-      retry: true
+      source: { kind: 'retry', runId: attempt1.runId }
     })
+    expect(attempt2.turnId).toBe(attempt1.turnId)
+    expect(attempt2.runId).not.toBe(attempt1.runId)
     expect(attempt2.profile).toEqual(baseProfile)
     expect(attempt2.contextMessages).toEqual([
       { role: 'user', parts: [{ type: 'text', text: 'Skill body' }] }
@@ -245,8 +269,7 @@ describe('InMemorySessionStore', () => {
       sessionId: id,
       requestId: 'req-1',
       userMessage: userChat('Run two commands'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     run.recordModelStep({
       index: 1,
@@ -291,8 +314,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-1',
       userMessage: userChat('Run script'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     attempt.recordModelStep({
       index: 1,
@@ -311,14 +333,16 @@ describe('InMemorySessionStore', () => {
     attempt.recordToolExecutionStarted({ index: 1, toolCallId: 'c1', startedAt: 100 })
     attempt.fail({ code: 'process_interrupted', message: 'Crashed' })
 
-    expect(() => store.getRetryProfile(session.id)).toThrow('tool execution outcome is unknown')
+    expect(() => store.getRetryProfile(session.id, attempt.runId)).toThrow(
+      'tool execution outcome is unknown'
+    )
     expect(() =>
       store.beginTurn({
         sessionId: session.id,
         requestId: 'req-2',
         userMessage: userChat('Run script'),
         profile: baseProfile,
-        retry: true
+        source: { kind: 'retry', runId: attempt.runId }
       })
     ).toThrow('tool execution outcome is unknown')
   })
@@ -330,8 +354,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-1',
       userMessage: userChat('Refactor module'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
 
     const steering = handle.steering
@@ -400,8 +423,7 @@ describe('InMemorySessionStore', () => {
       sessionId,
       requestId,
       userMessage: userChat('Refactor'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     const steering = handle.steering!
     const receipts = ['a', 'b', 'c'].map((id) =>
@@ -430,8 +452,7 @@ describe('InMemorySessionStore', () => {
         sessionId: session.id,
         requestId,
         userMessage: userChat(prompt),
-        profile: baseProfile,
-        retry: false
+        profile: baseProfile
       })
       handle.recordModelStep({
         index: 1,
@@ -510,7 +531,11 @@ describe('InMemorySessionStore', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Turn 2' }] },
       retainedAssistant
     ])
-    const previewAfterCompact = store.previewTurn(session.id, 'req-preview', userChat('Next'))
+    const previewAfterCompact = store.previewTurn({
+      sessionId: session.id,
+      requestId: 'req-preview',
+      userMessage: userChat('Next')
+    })
     expect('replay' in previewAfterCompact.replayMessages[2]).toBe(false)
 
     // Chained second compaction sees Turn 2 under the first checkpoint without resurrecting Turn 1
@@ -552,8 +577,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-1',
       userMessage: userChat('Track progress'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     handle.recordModelStep({
       index: 1,
@@ -633,8 +657,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-2',
       userMessage: userChat('Continue'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     expect(nextHandle.checkpointTaskProgress).toEqual(progress)
     nextHandle.complete(assistantChat('Continuing.'))
@@ -648,8 +671,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-1',
       userMessage: userChat('Turn 1'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     h1.complete(assistantChat('Reply 1'))
     const turn1Leaf = store.getTree(session.id).leafId
@@ -658,8 +680,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-2',
       userMessage: userChat('Branch A'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     h2.complete(assistantChat('Reply A'))
 
@@ -673,8 +694,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-3',
       userMessage: userChat('Branch B'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     h3.complete(assistantChat('Reply B'))
 
@@ -695,8 +715,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-1',
       userMessage: userChat('Turn 1'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     t1.complete(assistantChat('Reply 1'))
     const turn1Leaf = store.getTree(session.id).leafId
@@ -705,8 +724,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-2',
       userMessage: userChat('Turn 2'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     t2.complete(assistantChat('Reply 2'))
     const turn2Leaf = store.getTree(session.id).leafId
@@ -715,8 +733,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-3',
       userMessage: userChat('Turn 3'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     t3Attempt1.fail({ code: 'provider_error', message: 'Temporary error' })
 
@@ -729,7 +746,7 @@ describe('InMemorySessionStore', () => {
       requestId: 'req-4',
       userMessage: userChat('Turn 3'),
       profile: baseProfile,
-      retry: true
+      source: { kind: 'retry', runId: t3Attempt1.runId }
     })
     t3Retry.complete(assistantChat('Reply 3'))
 
@@ -813,8 +830,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-1',
       userMessage: userChat('Root turn'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     settleProgress(h1, 'tp-root', rootProgress)
     h1.complete(assistantChat('Root done'))
@@ -824,8 +840,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-2',
       userMessage: userChat('Branch A turn'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     settleProgress(h2, 'tp-a', branchAProgress)
     h2.complete(assistantChat('Branch A done'))
@@ -840,8 +855,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'req-3',
       userMessage: userChat('Failing branch B'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     settleProgress(h3, 'tp-fail', failedProgress)
     expect(store.readTaskProgress(session.id)).toEqual(failedProgress)
@@ -850,44 +864,32 @@ describe('InMemorySessionStore', () => {
     expect(store.readTaskProgress(session.id)).toEqual(rootProgress)
   })
 
-  it('user resubmits a requestId when the original run is running or already finished, then active runs reuse and terminal runs reject', () => {
+  it('user resubmits when a run exists, then only the original can write', () => {
     const store = createStore()
     const session = store.createSession()
     const prompt = userChat('Idempotent check')
 
-    const active1 = store.beginTurn({
+    const input = {
       sessionId: session.id,
       requestId: 'req-idem',
       userMessage: prompt,
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
+    }
+    const active = store.beginTurn(input)
+    expect(store.previewTurn(input)).toMatchObject({
+      existing: true,
+      profile: active.profile
     })
-    const active2 = store.beginTurn({
-      sessionId: session.id,
-      requestId: 'req-idem',
-      userMessage: prompt,
-      profile: baseProfile,
-      retry: false
-    })
-    expect(active2.profile).toEqual(active1.profile)
-    active1.complete(assistantChat('Completed once'))
+    expect(() => store.beginTurn(input)).toThrow('Request ID is already in use.')
+    active.complete(assistantChat('Completed once'))
 
-    expect(() =>
-      store.beginTurn({
-        sessionId: session.id,
-        requestId: 'req-idem',
-        userMessage: prompt,
-        profile: baseProfile,
-        retry: false
-      })
-    ).toThrow('Request ID was already used by a completed run.')
+    expect(() => store.beginTurn(input)).toThrow('Request ID was already used by a completed run.')
 
     const failed = store.beginTurn({
       sessionId: session.id,
       requestId: 'req-fail',
       userMessage: userChat('Will fail'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     failed.fail({ code: 'provider_error', message: 'Boom' })
 
@@ -896,10 +898,19 @@ describe('InMemorySessionStore', () => {
         sessionId: session.id,
         requestId: 'req-fail',
         userMessage: userChat('Will fail'),
-        profile: baseProfile,
-        retry: false
+        profile: baseProfile
       })
     ).toThrow('Request ID was already used by a failed run.')
+
+    const retry = {
+      ...input,
+      requestId: 'retry',
+      userMessage: userChat('Will fail'),
+      source: { kind: 'retry' as const, runId: failed.runId }
+    }
+    const retried = store.beginTurn(retry)
+    expect(() => store.beginTurn(retry)).toThrow('Request ID is already in use.')
+    retried.complete(assistantChat('Recovered once'))
   })
 
   it('user runs governance observations and mid-turn compaction when using InMemorySessionStore, then taint constraints folds and leases hold', () => {
@@ -967,8 +978,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'mt-1',
       userMessage: userChat('Turn 1'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     turn1.complete(assistantChat('Turn 1 reply'))
 
@@ -976,8 +986,7 @@ describe('InMemorySessionStore', () => {
       sessionId: session.id,
       requestId: 'mt-2',
       userMessage: userChat('Turn 2'),
-      profile: baseProfile,
-      retry: false
+      profile: baseProfile
     })
     expect(store.hasUnsettledToolOutcomes(session.id)).toBe(false)
     const source = store.getCompactionSource(session.id)

@@ -206,8 +206,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Explain how context projection works.' }]
       },
-      profile,
-      retry: false
+      profile
     })
 
     // Step 1 recorded pre-call while run is still active.
@@ -309,8 +308,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Legacy prompt' }]
       },
-      profile,
-      retry: false
+      profile
     })
     handle.recordModelStep({
       index: 1,
@@ -356,8 +354,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Run multi-step workflow.' }]
       },
-      profile,
-      retry: false
+      profile
     })
 
     const sharedSystemPrompt = `Shared system prompt instructions. ${'Follow every repository invariant carefully. '.repeat(12)}`
@@ -464,8 +461,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Long running turn.' }]
       },
-      profile,
-      retry: false
+      profile
     })
 
     const sharedSystemPrompt = `Retention shared system prompt. ${'Invariant block content. '.repeat(14)}`
@@ -547,8 +543,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Null metadata turn' }]
       },
-      profile,
-      retry: false
+      profile
     })
     legacyTurn.recordModelStep({
       index: 1,
@@ -572,8 +567,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Corrupt blob turn' }]
       },
-      profile,
-      retry: false
+      profile
     })
     turn2.recordContextProjection?.(1, createSnapshot(1, 'Corrupt gzip step'))
     turn2.recordContextProjection?.(2, createSnapshot(2, 'Corrupt json step'))
@@ -663,8 +657,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Main branch prompt' }]
       },
-      profile,
-      retry: false
+      profile
     })
     mainRun.recordContextProjection?.(1, createSnapshot(1, 'Main branch prompt'))
     mainRun.complete({
@@ -691,8 +684,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Forked branch prompt' }]
       },
-      profile,
-      retry: false
+      profile
     })
     forkedRun.recordContextProjection?.(1, createSnapshot(1, 'Forked branch prompt'))
     forkedRun.complete({
@@ -735,8 +727,7 @@ describe('Session context projection persistence', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Inspect auxiliary usage and artifacts.' }]
       },
-      profile,
-      retry: false
+      profile
     })
 
     store.auxiliaryUsage.recordStep({

@@ -3,7 +3,7 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import { describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace } from '../../tools/test-helpers'
 import { createSpecCriticExtension } from './spec-critic'
-import { createTestAgentSession } from '../../__tests__/session-test-helper'
+import { createTestHarness } from '../../testing'
 import { rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -26,7 +26,7 @@ describe('spec-critic', () => {
       ]
     })
     const boilerLines = Array.from({ length: 40 }, (_, idx) => `export const line${idx} = ${idx}`)
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'src/calc.mjs': `${boilerLines.join('\n')}\nexport const add = (a, b) => a - b\n`,
         'test/calc.test.mjs':
@@ -86,7 +86,7 @@ describe('spec-critic', () => {
       ]
     })
 
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'test/app.test.mjs': "import test from 'node:test'\ntest('ok', () => {})\n"
       },
@@ -164,7 +164,7 @@ describe('spec-critic', () => {
     }
 
     const extensionErrors: string[] = []
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'src/app.mjs': 'export const ok = 1\n',
         'test/app.test.mjs': "import test from 'node:test'\ntest('ok', () => {})\n"
@@ -192,7 +192,7 @@ describe('spec-critic', () => {
     try {
       const pendingTurn = testHarness.prompt('Edit app.mjs and finish.')
       await criticStarted
-      testHarness.session.abort()
+      await testHarness.session.abort()
       const turn = await pendingTurn
 
       expect(turn.aborted).toBe(true)
@@ -224,7 +224,7 @@ describe('spec-critic', () => {
       ]
     })
 
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'src/calc.mjs': 'export const add = (a, b) => a - b\n',
         'test/calc.test.mjs':
@@ -294,7 +294,7 @@ describe('spec-critic', () => {
       ]
     })
 
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'src/calc.mjs': 'export const add = (a, b) => a - b\n',
         'test/calc.test.mjs':
@@ -389,7 +389,7 @@ describe('spec-critic', () => {
       '```'
     ].join('\n')
 
-    const harnessWithChallenge = await createTestAgentSession({
+    const harnessWithChallenge = await createTestHarness({
       files: {
         'src/calc.mjs': 'export const add = (a, b) => a - b\n',
         'test/calc.test.mjs':
@@ -427,7 +427,7 @@ describe('spec-critic', () => {
       ]
     })
 
-    const harnessWithoutChallenge = await createTestAgentSession({
+    const harnessWithoutChallenge = await createTestHarness({
       files: {
         'src/calc.mjs': 'export const add = (a, b) => a - b\n',
         'test/calc.test.mjs':
@@ -482,7 +482,7 @@ describe('spec-critic', () => {
       responses: [fauxResponse('{"verdict":"PASS","gaps":[]}')]
     })
 
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: {
         'src/calc.mjs': 'export const add = (a, b) => a - b\n',
         'test/pass.test.mjs':

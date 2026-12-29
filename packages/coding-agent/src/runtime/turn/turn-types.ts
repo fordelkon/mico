@@ -21,7 +21,6 @@ import type {
   StoredSessionTaint,
   StoredSessionTaintUpdate,
   SubagentEventSink,
-  SubagentRunStorePort,
   TurnRunHandle
 } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
@@ -34,14 +33,7 @@ import type { ToolProfile, WorkspaceToolOptions } from '../workspace-tools'
 
 type TurnContextOptions = Omit<
   WorkspaceToolOptions,
-  | 'skills'
-  | 'authorizedSkillIds'
-  | 'memory'
-  | 'mcpTools'
-  | 'observations'
-  | 'getForkContext'
-  | 'getResearchForkContext'
-  | 'includeTools'
+  'skills' | 'authorizedSkillIds' | 'memory' | 'mcpTools' | 'observations' | 'includeTools'
 > & {
   /** Restrict this turn to listed built-ins. Custom tools cannot override them. */
   onlyBuiltInTools?: readonly string[]
@@ -75,9 +67,7 @@ type TurnContextOptions = Omit<
   /** Optional getter for the pre-turn automatic compaction ROI decision. */
   getCompactionDecision?: () => ContextProjectionCompactionDecision | undefined
   sessionId?: string
-  turnId?: string
   sessionState?: SessionTurnState
-  subagentRunStore?: SubagentRunStorePort
   subagentEventSink?: SubagentEventSink
   codeModeStore?: CodeModeStorePort
   codeModeReplay?: CodeModeReplayStorePort

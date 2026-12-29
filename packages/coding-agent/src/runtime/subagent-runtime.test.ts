@@ -7,17 +7,20 @@ import {
   fauxResponse,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import type { SubagentStreamEvent, TurnStreamEvent } from '@mico/protocol'
+import {
+  DEFAULT_SUBAGENT_PROFILES,
+  type SubagentStreamEvent,
+  type TurnStreamEvent
+} from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { WorktreePool } from '../agents/isolation/worktree-pool'
 import { InMemorySubagentRunStore } from '../agents/orchestration'
-import { createAgentSession, workspacePreset } from '../presets'
+import { createAgentSession } from '../presets'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
-import { type AgentHostEvent, createAgentHost } from './agent-host'
 import { CodingAgent } from './coding-agent'
-import { createTestModels, runAgentTurn } from './test-helpers'
+import { collectTurnEvents, createTestModels, runAgentTurn } from './test-helpers'
 
 afterEach(async () => {
   await removeTemporaryPaths()
@@ -48,11 +51,7 @@ describe('runtime multi-agent orchestration wiring', () => {
     const store = new PartialStore()
     let receipt = ''
     const session = await createAgentSession({
-      ...workspacePreset,
       cwd: await createTemporaryWorkspace('mico-partial-batch-'),
-      discoverGuidance: false,
-      discoverSkills: false,
-      approval: 'auto-approve',
       provider: createFauxChatProvider({
         responses: [
           fauxResponse([
@@ -73,6 +72,17 @@ describe('runtime multi-agent orchestration wiring', () => {
       subagents: {
         store,
         provider: createFauxChatProvider({ responses: [fauxResponse('One input.')] })
+      },
+      context: {
+        promptPreset: 'standard',
+        discoverSkills: false,
+        discoverGuidance: false
+      },
+      policy: {
+        approval: 'auto-approve'
+      },
+      tools: {
+        profile: 'full'
       }
     })
     try {
@@ -88,7 +98,7 @@ describe('runtime multi-agent orchestration wiring', () => {
     }
   })
 
-  it('user spawns subagents in AgentHost when running a full turn, then turn stream and host events both emit subagent lifecycle', async () => {
+  it('user delegates when a turn is running, then both streams report worker progress', async () => {
     const cwd = await createTemporaryWorkspace('mico-subagent-stream-')
     await writeFile(join(cwd, 'info.txt'), 'subagent-verified-data\n', 'utf8')
 
@@ -116,9 +126,10 @@ describe('runtime multi-agent orchestration wiring', () => {
     const runStore = new InMemorySubagentRunStore()
     const store = new InMemorySessionStore()
     const created = store.createSession({ cwd })
-    const host = createAgentHost({
-      store,
+    const agent = new CodingAgent({
+      runtime: store,
       models: createTestModels(parentProvider),
+      getTitleOptions: () => ({ enabled: false, instructions: '' }),
       requestApproval: async () => true,
       toolProfile: 'full',
       subagents: {
@@ -127,27 +138,20 @@ describe('runtime multi-agent orchestration wiring', () => {
       }
     })
 
-    const turnSubagentEvents: SubagentStreamEvent[] = []
-    const hostSubagentEvents: Array<Extract<AgentHostEvent, { type: 'subagent.event' }>> = []
-    const finished = Promise.withResolvers<void>()
-
-    const unsubscribe = host.subscribe((event) => {
-      if (event.type === 'turn.stream' && event.event.type === 'subagent') {
-        turnSubagentEvents.push(event.event.event)
-      } else if (event.type === 'subagent.event') {
-        hostSubagentEvents.push(event)
-      } else if (event.type === 'turn.stream' && event.event.type === 'finish') {
-        finished.resolve()
-      }
+    const workerEvents: Array<{ sessionId: string; event: SubagentStreamEvent }> = []
+    const unsubscribe = agent.subscribeSubagentEvents((sessionId, event) => {
+      workerEvents.push({ sessionId, event })
     })
 
     try {
-      await host.submit({
-        type: 'turn.start',
-        sessionId: created.id,
-        text: 'Inspect info.txt using a subagent'
-      })
-      await finished.promise
+      const events = await runAgentTurn(
+        agent,
+        created.id,
+        'inspect',
+        'Inspect info.txt using a subagent'
+      )
+      expect(events.at(-1)?.type).toBe('finish')
+      const turnSubagentEvents = events.flatMap((e) => (e.type === 'subagent' ? [e.event] : []))
 
       expect(turnSubagentEvents.some((e) => e.type === 'run_snapshot')).toBe(true)
       expect(turnSubagentEvents.some((e) => e.type === 'event' && e.event.kind === 'spawned')).toBe(
@@ -156,8 +160,8 @@ describe('runtime multi-agent orchestration wiring', () => {
       expect(
         turnSubagentEvents.some((e) => e.type === 'event' && e.event.kind === 'completed')
       ).toBe(true)
-      expect(hostSubagentEvents.length).toBeGreaterThanOrEqual(turnSubagentEvents.length)
-      expect(hostSubagentEvents.every((e) => e.sessionId === created.id)).toBe(true)
+      expect(workerEvents.map((e) => e.event)).toEqual(expect.arrayContaining(turnSubagentEvents))
+      expect(workerEvents.every((e) => e.sessionId === created.id)).toBe(true)
 
       const storedRuns = runStore.listRuns({ sessionId: created.id })
       expect(storedRuns).toHaveLength(1)
@@ -165,7 +169,8 @@ describe('runtime multi-agent orchestration wiring', () => {
       expect(storedRuns[0]?.summary).toContain('subagent-verified-data')
     } finally {
       unsubscribe()
-      await host.dispose()
+      await agent.drain()
+      agent.dispose()
     }
   })
 
@@ -216,22 +221,8 @@ describe('runtime multi-agent orchestration wiring', () => {
 
     const runStore = new InMemorySubagentRunStore()
     const session = await createAgentSession({
-      ...workspacePreset,
-      discoverGuidance: false,
-      discoverSkills: false,
       provider: parentProvider,
       cwd,
-      approval: 'auto-approve',
-      operations: {
-        read: {
-          async readWindow() {
-            // Release background worker while Step 2's Read executes so it settles before Step 3 prepares.
-            bgGate.resolve()
-            await bgSettled.promise
-            return { text: 'hello\n', linesReturned: 1, hasMore: false }
-          }
-        }
-      },
       subagents: {
         provider: subagentProvider,
         store: runStore,
@@ -239,6 +230,27 @@ describe('runtime multi-agent orchestration wiring', () => {
           emit(event) {
             if (event.type === 'run_snapshot' && event.run.state === 'completed') {
               bgSettled.resolve()
+            }
+          }
+        }
+      },
+      context: {
+        promptPreset: 'standard',
+        discoverSkills: false,
+        discoverGuidance: false
+      },
+      policy: {
+        approval: 'auto-approve'
+      },
+      tools: {
+        profile: 'full',
+        operations: {
+          read: {
+            async readWindow() {
+              // Release background worker while Step 2's Read executes so it settles before Step 3 prepares.
+              bgGate.resolve()
+              await bgSettled.promise
+              return { text: 'hello\n', linesReturned: 1, hasMore: false }
             }
           }
         }
@@ -260,7 +272,7 @@ describe('runtime multi-agent orchestration wiring', () => {
         requests[0]?.messages
       )
       // Durable persisted conversation transcript stays free of transient runtime notices.
-      expect(JSON.stringify(session.getMessages())).not.toContain('BG_FINDING_ALPHA')
+      expect(JSON.stringify(session.history.messages())).not.toContain('BG_FINDING_ALPHA')
     } finally {
       await session.dispose()
     }
@@ -290,20 +302,8 @@ describe('runtime multi-agent orchestration wiring', () => {
       ]
     })
     const session = await createAgentSession({
-      ...workspacePreset,
       cwd,
-      discoverGuidance: false,
-      discoverSkills: false,
       provider: parent,
-      approval: 'auto-approve',
-      operations: {
-        read: {
-          async readWindow() {
-            await resumed.promise
-            return { text: 'read while waiting', linesReturned: 1, hasMore: false }
-          }
-        }
-      },
       subagents: {
         createRunId: () => runId,
         // Separate settlements can share a millisecond.
@@ -316,6 +316,25 @@ describe('runtime multi-agent orchestration wiring', () => {
           emit(event) {
             if (event.type === 'run_snapshot' && event.run.summary === 'RESUMED_FINDING') {
               resumed.resolve()
+            }
+          }
+        }
+      },
+      context: {
+        promptPreset: 'standard',
+        discoverSkills: false,
+        discoverGuidance: false
+      },
+      policy: {
+        approval: 'auto-approve'
+      },
+      tools: {
+        profile: 'full',
+        operations: {
+          read: {
+            async readWindow() {
+              await resumed.promise
+              return { text: 'read while waiting', linesReturned: 1, hasMore: false }
             }
           }
         }
@@ -381,14 +400,21 @@ describe('runtime multi-agent orchestration wiring', () => {
     })
 
     const session = await createAgentSession({
-      ...workspacePreset,
-      discoverGuidance: false,
-      discoverSkills: false,
       provider: parentProvider,
       cwd,
-      approval: 'auto-approve',
       subagents: {
         provider: subagentProvider
+      },
+      context: {
+        promptPreset: 'standard',
+        discoverSkills: false,
+        discoverGuidance: false
+      },
+      policy: {
+        approval: 'auto-approve'
+      },
+      tools: {
+        profile: 'full'
       }
     })
 
@@ -396,7 +422,7 @@ describe('runtime multi-agent orchestration wiring', () => {
       await session.prompt('Run initial explorer')
       expect(capturedRunId).toMatch(/^run_explorer_/)
 
-      const compactResult = await session.compact({ keepRecentTokens: 0 })
+      const compactResult = await session.history.compact({ keepRecentTokens: 0 })
       expect(compactResult.compacted).toBe(true)
 
       const turn2 = await session.prompt('Resume the previous explorer')
@@ -543,7 +569,7 @@ describe('runtime multi-agent orchestration wiring', () => {
     }
   })
 
-  it('user submits AgentHost subagent.control commands when managing workers, then steer, wrap_up, abort, resume, merge, discard, and drain work', async () => {
+  it('user controls workers when managing a session, then merges selected work and drains the rest', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-ctrl-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-ctrl-pool-')
     await writeFile(join(mainCwd, 'alpha.ts'), 'export const a = 1\n', 'utf8')
@@ -677,9 +703,10 @@ describe('runtime multi-agent orchestration wiring', () => {
 
     const store = new InMemorySessionStore()
     const created = store.createSession({ cwd: mainCwd })
-    const host = createAgentHost({
-      store,
+    const agent = new CodingAgent({
+      runtime: store,
       models: createTestModels(parentProvider),
+      getTitleOptions: () => ({ enabled: false, instructions: '' }),
       requestApproval: async () => true,
       toolProfile: 'full',
       subagents: {
@@ -688,24 +715,25 @@ describe('runtime multi-agent orchestration wiring', () => {
       }
     })
 
-    const finished = Promise.withResolvers<void>()
-    const unsubscribe = host.subscribe((event) => {
-      if (event.type === 'turn.stream' && event.event.type === 'finish') {
-        finished.resolve()
-      }
-    })
-
     try {
       // Turn 1 initializes the session's SubagentCoordinator.
-      await host.submit({
-        type: 'turn.start',
-        sessionId: created.id,
-        approvalMode: 'auto',
-        text: 'Initialize session'
-      })
-      await finished.promise
+      const turn = collectTurnEvents()
+      agent.startTurn(
+        {
+          ownerId: 'window-1',
+          request: {
+            requestId: 'init',
+            sessionId: created.id,
+            approvalMode: 'auto',
+            userMessage: { role: 'user', parts: [{ type: 'text', text: 'Initialize session' }] }
+          }
+        },
+        turn.emit
+      )
+      await turn.terminal
+      expect(turn.events.at(-1)?.type).toBe('finish')
 
-      const coordinator = host.agent.getSubagentCoordinator(created.id)
+      const coordinator = agent.getSubagentCoordinator(created.id)
       if (!coordinator) throw new Error('Expected session SubagentCoordinator.')
 
       // 1. Steer a live background worker, then resume it once settled.
@@ -716,35 +744,29 @@ describe('runtime multi-agent orchestration wiring', () => {
       })
       const steerRunId = steerSpawn.runs[0].runId
       await steerStarted.promise
-      const steerRes = await host.submit({
-        type: 'subagent.control',
+      const steerRes = await agent.controlSubagent({
         action: 'steer',
         sessionId: created.id,
         runId: steerRunId,
         message: 'FOCUS_ON_BETA',
         wait: false
       })
-      if (steerRes.type !== 'subagent.controlled' || steerRes.outcome.action !== 'steer') {
-        throw new Error('Expected subagent.controlled steer outcome.')
-      }
-      expect(steerRes.outcome.result.delivery).toBe('steered')
+      expect(steerRes).toMatchObject({ action: 'steer', result: { delivery: 'steered' } })
       steerGate.resolve()
       const steerWaited = await coordinator.wait({ runIds: [steerRunId] })
       expect(steerWaited.completed[0]?.summary).toBe('STEERED_OK')
 
-      const resumeRes = await host.submit({
-        type: 'subagent.control',
+      const resumeRes = await agent.controlSubagent({
         action: 'resume',
         sessionId: created.id,
         runId: steerRunId,
         message: 'RESUME_FOLLOWUP',
         wait: true
       })
-      if (resumeRes.type !== 'subagent.controlled' || resumeRes.outcome.action !== 'resume') {
-        throw new Error('Expected subagent.controlled resume outcome.')
-      }
-      expect(resumeRes.outcome.result.delivery).toBe('resumed')
-      expect(resumeRes.outcome.result.summary).toBe('RESUMED_VIA_CONTROL')
+      expect(resumeRes).toMatchObject({
+        action: 'resume',
+        result: { delivery: 'resumed', summary: 'RESUMED_VIA_CONTROL' }
+      })
 
       // 2. Wrap up a live worker cleanly.
       const wrapSpawn = await coordinator.spawn({
@@ -754,8 +776,7 @@ describe('runtime multi-agent orchestration wiring', () => {
       })
       const wrapRunId = wrapSpawn.runs[0].runId
       await wrapStarted.promise
-      const wrapPromise = host.submit({
-        type: 'subagent.control',
+      const wrapPromise = agent.controlSubagent({
         action: 'wrap_up',
         sessionId: created.id,
         runId: wrapRunId,
@@ -763,11 +784,10 @@ describe('runtime multi-agent orchestration wiring', () => {
       })
       wrapGate.resolve()
       const wrapRes = await wrapPromise
-      if (wrapRes.type !== 'subagent.controlled' || wrapRes.outcome.action !== 'wrap_up') {
-        throw new Error('Expected subagent.controlled wrap_up outcome.')
-      }
-      expect(wrapRes.outcome.result.mode).toBe('wrap_up')
-      expect(wrapRes.outcome.result.summary).toBe('WRAPPED_UP_SUMMARY')
+      expect(wrapRes).toMatchObject({
+        action: 'wrap_up',
+        result: { mode: 'wrap_up', summary: 'WRAPPED_UP_SUMMARY' }
+      })
 
       // 3. Abort a live worker immediately.
       const abortSpawn = await coordinator.spawn({
@@ -777,19 +797,15 @@ describe('runtime multi-agent orchestration wiring', () => {
       })
       const abortRunId = abortSpawn.runs[0].runId
       await abortStarted.promise
-      const abortRes = await host.submit({
-        type: 'subagent.control',
+      const abortRes = await agent.controlSubagent({
         action: 'abort',
         sessionId: created.id,
         runId: abortRunId,
         reason: 'User aborted'
       })
-      if (abortRes.type !== 'subagent.controlled' || abortRes.outcome.action !== 'abort') {
-        throw new Error('Expected subagent.controlled abort outcome.')
-      }
-      expect(abortRes.outcome.result.state).toBe('aborted')
+      expect(abortRes).toMatchObject({ action: 'abort', result: { state: 'aborted' } })
 
-      // 4. Manual worktree merge and discard via subagent.control.
+      // 4. Manual worktree merge and discard.
       const mergeSpawn = await coordinator.spawn({
         role: 'coder',
         task: 'MERGE_ALPHA',
@@ -800,17 +816,15 @@ describe('runtime multi-agent orchestration wiring', () => {
       expect(mergeSpawn.runs[0].state).toBe('waiting_merge')
       expect(await readFile(join(mainCwd, 'alpha.ts'), 'utf8')).toBe('export const a = 1\n')
 
-      const mergeRes = await host.submit({
-        type: 'subagent.control',
+      const mergeRes = await agent.controlSubagent({
         action: 'merge_worktree',
         sessionId: created.id,
         runId: mergeRunId
       })
-      if (mergeRes.type !== 'subagent.controlled' || mergeRes.outcome.action !== 'merge_worktree') {
-        throw new Error('Expected subagent.controlled merge_worktree outcome.')
-      }
-      expect(mergeRes.outcome.result.committed).toBe(true)
-      expect(mergeRes.outcome.result.run.state).toBe('merged')
+      expect(mergeRes).toMatchObject({
+        action: 'merge_worktree',
+        result: { committed: true, run: { state: 'merged' } }
+      })
       expect(await readFile(join(mainCwd, 'alpha.ts'), 'utf8')).toBe('export const a = 2\n')
 
       const discardSpawn = await coordinator.spawn({
@@ -820,21 +834,16 @@ describe('runtime multi-agent orchestration wiring', () => {
         mergePolicy: 'manual'
       })
       const discardRunId = discardSpawn.runs[0].runId
-      const discardRes = await host.submit({
-        type: 'subagent.control',
+      const discardRes = await agent.controlSubagent({
         action: 'discard_worktree',
         sessionId: created.id,
         runId: discardRunId,
         reason: 'Not needed'
       })
-      if (
-        discardRes.type !== 'subagent.controlled' ||
-        discardRes.outcome.action !== 'discard_worktree'
-      ) {
-        throw new Error('Expected subagent.controlled discard_worktree outcome.')
-      }
-      expect(discardRes.outcome.result.discarded).toBe(true)
-      expect(discardRes.outcome.result.run.state).toBe('discarded')
+      expect(discardRes).toMatchObject({
+        action: 'discard_worktree',
+        result: { discarded: true, run: { state: 'discarded' } }
+      })
       expect(await readFile(join(mainCwd, 'beta.ts'), 'utf8')).toBe('export const b = 1\n')
 
       // 5. CodingAgent.drain() drains active background workers cleanly.
@@ -846,19 +855,18 @@ describe('runtime multi-agent orchestration wiring', () => {
       await drainStarted.promise
       expect(coordinator.activeWorkerCount).toBe(1)
 
-      await host.drain()
+      await agent.drain()
       expect(coordinator.activeWorkerCount).toBe(0)
-      const drainedRuns = await host.agent.listSubagentRuns(created.id)
+      const drainedRuns = await agent.listSubagentRuns(created.id)
       expect(drainedRuns.find((r) => r.runId === drainSpawn.runs[0].runId)?.state).toBe('aborted')
     } finally {
-      unsubscribe()
-      await host.dispose()
+      agent.dispose()
       await worktreePool.cleanupAll()
     }
   })
 
-  it('user supplies SessionStore.subagentRuns or legacy policy fields when running turns, then store wires and disableResearch gates tools', async () => {
-    const cwd = await createTemporaryWorkspace('mico-subagent-store-compat-')
+  it('user disables workers when a custom role finishes, then its report persists', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-store-')
     const customRunStore = new InMemorySubagentRunStore()
     const baseStore = new InMemorySessionStore()
     const created = baseStore.createSession({ cwd })
@@ -873,7 +881,7 @@ describe('runtime multi-agent orchestration wiring', () => {
           fauxToolCall(
             'SpawnAgent',
             { role: 'security-audit', task: 'Audit workspace security' },
-            'spawn-legacy-role'
+            'spawn-audit'
           )
         ]),
         fauxResponse('Audit complete.'),
@@ -881,57 +889,43 @@ describe('runtime multi-agent orchestration wiring', () => {
       ]
     })
 
-    let disableResearch = false
-    const host = createAgentHost({
+    let enabled = true
+    const agent = new CodingAgent({
       runtime: storeWithSubagentRuns,
+      getTitleOptions: () => ({ enabled: false, instructions: '' }),
       models: createTestModels(parentProvider),
       requestApproval: async () => true,
       toolProfile: 'full',
-      resolveTurnPolicy: () => ({
-        disableResearch,
-        researchRoles: [
+      subagents: {
+        profiles: [
           {
+            ...DEFAULT_SUBAGENT_PROFILES.explorer,
             id: 'security-audit',
             name: 'Security Audit',
             instructions: 'Check security boundaries.'
           }
         ],
-        resolveResearchProvider: (roleId) =>
-          roleId === 'security-audit'
+        resolveProvider: (profile) =>
+          profile.id === 'security-audit'
             ? { provider: roleProvider, modelKey: 'audit-model' }
             : undefined
-      })
-    })
-
-    let turnDone = Promise.withResolvers<void>()
-    const unsubscribe = host.subscribe((event) => {
-      if (event.type === 'turn.stream' && event.event.type === 'finish') {
-        turnDone.resolve()
-      }
+      },
+      resolveTurnPolicy: () => ({ subagents: { enabled } })
     })
 
     try {
-      await host.submit({
-        type: 'turn.start',
-        sessionId: created.id,
-        text: 'Run legacy security-audit role'
-      })
-      await turnDone.promise
+      const first = await runAgentTurn(agent, created.id, 'audit', 'Run the security-audit role')
+      expect(first.at(-1)?.type).toBe('finish')
 
       const persisted = customRunStore.listRuns({ sessionId: created.id })
       expect(persisted).toHaveLength(1)
       expect(persisted[0]?.role).toBe('security-audit')
       expect(persisted[0]?.summary).toBe('CUSTOM_ROLE_RESULT')
 
-      // When disableResearch is true in policy, subagent tools are omitted on that turn.
-      disableResearch = true
-      turnDone = Promise.withResolvers<void>()
-      await host.submit({
-        type: 'turn.start',
-        sessionId: created.id,
-        text: 'Run without subagents'
-      })
-      await turnDone.promise
+      enabled = false
+      const second = await runAgentTurn(agent, created.id, 'no-agents', 'Run without subagents')
+      expect(second.at(-1)?.type).toBe('finish')
+      expect(customRunStore.listRuns({ sessionId: created.id })).toEqual(persisted)
 
       const disabledReqTools = parentProvider
         .getState()
@@ -942,8 +936,8 @@ describe('runtime multi-agent orchestration wiring', () => {
       expect(disabledReqTools).not.toContain('WaitAgents')
       expect(disabledReqTools).not.toContain('StopAgent')
     } finally {
-      unsubscribe()
-      await host.dispose()
+      await agent.drain()
+      agent.dispose()
     }
   })
 

@@ -1,6 +1,8 @@
 import {
   type ChatUserMessage,
   type ContextMeasurement,
+  decodeToolOutputDeltaData,
+  queuedTurnRequestId,
   type SessionExecutionModes,
   type SteeringReceipt,
   type ThinkingSelection,
@@ -16,12 +18,7 @@ import {
 import type { MicoUIMessage } from '@renderer/types/chat'
 import type { ChatAPI } from '@shared/ipc/contracts'
 import type { ChatTransport, UIMessageChunk } from 'ai'
-import {
-  decodeToolOutputDeltaData,
-  decodeToolPermissionData,
-  FOLLOW_UP_PREFIX,
-  parseFollowUpId
-} from './tool-permission-decoder'
+import { decodeToolPermissionData, parseFollowUpId } from './tool-permission-decoder'
 
 type CoalesceableStreamDeltaChunk =
   | Extract<UIMessageChunk, { type: 'text-delta' }>
@@ -169,10 +166,11 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
   async sendMessages(
     options: Parameters<ChatTransport<MicoUIMessage>['sendMessages']>[0]
   ): Promise<ReadableStream<UIMessageChunk>> {
-    const requestId =
+    const itemId =
       options.trigger === 'submit-message' && options.body && 'followUpId' in options.body
-        ? FOLLOW_UP_PREFIX + parseFollowUpId(options.body.followUpId)
-        : crypto.randomUUID()
+        ? parseFollowUpId(options.body.followUpId)
+        : undefined
+    const requestId = itemId === undefined ? crypto.randomUUID() : queuedTurnRequestId(itemId)
     const thinkingEffort = this.#getThinkingEffort()
     const executionModes = this.#getExecutionModes?.()
     let stop: (() => void) | undefined
@@ -264,11 +262,11 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
             }
             if (event.chunk.type === 'data-tool-output-delta') {
               const outputDelta = decodeToolOutputDeltaData(event.chunk.data)
-              if (outputDelta) {
-                activeToolOutputIds.add(outputDelta.toolCallId)
-                appendToolOutputDelta(outputDelta.toolCallId, outputDelta.stream, outputDelta.delta)
-                return
-              }
+              if (!outputDelta) return
+              const { toolCallId, stream, delta, nestedCall } = outputDelta
+              activeToolOutputIds.add(toolCallId)
+              appendToolOutputDelta(toolCallId, stream, delta, nestedCall)
+              return
             }
             if (event.chunk.type === 'data-tool-permission') {
               const permission = decodeToolPermissionData(event.chunk.data)
@@ -367,8 +365,9 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
               )
               return
             }
-            request.retry = true
-            request.retryRunId = retryRunId
+            request.source = { kind: 'retry', runId: retryRunId }
+          } else if (itemId !== undefined) {
+            request.source = { kind: 'queued', itemId }
           }
           void this.#api.startTurn(request).catch(() => {
             if (!active) return

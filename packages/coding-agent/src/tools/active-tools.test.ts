@@ -1,6 +1,6 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createTestAgentSession } from '../__tests__/session-test-helper'
+import { createTestHarness } from '../testing'
 import { createAgentSession } from '../presets/create-agent-session'
 import { createMcpTools, type McpTool } from './mcp-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
@@ -32,13 +32,17 @@ describe('active-tools MCP annotation gating and predicates', () => {
 
   async function runMcpAttempt(tool: McpTool, approved: boolean) {
     const input = { serverId: SERVER_ID, tool: tool.name, arguments: {} }
-    const testSession = await createTestAgentSession({
-      approval: async () => approved,
-      customTools: createMcpTools([tool]).map((registered) => ({
-        ...registered,
-        maxHistoryOutputBytes: 128
-      })),
-      responses: [fauxResponse([fauxToolCall('CallMcpTool', input, 'add')]), fauxResponse('Done.')]
+    const testSession = await createTestHarness({
+      responses: [fauxResponse([fauxToolCall('CallMcpTool', input, 'add')]), fauxResponse('Done.')],
+      policy: {
+        approval: async () => approved
+      },
+      tools: {
+        customTools: createMcpTools([tool]).map((registered) => ({
+          ...registered,
+          maxHistoryOutputBytes: 128
+        }))
+      }
     })
     try {
       const result = await testSession.prompt('Request a label and follow my procedure for denial.')
@@ -145,16 +149,22 @@ describe('active-tools MCP annotation gating and predicates', () => {
     const session = await createAgentSession({
       provider,
       cwd,
-      toolProfile: 'full',
-      cacheRetention: 'short',
-      approval: 'auto-approve',
-      mcp: {
-        snapshot: () => [
-          readTool.tool,
-          safeWriteTool.tool,
-          destructiveTool.tool,
-          unannotatedTool.tool
-        ]
+      tools: {
+        profile: 'full',
+        mcp: {
+          snapshot: () => [
+            readTool.tool,
+            safeWriteTool.tool,
+            destructiveTool.tool,
+            unannotatedTool.tool
+          ]
+        }
+      },
+      context: {
+        cacheRetention: 'short'
+      },
+      policy: {
+        approval: 'auto-approve'
       }
     })
 
@@ -165,7 +175,7 @@ describe('active-tools MCP annotation gating and predicates', () => {
       const initialSystem = JSON.stringify(initialReq?.messages[0])
 
       // Enter 'plan' phase: readOnlyOnly allows get_issue and blocks write, destructive, and unannotated tools.
-      session.setMcpAnnotationGate({ readOnlyOnly: true, phase: 'plan' })
+      session.tools.setMcpAnnotationGate({ readOnlyOnly: true, phase: 'plan' })
       const planTurn = await session.prompt('Run plan checks.')
       const planReq = provider.getState().requests[1]
       expect(JSON.stringify(planReq?.tools)).toBe(initialToolsJson)
@@ -185,7 +195,7 @@ describe('active-tools MCP annotation gating and predicates', () => {
       expect(unannotatedTool.callSpy).not.toHaveBeenCalled()
 
       // Switch to 'review' phase: excludeDestructive allows add_label but blocks delete_repo.
-      session.setMcpAnnotationGate({ excludeDestructive: true, phase: 'review' })
+      session.tools.setMcpAnnotationGate({ excludeDestructive: true, phase: 'review' })
       const reviewTurn = await session.prompt('Run review actions.')
       const reviewReq = provider.getState().requests[3]
       expect(JSON.stringify(reviewReq?.tools)).toBe(initialToolsJson)
@@ -199,7 +209,7 @@ describe('active-tools MCP annotation gating and predicates', () => {
       expect(destructiveTool.callSpy).not.toHaveBeenCalled()
 
       // Clear gate: destructive tool is permitted again while Token-0 stays unchanged.
-      session.setMcpAnnotationGate(null)
+      session.tools.setMcpAnnotationGate(null)
       const liftedTurn = await session.prompt('Clean up repo.')
       const liftedReq = provider.getState().requests[5]
       expect(JSON.stringify(liftedReq?.tools)).toBe(initialToolsJson)
@@ -227,16 +237,22 @@ describe('active-tools MCP annotation gating and predicates', () => {
     const session = await createAgentSession({
       provider,
       cwd,
-      toolProfile: 'minimal',
-      cacheRetention: 'short',
-      approval: 'auto-approve'
+      tools: {
+        profile: 'minimal'
+      },
+      context: {
+        cacheRetention: 'short'
+      },
+      policy: {
+        approval: 'auto-approve'
+      }
     })
 
     try {
       await session.prompt('Warm up.')
       const beforeReq = provider.getState().requests[0]
 
-      session.setToolCallPredicate(
+      session.tools.setPredicate(
         (ctx) =>
           ctx.toolName === 'Bash'
             ? { action: 'block', reason: 'Bash is disabled during dry-run phase.' }
@@ -256,7 +272,7 @@ describe('active-tools MCP annotation gating and predicates', () => {
       expect(blockedTurn.toolTraces[0]?.output).toContain('Bash is disabled during dry-run phase.')
 
       session.reset()
-      expect(session.getMcpAnnotationGate()).toBeNull()
+      expect(session.tools.getMcpAnnotationGate()).toBeNull()
       const afterReset = await session.prompt('Run bash after reset.')
       expect(afterReset.toolTraces[0]?.isError).toBe(false)
       expect(afterReset.toolTraces[0]?.output.trim()).toBe('hi')

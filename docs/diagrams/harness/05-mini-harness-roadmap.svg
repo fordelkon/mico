@@ -194,10 +194,9 @@
       <rect x="66" y="348" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
       <text x="66" y="384.5" class="node-title">Minimal session</text>
-      <text x="66" y="403.5" class="node-subtitle">Set cwd and provider. Keep approval requests closed by</text>
-      <text x="66" y="418.0" class="node-subtitle">default.</text>
-      <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="439.7" class="node-code">createAgentSession</text>
+      <text x="66" y="403.5" class="node-subtitle">Pass provider and cwd, then call prompt() on the session.</text>
+      <rect x="66" y="413.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="425.2" class="node-code">createAgentSession</text>
     </g>
     <g id="n-l3">
       <rect x="52" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -205,10 +204,9 @@
       <rect x="66" y="514" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L3</text>
       <text x="66" y="550.5" class="node-title">Workspace session</text>
-      <text x="66" y="569.5" class="node-subtitle">Use one session factory. Select tools, guidance and skill</text>
-      <text x="66" y="584.0" class="node-subtitle">discovery.</text>
-      <rect x="66" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="605.7" class="node-code">AgentSessionOptions</text>
+      <text x="66" y="569.5" class="node-subtitle">Configure tools, policy, context, storage and limits.</text>
+      <rect x="66" y="579.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="591.2" class="node-code">SessionOptions</text>
     </g>
     <g id="n-l4">
       <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -269,8 +267,8 @@
       <rect x="466" y="812" width="48" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="824.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Trials</text>
       <text x="466" y="848.5" class="node-title">Exercise the same loop</text>
-      <text x="466" y="867.5" class="node-subtitle">The isolated test helper chooses automatic approval and a</text>
-      <text x="466" y="882.0" class="node-subtitle">faux provider.</text>
+      <text x="466" y="867.5" class="node-subtitle">Tests use a scripted provider and default to</text>
+      <text x="466" y="882.0" class="node-subtitle">auto-approval.</text>
       <rect x="466" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="903.7" class="node-code">createAgentSession</text>
     </g>
@@ -351,6 +349,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 23 verified source files</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 25 verified source files</text>
   </g>
 </svg>

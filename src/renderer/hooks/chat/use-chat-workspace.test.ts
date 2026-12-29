@@ -419,7 +419,10 @@ describe('useChatWorkspaceState', () => {
     await act(async () => prior?.swap(first.id, second.id))
     expect(api.sessions.followUps).not.toHaveBeenCalled()
     expect(result.current.responses.followUps?.items).toEqual([second])
-    expect(api.startedRequests[0].requestId).toBe('follow-up:first')
+    expect(api.startedRequests[0]).toMatchObject({
+      requestId: 'follow-up:first',
+      source: { kind: 'queued', itemId: first.id }
+    })
   })
 
   it.each(['stop', 'error', 'host cancellation'])(
@@ -564,6 +567,7 @@ describe('useChatWorkspaceState', () => {
     expect(api.startedRequests[1]).toMatchObject({
       sessionId: 'session-new',
       requestId: `follow-up:${sentId}`,
+      source: { kind: 'queued', itemId: sentId },
       userMessage: { role: 'user', parts: [{ type: 'text', text: 'Next' }] }
     })
     act(() => api.emit({ type: 'finish', requestId: api.startedRequests[1].requestId }))
@@ -1670,7 +1674,7 @@ describe('useChatWorkspaceState', () => {
     await waitFor(() => expect(api.startedRequests).toHaveLength(1))
     expect(api.startedRequests[0]).toMatchObject({
       sessionId: 'session-1',
-      retry: true,
+      source: { kind: 'retry', runId: 'failed-run' },
       userMessage: {
         role: 'user',
         parts: [{ type: 'document', name: 'index.ts', text: 'export {}' }]

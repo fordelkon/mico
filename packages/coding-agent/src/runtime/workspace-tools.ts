@@ -1,64 +1,31 @@
 import type { TelemetryContext } from '@mico/agent-core'
-import type { CacheRetention, ChatProvider, ThinkingSelection } from '@mico/ai-providers'
+import type { CacheRetention } from '@mico/ai-providers'
 import {
-  BUILTIN_SUBAGENT_PROFILES,
-  type CodeModeExecutionEvent,
   type CodeModeLoadout,
   canDelegateAtDepth,
   hasMutatingSubagentTool,
   type SandboxMode,
-  type SandboxNetworkPolicy,
-  type SubagentProfile
+  type SandboxNetworkPolicy
 } from '@mico/protocol'
-import type { FileLeaseRegistry } from '../agents/isolation/file-leases'
-import type {
-  WorktreePool,
-  WorktreeWorkerBashOperationsOptions
-} from '../agents/isolation/worktree-pool'
-import {
-  createSubagentTools,
-  type OrchestratedSubagentProvider,
-  type OrchestrationAfterDelegateContext,
-  type OrchestrationAfterDelegateDecision,
-  type OrchestrationBeforeDelegateContext,
-  type OrchestrationBeforeDelegateDecision,
-  type OrchestrationRootEvidence,
-  type SharedOrchestrationTreeState,
-  SubagentCoordinator,
-  type SubagentCoordinatorOptions,
-  type SubagentForkContext,
-  type SubagentPatchOptions,
-  type Tier1AuthorizationContext,
-  type Tier1AuthorizationDecision
-} from '../agents/orchestration'
+import { createSubagentTools, SubagentCoordinator } from '../agents/orchestration'
 import type { TurnObservations } from '../context/observations'
 import { rememberDenials } from '../governance/policy'
-import type { IfcTaintFlags } from '../governance/policy/ifc-sink-policy'
 import type { SandboxPosture } from '../governance/sandbox'
 import {
   type CodeModeAgentOp,
-  type CodeModeDeterministicConfig,
-  type CodeModeExecutionLimits,
   type CodeModePromptSummary,
-  type CodeModeReplayLog,
-  type CodeModeSandboxExecutor,
-  type CodeModeUnifiedRpcRequest,
-  renderCodeModePromptSummary,
   resolvePreparedCodeModeCatalog
 } from '../governance/sandbox/code-mode'
 import type { MemoryContext } from '../memory/schema'
-import type { CodeModeReplayStorePort, CodeModeStorePort } from '../ports/code-mode'
 import type { ToolProfile } from '../ports/execution-policy'
-import type { SubagentEventSink } from '../ports/subagent-events'
 import type { AgentOrchestrationPort } from '../ports/subagent-orchestrator'
-import type { SubagentRunStorePort } from '../ports/subagent-run-store'
 import type { SkillSnapshot } from '../skills/snapshot'
 import { createBashTool } from '../tools/bash-tool'
 import {
-  type CodeModeEditPlanStore,
   createEditPlanTools,
   createRunCodeTool,
   createStepApprovalBridge,
+  type EditPlanToolsOptions,
   type RunCodeToolOptions
 } from '../tools/code-mode'
 import { type RegisteredAgentTool, registerTool } from '../tools/contract'
@@ -93,168 +60,27 @@ import {
 } from '../tools/task-graph-tool'
 import { createTaskProgressTools, type TaskProgress } from '../tools/task-progress-tool'
 import { createInMemoryCodeModeStore } from './session-runtime'
+import { hasWritableSubagentProfile, type SubagentWiringOptions } from './subagent-options'
 
 const CODE_ONLY_OUTER_TOOLS = new Set(['RunCode', 'ReadToolResult', 'FoldContext'])
 
-type WorkspaceCodeModeApprovalReplayOptions = {
-  readonly enabled?: boolean
-  readonly maxEpochs?: number
-  readonly deterministic?: CodeModeDeterministicConfig
-  readonly replayLog?: CodeModeReplayLog<CodeModeUnifiedRpcRequest>
-}
-
-type WorkspaceCodeModeEditPlanOptions = {
-  readonly enabled?: boolean
-  readonly store?: CodeModeEditPlanStore
-  readonly contentTracker?: FileContentTracker
-  readonly allowProtectedPaths?: boolean
-  readonly useGitSnapshotBackup?: boolean
-}
-
-type WorkspaceCodeModeOptions = {
-  /**
-   * Code Mode tool loadout:
-   * - `'off'`: disable `RunCode`.
-   * - `'hybrid'` (default when `toolProfile === 'full'` and `cwd` exists): expose normal
-   *   workspace tools + `RunCode`.
-   * - `'code-only'`: expose ONLY `RunCode`, `ReadToolResult`, and `FoldContext` at Token 0,
-   *   while all other workspace/MCP/subagent tools remain callable inside `RunCode`.
-   */
-  loadout?: CodeModeLoadout
-  /** Legacy boolean switch mapped to `'hybrid'` (`true`) or `'off'` (`false`). */
-  enabled?: boolean
-  executor?: CodeModeSandboxExecutor<CodeModeUnifiedRpcRequest>
-  limits?: CodeModeExecutionLimits
-  maxEpochs?: number
-  deterministic?: CodeModeDeterministicConfig
-  replayLog?: CodeModeReplayLog<CodeModeUnifiedRpcRequest>
-  store?: CodeModeStorePort
-  replayStore?: CodeModeReplayStorePort
-  getInitialTaint?: () => Partial<IfcTaintFlags> | undefined
-  onTaintObserved?: (summary: IfcTaintFlags) => void
-  onCodeModeEvent?: (event: CodeModeExecutionEvent) => void
-  approvalReplay?: WorkspaceCodeModeApprovalReplayOptions
-  editPlan?: WorkspaceCodeModeEditPlanOptions
-}
-
-type SubagentWiringOptions = {
-  readonly enabled?: boolean
-  readonly sessionId?: string
-  readonly provider?: ChatProvider
-  readonly coordinator?: AgentOrchestrationPort
-  readonly onCoordinatorCreated?: (coordinator: SubagentCoordinator) => void
-  readonly store?: SubagentRunStorePort
-  readonly taskGraphStore?: TaskGraphStore
-  readonly eventSink?: SubagentEventSink
-  readonly sharedTreeState?: SharedOrchestrationTreeState
-  readonly worktreePool?: WorktreePool
-  readonly fileLeases?: FileLeaseRegistry
-  readonly worktreeBash?: WorktreeWorkerBashOperationsOptions
-  readonly patchTransaction?: SubagentPatchOptions
-  readonly currentDepth?: number
-  readonly maxDelegationDepth?: number
-  readonly maxActiveWorkers?: number
-  readonly turnLimits?: SubagentCoordinatorOptions['turnLimits']
-  readonly foregroundOnly?: boolean
-  /** The host sets worker budgets and coordinates launches for model-driven assignments. */
-  readonly managedDelegation?: boolean
-  /** Opaque fingerprint of host permissions not visible through the tool registry. */
-  readonly noticePermissionKey?: string
-  /** Prompt guidance only. Tool availability is controlled by enabled and the tool allowlist. */
-  readonly delegationMode?: 'auto' | 'explicit'
-  readonly callerCanDelegate?: SubagentCoordinatorOptions['callerCanDelegate']
-  readonly profiles?: readonly SubagentProfile[]
-  readonly replaceBuiltInProfiles?: boolean
-  readonly resolveProvider?: SubagentCoordinatorOptions['resolveProvider']
-  readonly allowFork?: boolean
-  readonly forkStaggerMs?: number
-  readonly delay?: SubagentCoordinatorOptions['delay']
-  readonly foregroundPromoteAfterMs?: number
-  readonly defaultMaxOutputTokens?: number
-  readonly stepStallTimeoutMs?: number
-  readonly maxAttempts?: number
-  readonly retryDelayMs?: number
-  readonly dontAsk?: boolean
-  readonly getForkContext?: () => SubagentForkContext | undefined
-  readonly outputValidator?: SubagentCoordinatorOptions['outputValidator']
-  readonly textGeneration?: SubagentCoordinatorOptions['textGeneration']
-  readonly createChildRegistry?: SubagentCoordinatorOptions['createChildRegistry']
-  readonly onSpillArtifact?: SubagentCoordinatorOptions['onSpillArtifact']
-  readonly resolveMcpToolAnnotations?: SubagentCoordinatorOptions['resolveMcpToolAnnotations']
-  readonly authorizeTier1Manifests?: (
-    context: Tier1AuthorizationContext
-  ) => Promise<Tier1AuthorizationDecision> | Tier1AuthorizationDecision
-  readonly onBeforeDelegate?: (
-    context: OrchestrationBeforeDelegateContext
-  ) =>
-    | Promise<OrchestrationBeforeDelegateDecision | void>
-    | OrchestrationBeforeDelegateDecision
-    | void
-  readonly onAfterDelegate?: (
-    context: OrchestrationAfterDelegateContext
-  ) =>
-    | Promise<OrchestrationAfterDelegateDecision | void>
-    | OrchestrationAfterDelegateDecision
-    | void
-  readonly rootEvidence?: OrchestrationRootEvidence
-  readonly getRootEvidence?: () => OrchestrationRootEvidence | undefined
-  readonly createRunId?: SubagentCoordinatorOptions['createRunId']
-  readonly createWorkerId?: SubagentCoordinatorOptions['createWorkerId']
-  readonly now?: SubagentCoordinatorOptions['now']
-  readonly parentRunId?: string
-  readonly getParentRunId?: () => string | undefined
-}
-
-/** @deprecated Use `SubagentWiringOptions` instead. Retained temporarily for desktop host migration. */
-type LegacyResearchLimits = {
-  readonly maxTasks?: number
-  readonly maxSteps?: number
-  readonly timeoutMs?: number
-  readonly allowFork?: boolean
-  readonly instructions?: string
-}
-
-/** @deprecated Use `SubagentWiringOptions.profiles` instead. Retained temporarily for desktop host migration. */
-type LegacyResearchRoleDefinition = {
-  readonly id: string
-  readonly name: string
-  readonly instructions: string
-  readonly defaultMode?: 'isolated' | 'fork'
-  readonly modelKey?: string
-  readonly thinkingEffort?: ThinkingSelection
-}
-
-/** @deprecated Use `SubagentWiringOptions.resolveProvider` instead. Retained temporarily for desktop host migration. */
-type LegacyResolvedResearchProvider = {
-  readonly provider: ChatProvider
-  readonly providerId?: string
-  readonly modelId?: string
-  readonly modelKey?: string
-  readonly thinkingEffort?: ThinkingSelection
-}
-
-/** @deprecated Use `SubagentWiringOptions` (`subagents`) instead. Retained temporarily for desktop host migration. */
-type WorkspaceDelegateTaskOptions = {
-  readonly enabled?: boolean
-  readonly provider?: ChatProvider
-  readonly profiles?: readonly SubagentProfile[]
-  readonly replaceBuiltInProfiles?: boolean
-  readonly resolveProvider?: SubagentCoordinatorOptions['resolveProvider']
-  readonly currentDepth?: number
-  readonly maxDelegationDepth?: number
-  readonly callerCanDelegate?: SubagentCoordinatorOptions['callerCanDelegate']
-  readonly allowFork?: boolean
-  readonly dontAsk?: boolean
-  readonly createChildRegistry?: SubagentCoordinatorOptions['createChildRegistry']
-  readonly onSpillArtifact?: SubagentCoordinatorOptions['onSpillArtifact']
-  readonly worktreePool?: WorktreePool
-  readonly fileLeases?: FileLeaseRegistry
-  readonly worktreeBash?: WorktreeWorkerBashOperationsOptions
-  readonly patchTransaction?: SubagentPatchOptions
-  readonly onBeforeDelegate?: SubagentCoordinatorOptions['onBeforeDelegate']
-  readonly onAfterDelegate?: SubagentCoordinatorOptions['onAfterDelegate']
-  readonly rootEvidence?: OrchestrationRootEvidence
-  readonly getRootEvidence?: () => OrchestrationRootEvidence | undefined
+type WorkspaceCodeModeOptions = Pick<
+  RunCodeToolOptions,
+  | 'executor'
+  | 'limits'
+  | 'maxEpochs'
+  | 'deterministic'
+  | 'replayLog'
+  | 'store'
+  | 'replayStore'
+  | 'onCodeModeEvent'
+> & {
+  /** Full workspaces default to hybrid. Code-only narrows the outer catalog. */
+  readonly loadout?: CodeModeLoadout
+  readonly editPlan?: Pick<
+    EditPlanToolsOptions,
+    'store' | 'contentTracker' | 'allowProtectedPaths' | 'useGitSnapshotBackup'
+  > & { readonly enabled?: boolean }
 }
 
 type WorkspaceToolOptions = ToolRegistryOptions & {
@@ -269,32 +95,16 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   subagents?: SubagentWiringOptions
   onCodeModeAgentTools?: (names: readonly string[]) => void
   onCodeModePromptSummary?: (summary: CodeModePromptSummary) => void
-  getForkContext?: () => SubagentForkContext | undefined
-  /** @deprecated Pass `subagents.provider` instead. */
-  researchProvider?: ChatProvider
-  /** @deprecated Pass `subagents` options instead. */
-  researchLimits?: LegacyResearchLimits
-  /** @deprecated Pass `subagents.profiles` instead. */
-  researchRoles?: readonly LegacyResearchRoleDefinition[]
-  /** @deprecated Pass `subagents.resolveProvider` instead. */
-  resolveResearchProvider?: (roleId?: string) => LegacyResolvedResearchProvider | undefined
   parentModelKey?: string
-  /** @deprecated Use `subagents.turnLimits.maxTotalWorkerTokens` instead. */
-  maxTotalWorkerTokens?: number
-  /** @deprecated Use `subagents.turnLimits.maxConsecutiveFailures` instead. */
-  maxConsecutiveResearchFailures?: number
   projectInstructions?: string
   cacheRetention?: CacheRetention
-  /** @deprecated Pass `getForkContext` or `subagents.getForkContext` instead. */
-  getResearchForkContext?: () => SubagentForkContext | undefined
   telemetry?: TelemetryContext
   readTaskProgress?: () => TaskProgress | null
   taskGraphStore?: TaskGraphStore
-  getProgramInitialTaint?: () => Partial<IfcTaintFlags> | undefined
-  onProgramTaintObserved?: (summary: IfcTaintFlags) => void
+  /** Workers and RunCode inherit the same information-flow constraints. */
+  getInitialTaint?: RunCodeToolOptions['getInitialTaint']
+  onTaintObserved?: RunCodeToolOptions['onTaintObserved']
   codeMode?: WorkspaceCodeModeOptions
-  /** @deprecated Pass `subagents` instead. */
-  delegateTask?: WorkspaceDelegateTaskOptions
   /** Optional inner interceptor override (sharing runtime before/after hooks with side-channel hint capture). */
   codeModeInterceptors?: ToolInterceptors
   drainProgramHints?: (parentToolCallId: string) => readonly string[]
@@ -316,67 +126,7 @@ function resolveEffectiveCodeModeLoadout(
   codeMode: WorkspaceCodeModeOptions | undefined
 ): CodeModeLoadout {
   if (profile !== 'full' || !cwd) return 'off'
-  if (codeMode?.loadout !== undefined) return codeMode.loadout
-  if (codeMode?.enabled === false) return 'off'
-  if (codeMode?.enabled === true) return 'hybrid'
-  return 'hybrid'
-}
-
-/**
- * Returns true when at least one configured subagent profile carries mutating tools
- * and the turn is not restricted to foreground-only or read-only execution.
- */
-function hasWritableSubagentProfile(
-  subagents: SubagentWiringOptions | undefined,
-  legacyDelegate: WorkspaceDelegateTaskOptions | undefined,
-  sandboxMode: SandboxMode | undefined
-): boolean {
-  if (subagents?.foregroundOnly === true) return false
-  if (sandboxMode === 'read-only') return false
-  const replaceBuiltIn =
-    subagents?.replaceBuiltInProfiles ?? legacyDelegate?.replaceBuiltInProfiles ?? false
-  const profiles = subagents?.profiles ?? legacyDelegate?.profiles
-  if (replaceBuiltIn) {
-    return (profiles ?? []).some((profile) => hasMutatingSubagentTool(profile.allowedTools))
-  }
-  const merged = new Map<string, SubagentProfile>()
-  for (const builtIn of BUILTIN_SUBAGENT_PROFILES) {
-    merged.set(builtIn.id, builtIn)
-  }
-  if (profiles) {
-    for (const custom of profiles) {
-      merged.set(custom.id, custom)
-    }
-  }
-  return [...merged.values()].some((profile) => hasMutatingSubagentTool(profile.allowedTools))
-}
-
-function mapLegacyResearchRolesToProfiles(
-  roles: readonly LegacyResearchRoleDefinition[],
-  limits?: LegacyResearchLimits
-): SubagentProfile[] {
-  const maxSteps =
-    limits?.maxSteps !== undefined && limits.maxSteps > 0 ? Math.floor(limits.maxSteps) : 6
-  const timeoutMs =
-    limits?.timeoutMs !== undefined && limits.timeoutMs > 0 ? Math.floor(limits.timeoutMs) : 120_000
-  return roles.map((role) => ({
-    id: role.id,
-    name: role.name,
-    description: `Read-only research role (${role.name}).`,
-    instructions: role.instructions,
-    allowedTools: ['Read', 'Glob', 'Grep', 'RunCode', 'ReadToolResult'],
-    mcpGate: { readOnlyOnly: true, excludeDestructive: true },
-    contextMode: role.defaultMode ?? 'isolated',
-    approvalMode: 'ask',
-    sandboxMode: 'read-only',
-    modelKey: role.modelKey,
-    thinkingEffort: role.thinkingEffort,
-    maxSteps,
-    maxToolCalls: 16,
-    maxInputTokens: 48_000,
-    timeoutMs,
-    canDelegate: false
-  }))
+  return codeMode?.loadout ?? 'hybrid'
 }
 
 function mergeCustomTools(
@@ -538,10 +288,9 @@ function createWorkspaceTools(
         })()
       : undefined
 
-  let editPlanRegistered: RegisteredAgentTool[] = []
   let baseTools: RegisteredAgentTool[] = []
   let taskEvidenceVerifier: TaskGraphEvidenceVerifier | undefined
-  const effectiveTaskGraphStore = options.taskGraphStore ?? options.subagents?.taskGraphStore
+  const { subagents = {}, taskGraphStore, sessionId = 'workspace-session' } = options
   if (cwd) {
     const contentTracker = options.contentTracker ?? new FileContentTracker()
     const readTool = registerTool(
@@ -603,8 +352,7 @@ function createWorkspaceTools(
           allowProtectedPaths: options.codeMode?.editPlan?.allowProtectedPaths,
           useGitSnapshotBackup: options.codeMode?.editPlan?.useGitSnapshotBackup
         })
-        editPlanRegistered = [registerTool(planEditsTool), registerTool(applyEditPlanTool)]
-        baseTools.push(...editPlanRegistered)
+        baseTools.push(registerTool(planEditsTool), registerTool(applyEditPlanTool))
       }
       if (readToolResultTool) baseTools.push(readToolResultTool)
       if (options.readTaskProgress) {
@@ -614,8 +362,8 @@ function createWorkspaceTools(
         )
         baseTools.push(registerTool(read), registerTool(record))
       }
-      if (effectiveTaskGraphStore) {
-        const [readGraph, updateGraph] = createTaskGraphTools(effectiveTaskGraphStore, {
+      if (taskGraphStore) {
+        const [readGraph, updateGraph] = createTaskGraphTools(taskGraphStore, {
           verifyEvidence: (node) => taskEvidenceVerifier?.(node) === true
         })
         baseTools.push(registerTool(readGraph), registerTool(updateGraph))
@@ -653,14 +401,12 @@ function createWorkspaceTools(
   }
 
   // Determine whether multi-agent orchestration tools are active for this registry.
-  const subagents = options.subagents
-  const legacyDelegate = options.delegateTask
-  const subagentEnabled = subagents?.enabled !== false
-  const subagentProvider =
-    subagents?.provider ?? legacyDelegate?.provider ?? options.researchProvider
-  const currentDepth = subagents?.currentDepth ?? legacyDelegate?.currentDepth ?? 0
-  const maxDelegationDepth = subagents?.maxDelegationDepth ?? legacyDelegate?.maxDelegationDepth
-  const callerCanDelegate = subagents?.callerCanDelegate ?? legacyDelegate?.callerCanDelegate
+  const {
+    provider: subagentProvider,
+    currentDepth = 0,
+    maxDelegationDepth,
+    callerCanDelegate
+  } = subagents
   const depthAllowed = canDelegateAtDepth(currentDepth, maxDelegationDepth, callerCanDelegate)
 
   const existingNames = new Set(baseTools.map((tool) => tool.definition.name))
@@ -672,14 +418,13 @@ function createWorkspaceTools(
   const subagentsActive = Boolean(
     profile === 'full' &&
       cwd &&
-      subagentEnabled &&
+      subagents.enabled !== false &&
       depthAllowed &&
       anySubagentToolAllowed &&
-      (subagents?.coordinator !== undefined || subagentProvider !== undefined)
+      (subagents.coordinator !== undefined || subagentProvider !== undefined)
   )
 
-  let boundOrchestrator: AgentOrchestrationPort | undefined = subagents?.coordinator
-  const resolvedSubagentSessionId = subagents?.sessionId ?? options.sessionId ?? 'workspace-session'
+  let boundOrchestrator: AgentOrchestrationPort | undefined = subagents.coordinator
   const bindTaskEvidenceVerifier = (coordinator: SubagentCoordinator | undefined): void => {
     if (coordinator) {
       taskEvidenceVerifier = (node) =>
@@ -689,7 +434,7 @@ function createWorkspaceTools(
         )
       return
     }
-    const fallbackStore = subagents?.store
+    const fallbackStore = subagents.store
     if (fallbackStore) {
       taskEvidenceVerifier = (node) => {
         const receiptId = node.evidenceReceiptId?.trim()
@@ -698,7 +443,7 @@ function createWorkspaceTools(
         if (!runId) return false
         const maybeRun = fallbackStore.getRun(runId)
         if (!maybeRun || 'then' in maybeRun) return false
-        if (maybeRun.sessionId !== resolvedSubagentSessionId) return false
+        if (maybeRun.sessionId !== sessionId) return false
         if (maybeRun.state !== 'completed' && maybeRun.state !== 'merged') return false
         if (maybeRun.taskNodeId !== undefined && maybeRun.taskNodeId !== node.nodeId) return false
         return true
@@ -720,14 +465,13 @@ function createWorkspaceTools(
     )
     const subagentTools = createSubagentTools(
       orchestratorPort,
-      subagents?.foregroundOnly,
-      subagents?.managedDelegation,
+      subagents.foregroundOnly,
+      subagents.managedDelegation,
       {
         writableWorkers:
           parentCanMutate &&
           hasWritableSubagentProfile(
             subagents,
-            legacyDelegate,
             effectiveSandboxPosture?.mode ?? options.sandboxMode
           )
       }
@@ -792,7 +536,7 @@ function createWorkspaceTools(
       const preparedCatalog = resolvePreparedCodeModeCatalog(combinedCodeModeDescriptors, {
         includeStore: true,
         includeAgents: codeModeAgentOps,
-        managedDelegation: subagents?.managedDelegation,
+        managedDelegation: subagents.managedDelegation,
         includeDiscovery: true
       })
       options.onCodeModePromptSummary(preparedCatalog.getPromptSummary(effectiveLoadout))
@@ -835,38 +579,21 @@ function createWorkspaceTools(
         }
       : undefined
 
-    const codeModeStore = options.codeMode?.store ?? createInMemoryCodeModeStore()
-    const approvalReplayEnabled = options.codeMode?.approvalReplay?.enabled !== false
-    const getInitialTaint = options.codeMode?.getInitialTaint ?? options.getProgramInitialTaint
-    const onTaintObserved = (summary: IfcTaintFlags): void => {
-      options.codeMode?.onTaintObserved?.(summary)
-      options.onProgramTaintObserved?.(summary)
-    }
-
     runCodeTool = registerTool(
       createRunCodeTool({
+        ...options.codeMode,
         runner: nestedRunner,
-        executor: options.codeMode?.executor,
-        store: codeModeStore,
-        replayStore: options.codeMode?.replayStore,
+        store: options.codeMode?.store ?? createInMemoryCodeModeStore(),
         agents: orchestratorPort,
-        managedDelegation: subagents?.managedDelegation,
+        managedDelegation: subagents.managedDelegation,
         hasMcpTools: mcpDescriptors.length > 0,
         sandboxPosture: effectiveSandboxPosture,
         telemetry: options.telemetry,
-        limits: options.codeMode?.limits,
-        maxEpochs: options.codeMode?.maxEpochs ?? options.codeMode?.approvalReplay?.maxEpochs,
-        deterministic:
-          options.codeMode?.deterministic ?? options.codeMode?.approvalReplay?.deterministic,
-        replayLog: options.codeMode?.replayLog ?? options.codeMode?.approvalReplay?.replayLog,
-        getInitialTaint,
-        onTaintObserved,
+        getInitialTaint: options.getInitialTaint,
+        onTaintObserved: options.onTaintObserved,
         onSpillObservation: codeModeSpillHook,
         drainCollectedHints: options.drainProgramHints,
-        onCodeModeEvent: options.codeMode?.onCodeModeEvent,
-        requestStepApproval: approvalReplayEnabled
-          ? createStepApprovalBridge(innerRegistry)
-          : undefined
+        requestStepApproval: createStepApprovalBridge(innerRegistry)
       })
     )
   }
@@ -874,106 +601,31 @@ function createWorkspaceTools(
   // Instantiate SubagentCoordinator after RunCode so parentRegistry carries monotonic
   // capability visibility (including RunCode when enabled, and full base tools even in code-only).
   if (subagentsActive && cwd && boundOrchestrator === undefined && subagentProvider !== undefined) {
-    const legacyRoleIds = options.researchRoles
-      ? new Set(options.researchRoles.map((role) => role.id))
-      : undefined
-    const effectiveProfiles =
-      subagents?.profiles ??
-      legacyDelegate?.profiles ??
-      (options.researchRoles?.length
-        ? mapLegacyResearchRolesToProfiles(options.researchRoles, options.researchLimits)
-        : undefined)
-    const effectiveReplaceBuiltInProfiles =
-      subagents?.replaceBuiltInProfiles ?? legacyDelegate?.replaceBuiltInProfiles
-    const effectiveResolveProvider: SubagentCoordinatorOptions['resolveProvider'] =
-      subagents?.resolveProvider ??
-      legacyDelegate?.resolveProvider ??
-      (options.resolveResearchProvider
-        ? (roleProfile): OrchestratedSubagentProvider | undefined => {
-            if (legacyRoleIds && !legacyRoleIds.has(roleProfile.id)) return undefined
-            const resolved = options.resolveResearchProvider?.(roleProfile.id)
-            if (!resolved) return undefined
-            return {
-              provider: resolved.provider,
-              modelKey: resolved.modelKey,
-              thinkingEffort: resolved.thinkingEffort
-            }
-          }
-        : undefined)
-
     const coordinatorParentTools = runCodeTool ? [...baseTools, runCodeTool] : [...baseTools]
     const parentRegistry = new ToolRegistry(cwd, coordinatorParentTools, registryOptions)
     const coordinator = new SubagentCoordinator({
-      sessionId: resolvedSubagentSessionId,
+      ...subagents,
+      sessionId,
       provider: subagentProvider,
       parentRegistry,
       parentOrchestrationTools,
-      createChildRegistry: subagents?.createChildRegistry ?? legacyDelegate?.createChildRegistry,
-      runStore: subagents?.store,
-      taskGraphStore: effectiveTaskGraphStore,
-      eventSink: subagents?.eventSink,
+      runStore: subagents.store,
+      taskGraphStore,
       parentObservations: options.observations,
-      onSpillArtifact: subagents?.onSpillArtifact ?? legacyDelegate?.onSpillArtifact,
-      profiles: effectiveProfiles,
-      replaceBuiltInProfiles: effectiveReplaceBuiltInProfiles,
-      resolveProvider: effectiveResolveProvider,
       parentModelKey: options.parentModelKey,
       parentApprovalMode: options.approvalMode,
       parentSandboxMode: options.sandboxMode ?? effectiveSandboxPosture?.mode,
       currentDepth,
-      maxDelegationDepth,
-      maxActiveWorkers: subagents?.maxActiveWorkers,
-      foregroundOnly: subagents?.foregroundOnly,
-      managedDelegation: subagents?.managedDelegation,
-      turnLimits: {
-        maxTasks: options.researchLimits?.maxTasks,
-        maxSteps: options.researchLimits?.maxSteps,
-        timeoutMs: options.researchLimits?.timeoutMs,
-        maxTotalWorkerTokens: options.maxTotalWorkerTokens,
-        maxConsecutiveFailures: options.maxConsecutiveResearchFailures,
-        ...subagents?.turnLimits
-      },
-      callerCanDelegate,
       projectInstructions: options.projectInstructions,
       cacheRetention: options.cacheRetention,
-      allowFork:
-        subagents?.allowFork ?? legacyDelegate?.allowFork ?? options.researchLimits?.allowFork,
-      forkStaggerMs: subagents?.forkStaggerMs,
-      delay: subagents?.delay,
-      foregroundPromoteAfterMs: subagents?.foregroundPromoteAfterMs,
-      defaultMaxOutputTokens: subagents?.defaultMaxOutputTokens,
-      stepStallTimeoutMs: subagents?.stepStallTimeoutMs,
-      maxAttempts: subagents?.maxAttempts,
-      retryDelayMs: subagents?.retryDelayMs,
-      dontAsk: subagents?.dontAsk ?? legacyDelegate?.dontAsk,
-      getForkContext:
-        subagents?.getForkContext ?? options.getForkContext ?? options.getResearchForkContext,
-      outputValidator: subagents?.outputValidator,
       telemetry: options.telemetry,
-      textGeneration: subagents?.textGeneration,
       mcpToolCatalog: options.mcpTools,
-      resolveMcpToolAnnotations: subagents?.resolveMcpToolAnnotations,
-      getInitialTaint: options.getProgramInitialTaint,
-      onTaintObserved: options.onProgramTaintObserved,
-      worktreePool: subagents?.worktreePool ?? legacyDelegate?.worktreePool,
-      fileLeases: subagents?.fileLeases ?? legacyDelegate?.fileLeases,
-      patchTransaction: subagents?.patchTransaction ?? legacyDelegate?.patchTransaction,
-      worktreeBash: subagents?.worktreeBash ?? legacyDelegate?.worktreeBash,
-      authorizeTier1Manifests: subagents?.authorizeTier1Manifests,
-      onBeforeDelegate: subagents?.onBeforeDelegate ?? legacyDelegate?.onBeforeDelegate,
-      onAfterDelegate: subagents?.onAfterDelegate ?? legacyDelegate?.onAfterDelegate,
-      rootEvidence: subagents?.rootEvidence ?? legacyDelegate?.rootEvidence,
-      getRootEvidence: subagents?.getRootEvidence ?? legacyDelegate?.getRootEvidence,
-      createRunId: subagents?.createRunId,
-      createWorkerId: subagents?.createWorkerId,
-      now: subagents?.now,
-      parentRunId: subagents?.parentRunId,
-      getParentRunId: subagents?.getParentRunId,
-      sharedTreeState: subagents?.sharedTreeState
+      getInitialTaint: options.getInitialTaint,
+      onTaintObserved: options.onTaintObserved
     })
     boundOrchestrator = coordinator
     bindTaskEvidenceVerifier(coordinator)
-    subagents?.onCoordinatorCreated?.(coordinator)
+    subagents.onCoordinatorCreated?.(coordinator)
   }
 
   let outerTools: RegisteredAgentTool[]
@@ -983,13 +635,7 @@ function createWorkspaceTools(
       ...allWorkspaceTools.filter((tool) => CODE_ONLY_OUTER_TOOLS.has(tool.definition.name))
     ]
   } else if (runCodeTool) {
-    // Keep PlanEdits/ApplyEditPlan available in innerRegistry; in hybrid mode expose them alongside RunCode.
-    const editPlanNames = new Set(editPlanRegistered.map((tool) => tool.definition.name))
-    const outerBase =
-      options.codeMode?.editPlan?.enabled === false
-        ? allWorkspaceTools.filter((tool) => !editPlanNames.has(tool.definition.name))
-        : allWorkspaceTools
-    outerTools = [...outerBase, runCodeTool]
+    outerTools = [...allWorkspaceTools, runCodeTool]
   } else {
     outerTools = allWorkspaceTools
   }
@@ -1000,21 +646,8 @@ function createWorkspaceTools(
 export type {
   CodeModePromptSummary,
   FoldContextOptions,
-  LegacyResearchLimits,
-  LegacyResearchRoleDefinition,
-  LegacyResolvedResearchProvider,
-  SubagentForkContext,
   SubagentWiringOptions,
   ToolProfile,
-  WorkspaceCodeModeApprovalReplayOptions,
-  WorkspaceCodeModeEditPlanOptions,
-  WorkspaceCodeModeOptions,
-  WorkspaceDelegateTaskOptions,
   WorkspaceToolOptions
 }
-export {
-  createWorkspaceTools,
-  hasWritableSubagentProfile,
-  renderCodeModePromptSummary,
-  resolveEffectiveCodeModeLoadout
-}
+export { createWorkspaceTools, hasWritableSubagentProfile, resolveEffectiveCodeModeLoadout }

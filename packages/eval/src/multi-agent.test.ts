@@ -1245,9 +1245,8 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
     const session = await createAgentSession({
       provider: sessionProvider,
       cwd: bgCwd,
-      toolProfile: 'full',
-      approval: 'auto-approve',
-      codeMode: 'hybrid',
+      tools: { profile: 'full', codeMode: 'hybrid' },
+      policy: { approval: 'auto-approve' },
       subagents: { enabled: true, maxDelegationDepth: 2, maxActiveWorkers: 4 }
     })
     try {

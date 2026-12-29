@@ -28,19 +28,8 @@ import {
   type RedactTextFn
 } from './world-state/artifact-preview'
 import {
-  buildWorldStateMessages,
-  mergeWorldStateUpdates,
-  splitPrefixUpdates,
-  WorldStateEngine
-} from './world-state/engine'
-import {
   classifyHistoryEntry,
-  createTaggedDynamicEntry,
-  createTaggedScopedGuidanceEntry,
-  createTaggedStaticEntry,
-  createTaggedWorldStateEntry,
   type ClassifyHistoryEntryOptions,
-  type ContextDraftEntry,
   type HistoryTurnCounters
 } from './world-state/projection-blocks'
 import {
@@ -51,14 +40,7 @@ import {
   ProjectionTraceCollector,
   type PartTransformMeta
 } from './world-state/projection-diff'
-import type {
-  WorldStateBaselineEntry,
-  WorldStateEmitResult,
-  WorldStatePlacement,
-  WorldStateSection,
-  WorldStateSplitUpdates,
-  WorldStateUpdate
-} from './world-state/types'
+import type { ContextDraftEntry } from './world-state/ring-taggers'
 
 interface BuildContextProjectionInput {
   readonly stepIndex: number
@@ -280,7 +262,6 @@ function buildContextProjectionSnapshot(
  */
 class ContextBuilder {
   private readonly entries: ContextDraftEntry[] = []
-  private readonly decisions: ContextProjectionOptionalDecision[] = []
   private _dynamicInsertIndex?: number
 
   add(entry: ContextDraftEntry): void {
@@ -295,49 +276,12 @@ class ContextBuilder {
     }
   }
 
-  /**
-   * Applies declarative `WorldStateEngine` updates while honoring prefix vs
-   * standalone/mergeable placement: prefix updates append in order, standalone
-   * updates emit individually, and mergeable updates coalesce into one entry.
-   */
-  applyWorldState(result: WorldStateEmitResult): void {
-    for (const update of result.prefixUpdates) {
-      this.add(createTaggedWorldStateEntry(update))
-    }
-    for (const update of result.standaloneUpdates) {
-      this.add(createTaggedWorldStateEntry(update))
-    }
-    if (result.mergedText !== undefined && result.mergeableUpdates.length > 0) {
-      const first = result.mergeableUpdates[0]
-      const labels = result.mergeableUpdates.map((item) => item.label ?? item.sectionId)
-      this.add(
-        createTaggedWorldStateEntry({
-          sectionId: result.mergeableUpdates.map((item) => item.sectionId).join('+'),
-          placement: 'mergeable',
-          text: result.mergedText,
-          ring: first.ring ?? 'dynamic',
-          source: first.source ?? 'runtime_warning',
-          bucket: first.bucket ?? 'conversationText',
-          label:
-            result.mergeableUpdates.length === 1
-              ? (first.label ?? first.sectionId)
-              : `World-state delta (${labels.join(', ')})`,
-          detail: 'Merged incremental world-state updates'
-        })
-      )
-    }
-  }
-
   markDynamicInsertIndex(): void {
     this._dynamicInsertIndex = this.entries.length
   }
 
   get dynamicInsertIndex(): number {
     return this._dynamicInsertIndex ?? this.entries.length
-  }
-
-  recordDecision(decision: ContextProjectionOptionalDecision): void {
-    this.decisions.push(decision)
   }
 
   getMessages(): ChatProviderMessage[] {
@@ -347,28 +291,21 @@ class ContextBuilder {
   getEntries(): readonly ContextDraftEntry[] {
     return this.entries
   }
-
-  getDecisions(): readonly ContextProjectionOptionalDecision[] {
-    return this.decisions
-  }
 }
 
 export {
-  buildContextProjectionSnapshot,
-  buildWorldStateMessages,
-  classifyHistoryEntry,
-  ContextBuilder,
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
-  createTaggedStaticEntry,
-  createTaggedWorldStateEntry,
+  createTaggedStaticEntry
+} from './world-state/ring-taggers'
+export {
+  buildContextProjectionSnapshot,
+  classifyHistoryEntry,
+  ContextBuilder,
   MAX_PROJECTION_PART_CHARS,
-  mergeWorldStateUpdates,
   parseCheckpointSections,
   parseRecalledMemorySlots,
-  ProjectionTraceCollector,
-  splitPrefixUpdates,
-  WorldStateEngine
+  ProjectionTraceCollector
 }
 export type {
   BuildContextProjectionInput,
@@ -377,11 +314,5 @@ export type {
   HistoryTurnCounters,
   PartTransformMeta,
   RedactionOutcome,
-  RedactTextFn,
-  WorldStateBaselineEntry,
-  WorldStateEmitResult,
-  WorldStatePlacement,
-  WorldStateSection,
-  WorldStateSplitUpdates,
-  WorldStateUpdate
+  RedactTextFn
 }

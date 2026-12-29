@@ -1,10 +1,11 @@
 import type { UIMessageChunk } from 'ai'
 import * as z from 'zod'
-import type {
-  ToolOutputDeltaData,
-  ToolOutputNestedCall,
-  TurnStartRequest,
-  TurnStreamEvent
+import { decodeToolOutputDeltaData, decodeToolOutputNestedCall } from '../types/tool-output'
+import {
+  matchesTurnSource,
+  type TurnSource,
+  type TurnStartRequest,
+  type TurnStreamEvent
 } from '../types/turn'
 import { ChatUserMessageSchema, ThinkingSelectionSchema } from './chat'
 import { CodeModeExecutionEventSchema } from './code-mode'
@@ -13,34 +14,40 @@ import { ApprovalModeSchema, SandboxModeSchema } from './permissions'
 import { SessionIdSchema, SteeringReceiptSchema, TurnRequestIdSchema } from './session'
 import { SubagentStreamEventSchema } from './subagent'
 
-const ToolOutputNestedCallSchema = z.strictObject({
-  toolCallId: z.string().trim().min(1).max(200),
-  toolName: z.string().trim().min(1).max(128),
-  phase: z.enum(['start', 'delta', 'end', 'paused_approval']),
-  isError: z.boolean().optional(),
-  durationMs: z.number().int().nonnegative().optional(),
-  summary: z.string().max(1000).optional()
-}) satisfies z.ZodType<ToolOutputNestedCall>
+const ToolOutputNestedCallSchema = z.custom().transform((input, ctx) => {
+  const call = decodeToolOutputNestedCall(input)
+  if (call) return call
+  ctx.addIssue({ code: 'custom', message: 'Invalid nested tool call.' })
+  return z.NEVER
+})
 
-const ToolOutputDeltaDataSchema = z.strictObject({
-  toolCallId: z.string().trim().min(1).max(200),
-  toolName: z.string().trim().min(1).max(128),
-  stream: z.enum(['preview', 'stderr', 'stdout']),
-  delta: z.string(),
-  parentToolCallId: z.string().trim().min(1).max(200).optional(),
-  nestedCall: ToolOutputNestedCallSchema.optional()
-}) satisfies z.ZodType<ToolOutputDeltaData>
+const ToolOutputDeltaDataSchema = z.custom().transform((input, ctx) => {
+  const output = decodeToolOutputDeltaData(input)
+  if (output) return output
+  ctx.addIssue({ code: 'custom', message: 'Invalid tool output delta.' })
+  return z.NEVER
+})
 
-const TurnStartRequestSchema = z.object({
-  requestId: TurnRequestIdSchema,
-  sessionId: SessionIdSchema,
-  userMessage: ChatUserMessageSchema,
-  thinkingEffort: ThinkingSelectionSchema.optional(),
-  sandboxMode: SandboxModeSchema.optional(),
-  approvalMode: ApprovalModeSchema.optional(),
-  retry: z.boolean().optional(),
-  retryRunId: z.string().trim().min(1).optional()
-}) satisfies z.ZodType<TurnStartRequest>
+const FollowUpIdSchema = z.string().trim().min(1).max(64)
+const TurnSourceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('new') }),
+  z.strictObject({ kind: z.literal('queued'), itemId: FollowUpIdSchema }),
+  z.strictObject({ kind: z.literal('retry'), runId: z.string().trim().min(1) })
+]) satisfies z.ZodType<TurnSource>
+
+const TurnStartRequestSchema = z
+  .strictObject({
+    requestId: TurnRequestIdSchema,
+    sessionId: SessionIdSchema,
+    userMessage: ChatUserMessageSchema,
+    thinkingEffort: ThinkingSelectionSchema.optional(),
+    sandboxMode: SandboxModeSchema.optional(),
+    approvalMode: ApprovalModeSchema.optional(),
+    source: TurnSourceSchema.optional()
+  })
+  .refine(matchesTurnSource, {
+    message: 'The request ID does not match the turn source.'
+  }) satisfies z.ZodType<TurnStartRequest>
 
 const TurnStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
@@ -51,7 +58,14 @@ const TurnStreamEventSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('chunk'),
     requestId: TurnRequestIdSchema,
-    chunk: z.custom<UIMessageChunk>()
+    chunk: z
+      .custom<UIMessageChunk>()
+      .refine(
+        (chunk) =>
+          chunk?.type !== 'data-tool-output-delta' ||
+          decodeToolOutputDeltaData(chunk.data) !== undefined,
+        { message: 'Invalid tool output delta.' }
+      )
   }),
   z.object({
     type: z.literal('context-measurement'),
@@ -86,6 +100,7 @@ const TurnStreamEventSchema = z.discriminatedUnion('type', [
 ]) satisfies z.ZodType<TurnStreamEvent>
 
 export {
+  FollowUpIdSchema,
   ToolOutputDeltaDataSchema,
   ToolOutputNestedCallSchema,
   TurnStartRequestSchema,

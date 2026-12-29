@@ -1243,14 +1243,14 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     const projectedSession = await createAgentSession({
       provider: projectedProvider,
       cwd: workspaceDir,
-      toolProfile: 'full',
-      enableObservations: true,
-      discoverGuidance: false,
-      discoverSkills: false,
-      approval: 'auto-approve',
-      runtimeMeter: false,
-      onStepContextMeasurement: (measurement, stepIndex) => {
-        projectedEvents.push({ measurement, stepIndex })
+      tools: { profile: 'full' },
+      policy: { approval: 'auto-approve' },
+      context: {
+        enableObservations: true,
+        runtimeMeter: false,
+        onStepContextMeasurement: (measurement, stepIndex) => {
+          projectedEvents.push({ measurement, stepIndex })
+        }
       }
     })
     try {
@@ -1293,15 +1293,15 @@ describe('layer 5 eval attribution, diff, CIG ledger, profiler, and failure doss
     const plainSession = await createAgentSession({
       provider: createFauxChatProvider({ responses: [fauxResponse('Plain response.')] }),
       cwd: workspaceDir,
-      toolProfile: 'minimal',
-      enableObservations: false,
-      discoverGuidance: false,
-      discoverSkills: false,
-      approval: 'auto-approve',
-      runtimeMeter: false,
-      onStepContextMeasurement: (measurement, stepIndex) => {
-        plainEvents.push({ measurement, stepIndex })
-        throw new Error('simulated telemetry observer failure')
+      tools: { profile: 'minimal' },
+      policy: { approval: 'auto-approve' },
+      context: {
+        enableObservations: false,
+        runtimeMeter: false,
+        onStepContextMeasurement: (measurement, stepIndex) => {
+          plainEvents.push({ measurement, stepIndex })
+          throw new Error('simulated telemetry observer failure')
+        }
       }
     })
     try {

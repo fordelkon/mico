@@ -1,7 +1,8 @@
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 
 import type { RegisteredAgentTool } from '../tools/contract'
-import type { AfterToolCallModification, ToolInterceptors } from '../tools/registry'
+import { composeToolInterceptors } from '../tools/execution/compose'
+import { jsonValuesEqual, type ToolInterceptors } from '../tools/execution/interceptors'
 import type {
   AfterCompactHandler,
   AfterCompactHookEvent,
@@ -397,109 +398,29 @@ class ExtensionRunner {
    */
   toToolInterceptors(base?: ToolInterceptors, sessionId?: string): ToolInterceptors {
     const interceptors: ToolInterceptors = {}
-    if (base?.beforeToolCall || this.#state.toolCall.length > 0) {
+    if (this.#state.toolCall.length > 0) {
       interceptors.beforeToolCall = async (context) => {
-        let currentInput = context.input
-        let askReason: string | undefined
-
-        if (base?.beforeToolCall) {
-          const baseDecision = await base.beforeToolCall(context)
-          if (baseDecision?.action === 'block') return baseDecision
-          if (baseDecision?.action === 'modify') {
-            currentInput = baseDecision.input
-            if (baseDecision.askReason !== undefined) askReason = baseDecision.askReason
-          }
-          if (baseDecision?.action === 'ask') askReason = baseDecision.reason ?? ''
+        const event: ToolCallHookEvent = { ...context }
+        if (sessionId !== undefined) event.sessionId = sessionId
+        const decision = await this.runToolCall(event)
+        if (decision.action === 'block') return decision
+        const { input, askReason } = decision
+        if (!jsonValuesEqual(context.input, input)) {
+          return askReason === undefined
+            ? { action: 'modify', input }
+            : { action: 'modify', input, askReason }
         }
-
-        if (this.#state.toolCall.length === 0) {
-          if (JSON.stringify(currentInput) !== JSON.stringify(context.input)) {
-            return askReason !== undefined
-              ? { action: 'modify', input: currentInput, askReason }
-              : { action: 'modify', input: currentInput }
-          }
-          return askReason !== undefined
-            ? { action: 'ask', reason: askReason }
-            : { action: 'allow' }
-        }
-
-        const callEvent: ToolCallHookEvent = {
-          toolCallId: context.toolCallId,
-          toolName: context.toolName,
-          input: currentInput,
-          cwd: context.cwd,
-          signal: context.signal
-        }
-        if (sessionId !== undefined) callEvent.sessionId = sessionId
-        const decision = await this.runToolCall(callEvent)
-
-        if (decision.action === 'block') {
-          return { action: 'block', reason: decision.reason }
-        }
-
-        const combinedAskReason = decision.askReason ?? askReason
-        const inputChanged = JSON.stringify(decision.input) !== JSON.stringify(context.input)
-        if (inputChanged) {
-          return combinedAskReason !== undefined
-            ? { action: 'modify', input: decision.input, askReason: combinedAskReason }
-            : { action: 'modify', input: decision.input }
-        }
-        if (combinedAskReason !== undefined) {
-          return { action: 'ask', reason: combinedAskReason }
-        }
-        return { action: 'allow' }
+        return askReason === undefined ? { action: 'allow' } : { action: 'ask', reason: askReason }
       }
     }
-
-    if (base?.afterToolCall || this.#state.toolResult.length > 0) {
-      interceptors.afterToolCall = async (context) => {
-        let output = context.output
-        let details = context.details
-        let isError = context.isError
-        let errorKind = context.errorKind
-
-        if (base?.afterToolCall) {
-          const basePatch = await base.afterToolCall(context)
-          if (basePatch) {
-            if (basePatch.output !== undefined) output = basePatch.output
-            if (basePatch.details !== undefined) details = basePatch.details
-            if (basePatch.isError !== undefined) {
-              isError = basePatch.isError
-              if (!basePatch.isError) errorKind = undefined
-            }
-          }
-        }
-
-        if (this.#state.toolResult.length === 0) {
-          const baseOnly: AfterToolCallModification = { output, isError }
-          if (details !== undefined) baseOnly.details = details
-          return baseOnly
-        }
-
-        const hookEvent: ToolResultHookEvent = {
-          toolCallId: context.toolCallId,
-          toolName: context.toolName,
-          input: context.input,
-          output,
-          isError,
-          cwd: context.cwd,
-          signal: context.signal
-        }
-        if (sessionId !== undefined) hookEvent.sessionId = sessionId
-        if (details !== undefined) hookEvent.details = details
-        if (errorKind !== undefined) hookEvent.errorKind = errorKind
-
-        const outcome = await this.runToolResult(hookEvent)
-        const patch: AfterToolCallModification = {
-          output: outcome.output,
-          isError: outcome.isError
-        }
-        if (outcome.details !== undefined) patch.details = outcome.details
-        return patch
+    if (this.#state.toolResult.length > 0) {
+      interceptors.afterToolCall = (context) => {
+        const event: ToolResultHookEvent = { ...context }
+        if (sessionId !== undefined) event.sessionId = sessionId
+        return this.runToolResult(event)
       }
     }
-
-    return interceptors
+    return composeToolInterceptors(base, interceptors)
   }
 
   async runBeforeCompact(event: BeforeCompactHookEvent): Promise<BeforeCompactDecision> {

@@ -29,13 +29,13 @@ afterEach(removeTemporaryPaths)
 async function setup() {
   const { database, runtime: service } = await createSessionStore()
   const session = service.createSession({ title: 'Replay', defaultProfile: TEST_PROFILE })
-  const begin = (requestId: string, retry = false) =>
+  const begin = (requestId: string, runId?: string) =>
     service.beginTurn({
       sessionId: session.id,
       requestId,
       userMessage: prompt,
       profile: TEST_PROFILE,
-      retry
+      source: runId ? { kind: 'retry', runId } : undefined
     })
   return { database, service, session, begin }
 }
@@ -105,8 +105,14 @@ describe('Session replay', () => {
       projectId: 'project',
       cwd
     })
-    const begin = (requestId: string, retry = false) =>
-      service.beginTurn({ sessionId, requestId, userMessage: prompt, profile: TEST_PROFILE, retry })
+    const begin = (requestId: string, runId?: string) =>
+      service.beginTurn({
+        sessionId,
+        requestId,
+        userMessage: prompt,
+        profile: TEST_PROFILE,
+        source: runId ? { kind: 'retry', runId } : undefined
+      })
     const answer = { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Done.' }] }
     const checkpoint = () => {
       const source = service.getCompactionSource(sessionId)!
@@ -153,7 +159,7 @@ describe('Session replay', () => {
       service.readTaskProgress(sessionId, service.getLatestCheckpointCoverage(sessionId))?.goal
     ).toBe('Edit the file')
     first.fail({ code: 'provider_error', message: 'Offline' })
-    const retry = begin('retry', true)
+    const retry = begin('retry', first.runId)
     expect(retry.checkpointTaskProgress?.goal).toBe('Edit the file')
     retry.recordModelStep({ index: 1, assistant: answer })
     retry.steering.receive({ ...correction, requestId: 'retry', id: 'applied' })
@@ -179,8 +185,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'first',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     const context: Array<
       Extract<ChatProviderMessage, { role: 'system' | 'user' }> & { role: 'user' }
@@ -200,7 +205,7 @@ describe('Session replay', () => {
       requestId: 'retry',
       userMessage: prompt,
       profile: TEST_PROFILE,
-      retry: true
+      source: { kind: 'retry', runId: first.runId }
     })
     expect(retry.contextMessages).toEqual(context)
     expect(retry.replayMessages).toEqual([prompt, ...context])
@@ -215,8 +220,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(next.contextMessages).toBeUndefined()
     expect(next.replayMessages).toEqual([prompt, ...context, answer, prompt])
@@ -235,13 +239,13 @@ describe('Session replay', () => {
     expect(first.contextMessages).toBeUndefined()
     first.fail({ code: 'provider_error', message: 'Offline' })
 
-    const retry = begin('retry', true)
+    const retry = begin('retry', first.runId)
 
     expect(retry.contextMessages).toBeUndefined()
     expect(retry.replayMessages).toEqual([prompt])
     retry.recordContext([])
     retry.fail({ code: 'provider_error', message: 'Offline' })
-    expect(begin('accepted-retry', true).contextMessages).toEqual([])
+    expect(begin('accepted-retry', retry.runId).contextMessages).toEqual([])
   })
 
   it('user accepts empty context when no skill is invoked, then retries cannot replace the snapshot', async () => {
@@ -249,7 +253,7 @@ describe('Session replay', () => {
     const first = begin('first')
     first.recordContext([])
     first.fail({ code: 'provider_error', message: 'Offline' })
-    const retry = begin('retry', true)
+    const retry = begin('retry', first.runId)
     expect(retry.contextMessages).toEqual([])
     expect(() =>
       retry.recordContext([{ role: 'user', parts: [{ type: 'text', text: 'New body' }] }])
@@ -300,8 +304,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(next.replayMessages.map((message) => message.role)).toEqual([
       'user',
@@ -341,7 +344,7 @@ describe('Session replay', () => {
       if (status === 'failed') handle.fail({ code: 'provider_error', message: 'Offline' })
       else if (status === 'cancelled') handle.cancel(visible)
       else handle.complete(visible)
-      const next = begin('next', status === 'failed')
+      const next = begin('next', status === 'failed' ? handle.runId : undefined)
       expect(next.replayMessages).toEqual([
         prompt,
         {
@@ -406,7 +409,7 @@ describe('Session replay', () => {
           .pluck()
           .get(handle.runId)
       ).toBe(1)
-      const messages = begin('next', status === 'failed').replayMessages
+      const messages = begin('next', status === 'failed' ? handle.runId : undefined).replayMessages
       expect(messages[1]).toMatchObject({ replay: { responseId: 'partial' } })
       expect(messages.filter((message) => message.role === 'assistant')).toEqual([
         {
@@ -524,8 +527,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'first',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     await runModelLoop({
       provider: scripted([
@@ -593,8 +595,7 @@ describe('Session replay', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(next.replayMessages.map((message) => message.role)).toEqual([
       'user',

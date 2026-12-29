@@ -42,11 +42,9 @@ async function skillTrial({ createTestHarness }, { fauxResponse, fauxToolCall })
   const userHome = await mkdtemp(join(tmpdir(), 'mico-eval-home-'))
   try {
     const trial = await createTestHarness({
-      userHome,
       files,
-      toolProfile: 'full',
-      discoverSkills: true,
-      runtimeMeter: false,
+      tools: { profile: 'full' },
+      context: { userHome, discoverSkills: true, runtimeMeter: false },
       responses: [
         fauxResponse([fauxToolCall('LoadSkill', { skill_id: target }, 'read')]),
         fauxResponse('Reviewed.'),
@@ -76,7 +74,7 @@ async function skillTrial({ createTestHarness }, { fauxResponse, fauxToolCall })
       assert.deepEqual(second.messages.slice(0, first.messages.length), first.messages)
       assert.match(JSON.stringify(second.messages), /BODY_z-invoice-audit/)
       assert.deepEqual(discovery(third), [rows[0]])
-      assert.doesNotMatch(JSON.stringify(trial.session.getMessages()), /Skill discovery data/)
+      assert.doesNotMatch(JSON.stringify(trial.session.history.messages()), /Skill discovery data/)
       return {
         eligible: descriptions.length,
         baselineBytes: Buffer.byteLength(baseline),
@@ -310,7 +308,7 @@ async function compactionTrial(
   { estimatePreparedContextTokens }
 ) {
   const trial = await createTestHarness({
-    autoCompaction: { enabled: true, contextWindow: 8192 },
+    context: { autoCompaction: { enabled: true, contextWindow: 8192 } },
     responses: [
       fauxResponse('界'.repeat(8000)),
       fauxResponse('Checkpoint.'),
@@ -319,7 +317,7 @@ async function compactionTrial(
   })
   try {
     await trial.prompt('Do not change src/api.ts.')
-    const checkpoint = await trial.session.compact()
+    const checkpoint = await trial.session.history.compact()
     const batches = trial.provider.getState().requests.slice(1)
     const estimates = batches.map(
       (batch) => estimatePreparedContextTokens(batch.messages, batch.tools).estimatedInputTokens

@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ToolOutputDelta } from '@mico/agent-core'
 import type { JsonValue } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import type { CodeModeExecutionEvent } from '@mico/protocol'
@@ -655,6 +656,7 @@ describe('RunCode unified Code Mode tool', () => {
     })
     const outerRegistry = new ToolRegistry(cwd, [registerTool(runCodeTool)])
 
+    const updates: ToolOutputDelta[] = []
     const exec = await outerRegistry.execute(
       {
         toolCallId: 'rc-mod',
@@ -667,10 +669,27 @@ describe('RunCode unified Code Mode tool', () => {
           `
         }
       },
-      new AbortController().signal
+      new AbortController().signal,
+      (delta) => updates.push(delta)
     )
 
     expect(exec.result.isError).toBe(false)
+    expect(updates.map((delta) => delta.nestedCall?.phase)).toEqual([
+      'paused_approval',
+      'start',
+      'end'
+    ])
+    expect(updates[0].nestedCall?.toolCallId).toMatch(/^cm:/)
+    for (const update of updates) {
+      expect(update).toMatchObject({
+        toolCallId: 'rc-mod',
+        toolName: 'RunCode',
+        parentToolCallId: 'rc-mod',
+        delta: '',
+        nestedCall: { toolName: 'Write', toolCallId: updates[0].nestedCall?.toolCallId }
+      })
+      expect(update.nestedCall?.summary).toBeUndefined()
+    }
     expect(await readFile(join(cwd, 'out.txt'), 'utf8')).toBe('approved-content')
     expect(store.get('checkpoint')).toBe('written')
     expect(store.batches).toHaveLength(1)

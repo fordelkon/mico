@@ -114,7 +114,7 @@ interface EvalScenario {
   readonly turns?: readonly string[]
   /** One cumulative visible test per turn, named "turnN: ...", scored independently after execution. */
   readonly cumulativeTurnTests?: boolean
-  /** 1-based turn indices after which `session.compact()` runs automatically. */
+  /** 1-based turn indices after which `session.history.compact()` runs automatically. */
   readonly compactAfterTurns?: readonly number[]
   /** Optional post-run validator checking final assistant output and/or workspace constraints. */
   readonly outputValidator?: (finalText: string, workspaceDir: string) => boolean | Promise<boolean>

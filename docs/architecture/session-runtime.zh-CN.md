@@ -181,7 +181,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 ## 7. 检查点能保留什么
 
-会话空闲时使用 `/compact`。桌面与[无头会话](../../packages/coding-agent/src/runtime/agent-host.ts)共用[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts)、[摘要生成器](../../packages/coding-agent/src/context/compaction/summarizer.ts)和已配置的 `onBeforeCompact` / `onAfterCompact` 钩子。
+会话空闲时使用 `/compact`。桌面与[无头会话](../../packages/coding-agent/src/runtime/agent-session.ts)共用[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts)、[摘要生成器](../../packages/coding-agent/src/context/compaction/summarizer.ts)和已配置的 `onBeforeCompact` / `onAfterCompact` 钩子。
 
 ![只追加 SessionTree、JsonlSessionStore 与安全切点压缩](../diagrams/harness/04-session-tree-compaction.zh-CN.svg)
 

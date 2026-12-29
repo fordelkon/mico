@@ -1,4 +1,10 @@
-import type { CodeModeExecutionEvent, ToolOutputDeltaData, TurnStreamEvent } from '@mico/protocol'
+import {
+  type CodeModeExecutionEvent,
+  decodeToolOutputDeltaData,
+  MAX_TOOL_OUTPUT_DELTA_CHARS,
+  type ToolOutputDeltaData,
+  type TurnStreamEvent
+} from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import { type EventChannel, eventSchema, type IpcEventPayload } from '@shared/ipc/contracts'
 import type { SubagentDeltaFrame, SubagentIpcEvent } from '@shared/ipc/schemas/agents'
@@ -110,23 +116,6 @@ function isPlainObject<T>(value: T): boolean {
   return getObjectTag(value) === '[object Object]'
 }
 
-function isCoalesceableToolOutputDeltaChunk(chunk: UIMessageChunk): chunk is ToolOutputDeltaChunk {
-  if (chunk.type !== 'data-tool-output-delta') return false
-  const raw = chunk.data
-  if (!isPlainObject(raw)) return false
-  // SAFETY: isPlainObject confirmed a non-null plain object; each field is validated below.
-  const candidate = raw as Partial<ToolOutputDeltaData>
-  return (
-    isStringValue(candidate.toolCallId) &&
-    isStringValue(candidate.toolName) &&
-    isStringValue(candidate.delta) &&
-    (candidate.stream === 'stdout' ||
-      candidate.stream === 'stderr' ||
-      candidate.stream === 'preview') &&
-    candidate.nestedCall === undefined
-  )
-}
-
 function isValidProductionStreamingFrame<C extends EventChannel>(
   channel: C,
   payload: IpcEventPayload<C>
@@ -146,14 +135,8 @@ function isValidProductionStreamingFrame<C extends EventChannel>(
           chunk.providerMetadata === undefined
         )
       }
-      if (isCoalesceableToolOutputDeltaChunk(chunk)) {
-        return (
-          isNonEmptyString(chunk.data.toolCallId) &&
-          isNonEmptyString(chunk.data.toolName) &&
-          (chunk.data.parentToolCallId === undefined ||
-            isNonEmptyString(chunk.data.parentToolCallId))
-        )
-      }
+      if (chunk.type === 'data-tool-output-delta')
+        return decodeToolOutputDeltaData(chunk.data) !== undefined
       return false
     }
     if (candidate.type === 'code-mode') {
@@ -225,7 +208,9 @@ function isCoalesceableTurnEvent(event: TurnStreamEvent): event is CoalesceableT
     if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
       return chunk.providerMetadata === undefined
     }
-    return isCoalesceableToolOutputDeltaChunk(chunk)
+    if (chunk.type !== 'data-tool-output-delta') return false
+    const output = decodeToolOutputDeltaData(chunk.data)
+    return output !== undefined && !output.nestedCall
   }
   return event.type === 'code-mode' && event.event.type === 'console'
 }
@@ -234,7 +219,7 @@ function turnDeltaBucketKey(event: CoalesceableTurnEvent): string {
   if (event.type === 'code-mode') {
     return 'code-mode-console'
   }
-  if (isCoalesceableToolOutputDeltaChunk(event.chunk)) {
+  if (event.chunk.type === 'data-tool-output-delta') {
     return `tool-output:${event.requestId}\0${event.chunk.data.toolCallId}`
   }
   return 'chunk'
@@ -251,14 +236,15 @@ function matchesPendingDelta(
     return pending.chunk.type === event.chunk.type && pending.chunk.id === event.chunk.id
   }
   if (pending.kind === 'tool-output-delta' && event.type === 'chunk') {
-    if (!isCoalesceableToolOutputDeltaChunk(event.chunk)) return false
+    if (event.chunk.type !== 'data-tool-output-delta') return false
     return (
       pending.chunk.id === event.chunk.id &&
       pending.chunk.transient === event.chunk.transient &&
       pending.chunk.data.toolCallId === event.chunk.data.toolCallId &&
       pending.chunk.data.toolName === event.chunk.data.toolName &&
       pending.chunk.data.stream === event.chunk.data.stream &&
-      pending.chunk.data.parentToolCallId === event.chunk.data.parentToolCallId
+      pending.chunk.data.parentToolCallId === event.chunk.data.parentToolCallId &&
+      pending.chunk.data.delta.length + event.chunk.data.delta.length <= MAX_TOOL_OUTPUT_DELTA_CHARS
     )
   }
   if (pending.kind === 'code-mode-console' && event.type === 'code-mode') {
@@ -397,7 +383,7 @@ function createCoalescedTurnEventSender(
       } else if (
         current.kind === 'tool-output-delta' &&
         event.type === 'chunk' &&
-        isCoalesceableToolOutputDeltaChunk(event.chunk)
+        event.chunk.type === 'data-tool-output-delta'
       ) {
         nextPending = {
           ...current,
@@ -422,7 +408,7 @@ function createCoalescedTurnEventSender(
         return
       }
     } else if (event.type === 'chunk') {
-      if (isCoalesceableToolOutputDeltaChunk(event.chunk)) {
+      if (event.chunk.type === 'data-tool-output-delta') {
         nextPending = {
           kind: 'tool-output-delta',
           sessionId,

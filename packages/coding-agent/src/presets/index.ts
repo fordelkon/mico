@@ -1,8 +1,6 @@
-export { createAgentSession, type AgentSessionOptions } from './create-agent-session'
-export {
-  minimalPreset,
-  workspacePreset,
-  type AgentSessionApprovalPolicy,
-  type AgentSessionAutoCompactionOptions,
-  type AgentSessionPreset
-} from './presets'
+export { createAgentSession } from './create-agent-session'
+export type {
+  AgentSessionApprovalPolicy,
+  AgentSessionAutoCompactionOptions,
+  SessionOptions
+} from './session-options'

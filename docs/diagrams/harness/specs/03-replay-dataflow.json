@@ -391,7 +391,7 @@
         "createRequestNegotiator",
         "OptionalRequestFeature",
         "RequestVariant",
-        "responseHasContextOverflow"
+        "inspectParameterRejection"
       ],
       "invariants": {
         "en": [

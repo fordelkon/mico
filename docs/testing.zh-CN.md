@@ -53,8 +53,7 @@
 | 需求 | 助手 | 使用范围 |
 | --- | --- | --- |
 | 预设流和错误 | [`createFauxChatProvider`](../packages/ai-providers/src/faux-provider.ts) | 从 `@mico/ai-providers/testing` 导入。 |
-| 评测中的隔离代理运行 | [`createTestHarness`](../packages/eval/src/test-harness.ts) | 由 `@mico/eval` 导出。遵循[包导入规则](../scripts/lint/architecture.mjs)。 |
-| 编码代理包内的会话测试 | [`createTestAgentSession`](../packages/coding-agent/src/__tests__/session-test-helper.ts) | 在包内使用。 |
+| 编码代理和评测中的隔离会话 | [`createTestHarness`](../packages/coding-agent/src/testing.ts) | 测试入口为 `@mico/coding-agent/testing`，评测包 `@mico/eval` 重导出同一实现。 |
 
 两个临时工作区助手均使用 `createAgentSession`，默认采用最小工具和提示词配置，自动批准请求并关闭指导及技能发现。测试权限或发现行为时，覆盖相关默认值。即使失败也要等待 `cleanup()` 完成。
 

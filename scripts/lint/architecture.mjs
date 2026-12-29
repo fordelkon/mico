@@ -155,7 +155,7 @@ const internalPackageGuards = [
     target: /^packages\/coding-agent\/src\/(?:runtime|tools|memory)(?=\/|$)/,
     reason: 'packages/coding-agent/src/session must not import runtime, tools, or memory',
     remediation:
-      'Keep stores independent of runtime orchestration. Use ../ports for contracts, ./session-store for persistence, and @mico/protocol for recorded data.'
+      'Keep stores independent of runtime orchestration. Use ../ports for persistence contracts and @mico/protocol for recorded data.'
   },
   {
     source: /^packages\/coding-agent\/src\/tools\//,

@@ -97,8 +97,7 @@ function beginTurn(
     sessionId,
     requestId,
     userMessage,
-    profile: TEST_PROFILE,
-    retry: false
+    profile: TEST_PROFILE
   })
 }
 

@@ -1,28 +1,21 @@
 import type { TelemetryContext, TelemetrySink } from '@mico/agent-core'
 import type { CacheRetention } from '@mico/ai-providers'
 import {
-  type ApprovalMode,
   type CodeModeExecutionEvent,
   type ContextProjectionCompactionDecision,
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
-  type SandboxMode,
   type SubagentStreamEvent,
   type ToolPermissionData,
   type TurnStartRequest
 } from '@mico/protocol'
-import type {
-  StoredSessionTaintUpdate,
-  SubagentEventSink,
-  TurnAdmissionStore,
-  TurnExecutionPolicy
-} from '../../ports'
+import type { StoredSessionTaintUpdate, SubagentEventSink, TurnAdmissionStore } from '../../ports'
 import type { ExtensionRunner } from '../../extensions'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import type { RegisteredAgentTool } from '../../tools/contract'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/policy'
 import type { McpToolSource } from '../../tools/mcp-tools'
 import type { WorkspaceOperations } from '../../tools/operations'
-import { resolveSandboxPosture } from '../../tools/operations/bash'
+import { resolveContextOptions, type TurnPolicy } from './policy'
 import type { ToolProfile } from '../workspace-tools'
 import type { TurnMemory } from '../../memory/reference'
 import {
@@ -73,64 +66,6 @@ interface TurnTelemetrySinkInput {
   readonly modelId: string
 }
 
-/** Resolved once for each turn attempt, including retries and nested read workers. */
-type TurnPolicy = Pick<
-  TurnContextOptions,
-  | 'onlyBuiltInTools'
-  | 'includeTools'
-  | 'excludeTools'
-  | 'interceptors'
-  | 'autoAllowSafeCommands'
-  | 'protectSensitiveReads'
-  | 'blockDangerousCommands'
-  | 'classifyPermission'
-  | 'classifyPermissionTimeoutMs'
-  | 'deniedReadPaths'
-  | 'activeSandbox'
-  | 'approvalMode'
-  | 'sandboxPosture'
-  | 'sandboxMode'
-  | 'networkPolicy'
-  | 'allowlistDomains'
-  | 'approvalGrants'
-  | 'grantContext'
-  | 'onHumanApprovalConfirmed'
-  | 'onApprovalWaitChange'
-  | 'subagents'
-  | 'researchLimits'
-  | 'researchRoles'
-  | 'resolveResearchProvider'
-  | 'maxTotalWorkerTokens'
-  | 'maxConsecutiveResearchFailures'
-  | 'codeMode'
-  | 'delegateTask'
-  | 'operations'
-  | 'bashDefaultTimeoutMs'
-  | 'promptPreset'
-  | 'appendSystemPrompt'
-  | 'overrideSystemPrompt'
-  | 'projectGuidance'
-  | 'cacheRetention'
-  | 'discoverGuidance'
-  | 'discoverSkills'
-  | 'userHome'
-  | 'enableObservations'
-  | 'runtimeMeter'
-> &
-  TurnExecutionPolicy & {
-    defaultApprovalMode?: ApprovalMode
-    defaultSandboxMode?: SandboxMode
-    applicationInputBudgetTokens?: number | false
-    disableResearch?: boolean
-    disableMidTurnCompaction?: boolean
-    maxSteps?: number
-    maxDurationMs?: number
-    maxAttempts?: number
-    retryDelayMs?: number
-    stepStallTimeoutMs?: number
-    validateResponse?: (text: string) => string | null
-  }
-
 type TurnAdmissionOptions = {
   resolveTurnPolicy?: (projectId: string | null, sessionId?: string) => TurnPolicy
   getProjectReferences?: TurnContextOptions['getProjectReferences']
@@ -154,8 +89,6 @@ type TurnAdmissionOptions = {
   excludeTools?: readonly string[]
   codeMode?: TurnContextOptions['codeMode']
   subagents?: TurnContextOptions['subagents']
-  /** @deprecated Pass `subagents` instead. */
-  delegateTask?: TurnContextOptions['delegateTask']
   onSubagentEvent?: (sessionId: string, event: SubagentStreamEvent) => void
   onCodeModeEvent?: (sessionId: string, event: CodeModeExecutionEvent) => void
   operations?: WorkspaceOperations
@@ -215,12 +148,11 @@ function createTurnAdmission({
       controller: { signal }
     } = turn
     assertCanAccept()
-    const isRetry = request.retry === true || request.retryRunId !== undefined
-    const preview = isRetry
-      ? undefined
-      : runtime.previewTurn(request.sessionId, request.requestId, request.userMessage)
+    const { source } = request
+    const isRetry = source?.kind === 'retry'
+    const preview = isRetry ? undefined : runtime.previewTurn(request)
     const retryProfile = isRetry
-      ? runtime.getRetryProfile(request.sessionId, request.retryRunId)
+      ? runtime.getRetryProfile(request.sessionId, source.runId)
       : preview?.profile
     const selection = retryProfile
       ? profiles.resolveForProfile(retryProfile)
@@ -370,15 +302,14 @@ function createTurnAdmission({
             })
           }
         : undefined
-      let approvalWaitMs = 0
       let latestCompactionDecision: ContextProjectionCompactionDecision | undefined
-      const preparationOptions: TurnContextOptions = {
+      const baseOptions: TurnContextOptions = {
         ...contextOptions,
+        approvalGrants: runtime.approvalGrants,
         applicationInputBudgetTokens,
         extensions: extensionRunner,
         getCompactionDecision: () => latestCompactionDecision,
         sessionState,
-        subagentRunStore: runtime.subagentRuns,
         subagentEventSink,
         codeModeStore,
         codeModeReplay,
@@ -395,41 +326,25 @@ function createTurnAdmission({
         listConstraints,
         listContextFolds,
         recordContextFold,
-        researchProvider: provider,
         parentModelKey: `${configuration.provider}:${configuration.modelId}`,
         readTaskProgress: runtime.readTaskProgress?.bind(runtime, request.sessionId),
         sessionId: request.sessionId,
-        turnId: request.requestId,
-        requestApproval: async (call, signal) => {
-          const waitStartedAt = Date.now()
-          try {
-            const approvalRequest: Parameters<RequestApproval>[0] = {
-              ...call,
-              ownerId,
-              sessionId: request.sessionId,
-              requestId: request.requestId
-            }
-            if (activeRunId !== undefined) approvalRequest.runId = activeRunId
-            return await requestApproval(approvalRequest, signal, (data) =>
-              emit({
-                type: 'chunk',
-                requestId: request.requestId,
-                chunk: { type: 'data-tool-permission', id: data.approvalId, data }
-              })
-            )
-          } finally {
-            approvalWaitMs += Math.max(0, Date.now() - waitStartedAt)
+        requestApproval: (call, signal) => {
+          const approvalRequest: Parameters<RequestApproval>[0] = {
+            ...call,
+            ownerId,
+            sessionId: request.sessionId,
+            requestId: request.requestId
           }
+          if (activeRunId !== undefined) approvalRequest.runId = activeRunId
+          return requestApproval(approvalRequest, signal, (data) =>
+            emit({
+              type: 'chunk',
+              requestId: request.requestId,
+              chunk: { type: 'data-tool-permission', id: data.approvalId, data }
+            })
+          )
         }
-      }
-      if (request.approvalMode !== undefined) {
-        preparationOptions.approvalMode = request.approvalMode
-      }
-      if (request.sandboxMode !== undefined) {
-        preparationOptions.sandboxMode = request.sandboxMode
-      }
-      if (runtime.approvalGrants !== undefined) {
-        preparationOptions.approvalGrants = runtime.approvalGrants
       }
       let policy: TurnPolicy | undefined
       let effectiveInputBudgetTokens = applicationInputBudgetTokens
@@ -444,163 +359,9 @@ function createTurnAdmission({
       }
       const capture = (source: Parameters<typeof captureTurnContext>[1]) => {
         policy = resolveTurnPolicy?.(source.projectId, request.sessionId)
-        if (policy) {
-          effectiveInputBudgetTokens = resolveEffectiveBudget(policy.applicationInputBudgetTokens)
-          preparationOptions.applicationInputBudgetTokens = effectiveInputBudgetTokens
-          preparationOptions.onlyBuiltInTools = policy.onlyBuiltInTools
-          if (policy.includeTools !== undefined)
-            preparationOptions.includeTools = policy.includeTools
-          if (policy.excludeTools !== undefined)
-            preparationOptions.excludeTools = policy.excludeTools
-          if (policy.allowedToolProfile !== undefined) {
-            preparationOptions.toolProfile = policy.allowedToolProfile
-          } else if (policy.readOnly === true && policy.onlyBuiltInTools === undefined) {
-            preparationOptions.toolProfile = 'read-only'
-          }
-          preparationOptions.interceptors = policy.interceptors
-          if (policy.autoAllowSafeCommands !== undefined) {
-            preparationOptions.autoAllowSafeCommands = policy.autoAllowSafeCommands
-          }
-          preparationOptions.protectSensitiveReads = policy.protectSensitiveReads
-          preparationOptions.blockDangerousCommands = policy.blockDangerousCommands
-          preparationOptions.classifyPermission =
-            policy.allowAutoApprovalClassifier === false ? undefined : policy.classifyPermission
-          if (policy.classifyPermissionTimeoutMs !== undefined) {
-            preparationOptions.classifyPermissionTimeoutMs = policy.classifyPermissionTimeoutMs
-          }
-          if (policy.deniedReadPaths !== undefined) {
-            preparationOptions.deniedReadPaths = policy.deniedReadPaths
-          }
-          if (policy.activeSandbox !== undefined) {
-            preparationOptions.activeSandbox = policy.activeSandbox
-          }
-          if (policy.approvalGrants !== undefined) {
-            preparationOptions.approvalGrants = policy.approvalGrants
-          }
-          if (policy.grantContext !== undefined) {
-            preparationOptions.grantContext = policy.grantContext
-          }
-          if (policy.onHumanApprovalConfirmed !== undefined) {
-            preparationOptions.onHumanApprovalConfirmed = policy.onHumanApprovalConfirmed
-          }
-          if (policy.onApprovalWaitChange !== undefined) {
-            preparationOptions.onApprovalWaitChange = policy.onApprovalWaitChange
-          }
-          const effectiveSandboxMode =
-            policy.sandboxModeOverride ??
-            request.sandboxMode ??
-            policy.sandboxMode ??
-            policy.defaultSandboxMode
-          if (effectiveSandboxMode !== undefined) {
-            preparationOptions.sandboxMode = effectiveSandboxMode
-          }
-          if (policy.networkPolicy !== undefined) {
-            preparationOptions.networkPolicy = policy.networkPolicy
-          }
-          if (policy.allowlistDomains !== undefined) {
-            preparationOptions.allowlistDomains = policy.allowlistDomains
-          }
-          if (policy.sandboxPosture !== undefined) {
-            preparationOptions.sandboxPosture = {
-              ...policy.sandboxPosture,
-              mode: effectiveSandboxMode ?? policy.sandboxPosture.mode,
-              networkPolicy: policy.networkPolicy ?? policy.sandboxPosture.networkPolicy,
-              allowlistDomains:
-                policy.allowlistDomains !== undefined
-                  ? [...policy.allowlistDomains]
-                  : policy.sandboxPosture.allowlistDomains
-            }
-          } else if (effectiveSandboxMode !== undefined || policy.networkPolicy !== undefined) {
-            preparationOptions.sandboxPosture = resolveSandboxPosture({
-              sandbox: policy.activeSandbox ?? 'auto',
-              sandboxMode: effectiveSandboxMode,
-              networkPolicy: policy.networkPolicy,
-              allowlistDomains: policy.allowlistDomains,
-              deniedReadPaths: policy.deniedReadPaths
-            })
-          }
-          preparationOptions.researchLimits = policy.researchLimits
-          if (policy.researchRoles !== undefined) {
-            preparationOptions.researchRoles = policy.researchRoles
-          }
-          if (policy.resolveResearchProvider !== undefined) {
-            preparationOptions.resolveResearchProvider = policy.resolveResearchProvider
-          }
-          if (policy.maxTotalWorkerTokens !== undefined) {
-            preparationOptions.maxTotalWorkerTokens = policy.maxTotalWorkerTokens
-          }
-          if (policy.maxConsecutiveResearchFailures !== undefined) {
-            preparationOptions.maxConsecutiveResearchFailures =
-              policy.maxConsecutiveResearchFailures
-          }
-          if (policy.codeMode !== undefined) {
-            preparationOptions.codeMode = {
-              ...contextOptions.codeMode,
-              ...policy.codeMode
-            }
-          }
-          if (policy.subagents !== undefined) {
-            preparationOptions.subagents = {
-              ...contextOptions.subagents,
-              ...policy.subagents
-            }
-          }
-          if (policy.delegateTask !== undefined) {
-            preparationOptions.delegateTask = policy.delegateTask
-          }
-          if (policy.maxDurationMs !== undefined) {
-            preparationOptions.maxDurationMs = policy.maxDurationMs
-          }
-          if (policy.operations !== undefined) {
-            preparationOptions.operations = { ...contextOptions.operations, ...policy.operations }
-          }
-          if (policy.bashDefaultTimeoutMs !== undefined) {
-            preparationOptions.bashDefaultTimeoutMs = policy.bashDefaultTimeoutMs
-          }
-          if (policy.promptPreset !== undefined)
-            preparationOptions.promptPreset = policy.promptPreset
-          if (policy.appendSystemPrompt !== undefined) {
-            preparationOptions.appendSystemPrompt = policy.appendSystemPrompt
-          }
-          if (policy.overrideSystemPrompt !== undefined) {
-            preparationOptions.overrideSystemPrompt = policy.overrideSystemPrompt
-          }
-          if (policy.projectGuidance !== undefined) {
-            preparationOptions.projectGuidance = policy.projectGuidance
-          }
-          if (policy.cacheRetention !== undefined) {
-            preparationOptions.cacheRetention = policy.cacheRetention
-          }
-          if (policy.discoverGuidance !== undefined) {
-            preparationOptions.discoverGuidance = policy.discoverGuidance
-          }
-          if (policy.discoverSkills !== undefined) {
-            preparationOptions.discoverSkills = policy.discoverSkills
-          }
-          if (policy.userHome !== undefined) {
-            preparationOptions.userHome = policy.userHome
-          }
-          if (policy.enableObservations !== undefined) {
-            preparationOptions.enableObservations = policy.enableObservations
-          }
-          if (policy.runtimeMeter !== undefined)
-            preparationOptions.runtimeMeter = policy.runtimeMeter
-          preparationOptions.approvalMode =
-            policy.approvalModeOverride ??
-            request.approvalMode ??
-            policy.approvalMode ??
-            policy.defaultApprovalMode ??
-            'ask'
-          if (policy.disableResearch) {
-            delete preparationOptions.researchProvider
-            if (policy.subagents?.enabled !== true && contextOptions.subagents?.enabled !== true) {
-              preparationOptions.subagents = {
-                ...preparationOptions.subagents,
-                enabled: false
-              }
-            }
-          }
-        }
+        effectiveInputBudgetTokens = resolveEffectiveBudget(policy?.applicationInputBudgetTokens)
+        const preparationOptions = resolveContextOptions(baseOptions, request, policy)
+        preparationOptions.applicationInputBudgetTokens = effectiveInputBudgetTokens
         if (preparationOptions.grantContext === undefined) {
           preparationOptions.grantContext =
             source.projectId !== null
@@ -608,10 +369,14 @@ function createTurnAdmission({
               : { sessionId: request.sessionId }
         }
         // The registry can be captured before beginTurn assigns its durable run ID.
-        if (runtime.subagentRuns && preparationOptions.subagents?.enabled !== false) {
+        const { subagents } = preparationOptions
+        if (subagents?.enabled !== false) {
           preparationOptions.subagents = {
-            getParentRunId: () => activeRunId,
-            ...preparationOptions.subagents
+            ...subagents,
+            provider: subagents?.provider ?? provider,
+            store: subagents?.store ?? runtime.subagentRuns,
+            getParentRunId:
+              subagents?.getParentRunId ?? (runtime.subagentRuns ? () => activeRunId : undefined)
           }
         }
         preparationOptions.wireProtocol = selection.configuration.provider
@@ -638,9 +403,7 @@ function createTurnAdmission({
           budget: effectiveInputBudgetTokens,
           autoCompactionPercent: getAutoCompactionPercent?.(),
           captured,
-          replay: () =>
-            runtime.previewTurn(request.sessionId, request.requestId, request.userMessage)
-              .replayMessages,
+          replay: () => runtime.previewTurn(request).replayMessages,
           runtime,
           compactor,
           thinkingEffort: effectiveThinkingEffort,
@@ -677,8 +440,7 @@ function createTurnAdmission({
         requestId: request.requestId,
         userMessage: request.userMessage,
         profile: profiles.toProfile(configuration, modelEntryId, effectiveThinkingEffort),
-        retry: isRetry,
-        retryRunId: request.retryRunId
+        source
       })
       // Own the run before profile updates or replay capture can fail.
       turn.handle = handle
@@ -702,7 +464,6 @@ function createTurnAdmission({
         policy,
         telemetry: turnTelemetry,
         detachSubagentStream,
-        getApprovalWaitMs: () => approvalWaitMs,
         contextWindow: configuration.parameters?.contextWindow,
         maxTokens:
           configuration.parameters?.maxTokens ??

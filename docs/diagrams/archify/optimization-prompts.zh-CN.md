@@ -18,7 +18,7 @@ node "$ARCHIFY/bin/archify.mjs" draft workflow --repo-root . --brief "Which reco
 | 图表 | 需要核对的问题 |
 | --- | --- |
 | [桌面](mico-architecture.zh-CN.json) · [系统](mico-system-context.zh-CN.json) | [渲染端 API](../../../src/renderer/api/desktop-client.ts) 如何访问预加载层？主进程如何校验请求、打开四个存储？哪些操作会离开宿主？ |
-| [智能体](mico-coding-agent.zh-CN.json) · [回合](mico-runtime-workflow.zh-CN.json) | [无界面配置](../../../packages/coding-agent/src/presets/create-agent-session.ts)、[桌面策略](../../../src/main/ai/session/session-host.ts)和[测试默认值](../../../packages/eval/src/test-harness.ts)有什么差异？哪些事件在结算前推送？ |
+| [智能体](mico-coding-agent.zh-CN.json) · [回合](mico-runtime-workflow.zh-CN.json) | [无界面会话工厂](../../../packages/coding-agent/src/presets/create-agent-session.ts)如何应用 [SessionOptions](../../../packages/coding-agent/src/presets/session-options.ts)？[桌面策略](../../../src/main/ai/session/session-host.ts)和[测试默认值](../../../packages/coding-agent/src/testing.ts)有什么差异？哪些事件在结算前推送？ |
 | [恢复](mico-durability-recovery.zh-CN.json) · [工具](mico-tool-execution.zh-CN.json) | [策略](../../../packages/coding-agent/src/governance/policy/evaluator.ts)何时放行？[启动和结算记录](../../../src/main/ai/session/journal/tool-journal.ts)如何影响重试？ |
 | [上下文](mico-context-assembly.zh-CN.json) | 准入与单步预算如何生效？[本地检索](../../../packages/coding-agent/src/tools/mcp-tools.ts)与[远程复验](../../../src/main/ai/mcp/revalidation.ts)的边界在哪里？ |
 | [供应商](mico-ai-providers.zh-CN.json) · [流式解析](mico-provider-stream.zh-CN.json) | [重放](../../../packages/ai-providers/src/create-provider.ts)保留哪些信息？[流式片段](../../../packages/ai-providers/src/adapters/openai-compatible.ts)何时能组成有效调用？ |

@@ -4,10 +4,6 @@ import { COMPACTION_REQUEST_PREFIX } from '../../prompt/summary-instructions'
 import { formatPreviewLine } from './artifact-preview'
 import {
   type ContextDraftEntry,
-  createTaggedDynamicEntry,
-  createTaggedScopedGuidanceEntry,
-  createTaggedStaticEntry,
-  createTaggedWorldStateEntry,
   extractScopedGuidancePath,
   stripGuidanceWrapper
 } from './ring-taggers'
@@ -434,11 +430,5 @@ function classifyHistoryEntry(
   }
 }
 
-export type { ClassifyHistoryEntryOptions, ContextDraftEntry, HistoryTurnCounters }
-export {
-  classifyHistoryEntry,
-  createTaggedDynamicEntry,
-  createTaggedScopedGuidanceEntry,
-  createTaggedStaticEntry,
-  createTaggedWorldStateEntry
-}
+export type { ClassifyHistoryEntryOptions, HistoryTurnCounters }
+export { classifyHistoryEntry }

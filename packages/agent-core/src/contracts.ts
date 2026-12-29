@@ -6,8 +6,11 @@ import type {
   JsonValue,
   ProviderUsage
 } from '@mico/ai-providers'
-
-type ToolErrorKind = 'validation' | 'denied' | 'blocked' | 'aborted' | 'not_found' | 'execution'
+import type {
+  ToolErrorKind,
+  ToolOutputDeltaData as ToolOutputDelta,
+  ToolOutputNestedCall
+} from '@mico/protocol'
 
 interface ToolCall {
   toolCallId: string
@@ -23,24 +26,6 @@ interface ToolExecutionTrace extends ToolCall {
   details?: JsonValue
   errorKind?: ToolErrorKind
   durationMs?: number
-}
-
-interface ToolOutputNestedCall {
-  toolCallId: string
-  toolName: string
-  phase: 'start' | 'delta' | 'end' | 'paused_approval'
-  isError?: boolean
-  durationMs?: number
-  summary?: string
-}
-
-interface ToolOutputDelta {
-  toolCallId: string
-  toolName: string
-  stream: 'preview' | 'stderr' | 'stdout'
-  delta: string
-  parentToolCallId?: string
-  nestedCall?: ToolOutputNestedCall
 }
 
 interface ToolExecution {

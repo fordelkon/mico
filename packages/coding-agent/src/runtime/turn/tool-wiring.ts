@@ -27,16 +27,10 @@ import type {
   SubagentRunStorePort
 } from '../../ports'
 import { type RegisteredAgentTool, registerTool } from '../../tools/contract'
+import { composeBeforeToolCall, composeToolInterceptors } from '../../tools/execution/compose'
 import type { McpTool } from '../../tools/mcp-tools'
 import { createReadToolResult } from '../../tools/read-tool-result'
-import type {
-  AfterToolCallContext,
-  AfterToolCallModification,
-  BeforeToolCallContext,
-  BeforeToolCallDecision,
-  ToolInterceptors,
-  ToolRegistry
-} from '../../tools/registry'
+import type { ToolInterceptors, ToolRegistry } from '../../tools/registry'
 import { RECORD_TASK_PROGRESS } from '../../tools/task-progress-tool'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
@@ -52,7 +46,6 @@ import {
   type CodeModePromptSummary,
   createWorkspaceTools,
   type SubagentWiringOptions,
-  type WorkspaceCodeModeOptions,
   type WorkspaceToolOptions
 } from '../workspace-tools'
 import { surfaceFileMemoryHints } from './memory-hints'
@@ -60,7 +53,6 @@ import type { PlanFenceGate } from './plan-fence-gate'
 import { collectFoldedCallIds } from './ring-assembly'
 import type { SaveSkillTracker } from './save-skill-tracker'
 import {
-  applySessionTaintGetters,
   evaluateTaintBeforeToolCall,
   observeTaintAfterToolCall,
   type SessionTaintSync
@@ -74,10 +66,6 @@ const ApplyEditPlanFilesDetailsSchema = z.object({
   files: z.array(z.object({ filePath: z.string().min(1) }))
 })
 
-type ComposeToolInterceptorsOptions = {
-  readonly onBaseOutputDelta?: (delta: string, context: AfterToolCallContext) => void
-}
-
 function extractAppendedOutputDelta(previousOutput: string, nextOutput: string): string | null {
   if (nextOutput === previousOutput) return null
   if (nextOutput.startsWith(previousOutput)) {
@@ -85,93 +73,6 @@ function extractAppendedOutputDelta(previousOutput: string, nextOutput: string):
     return delta.length > 0 ? delta : null
   }
   return null
-}
-
-function composeToolInterceptors(
-  base: ToolInterceptors | undefined,
-  before: ToolInterceptors['beforeToolCall'],
-  after: NonNullable<ToolInterceptors['afterToolCall']>,
-  options?: ComposeToolInterceptorsOptions
-): ToolInterceptors {
-  const composed: ToolInterceptors = {}
-  if (base?.beforeToolCall || before) {
-    composed.beforeToolCall = async (
-      context: BeforeToolCallContext
-    ): Promise<BeforeToolCallDecision | undefined> => {
-      let current = context
-      let modifiedDecision: Extract<BeforeToolCallDecision, { action: 'modify' }> | undefined
-      if (base?.beforeToolCall) {
-        const baseDecision = await base.beforeToolCall(current)
-        if (baseDecision && baseDecision.action !== 'allow') {
-          if (baseDecision.action === 'modify') {
-            modifiedDecision = baseDecision
-            current = { ...current, input: baseDecision.input }
-          } else {
-            return baseDecision
-          }
-        }
-      }
-      if (before) {
-        const runtimeDecision = await before(current)
-        if (runtimeDecision && runtimeDecision.action !== 'allow') {
-          if (modifiedDecision && runtimeDecision.action === 'ask') {
-            return {
-              ...modifiedDecision,
-              askReason: runtimeDecision.reason ?? modifiedDecision.askReason
-            }
-          }
-          return runtimeDecision
-        }
-      }
-      return modifiedDecision
-    }
-  }
-  composed.afterToolCall = async (context) => {
-    let output = context.output
-    let details = context.details
-    let isError = context.isError
-    let errorKind = context.errorKind
-    let modified = false
-
-    if (base?.afterToolCall) {
-      const basePatch = await base.afterToolCall(context)
-      if (basePatch) {
-        modified = true
-        if (basePatch.output !== undefined) {
-          if (options?.onBaseOutputDelta) {
-            const delta = extractAppendedOutputDelta(context.output, basePatch.output)
-            if (delta !== null) options.onBaseOutputDelta(delta, context)
-          }
-          output = basePatch.output
-        }
-        if (basePatch.details !== undefined) details = basePatch.details
-        if (basePatch.isError !== undefined) {
-          isError = basePatch.isError
-          if (!basePatch.isError) errorKind = undefined
-        }
-      }
-    }
-
-    const nextContext: AfterToolCallContext = {
-      ...context,
-      output,
-      isError
-    }
-    if (details !== undefined) nextContext.details = details
-    if (errorKind !== undefined) nextContext.errorKind = errorKind
-    const patch = await after(nextContext)
-    if (patch) {
-      modified = true
-      if (patch.output !== undefined) output = patch.output
-      if (patch.details !== undefined) details = patch.details
-      if (patch.isError !== undefined) isError = patch.isError
-    }
-    if (!modified) return undefined
-    const result: AfterToolCallModification = { output, isError }
-    if (details !== undefined) result.details = details
-    return result
-  }
-  return composed
 }
 
 function composeSubagentEventSinks(
@@ -200,9 +101,8 @@ interface BuildTurnToolRegistryInput {
   readonly cwd: string | null
   readonly projectId: string | null
   readonly sessionId: string | undefined
-  readonly turnId: string | undefined
+  readonly getTurnId: () => string | undefined
   readonly sessionState: SessionTurnState | undefined
-  readonly subagentRunStore: SubagentRunStorePort | undefined
   readonly subagentEventSink: SubagentEventSink | undefined
   readonly codeModeStore: CodeModeStorePort | undefined
   readonly codeModeReplay: CodeModeReplayStorePort | undefined
@@ -256,9 +156,8 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     cwd,
     projectId,
     sessionId,
-    turnId,
+    getTurnId,
     sessionState,
-    subagentRunStore,
     subagentEventSink,
     codeModeStore,
     codeModeReplay,
@@ -310,27 +209,20 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   const lookupMcpAnnotations = (serverId: string, toolName: string) =>
     mcpToolIndex.get(`${serverId}:${toolName}`)?.annotations
 
-  const runtimeBeforeToolCall: NonNullable<ToolInterceptors['beforeToolCall']> = async (
-    context
-  ) => {
-    if (context.toolName === 'RunCode') {
-      codeModeHints.length = 0
-    }
-    if (activeTools) {
-      const activeDecision = await activeTools.evaluateBeforeToolCall(context, lookupMcpAnnotations)
-      if (activeDecision && activeDecision.action !== 'allow') {
-        return activeDecision
-      }
-    }
-    const taintDecision = evaluateTaintBeforeToolCall(context, {
-      sessionState,
-      mcpToolIndex,
-      sandboxPosture: toolOptions.sandboxPosture,
-      currentTurnId: turnId
-    })
-    if (taintDecision) return taintDecision
-    return planFence.evaluateBeforeToolCall(context)
-  }
+  const checkTurnPolicy = composeBeforeToolCall(
+    (context) =>
+      evaluateTaintBeforeToolCall(context, {
+        sessionState,
+        mcpToolIndex,
+        sandboxPosture: toolOptions.sandboxPosture,
+        currentTurnId: getTurnId()
+      }),
+    (context) => planFence.evaluateBeforeToolCall(context)
+  )
+  const runtimeBeforeToolCall = composeBeforeToolCall((context) => {
+    if (context.toolName === 'RunCode') codeModeHints.length = 0
+    return activeTools?.evaluateBeforeToolCall(context, lookupMcpAnnotations)
+  }, checkTurnPolicy)
 
   const createRuntimeAfterToolCall = (
     hintSink?: (hints: readonly string[]) => void
@@ -355,7 +247,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
         sessionState,
         mcpToolIndex,
         syncSessionTaint,
-        turnId
+        turnId: getTurnId()
       })
       if (!context.isError && toolName === RECORD_TASK_PROGRESS) {
         planFence.observeTaskProgressUpdate(output)
@@ -448,13 +340,23 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     customTools: combinedCustomTools,
     observations,
     mcpTools,
-    onProgramTaintObserved: (summary) => {
+    getInitialTaint: () => {
+      const inherited = toolOptions.getInitialTaint?.()
+      if (!sessionState) return inherited
+      return {
+        privateDataRead: sessionState.privateDataRead || Boolean(inherited?.privateDataRead),
+        untrustedExternalIngested:
+          sessionState.untrustedExternalIngested || Boolean(inherited?.untrustedExternalIngested)
+      }
+    },
+    onTaintObserved: (summary) => {
+      const turnId = getTurnId()
       syncSessionTaint(
         summary.privateDataRead,
         summary.untrustedExternalIngested,
         turnId !== undefined ? { taintedTurnId: turnId } : undefined
       )
-      toolOptions.onProgramTaintObserved?.(summary)
+      toolOptions.onTaintObserved?.(summary)
     },
     onSpillObservation: observations
       ? (text, meta) =>
@@ -504,49 +406,36 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     authorizedSkillIds: invocation ? [invocation.data.skillId] : [],
     memory,
     cacheRetention: effectiveCacheRetention,
-    sessionId,
-    getForkContext
+    sessionId
   }
   if (sessionState && workspaceToolOptions.sessionRules === undefined) {
     workspaceToolOptions.sessionRules = sessionState.sessionRules
   }
-  const effectiveCodeModeStore =
-    toolOptions.codeMode?.store ??
-    codeModeStore ??
-    (sessionState ? ensureSessionCodeModeStore(sessionState) : undefined)
-  const effectiveCodeModeReplay = toolOptions.codeMode?.replayStore ?? codeModeReplay
-  const upstreamCodeModeEvent = toolOptions.codeMode?.onCodeModeEvent
-  const combinedOnCodeModeEvent = (event: CodeModeExecutionEvent): void => {
-    if (event.type === 'completed') {
-      recordSessionCodeModeMetrics(sessionState, event.metrics)
-    }
-    upstreamCodeModeEvent?.(event)
-    onCodeModeEvent?.(event)
-  }
-  const nextCodeMode: WorkspaceCodeModeOptions = {
+  workspaceToolOptions.codeMode = {
     ...toolOptions.codeMode,
-    onCodeModeEvent: combinedOnCodeModeEvent
+    store:
+      toolOptions.codeMode?.store ??
+      codeModeStore ??
+      (sessionState ? ensureSessionCodeModeStore(sessionState) : undefined),
+    replayStore: toolOptions.codeMode?.replayStore ?? codeModeReplay,
+    onCodeModeEvent: (event) => {
+      if (event.type === 'completed') recordSessionCodeModeMetrics(sessionState, event.metrics)
+      toolOptions.codeMode?.onCodeModeEvent?.(event)
+      onCodeModeEvent?.(event)
+    }
   }
-  if (effectiveCodeModeStore !== undefined) {
-    nextCodeMode.store = effectiveCodeModeStore
-  }
-  if (effectiveCodeModeReplay !== undefined) {
-    nextCodeMode.replayStore = effectiveCodeModeReplay
-  }
-  workspaceToolOptions.codeMode = nextCodeMode
-  applySessionTaintGetters(workspaceToolOptions, sessionState)
   const configuredSubagents = toolOptions.subagents
   let turnCoordinator: SubagentCoordinator | undefined
   let noticePolicyKey: string | undefined
   if (configuredSubagents?.enabled !== false) {
     const effectiveRunStore: SubagentRunStorePort = sessionState
-      ? ensureSubagentRunStore(sessionState, configuredSubagents?.store ?? subagentRunStore)
-      : (configuredSubagents?.store ?? subagentRunStore ?? new InMemorySubagentRunStore())
+      ? ensureSubagentRunStore(sessionState, configuredSubagents?.store)
+      : (configuredSubagents?.store ?? new InMemorySubagentRunStore())
     const effectiveTreeState = sessionState
       ? (configuredSubagents?.sharedTreeState ??
         ensureSubagentTreeState(sessionState, {
           maxActiveWorkers: configuredSubagents?.maxActiveWorkers,
-          fileLeases: configuredSubagents?.fileLeases ?? toolOptions.delegateTask?.fileLeases
+          fileLeases: configuredSubagents?.fileLeases
         }))
       : configuredSubagents?.sharedTreeState
     const effectiveEventSink = composeSubagentEventSinks(
@@ -591,7 +480,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
         : undefined
     const wiredSubagents: SubagentWiringOptions = {
       ...configuredSubagents,
-      sessionId: configuredSubagents?.sessionId ?? sessionId,
+      getForkContext: configuredSubagents?.getForkContext ?? getForkContext,
       store: durableStore ?? effectiveRunStore,
       eventSink: composeSubagentEventSinks(memoryNotices, effectiveEventSink),
       sharedTreeState: effectiveTreeState,
@@ -610,32 +499,29 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       ? extensions.toToolInterceptors(toolOptions.interceptors, sessionId)
       : toolOptions.interceptors
   if (cwd) {
-    workspaceToolOptions.interceptors = composeToolInterceptors(
-      baseInterceptors,
-      runtimeBeforeToolCall,
-      runtimeAfterToolCall
-    )
+    workspaceToolOptions.interceptors = composeToolInterceptors(baseInterceptors, {
+      beforeToolCall: runtimeBeforeToolCall,
+      afterToolCall: runtimeAfterToolCall
+    })
     workspaceToolOptions.codeModeInterceptors = composeToolInterceptors(
       baseInterceptors,
-      runtimeBeforeToolCall,
-      createRuntimeAfterToolCall((hints) => {
-        codeModeHints.push(...hints)
-      }),
       {
-        onBaseOutputDelta: (delta, context) => {
-          if (context.toolName !== 'RunCode') {
-            codeModeHints.push(delta)
-          }
-        }
+        beforeToolCall: runtimeBeforeToolCall,
+        afterToolCall: createRuntimeAfterToolCall((hints) => {
+          codeModeHints.push(...hints)
+        })
+      },
+      (output, context) => {
+        if (context.toolName === 'RunCode') return
+        const delta = extractAppendedOutputDelta(context.output, output)
+        if (delta !== null) codeModeHints.push(delta)
       }
     )
     workspaceToolOptions.drainProgramHints = () => codeModeHints.splice(0)
   } else if (activeTools) {
-    workspaceToolOptions.interceptors = composeToolInterceptors(
-      baseInterceptors,
-      (context) => activeTools.evaluateBeforeToolCall(context, lookupMcpAnnotations),
-      async () => undefined
-    )
+    workspaceToolOptions.interceptors = composeToolInterceptors(baseInterceptors, {
+      beforeToolCall: (context) => activeTools.evaluateBeforeToolCall(context, lookupMcpAnnotations)
+    })
   } else if (baseInterceptors !== undefined) {
     workspaceToolOptions.interceptors = baseInterceptors
   }
@@ -675,7 +561,6 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     configuredSubagents?.enabled !== false &&
     !configuredSubagents?.foregroundOnly &&
     !configuredSubagents?.onAfterDelegate &&
-    !toolOptions.delegateTask?.onAfterDelegate &&
     hasSubagentOrchestration
   ) {
     // Capture the originating policy once. A later, more restricted turn must not
@@ -711,5 +596,5 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   }
 }
 
-export type { BuiltTurnTools, ComposeToolInterceptorsOptions }
-export { buildTurnToolRegistry, composeToolInterceptors }
+export type { BuiltTurnTools }
+export { buildTurnToolRegistry }

@@ -11,25 +11,6 @@ type TurnTerminalEvent =
   | { type: 'error'; requestId: string; message: string; admissionRejected?: true }
   | { type: 'finish'; requestId: string }
 
-type ToolOutputNestedCall = {
-  toolCallId: string
-  toolName: string
-  phase: 'start' | 'delta' | 'end' | 'paused_approval'
-  isError?: boolean
-  durationMs?: number
-  summary?: string
-}
-
-/** Ephemeral output emitted while a workspace tool is still executing. */
-type ToolOutputDeltaData = {
-  toolCallId: string
-  toolName: string
-  stream: 'preview' | 'stderr' | 'stdout'
-  delta: string
-  parentToolCallId?: string
-  nestedCall?: ToolOutputNestedCall
-}
-
 type TurnStreamEvent =
   | { type: 'chunk'; requestId: string; chunk: UIMessageChunk }
   | { type: 'steering'; requestId: string; receipt: SteeringReceipt }
@@ -52,14 +33,34 @@ type TurnStartRequest = {
   thinkingEffort?: ThinkingSelection
   sandboxMode?: SandboxMode
   approvalMode?: ApprovalMode
-  retry?: boolean
-  retryRunId?: string
+  source?: TurnSource
 }
 
-export type {
-  ToolOutputDeltaData,
-  ToolOutputNestedCall,
-  TurnStartRequest,
-  TurnStreamEvent,
-  TurnTerminalEvent
+type TurnSource =
+  { kind: 'new' } | { kind: 'queued'; itemId: string } | { kind: 'retry'; runId: string }
+
+// A queued item's request ID also deduplicates adds after the row is consumed.
+const FOLLOW_UP_PREFIX = 'follow-up:'
+
+function queuedTurnRequestId(itemId: string): string {
+  return FOLLOW_UP_PREFIX + itemId
 }
+
+/** Reserve queued request IDs for the exact item whose consumption they record. */
+function matchesTurnSource({
+  requestId,
+  source
+}: Pick<TurnStartRequest, 'requestId' | 'source'>): boolean {
+  return source?.kind === 'queued'
+    ? requestId === queuedTurnRequestId(source.itemId)
+    : !requestId.startsWith(FOLLOW_UP_PREFIX)
+}
+
+export { matchesTurnSource, queuedTurnRequestId }
+export {
+  decodeToolOutputDeltaData,
+  MAX_TOOL_OUTPUT_DELTA_CHARS,
+  type ToolOutputDeltaData,
+  type ToolOutputNestedCall
+} from './tool-output'
+export type { TurnSource, TurnStartRequest, TurnStreamEvent, TurnTerminalEvent }

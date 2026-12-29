@@ -33,8 +33,7 @@ describe('permission requests', () => {
       sessionId: session.id,
       requestId: 'request',
       userMessage: { role: 'user', parts: [{ type: 'text', text: 'Check' }] },
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     const store = runtime.durableApprovals
     const input = {

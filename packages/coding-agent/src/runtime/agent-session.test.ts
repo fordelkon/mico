@@ -24,19 +24,20 @@ import {
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { createTestAgentSession, type TestAgentSession } from '../__tests__/session-test-helper'
+import { createTestHarness, type TestHarness } from '../testing'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import { defineExtension, type ExtensionErrorEvent } from '../extensions'
 import { createLocalContextSnapshotExtension } from '../extensions/builtin'
-import { createAgentSession, minimalPreset, workspacePreset } from '../presets'
+import { createAgentSession } from '../presets'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import { defineAgentTool, registerTool } from '../tools/contract'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 import { WorkspaceSnapshotStore } from '../workspace/snapshot'
-import { CompactionFailedError, createAgentHost, type AgentHostEvent } from './agent-host'
-import { createTestModels } from './test-helpers'
+import { CompactionFailedError } from './agent-session'
+import { CodingAgent } from './coding-agent'
+import { createTestModels, runAgentTurn } from './test-helpers'
 
-const activeTestSessions: TestAgentSession[] = []
+const activeTestSessions: TestHarness[] = []
 
 afterEach(async () => {
   vi.useRealTimers()
@@ -46,15 +47,8 @@ afterEach(async () => {
   await removeTemporaryPaths()
 })
 
-describe('unified AgentHost, AgentSession, and presets', () => {
-  it('user inspects presets when creating sessions without approval override, then both presets fail closed with deny-all', async () => {
-    expect(minimalPreset.approval).toBe('deny-all')
-    expect(workspacePreset.approval).toBe('deny-all')
-    expect(minimalPreset.discoverGuidance).toBe(false)
-    expect(minimalPreset.discoverSkills).toBe(false)
-    expect(workspacePreset.discoverGuidance).toBe(true)
-    expect(workspacePreset.discoverSkills).toBe(true)
-
+describe('AgentSession', () => {
+  it('user requests a write when no approval handler is configured, then the file stays unchanged', async () => {
     const cwd = await createTemporaryWorkspace('mico-preset-deny-default-')
     await writeFile(join(cwd, 'note.txt'), 'original\n', 'utf8')
 
@@ -68,7 +62,6 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd
     })
@@ -79,54 +72,6 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(await readFile(join(cwd, 'note.txt'), 'utf8')).toBe('original\n')
     } finally {
       await session.dispose()
-    }
-  })
-
-  it('user submits protocol commands to AgentHost when running a session, then monotonic seq events and lifecycle complete cleanly', async () => {
-    const provider = createFauxChatProvider({
-      responses: [fauxResponse('Protocol reply.')]
-    })
-    const store = new InMemorySessionStore()
-    const created = store.createSession({ cwd: null })
-    const host = createAgentHost({
-      store,
-      models: createTestModels(provider),
-      requestApproval: async () => false
-    })
-
-    const hostEvents: AgentHostEvent[] = []
-    const finished = Promise.withResolvers<void>()
-    const unsubscribe = host.subscribe((event) => {
-      hostEvents.push(event)
-      if (event.type === 'turn.stream' && event.event.type === 'finish') {
-        finished.resolve()
-      }
-    })
-
-    try {
-      const started = await host.submit({
-        type: 'turn.start',
-        sessionId: created.id,
-        text: 'Hello host'
-      })
-      expect(started.type).toBe('turn.started')
-      await finished.promise
-
-      expect(hostEvents.length).toBeGreaterThan(0)
-      for (let index = 1; index < hostEvents.length; index += 1) {
-        expect(hostEvents[index].seq).toBeGreaterThan(hostEvents[index - 1].seq)
-      }
-      expect(hostEvents.some((event) => event.type === 'turn.agent_event')).toBe(true)
-      expect(
-        hostEvents.some(
-          (event) => event.type === 'turn.agent_event' && event.event.type === 'agent_end'
-        )
-      ).toBe(true)
-    } finally {
-      unsubscribe()
-      host.beginShutdown()
-      await host.drain()
-      await host.dispose()
     }
   })
 
@@ -147,8 +92,12 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const store = new InMemorySessionStore()
-    const host = createAgentHost({
-      store,
+    const session = store.createSession({ cwd })
+    const observed: AgentEvent[] = []
+    const agent = new CodingAgent({
+      runtime: store,
+      getTitleOptions: () => ({ enabled: false, instructions: '' }),
+      onAgentEvent: (_sessionId, _requestId, event) => observed.push(event),
       models: createTestModels(provider),
       requestApproval: approvalSpy,
       resolveTurnPolicy: () => ({
@@ -156,24 +105,25 @@ describe('unified AgentHost, AgentSession, and presets', () => {
         classifyPermission: classifierSpy
       })
     })
-    const session = await host.openSession({ cwd })
 
     try {
-      const result = await session.prompt('Write target.txt')
+      const events = await runAgentTurn(agent, session.id, 'write', 'Write target.txt')
+      expect(events.at(-1)?.type).toBe('finish')
       expect(classifierSpy).not.toHaveBeenCalled()
       expect(approvalSpy).toHaveBeenCalledTimes(1)
-      expect(result.toolTraces[0]?.errorKind).toBe('denied')
+      expect(observed.find((event) => event.type === 'tool_execution_end')).toMatchObject({
+        execution: { trace: { errorKind: 'denied' } }
+      })
       expect(await readFile(join(cwd, 'target.txt'), 'utf8')).toBe('before\n')
     } finally {
-      await session.dispose()
-      await host.dispose()
+      await agent.drain()
+      agent.dispose()
     }
   })
 
   it('user starts a new session when resetting, then step hooks see the new tree ID', async () => {
     const sessions: (string | undefined)[] = []
     const session = await createAgentSession({
-      ...minimalPreset,
       cwd: null,
       provider: createFauxChatProvider({ responses: [fauxResponse('One'), fauxResponse('Two')] }),
       extensions: [
@@ -189,10 +139,10 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     try {
-      const first = session.getTree().header.id
+      const first = session.history.tree.header.id
       await session.prompt('First')
       session.reset()
-      const second = session.getTree().header.id
+      const second = session.history.tree.header.id
       await session.prompt('Second')
 
       expect(second).not.toBe(first)
@@ -218,15 +168,16 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       simulatePromptCache: true
     })
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      projectGuidance: 'EXPLICIT_GUIDANCE',
-      appendSystemPrompt: 'APPENDED_HINT'
+      context: {
+        projectGuidance: 'EXPLICIT_GUIDANCE',
+        appendSystemPrompt: 'APPENDED_HINT'
+      }
     })
 
     try {
-      expect(session.getActiveTools()).toEqual(['Read', 'Write', 'Edit', 'Bash'])
+      expect(session.tools.list()).toEqual(['Read', 'Write', 'Edit', 'Bash'])
       const result = await session.prompt('Hello')
 
       expect(result.text).toBe('Ready.')
@@ -250,7 +201,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(guidanceText).toContain('EXPLICIT_GUIDANCE')
       expect(JSON.stringify(sentMessages)).not.toContain('SECRET_AMBIENT_GUIDANCE')
       expect(JSON.stringify(sentMessages)).not.toContain('ambient-skill')
-      expect(JSON.stringify(session.getMessages())).not.toContain('EXPLICIT_GUIDANCE')
+      expect(JSON.stringify(session.history.messages())).not.toContain('EXPLICIT_GUIDANCE')
     } finally {
       await session.dispose()
     }
@@ -284,11 +235,14 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve',
-      cacheRetention: 'short'
+      policy: {
+        approval: 'auto-approve'
+      },
+      context: {
+        cacheRetention: 'short'
+      }
     })
 
     try {
@@ -308,8 +262,8 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(session.getTotalUsage()).toEqual(result.usage)
       expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toBe('export const value = 2\n')
       expect(await readFile(join(cwd, 'note.txt'), 'utf8')).toBe('updated\n')
-      expect(session.getTree().size).toBe(10)
-      expect(session.getMessages()).toHaveLength(10)
+      expect(session.history.tree.size).toBe(10)
+      expect(session.history.messages()).toHaveLength(10)
     } finally {
       await session.dispose()
     }
@@ -329,10 +283,11 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const deniedSession = await createAgentSession({
-      ...minimalPreset,
       provider: denyProvider,
       cwd,
-      approval: 'deny-all'
+      policy: {
+        approval: 'deny-all'
+      }
     })
     try {
       const deniedResult = await deniedSession.prompt('Try writing')
@@ -355,13 +310,14 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const autoSession = await createAgentSession({
-      ...minimalPreset,
       provider: autoProvider,
       cwd,
-      approvalMode: 'auto',
-      approval: async (request) => {
-        approvalCalls.push(request.toolName)
-        return false
+      policy: {
+        approvalMode: 'auto',
+        approval: async (request) => {
+          approvalCalls.push(request.toolName)
+          return false
+        }
       }
     })
     try {
@@ -377,25 +333,59 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     }
   })
 
+  it('user checks active tools when a turn finishes, then sees session tools too', async () => {
+    const cwd = await createTemporaryWorkspace('mico-session-tools-')
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Ready.'), fauxResponse('Narrowed.')]
+    })
+    const session = await createAgentSession({
+      provider,
+      cwd,
+      subagents: { enabled: false },
+      tools: {
+        profile: 'full',
+        codeMode: 'off'
+      }
+    })
+
+    try {
+      expect(session.tools.list()).toContain('Read')
+      await session.prompt('List the available tools.')
+      const declared = provider.getState().requests[0]?.tools?.map((tool) => tool.name)
+      expect(declared).toEqual(
+        expect.arrayContaining(['ReadTaskProgress', 'RecordTaskProgress', 'FoldContext'])
+      )
+      expect(session.tools.list()).toEqual(declared)
+
+      session.tools.setActive(['FoldContext'])
+      await session.prompt('Keep only context folding active.')
+      expect(provider.getState().requests[1]?.tools?.map((tool) => tool.name)).toEqual(declared)
+      expect(session.tools.list()).toEqual(['FoldContext'])
+    } finally {
+      await session.dispose()
+    }
+  })
+
   it('user updates active tools dynamically when setActiveTools is called, then provider tools and system prompt update', async () => {
     const cwd = await createTemporaryWorkspace('mico-min-tools-')
     const provider = createFauxChatProvider({
       responses: [fauxResponse('First.'), fauxResponse('Second.'), fauxResponse('Third.')]
     })
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve'
+      policy: {
+        approval: 'auto-approve'
+      }
     })
 
     try {
-      session.setActiveTools(['Read'])
-      expect(session.getActiveTools()).toEqual(['Read'])
+      session.tools.setActive(['Read'])
+      expect(session.tools.list()).toEqual(['Read'])
       await session.prompt('Step 1')
 
-      session.setActiveTools(['Read', 'Write'])
-      expect(session.getActiveTools()).toEqual(['Read', 'Write'])
+      session.tools.setActive(['Read', 'Write'])
+      expect(session.tools.list()).toEqual(['Read', 'Write'])
       await session.prompt('Step 2')
 
       const req1 = provider.getState().requests[0]
@@ -435,19 +425,22 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve',
-      cacheRetention: 'short'
+      policy: {
+        approval: 'auto-approve'
+      },
+      context: {
+        cacheRetention: 'short'
+      }
     })
 
     try {
-      expect(session.getActiveTools()).toEqual(['Read', 'Write', 'Edit', 'Bash'])
+      expect(session.tools.list()).toEqual(['Read', 'Write', 'Edit', 'Bash'])
 
       await session.prompt('Turn 1')
-      session.setActiveTools(['Read'])
-      expect(session.getActiveTools()).toEqual(['Read'])
+      session.tools.setActive(['Read'])
+      expect(session.tools.list()).toEqual(['Read'])
 
       const turn2 = await session.prompt('Turn 2 read and attempt write')
       expect(turn2.toolTraces[0]?.toolName).toBe('Read')
@@ -460,8 +453,8 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('original\n')
 
       // Re-enable Write without rebuilding Token-0 prefix.
-      session.setActiveTools(['Read', 'Write'])
-      expect(session.getActiveTools()).toEqual(['Read', 'Write'])
+      session.tools.setActive(['Read', 'Write'])
+      expect(session.tools.list()).toEqual(['Read', 'Write'])
       const turn3 = await session.prompt('Turn 3 write after re-enable')
       expect(turn3.toolTraces[0]?.isError).toBe(false)
       expect(await readFile(join(cwd, 'a.txt'), 'utf8')).toBe('restored\n')
@@ -479,7 +472,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
 
       // Explicit rebuildPrefix opt-in updates Token-0 tools and system prompt.
       provider.appendResponses([fauxResponse('Rebuilt prefix.')])
-      session.setActiveTools(['Read'], { rebuildPrefix: true })
+      session.tools.setActive(['Read'], { rebuildPrefix: true })
       await session.prompt('Turn 4 with explicit rebuild')
       const rebuiltReq = provider.getState().requests[5]
       expect(rebuiltReq?.tools?.map((tool) => tool.name)).toEqual(['Read'])
@@ -502,10 +495,11 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve'
+      policy: {
+        approval: 'auto-approve'
+      }
     })
 
     const observedEvents: AgentEvent[] = []
@@ -530,8 +524,8 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(result.text).toBe('Follow-up reply.')
       expect(result.steps).toHaveLength(3)
       expect(observedEvents.some((event) => event.type === 'steering_applied')).toBe(true)
-      const userTexts = session
-        .getMessages()
+      const userTexts = session.history
+        .messages()
         .filter((message) => message.role === 'user')
         .map((message) => (message.parts[0]?.type === 'text' ? message.parts[0].text : ''))
       expect(userTexts).toEqual(['Read a.txt', 'Use uppercase.', 'Now summarize.'])
@@ -550,7 +544,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
         const pending = session.prompt('Do not run.', { signal: controller.signal })
         session.steer('Cancelled correction.')
         session.followUp('Cancelled follow-up.')
-        if (source === 'session') session.abort()
+        if (source === 'session') void session.abort()
         else controller.abort()
 
         expect(await pending).toMatchObject({ aborted: true, steps: [], messages: [] })
@@ -565,6 +559,44 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       }
     }
   )
+
+  it('user closes a session twice when busy, then both calls wait for cancellation', async () => {
+    const closing = Promise.withResolvers<void>()
+    const aborted: boolean[] = []
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Unused.')] })
+    const session = await createAgentSession({
+      provider,
+      cwd: null,
+      extensions: [
+        defineExtension({
+          name: 'observe-close',
+          setup(api) {
+            api.onAfterTurn((event) => {
+              aborted.push(event.aborted)
+            })
+          }
+        })
+      ]
+    })
+    let firstClose: Promise<void> | undefined
+    session.subscribe((event) => {
+      if (event.type !== 'step_start') return
+      session.followUp('Do not run.')
+      firstClose = session.dispose()
+      closing.resolve()
+    })
+    const pending = session.prompt('Start a turn.')
+    try {
+      await closing.promise
+      await session.dispose()
+      expect(aborted).toEqual([true])
+      expect((await pending).aborted).toBe(true)
+      expect(provider.getState().requests).toHaveLength(0)
+      await expect(session.prompt('Restart.')).rejects.toThrow(/disposed/i)
+    } finally {
+      await firstClose
+    }
+  })
 
   it.each(['before admission', 'during execution'] as const)(
     'user exceeds the steering limit %s when correcting a turn, then excess text never reaches a later turn',
@@ -630,10 +662,8 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const abortSession = await createAgentSession({
-      ...minimalPreset,
       provider: abortProvider,
       cwd: null,
-      approval: 'auto-approve',
       extensions: [
         defineExtension({
           name: 'custom-ext',
@@ -641,24 +671,26 @@ describe('unified AgentHost, AgentSession, and presets', () => {
             api.registerTool(customTool)
           }
         })
-      ]
+      ],
+      policy: {
+        approval: 'auto-approve'
+      }
     })
 
     try {
       abortSession.subscribe((event) => {
         if (event.type === 'tool_execution_end') {
-          abortSession.abort()
+          void abortSession.abort()
         }
       })
       const abortedResult = await abortSession.prompt('Run custom tool')
-      await abortSession.waitForIdle()
 
       expect(abortedResult.aborted).toBe(true)
       expect(abortedResult.toolTraces).toHaveLength(1)
       expect(abortedResult.toolTraces[0]?.output).toBe('ok')
 
       abortSession.reset()
-      expect(abortSession.getMessages()).toEqual([])
+      expect(abortSession.history.messages()).toEqual([])
       expect(abortSession.getTotalUsage().totalTokens).toBe(0)
     } finally {
       await abortSession.dispose()
@@ -671,11 +703,14 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const limitedSession = await createAgentSession({
-      ...minimalPreset,
       provider: stepLimitProvider,
       cwd,
-      approval: 'auto-approve',
-      maxSteps: 1
+      policy: {
+        approval: 'auto-approve'
+      },
+      limits: {
+        maxSteps: 1
+      }
     })
 
     try {
@@ -686,9 +721,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
   })
 
   it('user requests structured output when the first answer fails validateResponse, then one text-only correction counts toward usage', async () => {
-    const testSession = await createTestAgentSession({
-      maxSteps: 3,
-      approval: 'deny-all',
+    const testSession = await createTestHarness({
       files: { 'doc.txt': 'Before' },
       responses: [
         fauxResponse([fauxToolCall('Write', { file_path: 'doc.txt', content: 'After' }, 'write')]),
@@ -696,7 +729,13 @@ describe('unified AgentHost, AgentSession, and presets', () => {
         fauxResponse('SKIP-91')
       ],
       validateResponse: (text) =>
-        text.trim() === 'SKIP-91' ? null : 'Expected exact token SKIP-91'
+        text.trim() === 'SKIP-91' ? null : 'Expected exact token SKIP-91',
+      limits: {
+        maxSteps: 3
+      },
+      policy: {
+        approval: 'deny-all'
+      }
     })
     activeTestSessions.push(testSession)
 
@@ -714,7 +753,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
   })
 
   it('user requires a machine-readable response when repair asks to write, then no tool runs', async () => {
-    const testSession = await createTestAgentSession({
+    const testSession = await createTestHarness({
       files: { 'report.txt': 'Original' },
       responses: [
         fauxResponse('Wrong format'),
@@ -722,8 +761,10 @@ describe('unified AgentHost, AgentSession, and presets', () => {
           fauxToolCall('Write', { file_path: 'report.txt', content: 'Unsafe' }, 'retry')
         ])
       ],
-      cacheRetention: 'none',
-      validateResponse: (text) => (text === '{"ok":true}' ? null : 'Expected JSON {"ok":true}')
+      validateResponse: (text) => (text === '{"ok":true}' ? null : 'Expected JSON {"ok":true}'),
+      context: {
+        cacheRetention: 'none'
+      }
     })
     activeTestSessions.push(testSession)
 
@@ -736,10 +777,12 @@ describe('unified AgentHost, AgentSession, and presets', () => {
   it.each([1, 5])(
     'user requires strict output with a %i-step limit when formatting keeps failing, then repair stops within budget',
     async (maxSteps) => {
-      const testSession = await createTestAgentSession({
-        maxSteps,
+      const testSession = await createTestHarness({
         responses: [fauxResponse('Wrong'), fauxResponse('Still wrong'), fauxResponse('OK')],
-        validateResponse: (text) => (text === 'OK' ? null : 'Expected OK')
+        validateResponse: (text) => (text === 'OK' ? null : 'Expected OK'),
+        limits: {
+          maxSteps
+        }
       })
       activeTestSessions.push(testSession)
       await expect(testSession.prompt('Return only OK.')).rejects.toThrow(/response format/i)
@@ -778,12 +821,13 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     }
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider: stallingProvider,
       cwd: null,
-      maxAttempts: 2,
-      retryDelayMs: 5,
-      stepStallTimeoutMs: 25
+      limits: {
+        maxAttempts: 2,
+        retryDelayMs: 5,
+        stepStallTimeoutMs: 25
+      }
     })
 
     try {
@@ -809,10 +853,17 @@ describe('unified AgentHost, AgentSession, and presets', () => {
 
     const discoveredProvider = createFauxChatProvider({ responses: [fauxResponse('Noted.')] })
     const discoveredSession = await createAgentSession({
-      ...workspacePreset,
       provider: discoveredProvider,
       cwd,
-      userHome: fakeHome
+      context: {
+        promptPreset: 'standard',
+        discoverSkills: true,
+        discoverGuidance: true,
+        userHome: fakeHome
+      },
+      tools: {
+        profile: 'full'
+      }
     })
     await discoveredSession.prompt('Hi')
     await discoveredSession.dispose()
@@ -840,12 +891,17 @@ describe('unified AgentHost, AgentSession, and presets', () => {
 
     const optOutProvider = createFauxChatProvider({ responses: [fauxResponse('Clean.')] })
     const optOutSession = await createAgentSession({
-      ...workspacePreset,
       provider: optOutProvider,
       cwd,
-      userHome: fakeHome,
-      discoverGuidance: false,
-      discoverSkills: false
+      context: {
+        promptPreset: 'standard',
+        discoverSkills: false,
+        discoverGuidance: false,
+        userHome: fakeHome
+      },
+      tools: {
+        profile: 'full'
+      }
     })
     await optOutSession.prompt('Hi')
     await optOutSession.dispose()
@@ -942,14 +998,15 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
       extensions: [ext, faultyExt],
       onExtensionError: (event) => errors.push(event),
-      approval: async (request) => {
-        approvalRequests.push(`${request.toolName}:${request.reason}`)
-        return true
+      policy: {
+        approval: async (request) => {
+          approvalRequests.push(`${request.toolName}:${request.reason}`)
+          return true
+        }
       }
     })
 
@@ -982,6 +1039,27 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     ])
   })
 
+  it('user edits a message when inspecting history, then replay keeps the original text', async () => {
+    const provider = createFauxChatProvider({ responses: [fauxResponse('Answer.')] })
+    const session = await createAgentSession({ provider, cwd: null })
+    try {
+      await session.prompt('Original question.')
+      const tree = session.history.tree
+      const entry = tree.getBranch()[0]
+      if (entry.type !== 'message') throw new Error('Missing user message.')
+      const part = entry.message.parts[0]
+      if (part.type !== 'text') throw new Error('Missing user text.')
+      part.text = 'Changed question.'
+      expect(session.history.messages()[0]?.parts[0]).toMatchObject({ text: 'Original question.' })
+      expect(tree).not.toHaveProperty('branch')
+      expect(tree).not.toHaveProperty('appendMessage')
+      session.history.branch(null)
+      expect(session.history.messages()).toEqual([])
+    } finally {
+      await session.dispose()
+    }
+  })
+
   it('user persists labels and branches a JSONL session when reloading AgentSession, then history survives and branches cleanly', async () => {
     const cwd = await createTemporaryWorkspace('mico-ws-jsonl-')
     const sessionFile = join(cwd, '.sessions', 'session.jsonl')
@@ -990,17 +1068,18 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       responses: [fauxResponse('Answer one.'), fauxResponse('Answer two.')]
     })
     const session1 = await createAgentSession({
-      ...minimalPreset,
       provider: provider1,
       cwd,
-      sessionFile
+      storage: {
+        sessionFile
+      }
     })
 
     await session1.prompt('Question one')
-    const firstTurnLeaf = session1.getTree().leafId
+    const firstTurnLeaf = session1.history.tree.leafId
     expect(firstTurnLeaf).not.toBeNull()
     if (firstTurnLeaf) {
-      await session1.label(firstTurnLeaf, 'turn-1-done')
+      await session1.history.label(firstTurnLeaf, 'turn-1-done')
     }
     await session1.prompt('Question two')
     await session1.dispose()
@@ -1012,23 +1091,24 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       responses: [fauxResponse('Branched answer.')]
     })
     const session2 = await createAgentSession({
-      ...minimalPreset,
       provider: provider2,
       cwd,
-      sessionFile
+      storage: {
+        sessionFile
+      }
     })
 
-    expect(session2.getMessages()).toHaveLength(4)
-    expect(firstTurnLeaf ? session2.getTree().getLabel(firstTurnLeaf) : undefined).toBe(
+    expect(session2.history.messages()).toHaveLength(4)
+    expect(firstTurnLeaf ? session2.history.tree.getLabel(firstTurnLeaf) : undefined).toBe(
       'turn-1-done'
     )
 
-    session2.branch(firstTurnLeaf)
-    expect(session2.getMessages()).toHaveLength(2)
+    session2.history.branch(firstTurnLeaf)
+    expect(session2.history.messages()).toHaveLength(2)
 
     await session2.prompt('Alternate second question')
-    expect(session2.getMessages()).toHaveLength(4)
-    const lastUser = session2.getMessages()[2]
+    expect(session2.history.messages()).toHaveLength(4)
+    const lastUser = session2.history.messages()[2]
     expect(lastUser?.parts[0]?.type === 'text' ? lastUser.parts[0].text : '').toBe(
       'Alternate second question'
     )
@@ -1076,18 +1156,21 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      sessionFile,
-      approval: 'auto-approve',
-      extensions: [compactExt]
+      extensions: [compactExt],
+      storage: {
+        sessionFile
+      },
+      policy: {
+        approval: 'auto-approve'
+      }
     })
 
     await session.prompt('Read alpha and edit beta. Must never modify legacy/schema.sql.')
     await session.prompt('Follow up note')
 
-    const compactResult = await session.compact({
+    const compactResult = await session.history.compact({
       customInstructions: 'Focus on edits.',
       keepRecentTokens: 100
     })
@@ -1100,7 +1183,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     expect(compactResult.summary).toContain('<modified-files>\nbeta.ts\n</modified-files>')
     expect(compactHooks).toEqual(['before:4', 'after:alpha.ts|beta.ts'])
 
-    const replayAfterCompact = session.getMessages()
+    const replayAfterCompact = session.history.messages()
     expect(replayAfterCompact[0]?.role).toBe('user')
     expect(replayAfterCompact.every((msg, idx) => msg.role !== 'tool' || idx > 0)).toBe(true)
 
@@ -1113,7 +1196,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
 
     const nextResult = await session.prompt('Continue work')
     expect(nextResult.text).toBe('Continued after compaction.')
-    const secondCompact = await session.compact({ keepRecentTokens: 0 })
+    const secondCompact = await session.history.compact({ keepRecentTokens: 0 })
     expect(secondCompact.compacted).toBe(true)
     expect(secondCompact.pinnedConstraints).toEqual(['Must never modify legacy/schema.sql.'])
     expect(secondCompact.readFiles).toEqual(['alpha.ts'])
@@ -1121,12 +1204,13 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     await session.dispose()
 
     const reloaded = await createAgentSession({
-      ...minimalPreset,
       provider: createFauxChatProvider({ responses: [] }),
       cwd,
-      sessionFile
+      storage: {
+        sessionFile
+      }
     })
-    const reloadedFirst = reloaded.getMessages()[0]?.parts[0]
+    const reloadedFirst = reloaded.history.messages()[0]?.parts[0]
     expect(reloadedFirst?.type === 'text' ? reloadedFirst.text : '').toContain(
       'Second checkpoint summary.'
     )
@@ -1153,11 +1237,14 @@ describe('unified AgentHost, AgentSession, and presets', () => {
         ]
       })
       const session = await createAgentSession({
-        ...minimalPreset,
         provider,
         cwd,
-        approval: 'auto-approve',
-        autoCompaction: { enabled: true, budgetTokens: 2_500, midTurn: true, keepRecentTokens: 0 }
+        policy: {
+          approval: 'auto-approve'
+        },
+        context: {
+          autoCompaction: { enabled: true, budgetTokens: 2_500, midTurn: true, keepRecentTokens: 0 }
+        }
       })
       try {
         session.subscribe((event) => {
@@ -1192,14 +1279,17 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      includeTools: [],
-      autoCompaction: {
-        enabled: true,
-        budgetTokens: 800,
-        midTurn: false
+      tools: {
+        includeTools: []
+      },
+      context: {
+        autoCompaction: {
+          enabled: true,
+          budgetTokens: 800,
+          midTurn: false
+        }
       }
     })
 
@@ -1255,13 +1345,16 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve',
-      enableObservations: true,
-      cacheRetention: 'short',
-      applicationInputBudgetTokens: 48_000
+      policy: {
+        approval: 'auto-approve'
+      },
+      context: {
+        enableObservations: true,
+        cacheRetention: 'short',
+        applicationInputBudgetTokens: 48_000
+      }
     })
 
     try {
@@ -1313,7 +1406,6 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     )
 
     const failSession = await createAgentSession({
-      ...minimalPreset,
       provider: createFauxChatProvider({
         responses: [
           fauxResponse([fauxToolCall('AlwaysFail', { target: 'a' }, 'call-1')]),
@@ -1325,7 +1417,6 @@ describe('unified AgentHost, AgentSession, and presets', () => {
         ]
       }),
       cwd,
-      approval: 'auto-approve',
       extensions: [
         defineExtension({
           name: 'observe-tools-allowed',
@@ -1337,7 +1428,10 @@ describe('unified AgentHost, AgentSession, and presets', () => {
             })
           }
         })
-      ]
+      ],
+      policy: {
+        approval: 'auto-approve'
+      }
     })
 
     try {
@@ -1356,7 +1450,6 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     }
 
     const lengthSession = await createAgentSession({
-      ...minimalPreset,
       provider: createFauxChatProvider({
         responses: [
           fauxResponse('First truncated chunk.', { finishReason: 'length' }),
@@ -1369,7 +1462,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     try {
       const lengthResult = await lengthSession.prompt('Write a long response')
       expect(lengthResult.text).toBe('Continued remainder.')
-      const messages = lengthSession.getMessages()
+      const messages = lengthSession.history.messages()
       expect(messages).toHaveLength(4)
       const recoveryPart = messages[2]?.parts[0]
       expect(recoveryPart?.type === 'text' ? recoveryPart.text : '').toContain(
@@ -1391,12 +1484,13 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     process.on('unhandledRejection', onUnhandledRejection)
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider: createFauxChatProvider({
         responses: [fauxResponse('Turn 1 saved.'), fauxResponse('Turn 2 fails flush.')]
       }),
       cwd,
-      sessionFile
+      storage: {
+        sessionFile
+      }
     })
 
     try {
@@ -1439,15 +1533,18 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve',
-      enableObservations: true
+      policy: {
+        approval: 'auto-approve'
+      },
+      context: {
+        enableObservations: true
+      }
     })
 
     try {
-      expect(session.getActiveTools()).toContain('ReadToolResult')
+      expect(session.tools.list()).toContain('ReadToolResult')
       const result = await session.prompt('Read huge.log')
       expect(result.text).toBe('Inspected full observation.')
       expect(result.toolTraces[1]?.toolName).toBe('ReadToolResult')
@@ -1473,28 +1570,31 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve',
-      cacheRetention: 'short',
       extensions: [createLocalContextSnapshotExtension({ includeGitStatus: false })],
-      autoCompaction: {
-        enabled: false,
-        contextWindow: 128_000,
-        reserveTokens: 16_000
-      },
       telemetry: {
         traceId: 'trace-compact-1',
         sink: {
           onSpanEnd: (span) => endedSpans.push(span)
+        }
+      },
+      policy: {
+        approval: 'auto-approve'
+      },
+      context: {
+        cacheRetention: 'short',
+        autoCompaction: {
+          enabled: false,
+          contextWindow: 128_000,
+          reserveTokens: 16_000
         }
       }
     })
 
     try {
       await session.prompt('Inspect src.ts')
-      const compacted = await session.compact({ keepRecentTokens: 0 })
+      const compacted = await session.history.compact({ keepRecentTokens: 0 })
       expect(compacted.compacted).toBe(true)
 
       const requests = provider.getState().requests
@@ -1545,7 +1645,6 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd
     })
@@ -1554,10 +1653,10 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       await session.prompt('Turn one request')
       await session.prompt('Turn two request')
 
-      const compactResult = await session.compact({ keepRecentTokens: 200 })
+      const compactResult = await session.history.compact({ keepRecentTokens: 200 })
       expect(compactResult.compacted).toBe(true)
 
-      const replayAfterCompact = session.getMessages()
+      const replayAfterCompact = session.history.messages()
       const retainedAssistant = replayAfterCompact.find((message) => message.role === 'assistant')
       if (retainedAssistant?.role !== 'assistant') {
         throw new Error('Expected retained assistant message.')
@@ -1567,8 +1666,8 @@ describe('unified AgentHost, AgentSession, and presets', () => {
 
       const turn3 = await session.prompt('Turn three request')
       expect(turn3.text).toBe('Post-checkpoint turn 3 reply.')
-      const finalAssistants = session
-        .getMessages()
+      const finalAssistants = session.history
+        .messages()
         .filter((message) => message.role === 'assistant')
       expect(finalAssistants).toHaveLength(2)
       expect(finalAssistants[0]?.role === 'assistant' ? finalAssistants[0].replay : 'invalid').toBe(
@@ -1590,15 +1689,16 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd: await createTemporaryWorkspace('mico-ws-small-window-'),
-      cacheRetention: 'short',
-      autoCompaction: { enabled: false, contextWindow: 8192 }
+      context: {
+        cacheRetention: 'short',
+        autoCompaction: { enabled: false, contextWindow: 8192 }
+      }
     })
     try {
       await session.prompt('Do not change src/api.ts.')
-      const result = await session.compact({ keepRecentTokens: 0 })
+      const result = await session.history.compact({ keepRecentTokens: 0 })
       const batches = provider.getState().requests.slice(1)
       expect(result.summary).toContain('Do not change src/api.ts.')
       expect(batches).toHaveLength(2)
@@ -1689,29 +1789,32 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      sessionFile,
       sessionId: 'fixed-session-id',
-      approval: 'auto-approve',
-      extensions: [createLocalContextSnapshotExtension({ includeGitStatus: false })]
+      extensions: [createLocalContextSnapshotExtension({ includeGitStatus: false })],
+      storage: {
+        sessionFile
+      },
+      policy: {
+        approval: 'auto-approve'
+      }
     })
 
     try {
-      const ckpt = await session.checkpointWorkspace('clean-start')
+      const ckpt = await session.workspace.checkpoint('clean-start')
       expect(ckpt.backend).toBe('shadow-git')
 
       await session.prompt('Try approach 1')
       expect(await readFile(join(cwd, 'temp-attempt.ts'), 'utf8')).toContain('bad = 1')
 
-      await session.rewindWorkspace(ckpt.id, {
+      await session.workspace.rewind(ckpt.id, {
         lesson: 'Do not create temp-attempt.ts; edit src.ts directly.',
         summarizeAbandonedBranch: true
       })
 
       await expect(access(join(cwd, 'temp-attempt.ts'))).rejects.toThrow('ENOENT')
-      const replayAfterRewind = session.getMessages()
+      const replayAfterRewind = session.history.messages()
       expect(replayAfterRewind).toHaveLength(1)
       const branchSummaryText =
         replayAfterRewind[0]?.parts[0]?.type === 'text' ? replayAfterRewind[0].parts[0].text : ''
@@ -1811,12 +1914,17 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      approval: 'auto-approve',
-      enableObservations: true,
-      customTools: [noteHandleTool]
+      policy: {
+        approval: 'auto-approve'
+      },
+      context: {
+        enableObservations: true
+      },
+      tools: {
+        customTools: [noteHandleTool]
+      }
     })
 
     try {
@@ -1825,7 +1933,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(dropHandle).toMatch(/^[a-f0-9]{24}$/)
       expect(dropHandle).not.toBe(keepHandle)
 
-      const compacted = await session.compact({ keepRecentTokens: 0 })
+      const compacted = await session.history.compact({ keepRecentTokens: 0 })
       expect(compacted.compacted).toBe(true)
       expect(compacted.summary).toContain('<eviction-landmarks>')
       expect(compacted.summary).toContain(keepHandle)
@@ -1839,7 +1947,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       expect(dropTrace?.toolName).toBe('ReadToolResult')
       expect(dropTrace?.isError).toBe(true)
 
-      session.branch(null)
+      session.history.branch(null)
       const postBranch = await session.prompt('Try stale handle on new branch')
       expect(postBranch.toolTraces[0]?.toolName).toBe('ReadToolResult')
       expect(postBranch.toolTraces[0]?.isError).toBe(true)
@@ -1878,13 +1986,18 @@ describe('unified AgentHost, AgentSession, and presets', () => {
     })
 
     const session = await createAgentSession({
-      ...minimalPreset,
       provider,
       cwd,
-      discoverGuidance: true,
-      approval: 'auto-approve',
-      maxSteps: 4,
-      cacheRetention: 'short'
+      context: {
+        discoverGuidance: true,
+        cacheRetention: 'short'
+      },
+      policy: {
+        approval: 'auto-approve'
+      },
+      limits: {
+        maxSteps: 4
+      }
     })
 
     try {
@@ -1918,7 +2031,7 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       )
       expect(step4Meters).toHaveLength(1)
 
-      const persistedSerialized = JSON.stringify(session.getMessages())
+      const persistedSerialized = JSON.stringify(session.history.messages())
       expect(persistedSerialized).not.toContain('Web package rule.')
       expect(persistedSerialized).not.toContain('--brand-color: #112233')
       expect(persistedSerialized).not.toContain('[Runtime meter:')
@@ -1938,13 +2051,12 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const rejectedSession = await createAgentSession({
-      ...minimalPreset,
       provider: rejectedProvider,
       cwd: null
     })
     try {
       await rejectedSession.prompt('First turn.')
-      const error = await rejectedSession.compact().catch((err: Error) => err)
+      const error = await rejectedSession.history.compact().catch((err: Error) => err)
       expect(error).toBeInstanceOf(CompactionFailedError)
       if (!(error instanceof CompactionFailedError)) {
         throw new Error('Expected CompactionFailedError.')
@@ -1962,13 +2074,12 @@ describe('unified AgentHost, AgentSession, and presets', () => {
       ]
     })
     const failedSession = await createAgentSession({
-      ...minimalPreset,
       provider: failedProvider,
       cwd: null
     })
     try {
       await failedSession.prompt('First turn.')
-      const error = await failedSession.compact().catch((err: Error) => err)
+      const error = await failedSession.history.compact().catch((err: Error) => err)
       expect(error).toBeInstanceOf(CompactionFailedError)
       if (!(error instanceof CompactionFailedError)) {
         throw new Error('Expected CompactionFailedError.')

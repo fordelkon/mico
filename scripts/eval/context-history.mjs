@@ -80,10 +80,9 @@ export async function runContextHistory(
     const options = {
       provider,
       cwd,
-      userHome: cwd,
-      sessionFile: join(cwd, 'session.jsonl'),
-      toolProfile: 'read-only',
-      runtimeMeter: false
+      tools: { profile: 'read-only' },
+      storage: { sessionFile: join(cwd, 'session.jsonl') },
+      context: { userHome: cwd, runtimeMeter: false }
     }
     async function inspectTurn(session, stage, prompt, previous = []) {
       const start = provider.getState().callCount
@@ -109,10 +108,10 @@ export async function runContextHistory(
         read.toolTraces.map((trace) => trace.toolCallId),
         ['read-ledger']
       )
-      assert.equal(session.getMessages().at(-1)?.replay?.responseId, previousResponseId)
-      const compact = await session.compact({ keepRecentTokens: 2048 })
+      assert.equal(session.history.messages().at(-1)?.replay?.responseId, previousResponseId)
+      const compact = await session.history.compact({ keepRecentTokens: 2048 })
       assert.ok(compact.compacted, 'History probe requires a real compaction')
-      checkpoint = session.getTree().leafId
+      checkpoint = session.history.tree.leafId
       assert.ok(checkpoint)
       continued = await inspectTurn(session, 'continued', 'HISTORY_CONTINUE')
     } finally {
@@ -125,7 +124,7 @@ export async function runContextHistory(
         'user/HISTORY_CONTINUE',
         'assistant/HISTORY_MAIN'
       ])
-      reopened.branch(checkpoint)
+      reopened.history.branch(checkpoint)
       const branched = await inspectTurn(reopened, 'branched', 'HISTORY_BRANCH')
       return { continued, resumed, branched }
     } finally {

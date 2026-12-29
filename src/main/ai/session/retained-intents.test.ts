@@ -110,7 +110,6 @@ describe('RetainedUserIntentStore', () => {
         sessionId,
         requestId,
         profile: TEST_PROFILE,
-        retry: false,
         userMessage: { role: 'user', parts: [{ type: 'text', text: requestId }] }
       })
       runtime.authorizationLedger.recordDecision({
@@ -166,8 +165,7 @@ describe('RetainedUserIntentStore', () => {
       userMessage: {
         role: 'user',
         parts: [{ type: 'text', text: 'Only edit src/main/ai; never modify package.json.' }]
-      },
-      retry: false
+      }
     })
     firstTurn.complete({
       role: 'assistant',
@@ -181,8 +179,7 @@ describe('RetainedUserIntentStore', () => {
       userMessage: {
         role: 'user',
         parts: [{ type: 'text', text: 'Now add unit tests for retained intents.' }]
-      },
-      retry: false
+      }
     })
     secondTurn.complete({
       role: 'assistant',
@@ -321,8 +318,7 @@ describe('RetainedUserIntentStore', () => {
       userMessage: {
         role: 'user',
         parts: [{ type: 'text', text: 'Refactor storage repositories.' }]
-      },
-      retry: false
+      }
     })
     turn.steering.receive({
       sessionId: session.id,

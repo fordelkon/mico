@@ -285,10 +285,13 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/session/memory-session-store.js', "import '../memory/reference'"],
     ['packages/coding-agent/src/context/provider-input.js', "import '../tools/registry'"],
-    ['packages/coding-agent/src/context/provider-input.js', "import '../session/session-store'"],
+    [
+      'packages/coding-agent/src/context/provider-input.js',
+      "import '../session/memory-session-store'"
+    ],
     ['packages/coding-agent/src/context/provider-input.js', "import '../memory/reference'"],
     ['packages/coding-agent/src/memory/reference.js', "import '../context/provider-input'"],
-    ['packages/coding-agent/src/memory/reference.js', "import '../session/session-store'"],
+    ['packages/coding-agent/src/memory/reference.js', "import '../session/memory-session-store'"],
     ['packages/coding-agent/src/session/session-tree.js', "import '../runtime/session-store'"],
     ['packages/coding-agent/src/session/jsonl-session-store.js', "import '../runtime'"],
     ['packages/coding-agent/src/session/memory-session-store.js', "import '../presets'"],
@@ -549,7 +552,10 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/ports/thread-store.ts', "import '@mico/protocol'"],
     ['packages/coding-agent/src/ports/observation-store.ts', "import '../context/observations'"],
-    ['packages/coding-agent/src/presets/create-agent-session.ts', "import '../runtime/agent-host'"],
+    [
+      'packages/coding-agent/src/presets/create-agent-session.ts',
+      "import '../runtime/agent-session'"
+    ],
     ['packages/coding-agent/src/presets/create-agent-session.ts', "import '../extensions/runner'"],
     ['packages/coding-agent/src/presets/create-agent-session.ts', "import './presets'"],
     ['packages/coding-agent/src/index.ts', "import './presets'"],
@@ -561,7 +567,7 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/tools/bash-tool.test.js', "import '../index'"],
     ['packages/coding-agent/src/skills/snapshot.js', "import './files'"],
     ['packages/coding-agent/src/prompt/system-prompt.js', "import '../skills/snapshot'"],
-    ['packages/coding-agent/src/session/memory-session-store.js', "import './session-store'"],
+    ['packages/coding-agent/src/session/memory-session-store.js', "import './session-tree'"],
     ['packages/coding-agent/src/session/session-tree.js', "import '@mico/protocol'"],
     ['packages/ai-providers/src/adapters/ollama.ts', "import '../transport/url'"],
     ['packages/agent-core/src/loop/model-loop.ts', "import '../telemetry'"],

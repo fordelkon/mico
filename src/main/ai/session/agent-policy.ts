@@ -368,7 +368,7 @@ function createAgentPolicy(
   projectId: string | null,
   context: AgentPolicyContext = {}
 ): TurnPolicy {
-  const { research, permissions, hooks, maxSteps, maxMinutes, maxTools, sandbox } = settings
+  const { permissions, hooks, maxSteps, maxMinutes, maxTools, sandbox } = settings
   const decisions = new Map<string, 'ask' | 'block'>()
   const groupKeys: readonly (keyof typeof toolGroups)[] = [
     'read',
@@ -470,31 +470,8 @@ function createAgentPolicy(
     excludeTools: settings.excludeTools.length > 0 ? settings.excludeTools : undefined,
     maxSteps: maxSteps || undefined,
     maxDurationMs: maxMinutes ? maxMinutes * 60_000 : undefined,
-    disableResearch: !research.enabled,
-    codeMode: (() => {
-      const loadout = effectiveCodeMode(settings)
-      if (loadout === 'off') return { loadout: 'off' }
-      return {
-        loadout,
-        approvalReplay: { enabled: true },
-        editPlan: { enabled: true }
-      }
-    })(),
+    codeMode: { loadout: effectiveCodeMode(settings) },
     subagents,
-    maxTotalWorkerTokens: research.workerTokens || undefined,
-    maxConsecutiveResearchFailures: research.consecutiveFailures || undefined,
-    researchLimits: {
-      allowFork: research.allowFork,
-      maxSteps: research.steps,
-      maxTasks: subagents.turnLimits?.maxTasks,
-      timeoutMs: research.timeout * 1000,
-      instructions: research.roles.find((item) => item.id === research.selected)?.instructions
-    },
-    researchRoles: research.roles.map((item) => ({
-      id: item.id,
-      name: item.name,
-      instructions: item.instructions
-    })),
     autoAllowSafeCommands: permissions.autoAllowSafeCommands,
     protectSensitiveReads: permissions.protectSensitiveReads,
     blockDangerousCommands: permissions.blockDangerousCommands,

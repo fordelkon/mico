@@ -22,7 +22,6 @@ import type {
   BeforeToolCallDecision
 } from '../../tools/registry'
 import { isSensitiveCredentialPath } from '../../workspace/fs/path-policy'
-import type { WorkspaceToolOptions } from '../workspace-tools'
 
 const McpCallTargetSchema = z.object({ serverId: z.string(), tool: z.string() })
 const BashCommandInputSchema = z.object({ command: z.string() })
@@ -356,41 +355,7 @@ function observeTaintAfterToolCall(
   }
 }
 
-function applySessionTaintGetters(
-  workspaceToolOptions: WorkspaceToolOptions,
-  sessionState: SessionTurnState | undefined
-): void {
-  if (!sessionState) return
-  const originalProgramInitialTaint = workspaceToolOptions.getProgramInitialTaint
-  workspaceToolOptions.getProgramInitialTaint = () => {
-    const inherited = originalProgramInitialTaint?.()
-    return {
-      privateDataRead: sessionState.privateDataRead || Boolean(inherited?.privateDataRead),
-      untrustedExternalIngested:
-        sessionState.untrustedExternalIngested || Boolean(inherited?.untrustedExternalIngested)
-    }
-  }
-  const codeModeDisabled =
-    workspaceToolOptions.codeMode?.loadout === 'off' ||
-    workspaceToolOptions.codeMode?.enabled === false
-  if (!codeModeDisabled) {
-    const originalGetInitialTaint = workspaceToolOptions.codeMode?.getInitialTaint
-    workspaceToolOptions.codeMode = {
-      ...workspaceToolOptions.codeMode,
-      getInitialTaint: () => {
-        const inherited = originalGetInitialTaint?.()
-        return {
-          privateDataRead: sessionState.privateDataRead || Boolean(inherited?.privateDataRead),
-          untrustedExternalIngested:
-            sessionState.untrustedExternalIngested || Boolean(inherited?.untrustedExternalIngested)
-        }
-      }
-    }
-  }
-}
-
 export {
-  applySessionTaintGetters,
   BashCommandInputSchema,
   createSessionTaintSync,
   declassifyTurnBoundaryTaint,

@@ -1,11 +1,11 @@
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { createEditFeedbackAndBreakerExtension } from './index'
-import { createTestAgentSession } from '../../__tests__/session-test-helper'
+import { createTestHarness } from '../../testing'
 
 describe('edit-feedback', () => {
   it('user edits a file repeatedly when Edit fails twice, then breaker blocks until Read and diff shows on success', async () => {
-    const testHarness = await createTestAgentSession({
+    const testHarness = await createTestHarness({
       files: { 'src/a.ts': 'export const val = 1\nexport const keep = 2\n' },
       extensions: [createEditFeedbackAndBreakerExtension({ maxConsecutiveFailures: 2 })],
       responses: [

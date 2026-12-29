@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | Provider 请求、模型发现或流格式 | [协议注册表](../../packages/ai-providers/src/provider-registry.ts)与[适配器](../../packages/ai-providers/src/adapters/) | [重放规整](../../packages/ai-providers/src/replay/transform-messages.ts)在切换模型时保持调用 ID 成对。 |
 | 重试、续写或工具结算顺序 | [模型循环](../../packages/agent-core/src/loop/model-loop.ts)与[工具批次](../../packages/agent-core/src/loop/tool-batch.ts) | 相关事实先写入 [ExecutionJournal](../../packages/agent-core/src/contracts.ts) 再发布。 |
-| 无头默认配置、发起请求或取消 | [工厂](../../packages/coding-agent/src/presets/create-agent-session.ts)与[会话适配器](../../packages/coding-agent/src/runtime/agent-host.ts) | [宿主测试](../../packages/coding-agent/src/runtime/agent-host.test.ts)覆盖审批、排队和清理。 |
+| 无头默认配置、发起请求或取消 | [工厂](../../packages/coding-agent/src/presets/create-agent-session.ts)与[会话适配器](../../packages/coding-agent/src/runtime/agent-session.ts) | [宿主测试](../../packages/coding-agent/src/runtime/agent-session.test.ts)覆盖审批、排队和清理。 |
 | 模型选择、重试或待发送输入 | [准入](../../packages/coding-agent/src/runtime/turn/admission.ts)与[模型配置](../../packages/coding-agent/src/models/model-profile.ts) | [ThreadStore](../../packages/coding-agent/src/ports/thread-store.ts) 将预览与 `beginTurn` 分开。 |
 | 指令、观察结果压力或检查点 | [上下文采集](../../packages/coding-agent/src/runtime/turn/context.ts)、[步骤准备](../../packages/coding-agent/src/runtime/turn/step-preparer.ts)与[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | 移动重放边界附近的内容前，检查[上下文与记忆](context-and-memory.zh-CN.md)。 |
 | 工具可用性、审批或路径安全 | [工具组合](../../packages/coding-agent/src/runtime/workspace-tools.ts)、[注册表](../../packages/coding-agent/src/tools/registry.ts)、[授权策略](../../packages/coding-agent/src/governance/policy/evaluator.ts)与[路径检查](../../packages/coding-agent/src/workspace/fs/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
@@ -21,7 +21,7 @@
 | 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/stores/approval-grants-repo.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/turn/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
 | 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/index.ts)、[内存存储](../../packages/coding-agent/src/session/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
 | 桌面请求或事件 | [协议类型](../../packages/protocol/src/types/)、[运行时校验](../../packages/protocol/src/schemas/)与 [IPC 契约](../../src/shared/ipc/contracts.ts) | [桌面宿主](desktop-host.zh-CN.md)负责校验、发送方身份与窗口投递。 |
-| 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/eval/src/test-harness.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
+| 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/coding-agent/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
 
 ## 选择层级
 
@@ -83,7 +83,7 @@ export async function runOneStep(provider: ChatProvider, signal: AbortSignal) {
 
 ### Level 2 和 3 · 会话配置
 
-简短的只读调查可参考[无头会话示例](../../packages/coding-agent/README.zh-CN.md#运行无头会话)。工厂默认使用极简工具和提示词，关闭项目指导和技能自动发现，并设置 `approval: 'deny-all'`。该策略拒绝待审批请求，普通读取仍可执行。长时间调查可以开启工作区发现，持久化会话并使用扩展在压缩期间保留检查项名称。
+简短的只读调查可参考[无头会话示例](../../packages/coding-agent/README.zh-CN.md#运行无头会话)。工厂默认使用极简工具和提示词，关闭项目指导和技能自动发现，并设置 `policy.approval` = `'deny-all'`。该策略拒绝待审批请求，普通读取仍可执行。长时间调查可以开启工作区发现，持久化会话并使用扩展在压缩期间保留检查项名称。
 
 ```ts
 import type { ChatProvider } from '@mico/ai-providers'
@@ -100,17 +100,17 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
   return createAgentSession({
     provider,
     cwd,
-    sessionFile,
-    toolProfile: 'full',
-    codeMode: 'off',
+    storage: { sessionFile },
+    tools: {
+      profile: 'full',
+      codeMode: 'off',
+      includeTools: ['Read', 'Glob', 'Grep', 'SearchSkills', 'LoadSkill', 'ReadToolResult']
+    },
     subagents: { enabled: false },
-    promptPreset: 'standard',
-    discoverGuidance: true,
-    discoverSkills: true,
-    includeTools: ['Read', 'Glob', 'Grep', 'SearchSkills', 'LoadSkill', 'ReadToolResult'],
-    approval: 'deny-all',
+    context: { promptPreset: 'standard', discoverGuidance: true, discoverSkills: true },
+    policy: { approval: 'deny-all' },
     extensions: [keepChecks],
-    maxSteps: 8
+    limits: { maxSteps: 8 }
   })
 }
 ```
@@ -119,7 +119,7 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
 
 ![分支、重放与检查点覆盖范围](../diagrams/harness/04-session-tree-compaction.zh-CN.svg)
 
-三个操作影响不同状态。[`branch()`](../../packages/coding-agent/src/session/session-tree.ts) 切换重放路径。`compact()` 将已完成的历史摘要用于后续请求。`rewindWorkspace()` 可以通过[快照](../../packages/coding-agent/src/workspace/snapshot.ts)恢复文件并把树移回已保存的叶子。会话在内存中最多保留 16 个这样的检查点。单独的 JSONL 树无法恢复这些文件。
+三个操作影响不同状态。[`history.branch()`](../../packages/coding-agent/src/session/session-tree.ts) 切换重放路径。`history.compact()` 将已完成的历史摘要用于后续请求。`workspace.rewind()` 可以通过[快照](../../packages/coding-agent/src/workspace/snapshot.ts)恢复文件并把树移回已保存的叶子。会话在内存中最多保留 16 个这样的检查点。单独的 JSONL 树无法恢复这些文件。
 
 ### Level 4 · 桌面组合
 
@@ -129,7 +129,7 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
 
 ### Level 5 · 确定性测试
 
-[测试工具](../../packages/eval/src/test-harness.ts)创建临时工作区，使用预设响应并默认自动批准。测试拒绝路径时应显式设置策略。脚本化文本无法证明是否发生写入，应同时检查轨迹与文件。
+[测试工具](../../packages/coding-agent/src/testing.ts)创建临时工作区，使用预设响应并默认自动批准。测试拒绝路径时应显式设置策略。脚本化文本无法证明是否发生写入，应同时检查轨迹与文件。
 
 ```ts
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
@@ -137,7 +137,7 @@ import { createTestHarness } from '@mico/eval'
 
 const harness = await createTestHarness({
   files: { 'status.txt': 'pending' },
-  approval: 'deny-all',
+  policy: { approval: 'deny-all' },
   responses: [
     fauxResponse([fauxToolCall('Write', { file_path: 'status.txt', content: 'done' })]),
     fauxResponse('The write was denied.')
@@ -166,7 +166,7 @@ try {
 | 原职责 | 当前归属 | 迁移时检查 |
 | --- | --- | --- |
 | 控制器管理模型历史 | 单次运行用 `runModelLoop`，托管历史用 `createAgentSession` | 需要最终字符串时使用会话结果或有界文本生成。 |
-| 分立的极简和工作区宿主 | `createAgentSession` 加显式配置 | 核对发现、持久化和审批默认值。包根入口导出选项与会话类型，预设常量和宿主工厂在包内使用。 |
+| 分立的极简和工作区宿主 | `createAgentSession` 加显式配置 | `SessionOptions` 按职责分组。无头会话与桌面共用 `CodingAgent`。 |
 | 编程代理共享契约 | `@mico/protocol` 与 `@mico/protocol/schemas` | 预加载和渲染进程不得直接导入运行时校验模块。 |
 | 测试宿主和仿真响应 | `@mico/eval` 与 `@mico/ai-providers/testing` | 脚本和固定测试数据保留在测试侧。 |
 

@@ -15,6 +15,7 @@
   "dependencies": {
     "@ai-sdk/provider": "catalog:",
     "@mico/ai-providers": "workspace:*",
+    "@mico/protocol": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

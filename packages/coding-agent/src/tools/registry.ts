@@ -1,4 +1,3 @@
-import { isAbsolute, relative } from 'node:path'
 import {
   type ToolBatchRequest,
   type ToolCall,
@@ -11,23 +10,19 @@ import {
 import type { ChatProviderTool, ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
 
 import {
-  type ApprovalGrantMatcherKind,
   type ApprovalMode,
   attenuateApprovalMode,
   attenuateSandboxMode,
   type SandboxMode
 } from '@mico/protocol'
-import * as z from 'zod'
 import {
   type AuthorizationDecisionKind,
   authorizeTool,
   buildToolApprovalRequest,
-  canAutoApprove,
   createAttenuatedSessionRules,
   createReadOnlyGrantView,
-  getMcpSchemaDigest,
+  matchToolPolicy,
   rememberDenials,
-  requiresPerCallApproval,
   resolveApprovalMode,
   reviewToolPermission,
   SessionApprovalRules,
@@ -36,22 +31,15 @@ import {
   ToolClassifierBlockedError,
   ToolPermissionDeniedError,
   type ToolPermissionOptions,
-  toolPolicyBlockReason,
   validateModifiedToolOperation
 } from '../governance/policy'
 import type {
   CachedClassifierVerdict,
   ClassifierVerdictCache
 } from '../governance/policy/classifier-gate'
-import { resolveCanonicalDirectory } from '../governance/policy/session-rules'
 import type { SandboxPosture } from '../governance/sandbox'
 import { toCamelCaseMethodName } from '../governance/sandbox/code-mode/sdk-generator'
-import { analyzeShellCommand } from '../governance/shell'
-import type {
-  CodeModePreApprovedDecision,
-  CodeModeToolDescriptor,
-  FindApprovalGrantPortInput
-} from '../ports'
+import type { CodeModePreApprovedDecision, CodeModeToolDescriptor } from '../ports'
 import { resolveWorkspacePath, type WorkspacePath } from '../workspace/fs/path-policy'
 import {
   type RegisteredAgentTool,
@@ -60,14 +48,13 @@ import {
   type ToolExecutionGrant,
   type ToolInput,
   type ToolOperation,
+  type ToolOutputFragment,
   ToolValidationError
 } from './contract'
 import { executeToolBatch } from './execution/batch'
+import { composeToolInterceptors } from './execution/compose'
 import {
-  type AfterToolCallContext,
-  type AfterToolCallModification,
   applyAfterToolCall,
-  type BeforeToolCallDecision,
   HOOK_SELECTOR_FIELDS,
   jsonValuesEqual,
   preserveHookSelector,
@@ -162,166 +149,11 @@ function resolveChildApprovalMode(
   return dontAsk ? attenuateApprovalMode(mode, 'dont-ask') : mode
 }
 
-const DEFAULT_INTERCEPTOR_ASK_REASON = 'A beforeToolCall hook requires your approval.'
-
-function combineAskReasons(first: string | undefined, second: string | undefined): string {
-  const left = first?.trim() || undefined
-  const right = second?.trim() || undefined
-  if (left && right) {
-    return left === right ? left : `${left} ${right}`
-  }
-  return left ?? right ?? DEFAULT_INTERCEPTOR_ASK_REASON
-}
-
-/**
- * Composes parent and child `ToolInterceptors` monotonically: parent `beforeToolCall` blocks
- * and asks can never be dropped or bypassed by child interceptors, and child `modify` rewrites
- * are re-validated against parent `beforeToolCall`.
- */
 function composeRegistryInterceptors(
   parent: ToolInterceptors | undefined,
   child: ToolInterceptors | undefined
 ): ToolInterceptors | undefined {
-  if (!parent && !child) return undefined
-  if (!child) return parent
-  if (!parent) return child
-
-  const composed: ToolInterceptors = {}
-  const parentBefore = parent.beforeToolCall
-  const childBefore = child.beforeToolCall
-  if (parentBefore && childBefore) {
-    composed.beforeToolCall = async (context): Promise<BeforeToolCallDecision | undefined> => {
-      let currentContext = context
-      let modifiedInput: ToolInput | undefined
-      let askReason: string | undefined
-
-      const parentDecision = await parentBefore(currentContext)
-      if (parentDecision && parentDecision.action !== 'allow') {
-        if (parentDecision.action === 'block') {
-          return parentDecision
-        }
-        if (parentDecision.action === 'ask') {
-          askReason = combineAskReasons(parentDecision.reason, undefined)
-        } else if (parentDecision.action === 'modify') {
-          const selectorViolation = preserveHookSelector(context.input, parentDecision.input)
-          if (selectorViolation !== null) {
-            return { action: 'block', reason: selectorViolation }
-          }
-          modifiedInput = parentDecision.input
-          currentContext = { ...currentContext, input: parentDecision.input }
-          if (parentDecision.askReason !== undefined) {
-            askReason = parentDecision.askReason
-          }
-        }
-      }
-
-      const childDecision = await childBefore(currentContext)
-      if (childDecision && childDecision.action !== 'allow') {
-        if (childDecision.action === 'block') {
-          return childDecision
-        }
-        if (childDecision.action === 'ask') {
-          const combinedAsk = combineAskReasons(askReason, childDecision.reason)
-          if (modifiedInput !== undefined) {
-            return { action: 'modify', input: modifiedInput, askReason: combinedAsk }
-          }
-          return { action: 'ask', reason: combinedAsk }
-        }
-        if (childDecision.action === 'modify') {
-          const selectorViolation = preserveHookSelector(context.input, childDecision.input)
-          if (selectorViolation !== null) {
-            return { action: 'block', reason: selectorViolation }
-          }
-          const recheck = await parentBefore({ ...context, input: childDecision.input })
-          if (recheck?.action === 'block') {
-            return recheck
-          }
-          if (recheck?.action === 'modify') {
-            return {
-              action: 'block',
-              reason:
-                'Tool call blocked: conflicting beforeToolCall input rewrites between parent and child interceptors.'
-            }
-          }
-          let combinedAsk = askReason
-          if (recheck?.action === 'ask') {
-            combinedAsk = combineAskReasons(combinedAsk, recheck.reason)
-          }
-          if (childDecision.askReason !== undefined) {
-            combinedAsk = combineAskReasons(combinedAsk, childDecision.askReason)
-          }
-          if (combinedAsk !== undefined) {
-            return { action: 'modify', input: childDecision.input, askReason: combinedAsk }
-          }
-          return { action: 'modify', input: childDecision.input }
-        }
-      }
-
-      if (modifiedInput !== undefined) {
-        if (askReason !== undefined) {
-          return { action: 'modify', input: modifiedInput, askReason }
-        }
-        return { action: 'modify', input: modifiedInput }
-      }
-      if (askReason !== undefined) {
-        return { action: 'ask', reason: askReason }
-      }
-      return { action: 'allow' }
-    }
-  } else if (parentBefore) {
-    composed.beforeToolCall = parentBefore
-  } else if (childBefore) {
-    composed.beforeToolCall = childBefore
-  }
-
-  const parentAfter = parent.afterToolCall
-  const childAfter = child.afterToolCall
-  if (parentAfter && childAfter) {
-    composed.afterToolCall = async (context) => {
-      let output = context.output
-      let details = context.details
-      let isError = context.isError
-      let errorKind = context.errorKind
-      let modified = false
-
-      const parentPatch = await parentAfter(context)
-      if (parentPatch) {
-        modified = true
-        if (parentPatch.output !== undefined) output = parentPatch.output
-        if (parentPatch.details !== undefined) details = parentPatch.details
-        if (parentPatch.isError !== undefined) {
-          isError = parentPatch.isError
-          if (!parentPatch.isError) errorKind = undefined
-        }
-      }
-
-      const nextContext: AfterToolCallContext = {
-        ...context,
-        output,
-        isError
-      }
-      if (details !== undefined) nextContext.details = details
-      if (errorKind !== undefined) nextContext.errorKind = errorKind
-
-      const childPatch = await childAfter(nextContext)
-      if (childPatch) {
-        modified = true
-        if (childPatch.output !== undefined) output = childPatch.output
-        if (childPatch.details !== undefined) details = childPatch.details
-        if (childPatch.isError !== undefined) isError = childPatch.isError
-      }
-      if (!modified) return undefined
-      const result: AfterToolCallModification = { output, isError }
-      if (details !== undefined) result.details = details
-      return result
-    }
-  } else if (parentAfter) {
-    composed.afterToolCall = parentAfter
-  } else if (childAfter) {
-    composed.afterToolCall = childAfter
-  }
-
-  return composed
+  return child ? composeToolInterceptors(parent, child) : parent
 }
 
 function formatChildApprovalToolCallId(
@@ -421,7 +253,6 @@ type ToolRegistryExecuteOptions = {
   readonly pauseTimer?: (reason: string) => () => void
 }
 
-const NonEmptyStringSchema = z.string().min(1)
 const MAX_PREFLIGHT_APPROVAL_ENTRIES = 64
 const PREFLIGHT_APPROVAL_TTL_MS = 30_000
 
@@ -432,81 +263,6 @@ type PreflightApprovedEntry = {
   readonly prepared: PreparedToolCallHandle
   readonly target: WorkspacePath | undefined
   readonly createdAtPerf: number
-}
-
-async function hasMatchingDurableGrantReadOnly(
-  call: ToolCall,
-  cwd: string,
-  operation: ToolOperation,
-  target: WorkspacePath | undefined,
-  options: ToolPermissionOptions
-): Promise<boolean> {
-  const store = options.approvalGrants
-  if (!store) return false
-
-  let matcherKind: ApprovalGrantMatcherKind
-  let matcherValue: string
-  let canonicalCwd: string | null = null
-  let schemaDigest = ''
-
-  if (operation.kind === 'command') {
-    if (
-      operation.intent === 'dangerous' ||
-      operation.gitWriteScope === 'config' ||
-      operation.gitRemote === true
-    ) {
-      return false
-    }
-    const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
-    if (!parsedCommand.success) return false
-    const analyzed = analyzeShellCommand(parsedCommand.data)
-    if (
-      analyzed.intentResult.intent === 'dangerous' ||
-      analyzed.isDestructive ||
-      analyzed.gitAccess.writeScope === 'config' ||
-      analyzed.gitAccess.isRemote
-    ) {
-      return false
-    }
-    const normalizedPrefix = analyzed.normalizedGrantPrefix
-    if (!normalizedPrefix) return false
-    matcherKind = 'bash_prefix'
-    matcherValue = normalizedPrefix
-    canonicalCwd = await resolveCanonicalDirectory(cwd)
-  } else if (operation.kind === 'file-write') {
-    if (!target || target.isProtected || target.isSensitiveCredential || target.isDeniedRead) {
-      return false
-    }
-    canonicalCwd = await resolveCanonicalDirectory(cwd)
-    const relTarget = relative(canonicalCwd, target.canonical).replaceAll('\\', '/')
-    if (!relTarget || relTarget.startsWith('..') || isAbsolute(relTarget)) return false
-    matcherKind = 'file_dir'
-    matcherValue = relTarget
-  } else if (operation.kind === 'mcp') {
-    const parsedTool = NonEmptyStringSchema.safeParse(call.input.tool)
-    const mcpToolName = parsedTool.success ? parsedTool.data : call.toolName
-    matcherKind = 'mcp_tool'
-    matcherValue = `${operation.server.serverId}:${mcpToolName}`
-    schemaDigest = getMcpSchemaDigest(operation) ?? ''
-  } else {
-    return false
-  }
-
-  const lookup: FindApprovalGrantPortInput = {
-    sessionId: options.grantContext?.sessionId ?? null,
-    branchId: options.grantContext?.branchId ?? null,
-    projectId: options.grantContext?.projectId ?? null,
-    matcherKind,
-    matcherValue,
-    canonicalCwd,
-    schemaDigest
-  }
-  const matched = await store.findMatchingGrant(lookup)
-  if (!matched) return false
-  if (matcherKind === 'mcp_tool' && schemaDigest && matched.schemaDigest !== schemaDigest) {
-    return false
-  }
-  return true
 }
 
 // A UTF-16 slice may encode to up to four bytes per code unit. Keep each IPC
@@ -747,8 +503,17 @@ class ToolRegistry {
       }
     }
 
-    const blocked = toolPolicyBlockReason(snapshot.toolName, operation, target, this.#options)
-    if (blocked) return { status: 'block', snapshot, reason: blocked, errorKind: 'denied' }
+    const match = await matchToolPolicy(
+      snapshot,
+      this.#cwd,
+      operation,
+      target,
+      this.#options,
+      interceptorAskReason
+    )
+    if (match.kind === 'block') {
+      return { status: 'block', snapshot, reason: match.reason, errorKind: 'denied' }
+    }
 
     const cacheAllowedPreflight = (): void => {
       this.recordPreflightApproval(call.toolCallId, {
@@ -761,54 +526,14 @@ class ToolRegistry {
       })
     }
 
-    if (canAutoApprove(operation, target, this.#options, interceptorAskReason)) {
+    if (match.kind === 'allow') {
       cacheAllowedPreflight()
       return {
         status: 'allow',
         snapshot,
         operation,
         prepared,
-        decision: 'auto_approved'
-      }
-    }
-
-    const canReuse = !requiresPerCallApproval(operation, this.#options, interceptorAskReason)
-    if (canReuse && this.#options.sessionRules) {
-      const matchedRule = await this.#options.sessionRules.matches(
-        snapshot,
-        this.#cwd,
-        operation,
-        target
-      )
-      if (matchedRule) {
-        cacheAllowedPreflight()
-        return {
-          status: 'allow',
-          snapshot,
-          operation,
-          prepared,
-          decision: 'session_rule_approved'
-        }
-      }
-    }
-
-    if (canReuse && this.#options.approvalGrants) {
-      const matchedGrant = await hasMatchingDurableGrantReadOnly(
-        snapshot,
-        this.#cwd,
-        operation,
-        target,
-        this.#options
-      )
-      if (matchedGrant) {
-        cacheAllowedPreflight()
-        return {
-          status: 'allow',
-          snapshot,
-          operation,
-          prepared,
-          decision: 'session_rule_approved'
-        }
+        decision: match.authorization.decision
       }
     }
 
@@ -859,7 +584,7 @@ class ToolRegistry {
       options: this.#options,
       reason,
       classifierVerdict,
-      canReuse
+      canReuse: match.canReuse
     })
 
     return {
@@ -1230,14 +955,23 @@ class ToolRegistry {
         onApprovalWaitChange: permissionOptions.onApprovalWaitChange
       },
       signal,
-      onOutputDelta: (delta: { stream: 'stdout' | 'stderr' | 'preview'; delta: string }) => {
-        for (let offset = 0; offset < delta.delta.length; offset += MAX_OUTPUT_DELTA_CHARS)
-          onOutputDelta?.({
+      onOutputDelta: ({ stream, delta, nestedCall }: ToolOutputFragment) => {
+        if (!onOutputDelta || (!delta && !nestedCall)) return
+        let offset = 0
+        do {
+          const output: ToolOutputDelta = {
             toolCallId: call.toolCallId,
             toolName: call.toolName,
-            stream: delta.stream,
-            delta: delta.delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
-          })
+            stream,
+            delta: delta.slice(offset, offset + MAX_OUTPUT_DELTA_CHARS)
+          }
+          if (nestedCall) {
+            output.parentToolCallId = call.toolCallId
+            output.nestedCall = nestedCall
+          }
+          onOutputDelta(output)
+          offset += MAX_OUTPUT_DELTA_CHARS
+        } while (offset < delta.length)
       }
     }
 

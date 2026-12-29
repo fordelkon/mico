@@ -20,8 +20,7 @@ async function setup(directory?: string) {
     sessionId: session.id,
     requestId: 'first',
     userMessage,
-    profile: TEST_PROFILE,
-    retry: false
+    profile: TEST_PROFILE
   })
   return { database, service, session, run }
 }
@@ -86,7 +85,7 @@ describe('Session recovery', () => {
       requestId: 'retry',
       userMessage,
       profile: TEST_PROFILE,
-      retry: true
+      source: { kind: 'retry', runId: run.runId }
     })
     expect(retry.replayMessages).toMatchObject([
       userMessage,
@@ -110,26 +109,29 @@ describe('Session recovery', () => {
   it('user repeats a retry request when its source changes, then the reused request is rejected', async () => {
     const { service, session, run } = await setup()
     run.fail({ code: 'provider_error', message: 'Offline' })
-    const retry = service.retryTurn({
+    const retry = service.startTurn({
       sessionId: session.id,
       requestId: 'retry',
       userMessage,
-      retryRunId: run.runId
+      profile: TEST_PROFILE,
+      source: { kind: 'retry', runId: run.runId }
     })
     expect(() =>
-      service.retryTurn({
+      service.startTurn({
         sessionId: session.id,
         requestId: 'retry',
         userMessage,
-        retryRunId: 'different'
+        profile: TEST_PROFILE,
+        source: { kind: 'retry', runId: 'different' }
       })
     ).toThrow(/retry source/i)
     expect(
-      service.retryTurn({
+      service.startTurn({
         sessionId: session.id,
         requestId: 'retry',
         userMessage,
-        retryRunId: run.runId
+        profile: TEST_PROFILE,
+        source: { kind: 'retry', runId: run.runId }
       }).runId
     ).toBe(retry.runId)
   })
@@ -141,8 +143,7 @@ describe('Session recovery', () => {
       sessionId: session.id,
       requestId: 'second',
       userMessage,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(current.replayMessages).toEqual([
       userMessage,
@@ -171,8 +172,7 @@ describe('Session recovery', () => {
       requestId: 'retry',
       userMessage,
       profile: TEST_PROFILE,
-      retry: true,
-      retryRunId: current.runId
+      source: { kind: 'retry', runId: current.runId }
     })
     expect(retry.replayMessages).toEqual([
       userMessage,
@@ -186,8 +186,7 @@ describe('Session recovery', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(next.replayMessages).toEqual([
       userMessage,
@@ -215,8 +214,7 @@ describe('Session recovery', () => {
       requestId: 'retry',
       userMessage,
       profile: TEST_PROFILE,
-      retry: true,
-      retryRunId: run.runId
+      source: { kind: 'retry', runId: run.runId }
     })
     expect(retry.replayMessages).toEqual([
       userMessage,
@@ -276,13 +274,13 @@ const prompt = userMessage
 async function checkpointSetup() {
   const { database, runtime: service } = await createSessionStore()
   const session = service.createSession({ title: 'Checkpoint', defaultProfile: TEST_PROFILE })
-  const begin = (requestId: string, retry = false) =>
+  const begin = (requestId: string, runId?: string) =>
     service.beginTurn({
       sessionId: session.id,
       requestId,
       userMessage: prompt,
       profile: TEST_PROFILE,
-      retry
+      source: runId ? { kind: 'retry', runId } : undefined
     })
   return { database, service, session, begin }
 }
@@ -341,8 +339,7 @@ describe('Manual context checkpoints', () => {
       sessionId: session.id,
       requestId: 'first',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     runToolTurn(first)
     const accepted = acceptCheckpoint(service, session.id, 'Earlier turns summarized.')
@@ -354,8 +351,7 @@ describe('Manual context checkpoints', () => {
       sessionId: session.id,
       requestId: 'tail',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     runToolTurn(tail)
     const transcript = service.loadSession(session.id).messages
@@ -368,8 +364,7 @@ describe('Manual context checkpoints', () => {
       sessionId: session.id,
       requestId: 'next',
       userMessage: prompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(next.replayMessages).toEqual([
       {
@@ -398,7 +393,7 @@ describe('Manual context checkpoints', () => {
     })
     second.fail({ code: 'provider_error', message: 'Offline' })
     acceptCheckpoint(service, session.id, 'Covered.')
-    const retry = begin('retry', true)
+    const retry = begin('retry', second.runId)
     expect(retry.replayMessages).toEqual([
       {
         role: 'user',
@@ -569,7 +564,7 @@ describe('Manual context checkpoints', () => {
       }
       expect(() => service.getReplayMessages(next.runId)).toThrow(/checkpoint|digest|JSON/i)
       next.fail({ code: 'provider_error', message: 'Offline' })
-      expect(() => begin('corrupt-retry', true)).toThrow(/checkpoint|digest|JSON/i)
+      expect(() => begin('corrupt-retry', next.runId)).toThrow(/checkpoint|digest|JSON/i)
       expect(
         database.connection
           .prepare("SELECT COUNT(*) FROM runs WHERE status = 'running'")

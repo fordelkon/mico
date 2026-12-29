@@ -8,6 +8,7 @@ import type {
   SteeringReceipt,
   TaskProgress,
   TurnFailure,
+  TurnStartRequest,
   TurnSteerRequest
 } from '@mico/protocol'
 
@@ -38,7 +39,9 @@ interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
   recordNestedToolExecutionSettled?(execution: ToolExecution): void
   /** Resolves the original user message on this turn, including when retrying. */
   getSourceEventSeq?: () => number | undefined
-  readonly runId?: string
+  /** Retries keep the turn and acquire a fresh run. */
+  readonly turnId: string
+  readonly runId: string
   profile: ExecutionProfileSnapshot
   /** End of the original request and accepted context in replay, before any retried steps. */
   turnContextEnd?: number
@@ -73,18 +76,15 @@ interface CheckpointReference {
   sourceDigest: string
 }
 
+type TurnInput = Pick<TurnStartRequest, 'sessionId' | 'requestId' | 'source'> & {
+  userMessage: ChatMessage
+}
+
 /** Core required persistence port for turn admission, WAL execution, profiles, titles, and checkpoints. */
 interface ThreadStore {
-  previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext
-  beginTurn(input: {
-    sessionId: string
-    requestId: string
-    userMessage: ChatMessage
-    profile: ExecutionProfileSnapshot
-    retry: boolean
-    retryRunId?: string
-  }): TurnRunHandle
-  getRetryProfile(sessionId: string, retryRunId?: string): ExecutionProfileSnapshot
+  previewTurn(input: TurnInput): PendingTurnContext
+  beginTurn(input: TurnInput & { profile: ExecutionProfileSnapshot }): TurnRunHandle
+  getRetryProfile(sessionId: string, runId: string): ExecutionProfileSnapshot
   getDefaultProfile(sessionId: string): ExecutionProfileSnapshot | null
   updateDefaultProfile(sessionId: string, profile: ExecutionProfileSnapshot): void
   updateDefaultProfileIfCurrent(

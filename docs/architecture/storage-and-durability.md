@@ -62,7 +62,7 @@ These [session migrations](../../src/main/data/sessions/migrations.ts) separate 
 
 ### Turn admission and settlement
 
-1. [`SessionRuns`](../../src/main/ai/session/runs.ts) binds a turn to input, an execution profile and a checkpoint. The database enforces unique request IDs per session, unique attempt numbers per turn and at most one running attempt per session.
+1. [`SessionRuns`](../../src/main/ai/session/runs.ts) binds a turn to input, an execution profile and a checkpoint. The database enforces unique request IDs per session, unique attempt numbers per turn and at most one running attempt per session. [`beginTurn`](../../src/main/ai/session/stores/turn-handle.ts) consumes a queued head, marks the request and creates the execution handle in one transaction. Failure rolls back all three. A repeated request can retrieve its original receipt but cannot acquire another execution handle.
 2. [`SessionEventLog`](../../src/main/ai/session/journal/event-log.ts) appends ordered `session_nodes` linked to the branch head. [Writers](../../src/main/ai/session/journal/event-log-writers.ts) maintain the normalized records. [Replay](../../src/main/ai/session/journal/replay.ts) rebuilds model history. The [transcript](../../src/main/ai/session/journal/transcript.ts) assembles display data separately.
 3. [Steering](../../src/main/ai/session/journal/steering.ts) records corrections to an active turn. [Follow-ups](../../src/main/ai/session/follow-ups.ts) queue separate turns. [Checkpoints](../../src/main/ai/session/journal/checkpoints.ts) verify coverage and source digest. Mid-turn acceptance additionally rejects any `accepted`, `started` or `unknown_pending_reconcile` tool in the session.
 

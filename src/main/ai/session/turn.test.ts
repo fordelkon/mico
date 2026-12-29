@@ -250,7 +250,7 @@ describe('Coding agent turns', () => {
           requestId: 'retry-manual',
           sessionId: session.id,
           userMessage,
-          retry: true
+          source: { kind: 'retry', runId: reloaded.loadSession(session.id).recovery!.runId }
         }
       },
       second.emit

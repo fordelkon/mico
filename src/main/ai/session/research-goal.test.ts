@@ -202,13 +202,14 @@ describe('Research goal', () => {
       runId: recovery?.runId
     })
     expect(host.goalRunner.getGoal(id)?.receipt).toBeNull()
-    expect(() => runtime.getRetryProfile(scope.sessionId, recovery?.runId)).toThrow(/Goals/)
+    expect(() => runtime.getRetryProfile(scope.sessionId, recovery!.runId)).toThrow(/Goals/)
     expect(() =>
-      runtime.retryTurn({
+      runtime.startTurn({
         sessionId: scope.sessionId,
         requestId: 'retry',
         userMessage: messages[0],
-        retryRunId: recovery?.runId
+        profile: TEST_PROFILE,
+        source: { kind: 'retry', runId: recovery!.runId }
       })
     ).toThrow(/Goals/)
     const retried = await act('run')
@@ -240,7 +241,8 @@ describe('Research goal', () => {
     const { runtime } = await createSessionStore({ directory })
     runtime.recoverInterruptedRuns()
     // Before goal recovery the interrupted run has only its deterministic request ID.
-    expect(() => runtime.getRetryProfile(scope.sessionId)).toThrow(/Goals/)
+    const runId = runtime.loadSession(scope.sessionId).recovery!.runId
+    expect(() => runtime.getRetryProfile(scope.sessionId, runId)).toThrow(/Goals/)
     const recovered = runtime.goalRunner.recoverActiveGoals()
     expect(recovered.interruptedAttempts).toBe(1)
     const interrupted = runtime.loadSession(scope.sessionId).recovery
@@ -269,7 +271,6 @@ describe('Research goal', () => {
             sessionId,
             requestId,
             profile: TEST_PROFILE,
-            retry: false,
             userMessage: { role: 'user', parts: [{ type: 'text', text: 'Inspect the project.' }] }
           })
           run.recordModelStep({ index: 1, assistant: TOOL_CALL_FIXTURE.assistant })
@@ -297,7 +298,7 @@ describe('Research goal', () => {
     const recovery = runtime.loadSession(sessionId).recovery
     if (!recovery) throw new Error('Missing recovery record.')
     expect(recovery.retryVia).toBeUndefined()
-    expect(() => runtime.getRetryProfile(sessionId)).toThrow(/outcome is unknown/)
+    expect(() => runtime.getRetryProfile(sessionId, recovery.runId)).toThrow(/outcome is unknown/)
     runtime.reconcileToolExecution({
       sessionId,
       runId: recovery.runId,
@@ -306,7 +307,7 @@ describe('Research goal', () => {
       outcome: 'not_executed',
       note: 'Confirmed no read.'
     })
-    expect(() => runtime.getRetryProfile(sessionId)).toThrow(/Goals/)
+    expect(() => runtime.getRetryProfile(sessionId, recovery.runId)).toThrow(/Goals/)
   })
 
   it('user runs when a tool outcome is unknown, then reconciliation is required before any research', async () => {
@@ -316,7 +317,6 @@ describe('Research goal', () => {
       sessionId: scope.sessionId,
       requestId: 'research-goal:unassociated',
       profile: TEST_PROFILE,
-      retry: false,
       userMessage: { role: 'user', parts: [{ type: 'text', text: 'Read a file.' }] }
     })
     run.recordModelStep({ index: 1, assistant: TOOL_CALL_FIXTURE.assistant })
@@ -337,7 +337,7 @@ describe('Research goal', () => {
       note: 'Confirmed no read.'
     })
     // A chat request with the same prefix has no associated goal attempt.
-    expect(runtime.getRetryProfile(scope.sessionId)).toEqual(TEST_PROFILE)
+    expect(runtime.getRetryProfile(scope.sessionId, run.runId)).toEqual(TEST_PROFILE)
     await act('resume')
     await act('run')
     expect(host.goalRunner.getGoal(id)).toMatchObject({ status: 'completed', spentTurns: 1 })

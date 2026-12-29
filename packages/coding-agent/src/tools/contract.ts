@@ -1,6 +1,6 @@
 import type { ToolErrorKind } from '@mico/agent-core'
 import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers'
-import type { CodeModeNamespace } from '@mico/protocol'
+import type { CodeModeNamespace, ToolOutputDeltaData } from '@mico/protocol'
 
 import * as z from 'zod'
 import { toToolOutputJsonSchema as buildRawToolOutputJsonSchema } from '../governance/sandbox/code-mode/schema-to-ts'
@@ -26,11 +26,8 @@ const JsonSchemaObjectValidator = z.record(z.string(), z.json())
 const providerInputSchemaCache = new WeakMap<z.ZodType, JsonObject>()
 const toolOutputSchemaCache = new WeakMap<z.ZodType, JsonObject>()
 
-/** A bounded, in-progress fragment suitable for the chat's live tool output. */
-type ToolOutputDelta = {
-  stream: 'stdout' | 'stderr' | 'preview'
-  delta: string
-}
+/** The registry adds the executing tool's identity before publishing a fragment. */
+type ToolOutputFragment = Pick<ToolOutputDeltaData, 'stream' | 'delta' | 'nestedCall'>
 type ToolExecutionContext = {
   toolCallId: string
   cwd: string
@@ -47,7 +44,7 @@ type ToolExecutionContext = {
    * Observes output while the tool is still running. Tool completion remains the
    * authoritative, persisted trace; consumers must tolerate dropped deltas.
    */
-  onOutputDelta?: (delta: ToolOutputDelta) => void
+  onOutputDelta?: (delta: ToolOutputFragment) => void
 }
 type ToolExecutionResult = {
   output: string
@@ -173,7 +170,7 @@ function toToolOutputJsonSchema<Output>(schema: z.ZodType<Output>): JsonObject {
   return frozen
 }
 
-function emitToolOutputDelta(context: ToolExecutionContext, delta: ToolOutputDelta): void {
+function emitToolOutputDelta(context: ToolExecutionContext, delta: ToolOutputFragment): void {
   try {
     context.onOutputDelta?.(delta)
   } catch {
@@ -352,7 +349,7 @@ export {
   type ToolExecutionResult,
   type ToolInput,
   type ToolOperation,
-  type ToolOutputDelta,
+  type ToolOutputFragment,
   ToolValidationError,
   type ToolValidationFailure,
   toProviderInputSchema,

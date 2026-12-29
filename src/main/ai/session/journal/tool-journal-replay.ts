@@ -3,8 +3,10 @@ import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { replayToolResults } from '@mico/coding-agent'
+import * as z from 'zod'
 import {
   assertDigestMatches,
+  assertPayloadDigest,
   buildAgentStepDigestPayload,
   buildModelStepDigestPayload,
   buildSteeringDigestPayload,
@@ -56,24 +58,19 @@ function verifyTurnSettlementDigests(
   }
 }
 
+const ContinuationSchema = z.object({ index: z.number().int().positive(), text: z.string().min(1) })
+
 type TimelineEntry =
   | {
       seq: number
-      kind: 'model_step'
+      kind: 'model_step' | 'agent_step'
       stepIndex: number
       assistant: Extract<ChatProviderMessage, { role: 'assistant' }>
       continuationPrompt: string | null
     }
   | {
       seq: number
-      kind: 'agent_step'
-      stepIndex: number
-      assistant: Extract<ChatProviderMessage, { role: 'assistant' }>
-      continuationPrompt: string | null
-    }
-  | {
-      seq: number
-      kind: 'steering_applied'
+      kind: 'steering_applied' | 'continuation_injected'
       text: string
     }
 
@@ -123,7 +120,7 @@ function replayToolJournalRun(
     ) {
       startedKeys.add(key)
     }
-    if (row.state === 'settled') {
+    if (row.state === 'settled' || row.state === 'recorded') {
       if (!row.payload_digest || !row.result_blob_digest)
         throw new Error('Runtime event payload digest does not match its stored value.')
       assertDigestMatches(
@@ -138,41 +135,20 @@ function replayToolJournalRun(
         }),
         row.payload_digest
       )
-      const output = readVerifiedBlob(blobs, row.result_blob_digest)
-      if (!settledByKey.has(key)) {
-        settledByKey.set(key, {
-          type: 'tool-result',
-          toolCallId: row.tool_call_id,
-          toolName: row.tool_name,
-          output,
-          isError: row.is_error === 1
-        })
-      }
-    } else if (row.state === 'recorded') {
-      if (!row.payload_digest || !row.result_blob_digest)
-        throw new Error('Runtime event payload digest does not match its stored value.')
-      assertDigestMatches(
-        buildToolLedgerDigestPayload({
-          stepIndex: row.step_index,
-          toolCallId: row.tool_call_id,
-          toolName: row.tool_name,
-          isError: row.is_error === 1,
-          resultBlobDigest: row.result_blob_digest,
-          resultHandle: row.result_handle,
-          traceMetaJson: row.trace_meta_json
-        }),
-        row.payload_digest
-      )
-      const output = readVerifiedBlob(blobs, row.result_blob_digest)
-      const list = recordedByStep.get(row.step_index) ?? []
-      list.push({
+      const result: ChatProviderToolResultPart = {
         type: 'tool-result',
         toolCallId: row.tool_call_id,
         toolName: row.tool_name,
-        output,
+        output: readVerifiedBlob(blobs, row.result_blob_digest),
         isError: row.is_error === 1
-      })
-      recordedByStep.set(row.step_index, list)
+      }
+      if (row.state === 'recorded') {
+        const list = recordedByStep.get(row.step_index) ?? []
+        list.push(result)
+        recordedByStep.set(row.step_index, list)
+      } else if (!settledByKey.has(key)) {
+        settledByKey.set(key, result)
+      }
     } else if (
       row.state === 'reconciled_completed' ||
       row.state === 'reconciled_failed' ||
@@ -209,6 +185,19 @@ function replayToolJournalRun(
   ).all(runId)
 
   const timeline: TimelineEntry[] = []
+  const continuations = prepareCached<
+    [string],
+    { session_sequence: number; payload_json: string; payload_digest: string }
+  >(
+    db,
+    `SELECT session_sequence, meta_json AS payload_json, payload_digest
+     FROM session_nodes WHERE run_id = ? AND kind = 'continuation_injected'`
+  ).all(runId)
+  for (const row of continuations) {
+    assertPayloadDigest(row)
+    const prompt = ContinuationSchema.parse(JSON.parse(row.payload_json))
+    timeline.push({ kind: 'continuation_injected', seq: row.session_sequence, text: prompt.text })
+  }
   for (const row of stepRows) {
     const assistantJson = readVerifiedBlob(blobs, row.assistant_blob_digest)
     if (row.source_kind === 'model_step') {
@@ -220,18 +209,6 @@ function replayToolJournalRun(
         }),
         row.payload_digest
       )
-      // SAFETY: assistant_blob_digest stores a validated assistant ChatProviderMessage.
-      const assistant = JSON.parse(assistantJson) as Extract<
-        ChatProviderMessage,
-        { role: 'assistant' }
-      >
-      timeline.push({
-        seq: row.session_sequence,
-        kind: 'model_step',
-        stepIndex: row.step_index,
-        assistant,
-        continuationPrompt: row.continuation_prompt
-      })
     } else {
       assertDigestMatches(
         buildAgentStepDigestPayload({
@@ -241,19 +218,20 @@ function replayToolJournalRun(
         }),
         row.payload_digest
       )
-      // SAFETY: assistant_blob_digest stores a validated assistant ChatProviderMessage.
-      const assistant = JSON.parse(assistantJson) as Extract<
-        ChatProviderMessage,
-        { role: 'assistant' }
-      >
-      timeline.push({
-        seq: row.session_sequence,
-        kind: 'agent_step',
-        stepIndex: row.step_index,
-        assistant,
-        continuationPrompt: row.continuation_prompt
-      })
     }
+    // SAFETY: assistant_blob_digest stores a validated assistant ChatProviderMessage.
+    const assistant = JSON.parse(assistantJson) as Extract<
+      ChatProviderMessage,
+      { role: 'assistant' }
+    >
+    timeline.push({
+      seq: row.session_sequence,
+      kind: row.source_kind,
+      stepIndex: row.step_index,
+      assistant,
+      // Older runs stored a single recovery prompt on the step itself.
+      continuationPrompt: row.continuation_prompt
+    })
   }
 
   for (const item of steeringRows) {
@@ -277,7 +255,7 @@ function replayToolJournalRun(
 
   const messages: ChatProviderMessage[] = []
   for (const entry of timeline) {
-    if (entry.kind === 'steering_applied') {
+    if ('text' in entry) {
       messages.push({ role: 'user', parts: [{ type: 'text', text: entry.text }] })
       continue
     }

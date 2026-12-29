@@ -77,12 +77,12 @@ class SessionToolJournal {
     }
   }
 
-  hasAcceptedSteps(runId: string): boolean {
+  hasAcceptedStep(runId: string, index: number): boolean {
     return Boolean(
-      prepareCached<[string]>(
+      prepareCached<[string, number]>(
         this.database.connection,
-        "SELECT 1 FROM model_steps WHERE run_id = ? AND source_kind = 'model_step' LIMIT 1"
-      ).get(runId)
+        "SELECT 1 FROM model_steps WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'"
+      ).get(runId, index)
     )
   }
 
@@ -238,6 +238,22 @@ class SessionToolJournal {
       )
       if (inserted.changes === 0) blobs.release(argsBlob.digest)
     }
+  }
+
+  recordContinuationPrompt(run: RunRow, prompt: { index: number; text: string }): void {
+    if (run.status !== 'running')
+      throw new Error('A continuation cannot be recorded after the run ended.')
+    if (!this.hasAcceptedStep(run.id, prompt.index) || !prompt.text.trim())
+      throw new Error('Invalid model step continuation.')
+    const meta = { index: prompt.index, text: prompt.text }
+    this.log.appendNode({
+      sessionId: run.session_id,
+      runId: run.id,
+      turnId: run.turn_id,
+      kind: 'continuation_injected',
+      payloadDigest: digest(canonicalJson(meta)),
+      meta
+    })
   }
 
   recordStarted(run: RunRow, started: ToolExecutionStarted): void {

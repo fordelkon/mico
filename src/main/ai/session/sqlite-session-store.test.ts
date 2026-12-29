@@ -92,8 +92,7 @@ describe('SqliteSessionStore', () => {
       sessionId,
       requestId: 'branch',
       userMessage: prompt,
-      profile,
-      retry: false
+      profile
     })
     original.fail({ code: 'provider_error', message: 'Offline' })
     const retry = service.beginTurn({
@@ -101,8 +100,7 @@ describe('SqliteSessionStore', () => {
       requestId: 'retry',
       userMessage: prompt,
       profile,
-      retry: true,
-      retryRunId: original.runId
+      source: { kind: 'retry', runId: original.runId }
     })
     retry.complete(assistantMessage)
     const sourceEventSeq = retry.getSourceEventSeq?.()
@@ -128,8 +126,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: request.requestId,
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     const receipt = run.steering.receive(request)
     const reopened = new SqliteSessionStore({ database })
@@ -148,7 +145,7 @@ describe('SqliteSessionStore', () => {
       requestId: 'retry',
       userMessage,
       profile,
-      retry: true
+      source: { kind: 'retry', runId: run.runId }
     })
     expect(retry.replayMessages).toEqual([userMessage])
     expect(() => retry.steering.receive({ ...request, requestId: 'retry' })).toThrow(/already/)
@@ -172,7 +169,13 @@ describe('SqliteSessionStore', () => {
     service.updateFollowUps({ sessionId, action: 'edit', ...edited })
     expect(move(first.id, second.id)).toEqual([second, edited, third])
     expect(() => move(first.id, second.id)).toThrow(/queue/i)
-    const run = startTurn(service, session, 'follow-up:two', secondPrompt)
+    const run = service.startTurn({
+      sessionId,
+      requestId: 'follow-up:two',
+      userMessage: secondPrompt,
+      profile,
+      source: { kind: 'queued', itemId: second.id }
+    })
     expect(() => move(second.id, first.id)).toThrow(/queue/i)
     expect(service.loadSession(sessionId).followUps).toEqual([edited, third])
     expect(service.loadSession(other.id).followUps).toEqual([first, second, third])
@@ -190,7 +193,13 @@ describe('SqliteSessionStore', () => {
     service.updateFollowUps({ sessionId, action: 'add', ...second })
     expect(service.updateFollowUps(queueFirst)).toEqual([first, second])
     const send = (item: typeof first, message: ChatMessage) =>
-      startTurn(service, session, `follow-up:${item.id}`, message)
+      service.startTurn({
+        sessionId,
+        requestId: `follow-up:${item.id}`,
+        userMessage: message,
+        profile,
+        source: { kind: 'queued', itemId: item.id }
+      })
     expect(() => send(first, userMessage)).toThrow(/active run/)
     completeRun(service, active)
     const reopened = new SqliteSessionStore({ database })
@@ -384,7 +393,13 @@ describe('SqliteSessionStore', () => {
     })
     failRun(service, first, { code: 'provider_error', message: 'Offline' })
 
-    const retry = service.retryTurn({ sessionId: session.id, requestId: 'retry-1', userMessage })
+    const retry = service.startTurn({
+      sessionId: session.id,
+      requestId: 'retry-1',
+      userMessage,
+      profile,
+      source: { kind: 'retry', runId: first.runId }
+    })
     expect(service.getReplayMessages(retry.runId)).toEqual([
       { role: 'user', parts: [{ type: 'text', text: 'first prompt' }] },
       assistant,
@@ -437,7 +452,9 @@ describe('SqliteSessionStore', () => {
     const reloaded = new SqliteSessionStore({ database })
     expect(reloaded.loadSession(session.id).messages).toEqual([expectedMessage])
     expect(() =>
-      reloaded.retryTurn({
+      reloaded.startTurn({
+        profile,
+        source: { kind: 'retry', runId: firstRun.runId },
         sessionId: session.id,
         requestId: 'wrong-document',
         userMessage: {
@@ -446,7 +463,9 @@ describe('SqliteSessionStore', () => {
         }
       })
     ).toThrow(/different user message/)
-    const retried = reloaded.retryTurn({
+    const retried = reloaded.startTurn({
+      profile,
+      source: { kind: 'retry', runId: firstRun.runId },
       sessionId: session.id,
       requestId: 'retry-1',
       userMessage: attachedMessage
@@ -760,8 +779,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'first',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     const provider: ChatProvider = {
       getModelCapabilities: async () => null,
@@ -796,8 +814,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'cache-write-tokens',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
 
     run.recordModelStep({
@@ -848,12 +865,14 @@ describe('SqliteSessionStore', () => {
     expect(service.getReplayMessages(next.runId)).toEqual([userMessage, nextMessage])
   })
 
-  it('user retries a failed run when calling retryTurn, then it reuses the turn without a new event', async () => {
+  it('user retries when a run fails, then the attempt keeps the original turn', async () => {
     const { database, service, session } = await createSession()
     const failed = startTurn(service, session)
     failRun(service, failed)
 
-    const retried = service.retryTurn({
+    const retried = service.startTurn({
+      profile,
+      source: { kind: 'retry', runId: failed.runId },
       sessionId: session.id,
       requestId: 'request-2',
       userMessage
@@ -880,23 +899,19 @@ describe('SqliteSessionStore', () => {
     const { database, service, session } = await createSession()
     const failed = startTurn(service, session)
     failRun(service, failed)
-    const retried = service.retryTurn({
+    const request = {
+      profile,
+      source: { kind: 'retry' as const, runId: failed.runId },
       sessionId: session.id,
       requestId: 'request-2',
       userMessage
-    })
+    }
+    const retried = service.startTurn(request)
 
-    expect(
-      service.retryTurn({
-        sessionId: session.id,
-        requestId: 'request-2',
-        userMessage
-      })
-    ).toEqual(retried)
+    expect(service.startTurn(request)).toEqual(retried)
     expect(() =>
-      service.retryTurn({
-        sessionId: session.id,
-        requestId: 'request-2',
+      service.startTurn({
+        ...request,
         userMessage: { role: 'user', parts: [{ type: 'text', text: 'different prompt' }] }
       })
     ).toThrow(/different user message/i)
@@ -910,11 +925,12 @@ describe('SqliteSessionStore', () => {
     const later = startTurn(service, session, 'later', secondPrompt)
     completeRun(service, later)
     expect(() =>
-      service.retryTurn({
+      service.startTurn({
         sessionId: session.id,
         requestId: 'stale',
         userMessage,
-        retryRunId: failed.runId
+        profile,
+        source: { kind: 'retry', runId: failed.runId }
       })
     ).toThrow(/latest/)
     expect(service.loadSession(session.id).recovery).toBeNull()
@@ -926,8 +942,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'journal-multi-step',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     const stepOne = {
       index: 1,
@@ -1052,8 +1067,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'unknown-tool-check',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     run.recordModelStep({
       index: 1,
@@ -1081,8 +1095,7 @@ describe('SqliteSessionStore', () => {
       sessionId: cleanSession.id,
       requestId: 'settled-tool-check',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     settledRun.recordModelStep({
       index: 1,
@@ -1206,8 +1219,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'cas-turn',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     const toolStepAssistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
       role: 'assistant',
@@ -1277,8 +1289,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'cas-turn-2',
       userMessage: secondPrompt,
-      profile,
-      retry: false
+      profile
     })
     expect(next.replayMessages).toContainEqual({ role: 'tool', parts: [toolResult] })
     next.complete(assistantMessage)
@@ -1361,8 +1372,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'reconcile-flow',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     const assistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
       role: 'assistant',
@@ -1429,7 +1439,7 @@ describe('SqliteSessionStore', () => {
       requestId: 'reconcile-retry',
       userMessage,
       profile,
-      retry: true
+      source: { kind: 'retry', runId: run.runId }
     })
     expect(retry.replayMessages).toEqual([
       userMessage,
@@ -1519,7 +1529,11 @@ describe('SqliteSessionStore', () => {
 
     // New turn on 'experiment' advances experiment head while 'main' stays at forkNode.
     const inherited = service.loadSession(session.id).messages
-    const inheritedReplay = service.previewTurn(session.id, 'check', secondPrompt).replayMessages
+    const inheritedReplay = service.previewTurn({
+      sessionId: session.id,
+      requestId: 'check',
+      userMessage: secondPrompt
+    }).replayMessages
     const second = startTurn(service, session, 'turn-2', secondPrompt)
     completeRun(service, second)
     expect(service.loadSession(session.id).messages.length).toBeGreaterThan(inherited.length)
@@ -1542,9 +1556,10 @@ describe('SqliteSessionStore', () => {
     // Switch back to main, reopen DB from disk, and verify constraints & folds persisted cleanly.
     service.switchBranch(session.id, 'main')
     expect(service.loadSession(session.id).messages).toEqual(inherited)
-    expect(service.previewTurn(session.id, 'check', secondPrompt).replayMessages).toEqual(
-      inheritedReplay
-    )
+    expect(
+      service.previewTurn({ sessionId: session.id, requestId: 'check', userMessage: secondPrompt })
+        .replayMessages
+    ).toEqual(inheritedReplay)
     expect(service.getCompactionSource(session.id)?.throughSequence).toBe(source.throughSequence)
     database.close()
     const reopenedDb = await openSessionDatabase(directory)
@@ -1656,8 +1671,7 @@ describe('SqliteSessionStore', () => {
       sessionId,
       requestId: 'read',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     run.recordModelStep({ index: 1, assistant: TOOL_CALL_FIXTURE.assistant })
     const call = { sessionId, runId: run.runId, toolCallId, toolName, reason: 'Review this file.' }
@@ -1705,7 +1719,7 @@ describe('SqliteSessionStore', () => {
       requestId: 'retry',
       userMessage,
       profile,
-      retry: true
+      source: { kind: 'retry', runId: run.runId }
     })
     expect(retry.replayMessages).toEqual([
       userMessage,
@@ -1748,7 +1762,7 @@ describe('SqliteSessionStore', () => {
         toolCallId: 'read',
         remaining: 1
       })
-      expect(() => runtime.getRetryProfile(sessionId)).toThrow(/outcome is unknown/i)
+      expect(() => runtime.getRetryProfile(sessionId, run.runId)).toThrow(/outcome is unknown/i)
     }
   )
 
@@ -1758,8 +1772,7 @@ describe('SqliteSessionStore', () => {
       sessionId: session.id,
       requestId: 'auth-discharge-turn',
       userMessage,
-      profile,
-      retry: false
+      profile
     })
     run.recordModelStep({
       index: 1,
@@ -1940,21 +1953,15 @@ describe('SqliteSessionStore', () => {
       parts: [{ type: 'text' as const, text: 'Refactor storage only; never touch renderer files.' }]
     }
 
-    const firstAttempt = service.beginTurn({
+    const firstRequest = {
       sessionId: session.id,
       requestId: 'retained-turn-1',
       userMessage: firstMessage,
-      profile,
-      retry: false
-    })
-    // Idempotent replay of the exact same requestId must not insert a duplicate retained intent.
-    service.beginTurn({
-      sessionId: session.id,
-      requestId: 'retained-turn-1',
-      userMessage: firstMessage,
-      profile,
-      retry: false
-    })
+      profile
+    }
+    const firstAttempt = service.beginTurn({ ...firstRequest })
+    expect(service.startTurn(firstRequest).runId).toBe(firstAttempt.runId)
+    expect(() => service.beginTurn({ ...firstRequest })).toThrow(/already used/i)
     firstAttempt.fail({ code: 'provider_error', message: 'Transient outage.' })
 
     // Retrying the failed turn must also not duplicate the original user intent.
@@ -1963,8 +1970,7 @@ describe('SqliteSessionStore', () => {
       requestId: 'retained-turn-1-retry',
       userMessage: firstMessage,
       profile,
-      retry: true,
-      retryRunId: firstAttempt.runId
+      source: { kind: 'retry', runId: firstAttempt.runId }
     })
     retryAttempt.complete({
       role: 'assistant',
@@ -1990,8 +1996,7 @@ describe('SqliteSessionStore', () => {
         role: 'user',
         parts: [{ type: 'text', text: 'Now verify the database migrations.' }]
       },
-      profile,
-      retry: false
+      profile
     })
     secondTurn.complete({
       role: 'assistant',

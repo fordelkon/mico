@@ -5,11 +5,7 @@ import type {
   ToolExecutionSettled,
   ToolExecutionStarted
 } from '@mico/agent-core'
-import type {
-  ChatProviderAssistantMessage,
-  ChatProviderMessage,
-  JsonValue
-} from '@mico/ai-providers'
+import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import { estimatePreparedContextTokens } from '../context/context-estimator'
 import {
@@ -19,6 +15,7 @@ import {
 import {
   type ChatMessage,
   type ExecutionProfileSnapshot,
+  matchesTurnSource,
   MAX_STEERING_UPDATES,
   RECORD_TASK_PROGRESS,
   type SessionSummary,
@@ -242,7 +239,8 @@ interface MessageTreeEntryExtra {
 }
 
 type RunTimelineEvent =
-  | { kind: 'model_step'; index: number; assistant: ChatProviderAssistantMessage }
+  | { kind: 'model_step'; step: ModelStepAccepted; recordedResults?: AgentStep['toolResults'] }
+  | { kind: 'continuation_injected'; text: string }
   | { kind: 'steering_applied'; id: string; text: string }
 
 interface RunRecord {
@@ -251,13 +249,11 @@ interface RunRecord {
   turnId: string
   attempt: number
   requestId: string
-  retryRunId?: string
   profile: ExecutionProfileSnapshot
   status: 'running' | 'completed' | 'failed' | 'cancelled'
   failure?: TurnFailure
   finalAssistant?: ChatMessage
   modelSteps: Map<number, ModelStepAccepted>
-  agentSteps: Map<number, AgentStep>
   startedTools: Map<string, ToolExecutionStarted>
   settledTools: Map<string, ToolExecutionSettled>
   timeline: RunTimelineEvent[]
@@ -366,63 +362,27 @@ function projectRunMessages(
   fallbackDisplayAssistant?: ChatMessage
 ): ProjectedRunMessage[] {
   const messages: ProjectedRunMessage[] = []
-  const hasModelSteps = run.timeline.some((event) => event.kind === 'model_step')
-
-  if (hasModelSteps) {
-    for (const event of run.timeline) {
-      if (event.kind === 'steering_applied') {
-        messages.push({
-          message: { role: 'user', parts: [{ type: 'text', text: event.text }] },
-          isSteeringApplied: true
-        })
-        continue
-      }
-      const { index, assistant } = event
-      messages.push({ message: structuredClone(assistant) })
-
-      const agentStep = run.agentSteps.get(index)
-      const toolResults = replayToolResults(assistant, (id) => {
-        const key = toolKey(index, id)
-        const result =
-          run.settledTools.get(key)?.result ??
-          agentStep?.toolResults.find((part) => part.toolCallId === id)
-        return { started: run.startedTools.has(key), result: result && structuredClone(result) }
+  for (const event of run.timeline) {
+    if (event.kind !== 'model_step') {
+      messages.push({
+        message: { role: 'user', parts: [{ type: 'text', text: event.text }] },
+        isSteeringApplied: event.kind === 'steering_applied'
       })
-      if (toolResults.length > 0) {
-        messages.push({ message: { role: 'tool', parts: toolResults } })
-      }
-      if (agentStep?.continuationPrompt) {
-        messages.push({
-          message: {
-            role: 'user',
-            parts: [{ type: 'text', text: agentStep.continuationPrompt }]
-          }
-        })
-      }
+      continue
     }
-    return messages
+    const { index, assistant } = event.step
+    messages.push({ message: structuredClone(assistant) })
+    const toolResults =
+      event.recordedResults ??
+      replayToolResults(assistant, (id) => {
+        const key = toolKey(index, id)
+        return { started: run.startedTools.has(key), result: run.settledTools.get(key)?.result }
+      })
+    if (toolResults.length > 0)
+      messages.push({ message: { role: 'tool', parts: structuredClone(toolResults) } })
   }
 
-  if (run.agentSteps.size > 0) {
-    const sorted = [...run.agentSteps.values()].sort((a, b) => a.index - b.index)
-    for (const step of sorted) {
-      messages.push({ message: structuredClone(step.assistant) })
-      if (step.toolResults.length > 0) {
-        messages.push({ message: { role: 'tool', parts: structuredClone(step.toolResults) } })
-      }
-      if (step.continuationPrompt) {
-        messages.push({
-          message: {
-            role: 'user',
-            parts: [{ type: 'text', text: step.continuationPrompt }]
-          }
-        })
-      }
-    }
-    return messages
-  }
-
-  if (fallbackDisplayAssistant) {
+  if (!run.modelSteps.size && fallbackDisplayAssistant) {
     messages.push({ message: toProviderReplayContext(fallbackDisplayAssistant) })
   }
   return messages
@@ -779,8 +739,16 @@ class InMemorySessionStore implements SessionStore {
     return this.readTaskProgressFromBranch(session.tree.getBranch())
   }
 
-  previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext {
-    const session = this.requireSession(sessionId)
+  private sessionForTurn(input: Parameters<SessionStore['previewTurn']>[0]): SessionRecord {
+    if (input.source?.kind === 'queued' || !matchesTurnSource(input)) {
+      throw new Error('Queued turns require a follow-up store.')
+    }
+    return this.requireSession(input.sessionId)
+  }
+
+  previewTurn(input: Parameters<SessionStore['previewTurn']>[0]): PendingTurnContext {
+    const { requestId, userMessage } = input
+    const session = this.sessionForTurn(input)
     const existingRunId = session.runsByRequestId.get(requestId)
     if (existingRunId !== undefined) {
       const existingRun = this.requireRun(session, existingRunId)
@@ -806,24 +774,24 @@ class InMemorySessionStore implements SessionStore {
     }
   }
 
-  beginTurn(input: {
-    sessionId: string
-    requestId: string
-    userMessage: ChatMessage
-    profile: ExecutionProfileSnapshot
-    retry: boolean
-    retryRunId?: string
-  }): TurnRunHandle {
-    const session = this.requireSession(input.sessionId)
+  beginTurn(input: Parameters<SessionStore['beginTurn']>[0]): TurnRunHandle {
+    const session = this.sessionForTurn(input)
     if (session.isCompacting) {
       throw new Error(
         'A summary is running for this session. Wait for it to finish or cancel it before sending.'
       )
     }
+    const existing = session.runsByRequestId.get(input.requestId)
+    if (existing !== undefined) {
+      const { status } = this.requireRun(session, existing)
+      if (status === 'running') throw new Error('Request ID is already in use.')
+      throw new Error(`Request ID was already used by a ${status} run.`)
+    }
 
+    const { source } = input
     const run =
-      input.retry || input.retryRunId !== undefined
-        ? this.startRetryRun(session, input.requestId, input.userMessage, input.retryRunId)
+      source?.kind === 'retry'
+        ? this.startRetryRun(session, input.requestId, input.userMessage, source.runId)
         : this.startNewRun(session, input.requestId, input.userMessage, input.profile)
 
     const turn = this.requireTurn(session, run.turnId)
@@ -836,6 +804,7 @@ class InMemorySessionStore implements SessionStore {
         : null
 
     return {
+      turnId: run.turnId,
       runId: run.id,
       cwd,
       projectId,
@@ -852,6 +821,13 @@ class InMemorySessionStore implements SessionStore {
       recordModelStep: (step) => this.recordModelStep(run, step),
       recordToolExecutionStarted: (execution) => this.recordToolExecutionStarted(run, execution),
       recordToolExecutionSettled: (execution) => this.recordToolExecutionSettled(run, execution),
+      recordContinuationPrompt: ({ index, text }) => {
+        if (run.status !== 'running')
+          throw new Error('A continuation cannot be recorded after the run ended.')
+        if (!run.modelSteps.has(index) || !text.trim())
+          throw new Error('Invalid model step continuation.')
+        run.timeline.push({ kind: 'continuation_injected', text })
+      },
       recordContext: (messages) => this.recordTurnContext(turn, run, messages),
       recordStep: (step) => this.recordAgentStep(run, step),
       complete: (assistant) => this.completeRun(session, turn, run, assistant),
@@ -860,7 +836,7 @@ class InMemorySessionStore implements SessionStore {
     }
   }
 
-  getRetryProfile(sessionId: string, retryRunId?: string): ExecutionProfileSnapshot {
+  getRetryProfile(sessionId: string, retryRunId: string): ExecutionProfileSnapshot {
     const session = this.requireSession(sessionId)
     return { ...this.assertRetrySource(session, retryRunId).profile }
   }
@@ -1127,25 +1103,6 @@ class InMemorySessionStore implements SessionStore {
     userMessage: ChatMessage,
     profile: ExecutionProfileSnapshot
   ): RunRecord {
-    const existingRunId = session.runsByRequestId.get(requestId)
-    if (existingRunId !== undefined) {
-      const existingRun = this.requireRun(session, existingRunId)
-      if (existingRun.attempt !== 1) {
-        throw new Error('Request ID was already used to retry an existing turn.')
-      }
-      const turn = this.requireTurn(session, existingRun.turnId)
-      if (
-        canonicalJson(turn.userMessage) !== canonicalJson(userMessage) ||
-        canonicalJson(existingRun.profile) !== canonicalJson(profile)
-      ) {
-        throw new Error('Request ID was already used with different turn input.')
-      }
-      if (existingRun.status !== 'running' || session.activeRunId !== existingRun.id) {
-        throw new Error(`Request ID was already used by a ${existingRun.status} run.`)
-      }
-      return existingRun
-    }
-
     if (session.activeRunId !== null) {
       throw new Error('Session already has an active run.')
     }
@@ -1174,7 +1131,6 @@ class InMemorySessionStore implements SessionStore {
       profile: { ...profile },
       status: 'running',
       modelSteps: new Map(),
-      agentSteps: new Map(),
       startedTools: new Map(),
       settledTools: new Map(),
       timeline: [],
@@ -1195,27 +1151,8 @@ class InMemorySessionStore implements SessionStore {
     session: SessionRecord,
     requestId: string,
     userMessage: ChatMessage,
-    retryRunId?: string
+    retryRunId: string
   ): RunRecord {
-    const existingRunId = session.runsByRequestId.get(requestId)
-    if (existingRunId !== undefined) {
-      const existingRun = this.requireRun(session, existingRunId)
-      if (existingRun.attempt === 1) {
-        throw new Error('Request ID was already used to start a new turn.')
-      }
-      const turn = this.requireTurn(session, existingRun.turnId)
-      if (canonicalJson(turn.userMessage) !== canonicalJson(userMessage)) {
-        throw new Error('Request ID was already used with a different user message.')
-      }
-      if (retryRunId !== undefined && existingRun.retryRunId !== retryRunId) {
-        throw new Error('Request ID was already used with a different retry source.')
-      }
-      if (existingRun.status !== 'running' || session.activeRunId !== existingRun.id) {
-        throw new Error(`Request ID was already used by a ${existingRun.status} run.`)
-      }
-      return existingRun
-    }
-
     const failedRun = this.assertRetrySource(session, retryRunId)
     const turn = this.requireTurn(session, failedRun.turnId)
     if (canonicalJson(turn.userMessage) !== canonicalJson(userMessage)) {
@@ -1229,11 +1166,9 @@ class InMemorySessionStore implements SessionStore {
       turnId: turn.id,
       attempt: failedRun.attempt + 1,
       requestId,
-      retryRunId: failedRun.id,
       profile: { ...failedRun.profile },
       status: 'running',
       modelSteps: new Map(),
-      agentSteps: new Map(),
       startedTools: new Map(),
       settledTools: new Map(),
       timeline: [],
@@ -1250,19 +1185,15 @@ class InMemorySessionStore implements SessionStore {
     return retryRun
   }
 
-  private assertRetrySource(session: SessionRecord, retryRunId?: string): RunRecord {
+  private assertRetrySource(session: SessionRecord, retryRunId: string): RunRecord {
     if (session.activeRunId !== null) {
       throw new Error('Session already has an active run.')
     }
-    const latestRunId = session.orderedRunIds.at(-1)
-    if (latestRunId === undefined) {
+    if (session.orderedRunIds.at(-1) !== retryRunId) {
       throw new Error('Retry requires the latest failed or interrupted attempt in this session.')
     }
-    const latestRun = this.requireRun(session, latestRunId)
+    const latestRun = this.requireRun(session, retryRunId)
     if (latestRun.status !== 'failed') {
-      throw new Error('Retry requires the latest failed or interrupted attempt in this session.')
-    }
-    if (retryRunId !== undefined && latestRun.id !== retryRunId) {
       throw new Error('Retry requires the latest failed or interrupted attempt in this session.')
     }
     const turn = this.requireTurn(session, latestRun.turnId)
@@ -1417,11 +1348,7 @@ class InMemorySessionStore implements SessionStore {
     }
     const cloned = structuredClone(step)
     run.modelSteps.set(step.index, cloned)
-    run.timeline.push({
-      kind: 'model_step',
-      index: step.index,
-      assistant: structuredClone(step.assistant)
-    })
+    run.timeline.push({ kind: 'model_step', step: cloned })
   }
 
   private recordToolExecutionStarted(run: RunRecord, execution: ToolExecutionStarted): void {
@@ -1468,9 +1395,17 @@ class InMemorySessionStore implements SessionStore {
   }
 
   private recordAgentStep(run: RunRecord, step: AgentStep): void {
-    if (run.status !== 'running') return
-    if (run.agentSteps.has(step.index)) return
-    run.agentSteps.set(step.index, structuredClone(step))
+    // Older callers can submit an assembled step instead of journaling its individual facts.
+    if (run.status !== 'running' || run.modelSteps.has(step.index)) return
+    const accepted = { index: step.index, assistant: structuredClone(step.assistant) }
+    run.modelSteps.set(step.index, accepted)
+    run.timeline.push({
+      kind: 'model_step',
+      step: accepted,
+      recordedResults: structuredClone(step.toolResults)
+    })
+    if (step.continuationPrompt)
+      run.timeline.push({ kind: 'continuation_injected', text: step.continuationPrompt })
   }
 
   private assertAcceptedToolCall(run: RunRecord, index: number, toolCallId: string) {

@@ -1,8 +1,6 @@
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import * as z from 'zod'
 import {
-  type AgentHostCommand,
-  type AgentHostEvent,
   APPROVAL_MODES,
   type ApprovalGrant,
   type ApprovalGrantRequest,
@@ -20,8 +18,6 @@ import {
   canUseAutoApproval,
   DEFAULT_AGENT_SETTINGS,
   DEFAULT_SUBAGENT_PROFILES,
-  type DelegateTaskInput,
-  type DelegateTaskResult,
   EXCLUDABLE_TOOL_NAMES,
   type McpCallInput,
   type McpCallResult,
@@ -48,7 +44,6 @@ import {
   SUBAGENT_ISOLATION_MODES,
   SUBAGENT_STREAM_DELTA_KINDS,
   type SubagentBudgetSnapshot,
-  type SubagentControlCommand,
   type SubagentEventRecord,
   type SubagentLaunchResult,
   type SubagentPremise,
@@ -68,7 +63,6 @@ import {
   type ToolPermissionData,
   type ToolPermissionMcpContext,
   type ToolPermissionSubagentOrigin,
-  type ToolProgramInput,
   type ToolTraceInput,
   type ToolTraceSourceInput,
   type TurnStartRequest,
@@ -76,9 +70,6 @@ import {
   type WaitAgentsInput
 } from '../index'
 import {
-  AGENT_HOST_PROTOCOL_VERSION,
-  AgentHostCommandSchema,
-  AgentHostEventSchema,
   ApprovalGrantRequestSchema,
   ApprovalGrantSchema,
   buildSpawnAgentDeclarationSchema,
@@ -90,8 +81,6 @@ import {
   CodeModeMetricsSchema,
   ContextMeasurementSchema,
   ContextProjectionSnapshotSchema,
-  DelegateTaskInputSchema,
-  DelegateTaskResultSchema,
   ForegroundSendAgentDeclarationSchema,
   ManagedSpawnAgentDeclarationSchema,
   McpCallInputSchema,
@@ -115,7 +104,6 @@ import {
   StopAgentInputSchema,
   StoredToolTraceSchema,
   SubagentBudgetSnapshotSchema,
-  SubagentControlCommandSchema,
   SubagentEventRecordSchema,
   SubagentIsolationModeSchema,
   SubagentLaunchResultSchema,
@@ -136,7 +124,6 @@ import {
   ToolPermissionDataSchema,
   ToolPermissionMcpContextSchema,
   ToolPermissionSubagentOriginSchema,
-  ToolProgramInputSchema,
   ToolTraceInputSchema,
   ToolTraceSourceInputSchema,
   TurnStartRequestSchema,
@@ -147,48 +134,42 @@ import {
 const SAMPLE_UUID = '00000000-0000-4000-8000-000000000001'
 const SAMPLE_SHA256 = 'a'.repeat(64)
 
-describe('protocol schema-to-type alignment and AgentHost frames', () => {
-  it('user validates AgentHost frames when client and host communicate, then valid messages pass and unknown types fail', () => {
-    const ping = AgentHostCommandSchema.parse({ type: 'ping', id: 'cmd-1' })
-    expect(ping).toEqual({ type: 'ping', id: 'cmd-1' })
+describe('Shared protocol contracts', () => {
+  it('user submits a turn when its source is ambiguous, then admission is rejected', () => {
+    const input = {
+      sessionId: 'session',
+      requestId: 'request',
+      userMessage: { role: 'user', parts: [{ type: 'text', text: 'Review' }] }
+    }
+    const queued = { kind: 'queued', itemId: 'q1' }
+    const retry = { kind: 'retry', runId: 'r1' }
+    expect(TurnStartRequestSchema.parse(input)).toEqual(input)
+    expect(TurnStartRequestSchema.parse({ ...input, source: retry }).source).toEqual(retry)
+    expect(
+      TurnStartRequestSchema.parse({ ...input, requestId: 'follow-up:q1', source: queued }).source
+    ).toEqual(queued)
+    for (const invalid of [
+      { source: { kind: 'retry' } },
+      { source: { ...retry, itemId: 'q1' } },
+      { source: queued },
+      { requestId: 'follow-up:q1' },
+      { requestId: 'follow-up:q1', source: retry },
+      { requestId: 'follow-up:q2', source: queued },
+      { retry: true, retryRunId: 'r1' }
+    ]) {
+      expect(TurnStartRequestSchema.safeParse({ ...input, ...invalid }).success).toBe(false)
+    }
+  })
 
-    const control = AgentHostCommandSchema.parse({
-      type: 'subagent.control',
-      id: 'cmd-2',
-      payload: {
-        action: 'send',
-        sessionId: 'sess-1',
-        runId: 'run-1',
-        message: 'Focus on edge cases.'
-      }
+  it('user receives worker output when tools stream, then invalid stream names and IDs fail', () => {
+    const subagentEvent = SubagentStreamEventSchema.parse({
+      type: 'output_delta',
+      runId: 'run-1',
+      workerId: 'wrk-1',
+      delta: 'Inspecting files...',
+      timestamp: 100
     })
-    expect(control.type).toBe('subagent.control')
-
-    const ready = AgentHostEventSchema.parse({
-      type: 'ready',
-      protocolVersion: AGENT_HOST_PROTOCOL_VERSION
-    })
-    expect(ready).toEqual({ type: 'ready', protocolVersion: 1 })
-
-    const commandResult = AgentHostEventSchema.parse({
-      type: 'command.result',
-      id: 'cmd-1',
-      result: { ok: false, error: { code: 'TIMEOUT', message: 'Timed out.' } }
-    })
-    expect(commandResult.type).toBe('command.result')
-
-    const subagentEvent = AgentHostEventSchema.parse({
-      type: 'subagent.event',
-      sessionId: 'sess-1',
-      event: {
-        type: 'output_delta',
-        runId: 'run-1',
-        workerId: 'wrk-1',
-        delta: 'Inspecting files...',
-        timestamp: 100
-      }
-    })
-    expect(subagentEvent.type).toBe('subagent.event')
+    expect(subagentEvent).toMatchObject({ type: 'output_delta', delta: 'Inspecting files...' })
 
     const toolDeltaEvent = SubagentStreamEventSchema.parse({
       type: 'output_delta',
@@ -239,24 +220,25 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
         timestamp: 101
       }).success
     ).toBe(false)
+  })
 
-    const codeModeEvent = AgentHostEventSchema.parse({
-      type: 'code_mode.event',
-      sessionId: 'sess-1',
-      event: {
-        type: 'epoch_start',
-        toolCallId: 'tc-1',
-        epoch: 1,
-        phase: 'running',
-        timestamp: 200
-      }
-    })
-    expect(codeModeEvent.type).toBe('code_mode.event')
-
-    expect(AgentHostCommandSchema.safeParse({ type: 'unknown', id: 'cmd-3' }).success).toBe(false)
-    expect(AgentHostEventSchema.safeParse({ type: 'ready', protocolVersion: 2 }).success).toBe(
-      false
-    )
+  it('user reopens a saved tool program when viewing history, then its steps remain readable', () => {
+    const saved = {
+      toolCallId: 'program',
+      toolName: 'RunToolProgram',
+      input: { steps: [{ tool: 'Read', input: { file_path: 'README.md' } }] },
+      status: 'completed',
+      summary: 'Read project guide',
+      startedAt: 1,
+      finishedAt: 2
+    }
+    expect(StoredToolTraceSchema.parse(saved).input.steps).toEqual(saved.input.steps)
+    expect(
+      StoredToolTraceSchema.safeParse({
+        ...saved,
+        input: { steps: [{ tool: 'Write', input: { file_path: 'README.md' } }] }
+      }).success
+    ).toBe(false)
   })
 
   it.each([
@@ -393,6 +375,15 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
       }
     })
     expect(delta.nestedCall?.toolName).toBe('Read')
+
+    const start = CodeModeExecutionEventSchema.parse({
+      type: 'epoch_start',
+      toolCallId: 'tc-code-1',
+      epoch: 1,
+      phase: 'running',
+      timestamp: 5
+    })
+    expect(start.type).toBe('epoch_start')
 
     const codeStream = TurnStreamEventSchema.parse({
       type: 'code-mode',
@@ -653,8 +644,6 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
 
   it('user imports pure types from root and schemas from subpath when compiling, then inferred schema types match exactly', () => {
     expectTypeOf<z.infer<typeof SerializedIpcErrorSchema>>().toEqualTypeOf<SerializedIpcError>()
-    expectTypeOf<z.infer<typeof AgentHostCommandSchema>>().toEqualTypeOf<AgentHostCommand>()
-    expectTypeOf<z.infer<typeof AgentHostEventSchema>>().toEqualTypeOf<AgentHostEvent>()
     // Trace variants use intersections in the public types and flat objects in the schemas.
     type MutuallyAssignable<A, B> = [A, B] extends [B, A] ? true : false
     expectTypeOf<
@@ -676,8 +665,6 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     expectTypeOf<
       z.infer<typeof ContextProjectionSnapshotSchema>
     >().toEqualTypeOf<ContextProjectionSnapshot>()
-    expectTypeOf<z.infer<typeof DelegateTaskInputSchema>>().toEqualTypeOf<DelegateTaskInput>()
-    expectTypeOf<z.infer<typeof DelegateTaskResultSchema>>().toEqualTypeOf<DelegateTaskResult>()
     expectTypeOf<z.infer<typeof McpToolAnnotationsSchema>>().toEqualTypeOf<McpToolAnnotations>()
     expectTypeOf<z.infer<typeof McpErrorEnvelopeSchema>>().toEqualTypeOf<McpErrorEnvelope>()
     expectTypeOf<z.infer<typeof McpCallInputSchema>>().toEqualTypeOf<McpCallInput>()
@@ -727,9 +714,6 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
       z.infer<typeof SubagentStreamDeltaKindSchema>
     >().toEqualTypeOf<SubagentStreamDeltaKind>()
     expectTypeOf<z.infer<typeof SubagentStreamEventSchema>>().toEqualTypeOf<SubagentStreamEvent>()
-    expectTypeOf<
-      z.infer<typeof SubagentControlCommandSchema>
-    >().toEqualTypeOf<SubagentControlCommand>()
     expectTypeOf<z.infer<typeof SpawnAgentSpecSchema>>().toEqualTypeOf<SpawnAgentSpec>()
     expectTypeOf<z.infer<typeof SpawnAgentInputSchema>>().toEqualTypeOf<SpawnAgentInput>()
     expectTypeOf<z.infer<typeof SendAgentInputSchema>>().toEqualTypeOf<SendAgentInput>()
@@ -739,7 +723,6 @@ describe('protocol schema-to-type alignment and AgentHost frames', () => {
     expectTypeOf<z.infer<typeof SubagentProfileSchema>>().toEqualTypeOf<SubagentProfile>()
     expectTypeOf<z.infer<typeof TaskGraphSnapshotSchema>>().toEqualTypeOf<TaskGraphSnapshot>()
     expectTypeOf<z.infer<typeof TaskProgressSchema>>().toEqualTypeOf<TaskProgress>()
-    expectTypeOf<z.infer<typeof ToolProgramInputSchema>>().toEqualTypeOf<ToolProgramInput>()
     expectTypeOf<z.infer<typeof StoredToolTraceSchema>>().toEqualTypeOf<StoredToolTrace>()
     expectTypeOf<z.infer<typeof ToolTraceSourceInputSchema>>().toEqualTypeOf<ToolTraceSourceInput>()
     expectTypeOf<z.infer<typeof ToolTraceInputSchema>>().toEqualTypeOf<ToolTraceInput>()

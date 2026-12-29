@@ -14,13 +14,13 @@ afterEach(removeTemporaryPaths)
 async function setup() {
   const { database, runtime: service } = await createSessionStore()
   const session = service.createSession({ title: 'Replay', defaultProfile: TEST_PROFILE })
-  const begin = (requestId: string, retry = false) =>
+  const begin = (requestId: string, runId?: string) =>
     service.beginTurn({
       sessionId: session.id,
       requestId,
       userMessage: prompt,
       profile: TEST_PROFILE,
-      retry
+      source: runId ? { kind: 'retry', runId } : undefined
     })
   return { database, service, session, begin }
 }
@@ -122,7 +122,7 @@ describe('Checkpoint provider replay', () => {
         })
       )
       current.fail({ code: 'provider_error', message: 'Offline' })
-      const retry = begin('retry', true)
+      const retry = begin('retry', current.runId)
       expect(retry.replayMessages).toEqual(current.replayMessages)
       await send(retry.replayMessages)
       expect(bodies[1]).toEqual(bodies[0])
@@ -219,20 +219,27 @@ describe('Checkpoint provider replay', () => {
       role: 'user' as const,
       parts: [{ type: 'text' as const, text: 'Follow-up question.' }]
     }
-    const previewed = service.previewTurn(session.id, 'turn-3', nextPrompt)
+    const previewed = service.previewTurn({
+      sessionId: session.id,
+      requestId: 'turn-3',
+      userMessage: nextPrompt
+    })
     const admitted = service.beginTurn({
       sessionId: session.id,
       requestId: 'turn-3',
       userMessage: nextPrompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(admitted.replayMessages).toEqual(previewed.replayMessages)
     expect(admitted.turnContextEnd).toBe(previewed.replayMessages.length)
     admitted.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Third reply.' }] })
 
     // Preview, mutate history before beginTurn, and confirm watermark invalidates cleanly.
-    const stalePreview = service.previewTurn(session.id, 'turn-5', nextPrompt)
+    const stalePreview = service.previewTurn({
+      sessionId: session.id,
+      requestId: 'turn-5',
+      userMessage: nextPrompt
+    })
     begin('turn-4').complete({
       role: 'assistant',
       parts: [{ type: 'text', text: 'Intervening fourth reply.' }]
@@ -241,8 +248,7 @@ describe('Checkpoint provider replay', () => {
       sessionId: session.id,
       requestId: 'turn-5',
       userMessage: nextPrompt,
-      profile: TEST_PROFILE,
-      retry: false
+      profile: TEST_PROFILE
     })
     expect(afterMutation.replayMessages.length).toBeGreaterThan(stalePreview.replayMessages.length)
     afterMutation.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Fifth reply.' }] })

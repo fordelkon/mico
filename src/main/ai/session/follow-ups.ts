@@ -1,8 +1,7 @@
-import type { ChatMessage } from '@mico/protocol'
+import { type ChatMessage, queuedTurnRequestId } from '@mico/protocol'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import {
   FOLLOW_UP_LIMIT,
-  FOLLOW_UP_PREFIX,
   FollowUpsSchema,
   type FollowUp,
   type FollowUpRequest
@@ -43,7 +42,7 @@ class SessionFollowUps {
         // Repeating an unacknowledged add must never undo an edit or resend an accepted turn.
         if (
           current.some((item) => item.id === input.id) ||
-          this.events.findRunByRequestId(sessionId, FOLLOW_UP_PREFIX + input.id)
+          this.events.findRunByRequestId(sessionId, queuedTurnRequestId(input.id))
         )
           return current
         if (current.length >= FOLLOW_UP_LIMIT)
@@ -80,12 +79,12 @@ class SessionFollowUps {
     move.run(rows[index + 1].position, sessionId, firstId)
   }
 
-  checkHead(sessionId: string, requestId: string, message: ChatMessage): FollowUp {
+  checkHead(sessionId: string, itemId: string, message: ChatMessage): FollowUp {
     const head = this.list(sessionId)[0]
     const part = message.parts[0]
     if (
       !head ||
-      requestId !== FOLLOW_UP_PREFIX + head.id ||
+      itemId !== head.id ||
       message.role !== 'user' ||
       message.parts.length !== 1 ||
       part?.type !== 'text' ||
@@ -96,8 +95,8 @@ class SessionFollowUps {
   }
 
   // Admission can yield while the model and context are prepared. Check again inside startTurn.
-  consume(sessionId: string, requestId: string, message: ChatMessage): void {
-    const head = this.checkHead(sessionId, requestId, message)
+  consume(sessionId: string, itemId: string, message: ChatMessage): void {
+    const head = this.checkHead(sessionId, itemId, message)
     this.remove(sessionId, head.id)
   }
 

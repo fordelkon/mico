@@ -1,7 +1,7 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import type { SubagentEventRecord, SubagentRunState } from '@mico/protocol'
 import { expect, it } from 'vitest'
-import { createTestAgentSession } from '../__tests__/session-test-helper'
+import { createTestHarness } from '../testing'
 
 const runId = 'run_review'
 const launch = fauxResponse([
@@ -25,8 +25,7 @@ it('user waits for a sibling when a worker asks twice, then each reply reaches i
   const worker = createFauxChatProvider({
     responses: [ask('Which version?'), ask('Which platform?'), fauxResponse('Review verified.')]
   })
-  const test = await createTestAgentSession({
-    toolProfile: 'full',
+  const test = await createTestHarness({
     responses: [
       fauxResponse([
         fauxToolCall('SpawnAgent', {
@@ -89,6 +88,9 @@ it('user waits for a sibling when a worker asks twice, then each reply reaches i
           if (event.event.kind === 'message_sent') replies.push(event.event)
         }
       }
+    },
+    tools: {
+      profile: 'full'
     }
   })
   try {
@@ -153,8 +155,7 @@ it('user requests a review when a question stays unanswered, then the report is 
   const worker = createFauxChatProvider({
     responses: [ask('Which version?'), fauxResponse('Version unresolved.')]
   })
-  const test = await createTestAgentSession({
-    toolProfile: 'full',
+  const test = await createTestHarness({
     responses: [
       launch,
       wait,
@@ -170,6 +171,9 @@ it('user requests a review when a question stays unanswered, then the report is 
           if (event.type === 'run_snapshot') states.push(event.run.state)
         }
       }
+    },
+    tools: {
+      profile: 'full'
     }
   })
   try {
@@ -195,8 +199,7 @@ it('user cancels when a worker awaits an answer, then the blocked worker stops',
   const waiting = Promise.withResolvers<void>()
   const finished = Promise.withResolvers<SubagentRunState>()
   const worker = createFauxChatProvider({ responses: [ask('Which version?')] })
-  const test = await createTestAgentSession({
-    toolProfile: 'full',
+  const test = await createTestHarness({
     responses: [launch, wait, fauxResponse('Review pending.')],
     subagents: {
       managedDelegation: true,
@@ -209,12 +212,15 @@ it('user cancels when a worker awaits an answer, then the blocked worker stops',
           if (event.run.finishedAt !== undefined) finished.resolve(event.run.state)
         }
       }
+    },
+    tools: {
+      profile: 'full'
     }
   })
   try {
     const turn = test.prompt('Delegate the release review.')
     await Promise.race([waiting.promise, turn])
-    test.session.abort()
+    await test.session.abort()
     expect((await turn).aborted).toBe(true)
     expect(await finished.promise).toBe('aborted')
     expect(worker.getState().requests).toHaveLength(1)

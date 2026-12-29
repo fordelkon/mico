@@ -7,8 +7,6 @@ import type { ApprovalMode, SandboxMode } from './permissions'
 const MAX_DELEGATION_DEPTH = 4
 /** Concurrent workers per session, independent of the optional per-turn start limit. */
 const DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS = 8
-/** Bounded per-session LRU capacity for resumable subagent worker snapshots. */
-const MAX_RESUMABLE_WORKERS = 8
 /** Upper bounds for a single assignment, including overrides requested by the model. */
 const MAX_SUBAGENT_STEPS = 200
 const MAX_SUBAGENT_TIMEOUT_SECONDS = 14_400
@@ -28,7 +26,6 @@ const SUBAGENT_CONTEXT_MODES = ['fresh', 'isolated', 'fork'] as const
 const SUBAGENT_ISOLATION_MODES = ['shared-readonly', 'shared-workspace', 'worktree'] as const
 const SUBAGENT_MERGE_MODES = ['auto', 'manual'] as const
 const SUBAGENT_OUTPUT_FORMATS = ['markdown', 'json'] as const
-const SUBAGENT_STATUSES = ['completed', 'failed', 'timeout', 'aborted'] as const
 const ACTIVE_SUBAGENT_RUN_STATES = [
   'queued',
   'running',
@@ -91,7 +88,6 @@ type SubagentContextMode = (typeof SUBAGENT_CONTEXT_MODES)[number]
 type SubagentIsolationMode = (typeof SUBAGENT_ISOLATION_MODES)[number]
 type SubagentMergeMode = (typeof SUBAGENT_MERGE_MODES)[number]
 type SubagentOutputFormat = (typeof SUBAGENT_OUTPUT_FORMATS)[number]
-type SubagentStatus = (typeof SUBAGENT_STATUSES)[number]
 type SubagentRunState = (typeof SUBAGENT_RUN_STATES)[number]
 type SubagentWorktreeState = (typeof SUBAGENT_WORKTREE_STATES)[number]
 type SubagentEventKind = (typeof SUBAGENT_EVENT_KINDS)[number]
@@ -130,17 +126,6 @@ type SubagentProfile = {
   maxInputTokens: number
   timeoutMs: number
   canDelegate?: SubagentDelegationCapability
-}
-
-type DelegateTaskInput = {
-  role?: SubagentRoleId
-  task?: string
-  resumeWorkerId?: string
-  followUp?: string
-  contextMode?: SubagentContextMode
-  outputFormat?: SubagentOutputFormat
-  ownedPaths?: string[]
-  verifyCommand?: string
 }
 
 type SubagentUsage = {
@@ -255,36 +240,6 @@ type SubagentStreamEvent =
       timestamp: number
     }
 
-type SubagentControlCommand =
-  | {
-      action: 'send'
-      sessionId: string
-      runId: string
-      message: string
-    }
-  | {
-      action: 'stop'
-      sessionId: string
-      runId: string
-      reason?: string
-    }
-  | {
-      action: 'merge'
-      sessionId: string
-      runId: string
-      verifyCommand?: string
-    }
-  | {
-      action: 'discard'
-      sessionId: string
-      runId: string
-      reason?: string
-    }
-  | {
-      action: 'list'
-      sessionId: string
-    }
-
 type SpawnAgentSpec = {
   role?: SubagentRoleId
   title?: string
@@ -358,25 +313,6 @@ type SubagentLaunchResult = {
   approvalMode: ApprovalMode
   worktreePath?: string
   branchName?: string
-}
-
-type DelegateTaskResult = {
-  workerId: string
-  role: SubagentRoleId
-  status: SubagentStatus
-  summary: string
-  artifactHandle?: string
-  structuredOutput?: JsonValue
-  usage: SubagentUsage
-  stepsUsed: number
-  delegationDepth: number
-  effectiveContextMode?: SubagentContextMode
-  forkFallbackReason?: SubagentForkFallbackReason
-  resumed?: boolean
-  appliedFiles?: string[]
-  patchCommitted?: boolean
-  patchRolledBack?: boolean
-  error?: string
 }
 
 const DEFAULT_SUBAGENT_PROFILES = {
@@ -566,33 +502,14 @@ function canDelegateAtDepth(
   return currentDepth < effectiveMax && currentDepth < MAX_DELEGATION_DEPTH
 }
 
-function formatSubagentProgress(
-  workerId: string,
-  role: string,
-  status: 'started' | 'resumed' | SubagentStatus
-): string {
-  const labels = {
-    started: 'Started',
-    resumed: 'Resumed',
-    completed: 'Completed',
-    failed: 'Failed',
-    timeout: 'Timed out',
-    aborted: 'Aborted'
-  } satisfies Record<'started' | 'resumed' | SubagentStatus, string>
-  return `${labels[status]} subagent [${role}] (${workerId}).\n`
-}
-
 export type {
   BuiltInSubagentRole,
-  DelegateTaskInput,
-  DelegateTaskResult,
   SendAgentInput,
   SpawnAgentInput,
   SpawnAgentSpec,
   StopAgentInput,
   SubagentBudgetSnapshot,
   SubagentContextMode,
-  SubagentControlCommand,
   SubagentDelegationCapability,
   SubagentEventKind,
   SubagentEventRecord,
@@ -608,7 +525,6 @@ export type {
   SubagentRoleId,
   SubagentRunRecord,
   SubagentRunState,
-  SubagentStatus,
   SubagentStreamDeltaKind,
   SubagentStreamEvent,
   SubagentUsage,
@@ -624,13 +540,11 @@ export {
   canDelegateAtDepth,
   DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
   DEFAULT_SUBAGENT_PROFILES,
-  formatSubagentProgress,
   hasMutatingSubagentTool,
   intersectAllowedTools,
   isActiveSubagentState,
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
-  MAX_RESUMABLE_WORKERS,
   MAX_SUBAGENT_STEPS,
   MAX_SUBAGENT_TIMEOUT_SECONDS,
   MAX_VERIFY_COMMAND_CHARS,
@@ -648,7 +562,6 @@ export {
   SUBAGENT_PREVIEW_CHARS,
   SUBAGENT_RUN_STATES,
   SUBAGENT_SPILL_BYTES,
-  SUBAGENT_STATUSES,
   SUBAGENT_STREAM_DELTA_KINDS,
   SUBAGENT_WORKTREE_STATES
 }

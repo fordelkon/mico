@@ -7,10 +7,10 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   TurnRunHandle as AgentTurnHandle,
   PendingTurnContext,
-  SessionAuthorizationAuditRecord
+  SessionAuthorizationAuditRecord,
+  SessionStore
 } from '@mico/coding-agent'
-import type { ApprovalMode, ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
-import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
+import { type ApprovalMode, type ChatMessage, matchesTurnSource } from '@mico/protocol'
 import * as z from 'zod'
 import type {
   AuthorizationDecisionSource,
@@ -31,12 +31,11 @@ import type { SessionToolJournal } from '../journal/tool-journal'
 import { type AgentStep, sanitizeAgentStep } from '../journal/transcript'
 import type { RetainedUserIntentStore } from '../retained-intents'
 import type {
+  BeginTurnInput,
   PrevalidatedStartReplay,
-  RetryTurnInput,
   RunOutcome,
   SessionRuns,
-  StartedRun,
-  StartTurnInput
+  StartedRun
 } from '../runs'
 import type { SessionRow } from './session-crud-repo'
 import type { SubagentRunsRepo } from './subagent-runs-repo'
@@ -126,15 +125,6 @@ function computeExecutionWitnessDigest(runId: string, execution: WitnessExecutio
     .digest('hex')
 }
 
-type BeginTurnInput = {
-  sessionId: string
-  requestId: string
-  userMessage: ChatMessage
-  profile: ExecutionProfileSnapshot
-  retry: boolean
-  retryRunId?: string
-}
-
 type SessionAuthorizationDecisionInput = SessionAuthorizationAuditRecord & {
   readonly sessionId: string
   readonly runId?: string | null
@@ -143,7 +133,6 @@ type SessionAuthorizationDecisionInput = SessionAuthorizationAuditRecord & {
 }
 
 interface TurnRunHandle extends AgentTurnHandle {
-  runId: string
   steering: NonNullable<AgentTurnHandle['steering']>
   recordTrace(this: void, trace: ToolExecutionTrace): void
 }
@@ -242,28 +231,26 @@ class TurnHandleCoordinator {
   }
 
   getReplayMessages(runId: string): ChatProviderMessage[] {
-    return this.getRunReplay(runId).messages
-  }
-
-  private getRunReplay(runId: string): ReturnType<typeof getSessionReplay> {
     return getSessionReplay(
       this.deps.database,
       this.deps.eventLog,
       this.deps.journal,
       this.deps.runs.get(runId)
-    )
+    ).messages
   }
 
   /** Projects a new request without allocating a run, accepting context, or choosing a new pin. */
-  previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext {
+  previewTurn(input: Parameters<SessionStore['previewTurn']>[0]): PendingTurnContext {
+    if (!matchesTurnSource(input)) throw new Error('The request ID does not match the turn source.')
+    const { sessionId, requestId, userMessage, source } = input
     const session = this.deps.findSession(sessionId)
     const existing = this.deps.eventLog.findRunByRequestId(sessionId, requestId)
-    if (requestId.startsWith(FOLLOW_UP_PREFIX)) {
+    if (source?.kind === 'queued') {
       if (existing)
         throw new Error(
           'This queued message was already sent. Reopen the conversation to see its reply.'
         )
-      this.deps.followUps.checkHead(sessionId, requestId, userMessage)
+      this.deps.followUps.checkHead(sessionId, source.itemId, userMessage)
     }
     if (existing) {
       return {
@@ -306,75 +293,65 @@ class TurnHandleCoordinator {
     }
   }
 
-  startTurn(input: StartTurnInput): StartedRun {
-    return this.admitTurn({ kind: 'start', input }).started
-  }
-
-  retryTurn(input: RetryTurnInput): StartedRun {
-    return this.admitTurn({ kind: 'retry', input }).started
+  startTurn(input: BeginTurnInput): StartedRun {
+    return this.deps.database.transaction(() => this.admitInTransaction(input).started)
   }
 
   finishRun(runId: string, outcome: RunOutcome): void {
     this.deps.runs.finish(runId, outcome)
   }
 
-  private admitTurn(
-    request: { kind: 'start'; input: StartTurnInput } | { kind: 'retry'; input: RetryTurnInput }
-  ) {
+  private admitInTransaction(input: BeginTurnInput) {
+    if (!matchesTurnSource(input)) throw new Error('The request ID does not match the turn source.')
+    this.deps.assertNoCompaction(input.sessionId)
+    const wm = this.lastPreviewWatermark
+    this.lastPreviewWatermark = undefined
+    if (input.source?.kind === 'retry') return this.deps.runs.retry(input, input.source.runId)
+
+    const session = this.deps.findSession(input.sessionId)
+    const prevalidated =
+      wm !== undefined &&
+      wm.sessionId === session.id &&
+      wm.activeBranchId === session.active_branch_id &&
+      wm.headTxId === session.head_tx_id &&
+      wm.totalChanges === this.totalChanges()
+        ? wm.prevalidated
+        : undefined
+    const accepted = this.deps.runs.start(input, prevalidated)
+    if (accepted.kind === 'existing') return accepted
+    const verbatimText = extractVerbatimUserMessageText(input.userMessage)
+    if (verbatimText !== null) {
+      this.deps.retainedIntents.record({
+        sessionId: input.sessionId,
+        runId: accepted.started.runId,
+        kind: 'user_message',
+        content: verbatimText
+      })
+    }
+    return accepted
+  }
+
+  /** Only a newly admitted attempt grants execution. A setup failure must also restore the queue. */
+  beginTurn(input: BeginTurnInput): TurnRunHandle {
     return this.deps.database.transaction(() => {
-      this.deps.assertNoCompaction(request.input.sessionId)
-      if (request.kind === 'retry') {
-        this.lastPreviewWatermark = undefined
-        return this.deps.runs.retry(request.input)
-      }
-      const session = this.deps.findSession(request.input.sessionId)
-      const isIdempotentReplay =
-        this.deps.eventLog.findRunByRequestId(request.input.sessionId, request.input.requestId) !==
-        undefined
-      const wm = this.lastPreviewWatermark
-      this.lastPreviewWatermark = undefined
-      const prevalidated =
-        !isIdempotentReplay &&
-        wm !== undefined &&
-        wm.sessionId === session.id &&
-        wm.activeBranchId === session.active_branch_id &&
-        wm.headTxId === session.head_tx_id &&
-        wm.totalChanges === this.totalChanges()
-          ? wm.prevalidated
-          : undefined
-      const accepted = this.deps.runs.start(request.input, prevalidated)
-      if (!isIdempotentReplay) {
-        const verbatimText = extractVerbatimUserMessageText(request.input.userMessage)
-        if (verbatimText !== null) {
-          this.deps.retainedIntents.record({
-            sessionId: request.input.sessionId,
-            runId: accepted.started.runId,
-            kind: 'user_message',
-            content: verbatimText
-          })
-        }
-      }
-      return accepted
+      const admission = this.admitInTransaction(input)
+      if (admission.kind === 'existing') throw new Error('Request ID was already used.')
+      this.deps.eventLog.markRequestStarted(this.deps.runs.get(admission.started.runId))
+      return this.createRunHandle(input.sessionId, admission.started, admission.replay)
     })
   }
 
-  /**
-   * Accepts one turn attempt — new, retried, or an idempotent resubmission —
-   * marks the model request started, and returns the run scoped to this
-   * process. Everything the executor needs from the event log rides on the
-   * handle.
-   */
-  beginTurn(input: BeginTurnInput): TurnRunHandle {
-    const { started, replay: acceptedReplay } = this.admitTurn(
-      input.retry || input.retryRunId ? { kind: 'retry', input } : { kind: 'start', input }
-    )
-    this.markRequestStarted(started.runId)
-    const { cwd, project_id: projectId } = this.deps.findSession(input.sessionId)
+  private createRunHandle(
+    sessionId: string,
+    started: StartedRun,
+    replay: ReturnType<typeof getSessionReplay>
+  ): TurnRunHandle {
+    const { cwd, project_id: projectId } = this.deps.findSession(sessionId)
     const runId = started.runId
-    const replay = acceptedReplay ?? this.getRunReplay(runId)
     let noticePolicyKey: string | undefined
     const stagedNoticeKeys = new Set<string>()
     return {
+      turnId: started.turnId,
       runId,
       hasPendingBackgroundNotices: (policyKey) =>
         this.deps.subagentRuns
@@ -428,7 +405,7 @@ class TurnHandleCoordinator {
       turnContextEnd: replay.turnContextEnd,
       checkpointTaskProgress:
         cwd && replay.checkpointCoverage
-          ? this.deps.eventLog.readLatestTaskProgress(input.sessionId, replay.checkpointCoverage)
+          ? this.deps.eventLog.readLatestTaskProgress(sessionId, replay.checkpointCoverage)
           : null,
       recordModelStep: (step) => {
         this.deps.database.transaction(() => {
@@ -445,7 +422,7 @@ class TurnHandleCoordinator {
         ),
       recordNestedToolExecutionSettled: (execution) =>
         this.deps.database.transaction(() =>
-          this.settleAuthorizationRecord(input.sessionId, runId, execution)
+          this.settleAuthorizationRecord(sessionId, runId, execution)
         ),
       recordToolExecutionSettled: (execution) =>
         this.deps.database.transaction(() => {
@@ -488,7 +465,14 @@ class TurnHandleCoordinator {
           )
         )
       },
-      recordStep: (step) => this.recordAgentStep(runId, step),
+      recordContinuationPrompt: (prompt) =>
+        this.deps.database.transaction(() =>
+          this.deps.journal.recordContinuationPrompt(this.deps.runs.get(runId), prompt)
+        ),
+      recordStep: (step) => {
+        // Only legacy integrations submit assembled steps without first journaling the response.
+        if (!this.deps.journal.hasAcceptedStep(runId, step.index)) this.recordAgentStep(runId, step)
+      },
       recordTrace: (trace) => this.recordToolTrace(runId, trace),
       complete: (assistant) => this.finishRun(runId, { status: 'completed', assistant }),
       fail: (failure, assistant) => this.finishRun(runId, { status: 'failed', failure, assistant }),
@@ -546,10 +530,5 @@ class TurnHandleCoordinator {
   }
 }
 
-export type {
-  BeginTurnInput,
-  SessionAuthorizationDecisionInput,
-  TurnHandleCoordinatorDependencies,
-  TurnRunHandle
-}
+export type { SessionAuthorizationDecisionInput, TurnHandleCoordinatorDependencies, TurnRunHandle }
 export { computeExecutionWitnessDigest, resolveAuthorizationAttribution, TurnHandleCoordinator }

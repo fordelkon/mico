@@ -56,21 +56,24 @@ describe('Memory reference and schema contracts', () => {
       { role: 'user', parts: [] }
     )
     expect(JSON.stringify(reference.preview([]))).toContain('types-guide')
-    const pinned = reference.forAttempt()
-    expect(pinned(history)).toMatchObject([
+    const attempt = reference.forAttempt()
+    expect(JSON.stringify(attempt.preview([]))).toContain('types-guide')
+    expect(attempt.pin(history)).toMatchObject([
       { role: 'user', parts: [{ text: expect.stringContaining(retainedLine) }] }
     ])
-    expect(JSON.stringify(pinned([]))).not.toContain('types-guide')
-    expect(JSON.stringify(reference.forAttempt()([]))).toContain('types-guide')
+    expect(JSON.stringify(attempt.pin([]))).not.toContain('types-guide')
+    expect(JSON.stringify(attempt.preview([]))).not.toContain('types-guide')
+    expect(JSON.stringify(reference.forAttempt().pin([]))).toContain('types-guide')
     expect(escapedLine).not.toContain('<')
 
     const onlyStale = await captureMemoryReference(
       { preferences: async () => escapedLine },
       { role: 'user', parts: [] }
     )
-    const attempt = onlyStale.forAttempt()
-    expect(attempt(history)).toEqual([])
-    expect(attempt([])).toEqual([])
+    const empty = onlyStale.forAttempt()
+    expect(empty.pin(history)).toEqual([])
+    expect(empty.pin([])).toEqual([])
+    expect(empty.preview([])).toEqual([])
   })
 
   it('user validates memory input when optional evidence and provenance are supplied, then valid metadata parses and malformed hashes reject', () => {

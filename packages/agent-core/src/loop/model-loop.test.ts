@@ -456,7 +456,7 @@ describe('runModelLoop', () => {
     { scenario: 'repeated IDs without callbacks', secondId: 'a', early: false },
     { scenario: 'repeated IDs with only the second callback', secondId: 'a', early: true }
   ])(
-    'user runs a batch when the port sees $scenario, then results publish once and replay in order',
+    'user runs a batch when the model sends $scenario, then results publish once and replay in order',
     async ({ secondId, early }) => {
       const requests: ChatProviderStreamInput[] = []
       const input = scriptedInput(
@@ -511,12 +511,18 @@ describe('runModelLoop', () => {
         }
       })
 
+      const ids = steps[0].assistant.parts
+        .filter((part) => part.type === 'tool-call')
+        .map((part) => part.toolCallId)
+      expect(ids).toHaveLength(2)
+      expect(ids[0]).toBe('a')
+      expect(ids[1]).not.toBe('a')
       const replay = [
         { type: 'tool-result', toolName: 'Read', toolCallId: 'a', output: 'out-0', isError: false },
         {
           type: 'tool-result',
           toolName: 'Read',
-          toolCallId: secondId,
+          toolCallId: secondId === 'a' ? ids[1] : secondId,
           output: 'out-1',
           isError: false
         }
@@ -534,12 +540,81 @@ describe('runModelLoop', () => {
     }
   )
 
+  it('user streams duplicate call IDs when an alias collides, then chunks and replay keep every pair without a stale response ID', async () => {
+    const requests: ChatProviderStreamInput[] = []
+    const chunks: UIMessageChunk[] = []
+    const rawIds = ['call_mico_1_1', 'd', 'd', 'call_mico_1_2']
+    const calls = rawIds.flatMap((toolCallId): ProviderStreamPart[] => [
+      { type: 'tool-input-start', toolCallId, toolName: 'Read' },
+      { type: 'tool-input-delta', toolCallId, inputTextDelta: '{}' },
+      { type: 'tool-input-available', toolCallId, toolName: 'Read', input: {} }
+    ])
+    await runModelLoop({
+      ...scriptedInput(
+        [
+          [
+            ...calls,
+            {
+              type: 'provider-finish',
+              reason: 'tool-calls',
+              continuation: { provider: 'openai-responses', responseId: 'resp-1' }
+            }
+          ],
+          [{ type: 'text-delta', id: 'done', delta: 'Done.' }]
+        ],
+        requests
+      ),
+      registry: createToolPort(),
+      emit: (chunk) => chunks.push(chunk)
+    })
+    const ids = chunks.filter((c) => c.type === 'tool-input-start').map((c) => c.toolCallId)
+    expect(new Set(ids).size).toBe(rawIds.length)
+    expect(ids.slice(0, 2)).toEqual(rawIds.slice(0, 2))
+    expect(chunks.filter((c) => c.type === 'tool-input-delta').map((c) => c.toolCallId)).toEqual(
+      ids
+    )
+    expect(
+      chunks.filter((c) => c.type === 'tool-input-available').map((c) => c.toolCallId)
+    ).toEqual(ids)
+    const replay = transformMessages(requests[1].messages, {
+      targetProvider: 'openai-responses',
+      targetModelId: 'test'
+    })
+    const assistant = replay.find((m) => m.role === 'assistant')
+    expect(assistant?.replay).toBeUndefined()
+    expect(assistant?.providerMetadata?.mico.originalToolCallIds).toEqual({
+      [ids[2]]: rawIds[2],
+      [ids[3]]: rawIds[3]
+    })
+    expect(assistant?.parts).toMatchObject(ids.map((toolCallId) => ({ toolCallId })))
+    expect(replay.find((m) => m.role === 'tool')?.parts.map((part) => part.toolCallId)).toEqual(ids)
+  })
+
+  it('user receives overlapping starts when a call ID is still open, then no ambiguous tool runs', async () => {
+    const executeBatch = vi.fn<ToolExecutionPort['executeBatch']>()
+    await expect(
+      runModelLoop({
+        ...scriptedInput([
+          [
+            { type: 'tool-input-start', toolCallId: 'a', toolName: 'Read' },
+            { type: 'tool-input-start', toolCallId: 'a', toolName: 'Write' },
+            { type: 'tool-input-available', toolCallId: 'a', toolName: 'Write', input: {} }
+          ]
+        ]),
+        registry: { executeBatch }
+      })
+    ).rejects.toBeInstanceOf(ProviderError)
+    expect(executeBatch).not.toHaveBeenCalled()
+  })
+
   it('user receives a valid call followed by invalid input when IDs repeat, then replay keeps the error second', async () => {
     const requests: ChatProviderStreamInput[] = []
+    const chunks: UIMessageChunk[] = []
     const input = scriptedInput(
       [
         [
           { type: 'tool-input-available', toolCallId: 'a', toolName: 'Read', input: {} },
+          { type: 'tool-input-delta', toolCallId: 'a', inputTextDelta: '{' },
           {
             type: 'tool-input-error',
             toolCallId: 'a',
@@ -552,9 +627,17 @@ describe('runModelLoop', () => {
       ],
       requests
     )
-    await runModelLoop({ ...input, registry: createToolPort() })
+    await runModelLoop({
+      ...input,
+      registry: createToolPort(),
+      emit: (chunk) => chunks.push(chunk)
+    })
 
     const replay = requests[1].messages.find((message) => message.role === 'tool')
+    expect(chunks.some((chunk) => chunk.type === 'tool-input-delta')).toBe(false)
+    expect(chunks.find((chunk) => chunk.type === 'tool-input-error')?.toolCallId).toBe(
+      replay?.parts[1].toolCallId
+    )
     expect(replay?.parts).toMatchObject([
       { isError: false, output: 'ok' },
       { isError: true, output: expect.stringContaining('Invalid JSON.') }

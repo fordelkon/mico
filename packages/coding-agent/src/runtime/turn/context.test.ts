@@ -577,6 +577,67 @@ describe('Turn context skill admission', () => {
     expect(noCacheStep.request.toolChoice).toBeUndefined()
   })
 
+  it('user rereads a file when checking the budget, then only the real step changes replay', async () => {
+    const cwd = await createTemporaryWorkspace('mico-budget-preview-')
+    const source = createMockHandle(cwd)
+    const stored = new Map<string, string>()
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect files' }] },
+      source,
+      {
+        toolProfile: 'read-only',
+        enableObservations: true,
+        applicationInputBudgetTokens: 100_000,
+        observationBackingStore: {
+          get: (handle) => stored.get(handle),
+          has: (handle) => stored.has(handle),
+          put: (handle, text) => stored.set(handle, text)
+        }
+      },
+      new AbortController().signal
+    )
+    const turn = captured.accept(source)
+    const read = (toolCallId: string, output: string): ChatProviderMessage[] => [
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: toolCallId },
+        parts: [
+          { type: 'tool-call', toolCallId, toolName: 'Read', argumentsJson: '{"file_path":"a.ts"}' }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [{ type: 'tool-result', toolCallId, toolName: 'Read', output, isError: false }]
+      }
+    ]
+    const original = 'x'.repeat(2_000)
+    const history = [...turn.history, ...read('first', original), ...read('second', 'new')]
+    turn.prepareStep(turn.history, 'none', true)
+    // A discarded candidate would snip the first read and invalidate the second response.
+    turn.estimateMidTurnBudget(
+      [...history, { role: 'user', parts: [{ type: 'text', text: 'x'.repeat(410_000) }] }],
+      'none',
+      true
+    )
+    const preview = () => turn.estimateMidTurnBudget(history, 'none', true)
+    const projected = () => turn.prepareStep(history, 'none', true)
+    const estimate = preview()
+    expect(preview()).toEqual(estimate)
+    expect(stored.size).toBe(0)
+    const step = projected()
+    expect(step.request.messages.slice(-4)).toEqual(history.slice(-4))
+    expect(estimate.estimatedInputTokens).toBe(step.measurement.estimatedInputTokens)
+    expect([...stored.values()]).toContain(original)
+
+    turn.enableMidTurnSnip()
+    const shortened = projected()
+    expect(shortened.request.messages.at(-3)).toMatchObject({
+      parts: [{ output: expect.stringContaining('Snipped Read') }]
+    })
+    expect(shortened.request.messages.at(-2)).not.toHaveProperty('replay')
+    expect(preview().estimatedInputTokens).toBe(shortened.measurement.estimatedInputTokens)
+  })
+
   it('user pauses past cache TTL between turns when session state persists, then turn 2 sweeps turn 1 observations to handles', async () => {
     vi.useFakeTimers()
     try {
@@ -1596,6 +1657,34 @@ describe('Turn context skill admission', () => {
     expect(JSON.stringify(step.request.messages)).toContain('Scoped AGENTS.md notice')
   })
 
+  it('user retries when workspace data was read, then only an accepted new turn clears its scope', async () => {
+    const sessionState = createSessionTurnState()
+    const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Continue' }] }
+    const capture = () =>
+      captureTurnContext(
+        prompt,
+        { cwd: null, projectId: null, contextMessages: undefined },
+        {
+          sessionState,
+          readSessionTaint: () => ({
+            privateDataRead: true,
+            sensitivityTier: 'workspace_source',
+            untrustedExternalIngested: true,
+            taintedTurnId: 'original'
+          })
+        },
+        new AbortController().signal
+      )
+    const retry = await capture()
+    retry.accept({ ...createMockHandle(null), turnId: 'original', runId: 'retry' })
+    expect(sessionState.privateDataRead).toBe(true)
+    const next = await capture()
+    expect(sessionState.untrustedExternalIngested).toBe(true)
+    next.accept({ ...createMockHandle(null), turnId: 'next', runId: 'next-run' })
+    expect(sessionState.privateDataRead).toBe(false)
+    expect(sessionState.untrustedExternalIngested).toBe(false)
+  })
+
   it('user ingests untrusted data when private files were read, then guardrail writes block and outbound Bash asks across compaction', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-trifecta-bash-')
     await writeFile(join(cwd, 'secret.txt'), 'internal=1\n', 'utf8')
@@ -2073,7 +2162,8 @@ describe('Turn context skill admission', () => {
       signal
     )
 
-    const prepared = captured.accept(createMockHandle(cwd))
+    const handle = createMockHandle(cwd)
+    const prepared = captured.accept(handle)
 
     // Pure literal echo does not read local filesystem/env, so privateDataRead stays false.
     const echoRes = await prepared.registry?.execute(
@@ -2094,6 +2184,7 @@ describe('Turn context skill admission', () => {
     expect(persistedTaints).toContainEqual({
       privateDataRead: true,
       untrustedExternalIngested: false,
+      taintedTurnId: handle.turnId,
       sensitivityTier: 'workspace_source'
     })
 

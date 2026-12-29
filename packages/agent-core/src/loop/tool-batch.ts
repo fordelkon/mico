@@ -1,6 +1,6 @@
 import type { ChatProviderToolResultPart } from '@mico/ai-providers'
+import { decodeToolOutputDeltaData } from '@mico/protocol'
 import type { UIMessageChunk } from 'ai'
-import * as z from 'zod'
 import type {
   AgentEvent,
   ExecutionJournal,
@@ -23,35 +23,9 @@ import {
   type TelemetrySpanStatus
 } from '../telemetry'
 import type { AssistantResponse, InvalidToolEntry } from './assistant-stream'
-import { stableStringify } from './repeated-tool-failures'
 
 const TRUNCATED_TOOL_CALL_MESSAGE =
   'This tool call was truncated by the model output token limit and was not executed. Retry with concise arguments.'
-
-const NestedToolCallSchema = z.object({
-  toolCallId: z.string().trim().min(1).max(200),
-  toolName: z.string().trim().min(1).max(100),
-  phase: z.enum(['start', 'delta', 'end', 'paused_approval']),
-  isError: z.boolean().optional(),
-  durationMs: z.number().finite().nonnegative().optional(),
-  summary: z
-    .string()
-    .max(4 * 1024)
-    .optional()
-})
-
-const ToolOutputDeltaSchema = z
-  .object({
-    toolCallId: z.string().trim().min(1).max(200),
-    toolName: z.string().trim().min(1).max(100),
-    stream: z.enum(['preview', 'stderr', 'stdout']),
-    delta: z.string().max(64 * 1024),
-    parentToolCallId: z.string().trim().min(1).max(200).optional(),
-    nestedCall: NestedToolCallSchema.optional()
-  })
-  .refine((value) => value.delta.length > 0 || value.nestedCall !== undefined, {
-    message: 'Tool output delta must be non-empty unless nestedCall is provided.'
-  })
 
 interface BatchContext {
   step: number
@@ -168,8 +142,8 @@ async function executeToolBatch(
   entries: AssistantResponse['toolEntries'],
   registry: ToolExecutionPort | undefined
 ): Promise<ChatProviderToolResultPart[]> {
-  const started = new Map<string, TelemetrySpanStart[]>()
-  const settled: ToolExecution[] = []
+  const started = new Map<string, TelemetrySpanStart>()
+  const published = new Set<string>()
 
   const start = (call: ToolCall, startedAt: number): void => {
     journal?.recordToolExecutionStarted({ index: step, toolCallId: call.toolCallId, startedAt })
@@ -184,21 +158,20 @@ async function executeToolBatch(
         toolName: call.toolName
       }
       if (telemetry.parentSpanId !== undefined) span.parentSpanId = telemetry.parentSpanId
-      const queue = started.get(call.toolCallId)
-      if (queue) queue.push(span)
-      else started.set(call.toolCallId, [span])
+      started.set(call.toolCallId, span)
       emitSpanStart(telemetry, { ...span })
     }
     onEvent?.({ type: 'tool_execution_start', step, call, startedAt })
   }
 
   const settle = (execution: ToolExecution): void => {
+    const id = execution.result.toolCallId
+    if (published.has(id)) return
     journal?.recordToolExecutionSettled({ index: step, ...execution })
+    published.add(id)
     if (telemetry) {
-      const id = execution.result.toolCallId
-      const queue = started.get(id)
-      recordToolSpan(telemetry, step, execution.trace, queue?.shift())
-      if (!queue?.length) started.delete(id)
+      recordToolSpan(telemetry, step, execution.trace, started.get(id))
+      started.delete(id)
     }
     onToolResult?.(execution.trace)
     onEvent?.({ type: 'tool_execution_end', step, execution })
@@ -212,17 +185,14 @@ async function executeToolBatch(
   if (registry && calls.length) {
     try {
       const onOutputDelta = (delta: ToolOutputDelta): void => {
-        const parsed = ToolOutputDeltaSchema.safeParse(delta)
-        if (!parsed.success) return
-        emit({ type: 'data-tool-output-delta', data: parsed.data })
-        onEvent?.({ type: 'tool_execution_update', step, delta: parsed.data })
+        const data = decodeToolOutputDeltaData(delta)
+        if (!data) return
+        emit({ type: 'data-tool-output-delta', data })
+        onEvent?.({ type: 'tool_execution_update', step, delta: data })
       }
       const callbacks: ToolExecutionCallbacks = {
         onExecutionStarted: start,
-        onExecutionSettled: (execution) => {
-          settle(execution)
-          settled.push(execution)
-        }
+        onExecutionSettled: settle
       }
       const batchRequest: ToolBatchRequest =
         pauseTimer !== undefined
@@ -233,84 +203,33 @@ async function executeToolBatch(
       // Close outstanding spans without fabricating results for unknown outcomes.
       if (telemetry && started.size) {
         const finishedAtMs = telemetryNowMs()
-        for (const queue of started.values()) {
-          for (const span of queue) {
-            emitSpanEnd(telemetry, {
-              ...span,
-              finishedAtMs,
-              durationMs: Math.max(0, Math.round(finishedAtMs - span.startedAtMs)),
-              status: signal.aborted ? 'aborted' : 'error',
-              errorKind: signal.aborted ? 'aborted' : 'execution'
-            })
-          }
+        for (const span of started.values()) {
+          emitSpanEnd(telemetry, {
+            ...span,
+            finishedAtMs,
+            durationMs: Math.max(0, Math.round(finishedAtMs - span.startedAtMs)),
+            status: signal.aborted ? 'aborted' : 'error',
+            errorKind: signal.aborted ? 'aborted' : 'execution'
+          })
         }
       }
       throw error
     }
   }
 
-  if (settled.length < executions.length) {
-    for (const execution of missingSettlements(executions, settled)) settle(execution)
+  // A port may omit some callbacks or return compacted results for replay.
+  // Publish each settlement once, then pair the returned results by local ID.
+  const replay = new Map<string, ChatProviderToolResultPart>()
+  for (const execution of executions) {
+    settle(execution)
+    replay.set(execution.result.toolCallId, execution.result)
   }
-  return orderToolResults(entries, executions)
-}
-
-// Ports may deliver only some callbacks, in any order, including copies. Avoid
-// serializing payloads on the normal full-callback and unique-ID paths.
-function missingSettlements(
-  executions: ToolExecution[],
-  settled: ToolExecution[]
-): ToolExecution[] {
-  if (!settled.length) return executions
-  const ids = new Set<string>()
-  const repeated = new Set<string>()
-  for (const { result } of executions) {
-    if (ids.has(result.toolCallId)) repeated.add(result.toolCallId)
-    ids.add(result.toolCallId)
-  }
-  const key = (execution: ToolExecution): string =>
-    repeated.has(execution.result.toolCallId)
-      ? stableStringify({ ...execution, trace: { ...execution.trace } })
-      : `id:${execution.result.toolCallId}`
-  const counts = new Map<string, number>()
-  for (const execution of settled) {
-    const id = key(execution)
-    counts.set(id, (counts.get(id) ?? 0) + 1)
-  }
-  return executions.filter((execution) => {
-    const id = key(execution)
-    const count = counts.get(id) ?? 0
-    if (!count) return true
-    counts.set(id, count - 1)
-    return false
+  return entries.map((entry) => {
+    if ('result' in entry) return entry.result
+    const result = replay.get(entry.toolCallId)
+    if (!result) throw new Error('A tool call did not return a result for replay.')
+    return result
   })
-}
-
-function orderToolResults(
-  entries: AssistantResponse['toolEntries'],
-  executions: ToolExecution[]
-): ChatProviderToolResultPart[] {
-  const resultsByToolCallId = new Map<
-    string,
-    { results: ChatProviderToolResultPart[]; next: number }
-  >()
-  for (const { result } of executions) {
-    const queue = resultsByToolCallId.get(result.toolCallId)
-    if (queue) queue.results.push(result)
-    else resultsByToolCallId.set(result.toolCallId, { results: [result], next: 0 })
-  }
-  const results: ChatProviderToolResultPart[] = []
-  for (const entry of entries) {
-    if ('result' in entry) {
-      results.push(entry.result)
-      continue
-    }
-    const queue = resultsByToolCallId.get(entry.toolCallId)
-    const next =
-      queue && queue.next < queue.results.length ? queue.results[queue.next++] : undefined
-    if (next) results.push(next)
-  }
-  return results
 }
 
 function emitToolResult(

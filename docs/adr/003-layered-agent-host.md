@@ -12,7 +12,7 @@ Desktop turns need SQLite durability, window-scoped approvals and shutdown coord
 
 ## Decision
 
-Keep the provider adapters and policy-free model loop independent of Node and Electron. The Node-only coding agent accepts storage and policy through ports. Desktop `SessionHost` constructs `CodingAgent` with a SQLite store. Headless `createAgentSession` adapts the same runtime through an internal `AgentHost` with in-memory storage and optional JSONL history. Evaluation consumes the public session factory from a separate package.
+Keep the provider adapters and policy-free model loop independent of Node and Electron. The Node-only coding agent accepts storage and policy through ports. Desktop `SessionHost` constructs `CodingAgent` with a SQLite store. Headless `createAgentSession` adapts the same runtime directly to `AgentSession` with in-memory storage and optional JSONL history. Evaluation consumes the public session factory from a separate package.
 
 ## Consequences
 
@@ -24,4 +24,4 @@ A single desktop-specific agent implementation was rejected because it prevented
 
 ## Evidence paths
 
-[`SessionHost`](../../src/main/ai/session/session-host.ts) · [`CodingAgent`](../../packages/coding-agent/src/runtime/coding-agent.ts) · [`createAgentSession`](../../packages/coding-agent/src/presets/create-agent-session.ts) · [`AgentHost`](../../packages/coding-agent/src/runtime/agent-host.ts) · [`SessionStore`](../../packages/coding-agent/src/ports/index.ts) · [`createTestHarness`](../../packages/eval/src/test-harness.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
+[`SessionHost`](../../src/main/ai/session/session-host.ts) · [`CodingAgent`](../../packages/coding-agent/src/runtime/coding-agent.ts) · [`createAgentSession`](../../packages/coding-agent/src/presets/create-agent-session.ts) · [`AgentSession`](../../packages/coding-agent/src/runtime/agent-session.ts) · [`SessionStore`](../../packages/coding-agent/src/ports/index.ts) · [`createTestHarness`](../../packages/coding-agent/src/testing.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)

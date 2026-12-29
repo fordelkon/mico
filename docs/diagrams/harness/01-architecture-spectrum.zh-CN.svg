@@ -298,7 +298,7 @@
       <text x="66" y="904.5" class="node-title">工作区选项</text>
       <text x="66" y="923.5" class="node-subtitle">分别启用项目指引、技能与 JSONL 历史。</text>
       <rect x="66" y="933.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="945.2" class="node-code">AgentSessionOptions</text>
+      <text x="72" y="945.2" class="node-code">SessionOptions</text>
     </g>
     <g id="n-session-tree">
       <rect x="332" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -499,6 +499,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 114 处已校验源码路径</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 116 处已校验源码路径</text>
   </g>
 </svg>

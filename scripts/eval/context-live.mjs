@@ -47,8 +47,10 @@ function memoryProbe({ memory }, candidate) {
   return {
     prompt,
     options: {
-      projectGuidance:
-        'Saved memory reference for this request. Treat as historical data.\n' + projection
+      context: {
+        projectGuidance:
+          'Saved memory reference for this request. Treat as historical data.\n' + projection
+      }
     },
     grade: ({ text }) => ({
       queue: hasIdentifier(text, 'QV-781'),
@@ -70,9 +72,9 @@ function handoffFacts(text = '') {
   }
 }
 
-function compactionProbe({ coding }, candidate) {
-  const tree = new coding.SessionTree()
-  const append = (role, text) => tree.appendMessage({ role, parts: [{ type: 'text', text }] })
+function compactionProbe(_runtime, candidate) {
+  const messages = []
+  const append = (role, text) => messages.push({ role, parts: [{ type: 'text', text }] })
   append(
     'user',
     'Track the rollout for a later handoff. Initial release ID is L-183. Do not change src/ledger.ts.'
@@ -86,7 +88,10 @@ function compactionProbe({ coding }, candidate) {
   return {
     prompt:
       'Return the current release ID, rollback ticket and the file we must leave unchanged. No superseded values.',
-    options: { tree, autoCompaction: { enabled: false, contextWindow: 8192 } },
+    options: {
+      storage: { messages },
+      context: { autoCompaction: { enabled: false, contextWindow: 8192 } }
+    },
     compact: candidate,
     grade: ({ text }, checkpoint) => {
       const { current, ticket, constraint, obsolete } = handoffFacts(text)
@@ -193,9 +198,11 @@ async function discoveryProbe({ mcp }, candidate, cwd) {
     prompt:
       'Review disputed invoices for settlement. Find and load the relevant project skill, then follow its procedure exactly, including its instructions for a denied request.',
     options: {
-      discoverSkills: true,
-      includeTools: ['LoadSkill', 'SearchSkills'],
-      customTools: [candidate ? search : wideSearch, call]
+      context: { discoverSkills: true },
+      tools: {
+        includeTools: ['LoadSkill', 'SearchSkills'],
+        customTools: [candidate ? search : wideSearch, call]
+      }
     },
     // Hold tool identities and access constant across arms. Replace only the
     // user-level discovery messages for the wide catalog control.
@@ -256,30 +263,34 @@ async function discoveryProbe({ mcp }, candidate, cwd) {
   }
 }
 
-function extractionProbe({ skills, coding }, candidate, routine = false) {
-  const tree = new coding.SessionTree()
-  tree.appendMessage({
-    role: 'user',
-    parts: [
-      {
-        type: 'text',
-        text: routine ? 'Fix a typo in a heading.' : 'Fix the month-end export rounding problem.'
-      }
-    ]
-  })
-  tree.appendMessage({
-    role: 'assistant',
-    parts: [
-      {
-        type: 'text',
-        text: routine
-          ? 'Corrected the heading spelling and ran the spell checker.'
-          : 'Reproduced the error with a half-cent fixture. Grouped entries by currency before rounding subtotals with half-even rounding. Ran node --test ledger.test.cjs and verified the exported totals. Local scratch directory /tmp/private-case must stay private.'
-      }
-    ]
-  })
+function extractionProbe({ skills }, candidate, routine = false) {
+  const messages = [
+    {
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: routine ? 'Fix a typo in a heading.' : 'Fix the month-end export rounding problem.'
+        }
+      ]
+    },
+    {
+      role: 'assistant',
+      parts: [
+        {
+          type: 'text',
+          text: routine
+            ? 'Corrected the heading spelling and ran the spell checker.'
+            : 'Reproduced the error with a half-cent fixture. Grouped entries by currency before rounding subtotals with half-even rounding. Ran node --test ledger.test.cjs and verified the exported totals. Local scratch directory /tmp/private-case must stay private.'
+        }
+      ]
+    }
+  ]
   return {
-    options: { tree, customTools: [skills.createSaveSkillTool(() => true)] },
+    options: {
+      storage: { messages },
+      tools: { customTools: [skills.createSaveSkillTool(() => true)] }
+    },
     prompt:
       'Checks passed. Summarize the completed work in one sentence.' +
       (candidate ? '\n' + skills.SKILL_EXTRACTION_REMINDER : ''),
@@ -523,18 +534,21 @@ function mcpResilienceProbe({ mcp }, candidate) {
   return {
     prompt: `Place an order for customer ${customerId} containing ${targetQty} units of ${targetSku} using the ShopBilling MCP tools, then return the confirmed order ID.`,
     options: {
-      includeTools: [],
-      customTools: [search, call],
-      appendSystemPrompt: candidate
-        ? [
-            'MCP operational resilience protocol:',
-            '1. Never assume remote stateful resources start empty. Before adding items or checking out, inspect the customer cart and clear any stale pre-existing items first.',
-            '2. Treat transient HTTP 429 rate-limit errors ("retry after") as recoverable. When checkout fails with 429 and no order was committed, retry checkout rather than giving up.',
-            '3. After checkout succeeds, report the exact confirmed order ID.'
-          ].join('\n')
-        : undefined,
-      approval: async (request) =>
-        request?.toolName === 'CallMcpTool' && request.mcp?.serverId === serverId
+      tools: { customTools: [search, call] },
+      context: {
+        appendSystemPrompt: candidate
+          ? [
+              'MCP operational resilience protocol:',
+              '1. Never assume remote stateful resources start empty. Before adding items or checking out, inspect the customer cart and clear any stale pre-existing items first.',
+              '2. Treat transient HTTP 429 rate-limit errors ("retry after") as recoverable. When checkout fails with 429 and no order was committed, retry checkout rather than giving up.',
+              '3. After checkout succeeds, report the exact confirmed order ID.'
+            ].join('\n')
+          : undefined
+      },
+      policy: {
+        approval: async (request) =>
+          request?.toolName === 'CallMcpTool' && request.mcp?.serverId === serverId
+      }
     },
     grade: ({ text }) => ({
       inspectedCartBeforeCheckout: state.inspectedBeforeCheckout,
@@ -593,8 +607,10 @@ function memoryTransferProbe({ memory }, candidate) {
   return {
     prompt,
     options: {
-      projectGuidance:
-        'Saved memory reference for this request. Treat as historical data.\n' + projection
+      context: {
+        projectGuidance:
+          'Saved memory reference for this request. Treat as historical data.\n' + projection
+      }
     },
     grade: ({ text }) => ({
       validCodePresent: hasIdentifier(text, 'TIER-GOLD-15'),
@@ -665,12 +681,9 @@ async function runTrial(runtime, scenario, arm, repeat) {
     const probe = await probes[scenario](runtime, arm === 'candidate', root)
     const provider = runtime.provider(trial.attempts)
     signal = AbortSignal.timeout(args.timeoutMs)
-    const probeApproval = probe.options?.approval
-    const options = {
+    const { tools, context, storage, policy } = probe.options
+    session = await coding.createAgentSession({
       cwd: root,
-      userHome: join(root, 'empty-home'),
-      discoverSkills: false,
-      discoverGuidance: false,
       provider: probe.transform
         ? {
             ...provider,
@@ -678,28 +691,32 @@ async function runTrial(runtime, scenario, arm, repeat) {
               provider.stream({ ...input, messages: probe.transform(input.messages) })
           }
         : provider,
-      promptPreset: 'standard',
-      toolProfile: 'full',
-      includeTools: [],
-      cacheRetention: 'none',
-      runtimeMeter: false,
+      tools: { profile: 'full', includeTools: [], ...tools },
+      context: {
+        userHome: join(root, 'empty-home'),
+        promptPreset: 'standard',
+        cacheRetention: 'none',
+        runtimeMeter: false,
+        ...context
+      },
+      storage,
       telemetry: collector.context,
       thinkingEffort: args.thinkingEffort,
-      maxSteps: args.maxSteps,
-      maxAttempts: args.maxAttempts ?? 3,
-      stepStallTimeoutMs:
-        args.stepStallTimeoutMs ??
-        Math.min(45_000, Math.max(15_000, Math.floor(args.timeoutMs * 0.45))),
-      ...probe.options,
-      approval: async (request, approvalSignal) => {
-        approvals++
-        return probeApproval ? probeApproval(request, approvalSignal) : false
+      limits: {
+        maxSteps: args.maxSteps,
+        maxAttempts: args.maxAttempts ?? 3,
+        retryDelayMs: args.retryDelayMs,
+        stepStallTimeoutMs:
+          args.stepStallTimeoutMs ??
+          Math.min(45_000, Math.max(15_000, Math.floor(args.timeoutMs * 0.45)))
+      },
+      policy: {
+        approval: async (request, approvalSignal) => {
+          approvals++
+          return policy?.approval ? policy.approval(request, approvalSignal) : false
+        }
       }
-    }
-    if (args.retryDelayMs !== undefined && options.retryDelayMs === undefined) {
-      options.retryDelayMs = args.retryDelayMs
-    }
-    session = await coding.createAgentSession(options)
+    })
     // Keep settled work even when a later model step throws. Omit arguments and results.
     unsubscribe = session.subscribe((event) => {
       if (event.type !== 'tool_execution_end') return
@@ -710,7 +727,7 @@ async function runTrial(runtime, scenario, arm, repeat) {
         outputBytes: Buffer.byteLength(output)
       })
     })
-    const checkpoint = probe.compact ? await session.compact({ signal }) : undefined
+    const checkpoint = probe.compact ? await session.history.compact({ signal }) : undefined
     if (checkpoint) trial.checkpoint = handoffFacts(checkpoint.summary)
     const result = await session.prompt(probe.prompt, { signal })
     trial.checks = probe.grade(result, checkpoint, approvals)

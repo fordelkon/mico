@@ -473,23 +473,23 @@ describe('createAgentPolicy', () => {
     expect(readOnlyTools.subagents).toEqual({ enabled: false })
   })
 
-  it('user configures codeMode setting when resolving policy, then boolean and loadout strings map with approvalReplay and editPlan', () => {
-    const offPolicy = createAgentPolicy(AgentSettingsSchema.parse({ codeMode: false }), 'proj-1', {
+  it('user enables Code Mode when tools are restricted, then the policy disables RunCode', () => {
+    const offPolicy = createAgentPolicy(AgentSettingsSchema.parse({ codeMode: 'off' }), 'proj-1', {
       cwd: process.cwd()
     })
     expect(offPolicy.codeMode).toEqual({ loadout: 'off' })
 
-    const onPolicy = createAgentPolicy(AgentSettingsSchema.parse({ codeMode: true }), 'proj-1', {
-      cwd: process.cwd()
-    })
-    expect(onPolicy.codeMode).toEqual({
-      loadout: 'hybrid',
-      approvalReplay: { enabled: true },
-      editPlan: { enabled: true }
-    })
+    const onPolicy = createAgentPolicy(
+      AgentSettingsSchema.parse({ codeMode: 'code-only' }),
+      'proj-1',
+      {
+        cwd: process.cwd()
+      }
+    )
+    expect(onPolicy.codeMode).toEqual({ loadout: 'code-only' })
 
     const readOnlyPolicy = createAgentPolicy(
-      AgentSettingsSchema.parse({ codeMode: true, toolAccess: 'read-only' }),
+      AgentSettingsSchema.parse({ codeMode: 'code-only', toolAccess: 'read-only' }),
       'proj-1',
       { cwd: process.cwd() }
     )

@@ -15,7 +15,6 @@ import type {
   TaskProgress
 } from '@mico/coding-agent'
 import type {
-  ChatMessage,
   ContextProjectionArtifactPreview,
   ContextProjectionArtifactRequest,
   ContextProjectionDetailRequest,
@@ -56,18 +55,11 @@ import {
 import type { AgentStep } from './journal/transcript'
 import { getSessionPlanState } from './plan-state'
 import { RetainedUserIntentStore } from './retained-intents'
-import {
-  type RetryTurnInput,
-  type RunOutcome,
-  SessionRuns,
-  type StartedRun,
-  type StartTurnInput
-} from './runs'
+import { type BeginTurnInput, type RunOutcome, SessionRuns, type StartedRun } from './runs'
 import {
   type AcceptContextCheckpointInput,
   type ApprovalGrantRecord,
   ApprovalGrantsRepo,
-  type BeginTurnInput,
   type BranchSessionOptions,
   BranchesRepo,
   CodeModeReplayRepo,
@@ -525,16 +517,12 @@ class SqliteSessionStore implements SessionStore {
     return this.turnCoordinator.getReplayMessages(runId)
   }
 
-  previewTurn(sessionId: string, requestId: string, userMessage: ChatMessage): PendingTurnContext {
-    return this.turnCoordinator.previewTurn(sessionId, requestId, userMessage)
+  previewTurn(input: Parameters<SessionStore['previewTurn']>[0]): PendingTurnContext {
+    return this.turnCoordinator.previewTurn(input)
   }
 
-  startTurn(input: StartTurnInput): StartedRun {
+  startTurn(input: BeginTurnInput): StartedRun {
     return this.turnCoordinator.startTurn(input)
-  }
-
-  retryTurn(input: RetryTurnInput): StartedRun {
-    return this.turnCoordinator.retryTurn(input)
   }
 
   finishRun(runId: string, outcome: RunOutcome): void {
@@ -545,7 +533,7 @@ class SqliteSessionStore implements SessionStore {
     return this.turnCoordinator.beginTurn(input)
   }
 
-  getRetryProfile(sessionId: string, retryRunId?: string): ExecutionProfileSnapshot {
+  getRetryProfile(sessionId: string, retryRunId: string): ExecutionProfileSnapshot {
     return this.runs.getRetryProfile(sessionId, retryRunId)
   }
 

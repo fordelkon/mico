@@ -1,7 +1,7 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it } from 'vitest'
-import { createTestAgentSession } from '../__tests__/session-test-helper'
-import { createAgentSession, workspacePreset } from '../presets'
+import { createTestHarness } from '../testing'
+import { createAgentSession } from '../presets'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
 
 afterEach(removeTemporaryPaths)
@@ -17,8 +17,7 @@ it('user delegates a batch when a worker asks for help, then both reports reach 
     ]
   })
   const verifier = createFauxChatProvider({ responses: [fauxResponse('VERIFIED_FINDING')] })
-  const test = await createTestAgentSession({
-    toolProfile: 'full',
+  const test = await createTestHarness({
     files: { 'notes.txt': 'Evidence' },
     responses: [
       fauxResponse([
@@ -60,6 +59,9 @@ it('user delegates a batch when a worker asks for help, then both reports reach 
               }
             }
           : undefined
+    },
+    tools: {
+      profile: 'full'
     }
   })
   try {
@@ -99,12 +101,7 @@ it.each([
       ]
     })
     const session = await createAgentSession({
-      ...workspacePreset,
       cwd: await createTemporaryWorkspace('mico-final-report-'),
-      discoverGuidance: false,
-      discoverSkills: false,
-      approval: 'auto-approve',
-      maxSteps,
       provider: {
         getModelCapabilities: async () => null,
         async stream(input) {
@@ -128,6 +125,20 @@ it.each([
             if (event.type === 'run_snapshot' && event.run.state === 'completed') settled.resolve()
           }
         }
+      },
+      context: {
+        promptPreset: 'standard',
+        discoverSkills: false,
+        discoverGuidance: false
+      },
+      policy: {
+        approval: 'auto-approve'
+      },
+      limits: {
+        maxSteps
+      },
+      tools: {
+        profile: 'full'
       }
     })
     try {
@@ -156,9 +167,7 @@ it('user delegates a forked batch when the parent step cache is warm, then all f
     responses: Array.from({ length: 4 }, (_, idx) => fauxResponse(`FORK_DONE_${idx}`))
   })
 
-  const test = await createTestAgentSession({
-    toolProfile: 'full',
-    cacheRetention: 'short',
+  const test = await createTestHarness({
     files: { 'readme.txt': 'hello' },
     responses: [
       fauxResponse([
@@ -189,6 +198,12 @@ it('user delegates a forked batch when the parent step cache is warm, then all f
           return workerProvider.stream(request)
         }
       }
+    },
+    tools: {
+      profile: 'full'
+    },
+    context: {
+      cacheRetention: 'short'
     }
   })
 

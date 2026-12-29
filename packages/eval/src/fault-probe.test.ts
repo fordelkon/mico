@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createFaultProbe } from './fault-probe'
 import { runSingleEvalTrial } from './runner'
 import { findFaultInjectionScenarioSpec, selectEvalScenarios } from './scenarios'
-import { createTestHarness } from './test-harness'
+import { createTestHarness } from '@mico/coding-agent/testing'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 describe('Fault injection evidence', () => {
@@ -63,7 +63,7 @@ describe('Fault injection evidence', () => {
     })
     const harness = await createTestHarness({
       files: { 'a.txt': 'first', 'b.txt': 'second' },
-      operations: probe.wrapOperations(),
+      tools: { operations: probe.wrapOperations() },
       responses: [
         fauxResponse([fauxToolCall('Read', { file_path: 'a.txt' }, 'a')]),
         fauxResponse([fauxToolCall('Read', { file_path: 'b.txt' }, 'b')]),

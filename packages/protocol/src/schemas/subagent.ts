@@ -1,8 +1,6 @@
 import * as z from 'zod'
 import {
   BUILTIN_SUBAGENT_ROLES,
-  type DelegateTaskInput,
-  type DelegateTaskResult,
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   MAX_SUBAGENT_STEPS,
@@ -20,11 +18,9 @@ import {
   SUBAGENT_OUTPUT_FORMATS,
   SUBAGENT_PREMISE_KINDS,
   SUBAGENT_RUN_STATES,
-  SUBAGENT_STATUSES,
   SUBAGENT_STREAM_DELTA_KINDS,
   SUBAGENT_WORKTREE_STATES,
   type SubagentBudgetSnapshot,
-  type SubagentControlCommand,
   type SubagentDelegationCapability,
   type SubagentEventRecord,
   type SubagentLaunchResult,
@@ -79,7 +75,6 @@ const SubagentContextModeSchema = z.enum(SUBAGENT_CONTEXT_MODES)
 const SubagentIsolationModeSchema = z.enum(SUBAGENT_ISOLATION_MODES)
 const SubagentMergeModeSchema = z.enum(SUBAGENT_MERGE_MODES)
 const SubagentOutputFormatSchema = z.enum(SUBAGENT_OUTPUT_FORMATS)
-const SubagentStatusSchema = z.enum(SUBAGENT_STATUSES)
 const SubagentRunStateSchema = z.enum(SUBAGENT_RUN_STATES)
 const SubagentWorktreeStateSchema = z.enum(SUBAGENT_WORKTREE_STATES)
 const SubagentEventKindSchema = z.enum(SUBAGENT_EVENT_KINDS)
@@ -124,60 +119,6 @@ const SubagentProfileSchema = z.strictObject({
   timeoutMs: workerTimeoutMs,
   canDelegate: SubagentDelegationCapabilitySchema.optional()
 }) satisfies z.ZodType<SubagentProfile>
-
-const DelegateTaskInputSchema = z.strictObject({
-  role: SubagentRoleIdSchema.optional().describe(
-    "Subagent profile ID (built-in: 'explorer', 'planner', 'verifier', 'adversary', 'coder', or a custom registered profile). Defaults to 'explorer' for fresh tasks; optional when resuming via resumeWorkerId."
-  ),
-  task: z
-    .string()
-    .trim()
-    .min(1)
-    .max(4_096)
-    .optional()
-    .describe(
-      'Clear, self-contained assignment for a new worker. Required unless resumeWorkerId and followUp are provided.'
-    ),
-  resumeWorkerId: z
-    .string()
-    .trim()
-    .min(1)
-    .max(128)
-    .optional()
-    .describe(
-      'Optional workerId from a previous DelegateTask result in this session to resume with warm worker history.'
-    ),
-  followUp: z
-    .string()
-    .trim()
-    .min(1)
-    .max(4_096)
-    .optional()
-    .describe('Follow-up instruction sent to an existing worker when resumeWorkerId is provided.'),
-  contextMode: SubagentContextModeSchema.optional().describe(
-    "Optional context routing override: 'fresh' or 'isolated' for clean-room execution, or 'fork' to inherit a warm parent KV-cache prefix (falls back to 'isolated' when cache is cold or worker model differs)."
-  ),
-  outputFormat: SubagentOutputFormatSchema.optional().describe(
-    "Optional report format: 'markdown' (default) or 'json' for validated structured output with one repair retry."
-  ),
-  ownedPaths: z
-    .array(SubagentOwnedPathSchema)
-    .min(1)
-    .max(MAX_OWNED_PATHS)
-    .optional()
-    .describe(
-      'Optional workspace-relative file, directory, or glob paths scoping a writable subagent (recommended for concurrent writers to enforce disjoint write scopes; required for isolationMode: "worktree").'
-    ),
-  verifyCommand: z
-    .string()
-    .trim()
-    .min(1)
-    .max(MAX_VERIFY_COMMAND_CHARS)
-    .optional()
-    .describe(
-      'Optional deterministic verification command executed against the staged patch transaction before committing writable worker changes into the main workspace.'
-    )
-}) satisfies z.ZodType<DelegateTaskInput>
 
 const SubagentUsageSchema = z.strictObject({
   inputTokens: z.number().int().nonnegative(),
@@ -288,37 +229,6 @@ const SubagentStreamEventSchema = z.discriminatedUnion('type', [
     timestamp: z.number().int().nonnegative()
   })
 ]) satisfies z.ZodType<SubagentStreamEvent>
-
-const SubagentControlCommandSchema = z.discriminatedUnion('action', [
-  z.strictObject({
-    action: z.literal('send'),
-    sessionId: SubagentSessionIdSchema,
-    runId: SubagentRunIdSchema,
-    message: z.string().trim().min(1).max(4_096)
-  }),
-  z.strictObject({
-    action: z.literal('stop'),
-    sessionId: SubagentSessionIdSchema,
-    runId: SubagentRunIdSchema,
-    reason: z.string().trim().min(1).max(512).optional()
-  }),
-  z.strictObject({
-    action: z.literal('merge'),
-    sessionId: SubagentSessionIdSchema,
-    runId: SubagentRunIdSchema,
-    verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional()
-  }),
-  z.strictObject({
-    action: z.literal('discard'),
-    sessionId: SubagentSessionIdSchema,
-    runId: SubagentRunIdSchema,
-    reason: z.string().trim().min(1).max(512).optional()
-  }),
-  z.strictObject({
-    action: z.literal('list'),
-    sessionId: SubagentSessionIdSchema
-  })
-]) satisfies z.ZodType<SubagentControlCommand>
 
 const workerTask = z.string().trim().min(1).max(4_096)
 const workerOptions = {
@@ -571,45 +481,14 @@ const SubagentLaunchResultSchema = z.strictObject({
   branchName: z.string().trim().min(1).max(256).optional()
 }) satisfies z.ZodType<SubagentLaunchResult>
 
-const DelegateTaskResultSchema = z.strictObject({
-  workerId: SubagentWorkerIdSchema,
-  role: SubagentRoleIdSchema,
-  status: SubagentStatusSchema,
-  summary: z.string(),
-  artifactHandle: artifactHandleSchema.optional(),
-  structuredOutput: z.json().optional(),
-  usage: SubagentUsageSchema,
-  stepsUsed: z.number().int().nonnegative(),
-  delegationDepth: z.number().int().min(1).max(MAX_DELEGATION_DEPTH),
-  effectiveContextMode: SubagentContextModeSchema.optional(),
-  forkFallbackReason: SubagentForkFallbackReasonSchema.optional(),
-  resumed: z.boolean().optional(),
-  appliedFiles: z.array(z.string()).optional(),
-  patchCommitted: z.boolean().optional(),
-  patchRolledBack: z.boolean().optional(),
-  error: z.string().optional()
-}) satisfies z.ZodType<DelegateTaskResult>
-
-function parseDelegateTaskResult(content: string): DelegateTaskResult | undefined {
-  try {
-    const parsed = DelegateTaskResultSchema.safeParse(JSON.parse(content))
-    return parsed.success ? parsed.data : undefined
-  } catch {
-    return undefined
-  }
-}
-
 export {
   BuiltInSubagentRoleSchema,
   buildSpawnAgentDeclarationSchema,
-  DelegateTaskInputSchema,
-  DelegateTaskResultSchema,
   ForegroundSendAgentDeclarationSchema,
   ManagedSendAgentInputSchema,
   ManagedSpawnAgentDeclarationSchema,
   ManagedSpawnAgentSpecSchema,
   ManagedWaitAgentsInputSchema,
-  parseDelegateTaskResult,
   SendAgentInputSchema,
   type SpawnAgentDeclarationOptions,
   SpawnAgentInputSchema,
@@ -617,7 +496,6 @@ export {
   StopAgentInputSchema,
   SubagentBudgetSnapshotSchema,
   SubagentContextModeSchema,
-  SubagentControlCommandSchema,
   SubagentDelegationCapabilitySchema,
   SubagentEventKindSchema,
   SubagentEventRecordSchema,
@@ -634,7 +512,6 @@ export {
   SubagentRoleIdSchema,
   SubagentRunRecordSchema,
   SubagentRunStateSchema,
-  SubagentStatusSchema,
   SubagentStreamDeltaKindSchema,
   SubagentStreamEventSchema,
   SubagentUsageSchema,

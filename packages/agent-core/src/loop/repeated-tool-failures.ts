@@ -237,4 +237,4 @@ class RepeatedToolFailures {
 
 class ToolLoopError extends Error {}
 
-export { RepeatedToolFailures, ToolLoopError, stableStringify, toolRequestKey }
+export { RepeatedToolFailures, ToolLoopError, toolRequestKey }

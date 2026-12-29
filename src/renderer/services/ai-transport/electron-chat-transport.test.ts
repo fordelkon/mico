@@ -321,8 +321,8 @@ describe('ElectronChatTransport', () => {
         { type: 'text', text: 'Review this file.' },
         { type: 'document', name: 'index.ts', text: 'export {}' }
       ])
-      expect(api.startedRequests[0]?.retry).toBe(
-        trigger === 'regenerate-message' ? true : undefined
+      expect(api.startedRequests[0]?.source).toEqual(
+        trigger === 'regenerate-message' ? { kind: 'retry', runId: 'failed-run' } : undefined
       )
       await stream.cancel()
     }
@@ -565,6 +565,36 @@ describe('ElectronChatTransport', () => {
 
     await expect(reader.read()).rejects.toThrow('Unable to start chat. Please try again.')
     expect(api.unsubscribeCount).toBe(1)
+  })
+
+  it('user waits when a nested call needs approval, then progress tracks its parent until settlement', async () => {
+    const { api, transport } = createTransport()
+    const reader = (await transport.sendMessages(sendOptions)).getReader()
+    const nestedCall = { toolCallId: 'child', toolName: 'Write', phase: 'paused_approval' }
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: {
+          toolCallId: 'parent',
+          toolName: 'RunCode',
+          stream: 'preview',
+          delta: '',
+          nestedCall
+        }
+      }
+    })
+    expect(getToolLiveOutput('parent')?.nestedCall).toEqual(nestedCall)
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'tool-output-available', toolCallId: 'parent', output: 'done' }
+    })
+    expect(getToolLiveOutput('parent')).toBeUndefined()
+    api.emit({ type: 'finish', requestId })
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'tool-output-available' } })
+    await expect(reader.read()).resolves.toMatchObject({ done: true })
   })
 
   it('user streams data-tool-output-delta chunks when a command runs, then output routes to tool-output-store and clears on settlement', async () => {

@@ -12,7 +12,7 @@
 
 ## 决策
 
-Provider 适配器和无策略模型循环保持独立于 Node 与 Electron。运行在 Node 中的编程代理通过端口接收存储和策略。桌面 `SessionHost` 为 `CodingAgent` 提供 SQLite 存储。无头入口 `createAgentSession` 通过内部 `AgentHost` 适配同一运行时，使用内存存储和可选的 JSONL 历史。独立评测包调用公开会话工厂。
+Provider 适配器和无策略模型循环保持独立于 Node 与 Electron。运行在 Node 中的编程代理通过端口接收存储和策略。桌面 `SessionHost` 为 `CodingAgent` 提供 SQLite 存储。无头入口 `createAgentSession` 直接将同一运行时适配为 `AgentSession`，使用内存存储和可选的 JSONL 历史。独立评测包调用公开会话工厂。
 
 ## 影响
 
@@ -24,4 +24,4 @@ Provider 适配器和无策略模型循环保持独立于 Node 与 Electron。�
 
 ## 源码依据
 
-[`SessionHost`](../../src/main/ai/session/session-host.ts) · [`CodingAgent`](../../packages/coding-agent/src/runtime/coding-agent.ts) · [`createAgentSession`](../../packages/coding-agent/src/presets/create-agent-session.ts) · [`AgentHost`](../../packages/coding-agent/src/runtime/agent-host.ts) · [`SessionStore`](../../packages/coding-agent/src/ports/index.ts) · [`createTestHarness`](../../packages/eval/src/test-harness.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
+[`SessionHost`](../../src/main/ai/session/session-host.ts) · [`CodingAgent`](../../packages/coding-agent/src/runtime/coding-agent.ts) · [`createAgentSession`](../../packages/coding-agent/src/presets/create-agent-session.ts) · [`AgentSession`](../../packages/coding-agent/src/runtime/agent-session.ts) · [`SessionStore`](../../packages/coding-agent/src/ports/index.ts) · [`createTestHarness`](../../packages/coding-agent/src/testing.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
