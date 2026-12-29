@@ -13,9 +13,11 @@ import {
   getSelectedSubagentId,
   getSessionActiveSubagents,
   getSessionBubbledApprovals,
+  getSessionSubagentTree,
   getSubagentDetail,
   getSubagentLiveActivity,
   getSubagentRun,
+  getSubagentTailPreview,
   hydrateSubagentDetail,
   isRunActive,
   loadSessionSubagents,
@@ -35,12 +37,15 @@ import {
   useSessionSubagentTree,
   useSubagentAwaitingApprovalSessionIds,
   useSubagentByToolCall,
+  useSubagentDeltas,
   useSubagentDetail,
+  useSubagentDetailMeta,
   useSubagentEventSync,
   useSubagentEvents,
   useSubagentLiveActivity,
   useSubagentRunsByIds,
   useSubagentsByToolCall,
+  useSubagentTailPreview,
   useSubagentThinking,
   wrapUpSubagent
 } from './subagent-store'
@@ -1224,18 +1229,25 @@ describe('subagent-store', () => {
     expect(settled.recentTools.map((tool) => tool.toolCallId)).toEqual(['tc-bash', 'tc-read'])
   })
 
-  it('user subscribes to live activity when deltas stream, then non-material updates skip rerenders and material deltas coalesce', () => {
+  it('user subscribes to live activity when stdout streams, then headline skips rerenders and tail coalesces', () => {
     const run = createRun({ runId: 'coalesce-act', state: 'running', updatedAt: 1_000 })
     const { sessionId, runId } = run
     let activityRenders = 0
+    let tailRenders = 0
 
     const hook = renderHook(() => {
       activityRenders += 1
       return useSubagentLiveActivity(sessionId, runId)
     })
+    const tailHook = renderHook(() => {
+      tailRenders += 1
+      return useSubagentTailPreview(sessionId, runId)
+    })
 
     expect(hook.result.current).toBe(EMPTY_SUBAGENT_LIVE_ACTIVITY)
+    expect(tailHook.result.current).toBeNull()
     expect(activityRenders).toBe(1)
+    expect(tailRenders).toBe(1)
 
     act(() => {
       applySubagentEvent({ type: 'subagent.upsert', sessionId, run })
@@ -1255,8 +1267,9 @@ describe('subagent-store', () => {
     })
     expect(hook.result.current.headline).toBe('Running vitest')
     const rendersAfterToolStart = activityRenders
+    const tailRendersAfterToolStart = tailRenders
 
-    // Reasoning delta during an active tool does not change liveActivity -> zero rerenders.
+    // Reasoning delta during an active tool does not change liveActivity or tailPreview -> zero rerenders.
     act(() => {
       applySubagentEvent({
         type: 'subagent.delta',
@@ -1270,8 +1283,9 @@ describe('subagent-store', () => {
       flushSubagentDeltaNotifications()
     })
     expect(activityRenders).toBe(rendersAfterToolStart)
+    expect(tailRenders).toBe(tailRendersAfterToolStart)
 
-    // Material stdout deltas coalesce into a single flush notification.
+    // Tool stdout deltas only update tailPreview: useSubagentLiveActivity stays at 0 extra renders while useSubagentTailPreview coalesces into 1 render.
     act(() => {
       applySubagentEvent({
         type: 'subagent.delta',
@@ -1295,14 +1309,18 @@ describe('subagent-store', () => {
       })
       flushSubagentDeltaNotifications()
     })
-    expect(hook.result.current.tailPreview).toBe('step 2')
-    expect(activityRenders).toBe(rendersAfterToolStart + 1)
+    expect(getSubagentLiveActivity(sessionId, runId).tailPreview).toBe('step 2')
+    expect(getSubagentTailPreview(sessionId, runId)).toBe('step 2')
+    expect(tailHook.result.current).toBe('step 2')
+    expect(tailRenders).toBe(tailRendersAfterToolStart + 1)
+    expect(activityRenders).toBe(rendersAfterToolStart)
 
     // Removing the run notifies subscribers and resets back to idle.
     act(() => {
       applySubagentEvent({ type: 'subagent.removed', sessionId, subagentRunId: runId })
     })
     expect(hook.result.current).toBe(EMPTY_SUBAGENT_LIVE_ACTIVITY)
+    expect(tailHook.result.current).toBeNull()
   })
 
   it('user queries active subagents when a session has mixed run states, then active and attention runs return sorted and reference-stable', () => {
@@ -1416,5 +1434,105 @@ describe('subagent-store', () => {
       }
     })
     expect(getSubagentDetail(running.sessionId, running.runId)?.hydratedStepsUsed).toBeUndefined()
+  })
+
+  it('user runs 8 streaming workers when 200 deltas arrive, then one frame flushes and metadata stays quiet', () => {
+    const callbacks: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      callbacks.push(cb)
+      return callbacks.length
+    })
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(() => undefined)
+
+    const sessionId = 'session-swarm'
+    const workers = Array.from({ length: 8 }, (_, index) =>
+      createRun({
+        sessionId,
+        runId: `worker-${index}`,
+        title: `Worker ${index}`,
+        state: 'running',
+        updatedAt: 1_000 + index
+      })
+    )
+
+    act(() => {
+      for (const worker of workers) {
+        applySubagentEvent({ type: 'subagent.upsert', sessionId, run: worker })
+      }
+    })
+
+    const initialTree = getSessionSubagentTree(sessionId)
+    expect(initialTree).toHaveLength(8)
+    const untouchedNodeRef = initialTree.find((node) => node.run.runId === 'worker-0')
+    expect(untouchedNodeRef).toBeDefined()
+
+    let metaRenders = 0
+    let deltaRenders = 0
+    const metaHook = renderHook(() => {
+      metaRenders += 1
+      return useSubagentDetailMeta(sessionId, 'worker-3')
+    })
+    const deltaHook = renderHook(() => {
+      deltaRenders += 1
+      return useSubagentDeltas(sessionId, 'worker-3')
+    })
+
+    // Seed initial text delta so hasLiveText flips false -> true once.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId,
+        subagentRunId: 'worker-3',
+        stream: 'text',
+        step: 1,
+        delta: 'seed ',
+        timestamp: 2_000
+      })
+      callbacks.pop()?.(16)
+    })
+    expect(metaHook.result.current?.hasLiveText).toBe(true)
+    const steadyStateMetaRenders = metaRenders
+    const steadyStateDeltaRenders = deltaRenders
+
+    // Stream 200 deltas across all 8 workers within a single animation frame.
+    act(() => {
+      for (let i = 0; i < 200; i += 1) {
+        const targetWorker = workers[i % 8]
+        applySubagentEvent({
+          type: 'subagent.delta',
+          sessionId,
+          subagentRunId: targetWorker.runId,
+          stream: 'text',
+          step: 1,
+          delta: `t${i} `,
+          timestamp: 2_100 + i
+        })
+      }
+    })
+
+    // Only a single rAF callback was scheduled, and zero subscriber renders occurred pre-flush.
+    expect(callbacks).toHaveLength(1)
+    expect(metaRenders).toBe(steadyStateMetaRenders)
+    expect(deltaRenders).toBe(steadyStateDeltaRenders)
+
+    act(() => {
+      callbacks[0](32)
+    })
+
+    // useSubagentDetailMeta stayed at 0 steady-state rerenders, while useSubagentDeltas rendered once.
+    expect(metaRenders).toBe(steadyStateMetaRenders)
+    expect(deltaRenders).toBe(steadyStateDeltaRenders + 1)
+    expect(deltaHook.result.current.text).toContain('t195 ')
+
+    // Updating worker-7 preserves Object.is node reference for untouched worker-0 in buildSessionTree.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.upsert',
+        sessionId,
+        run: { ...workers[7], updatedAt: 9_999 }
+      })
+    })
+    const updatedTree = getSessionSubagentTree(sessionId)
+    expect(updatedTree.find((node) => node.run.runId === 'worker-0')).toBe(untouchedNodeRef)
   })
 })

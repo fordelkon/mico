@@ -243,7 +243,10 @@ function createChatSessionInstance(
 
   const chat = new Chat<MicoUIMessage>({
     id: conversationId,
-    messages: toUiMessages(messages, receipts),
+    messages: toUiMessages(messages, receipts, {
+      conversationId,
+      branchId: conversation.branchId
+    }),
     transport,
     onFinish: ({ isError, isAbort, isDisconnect }) => {
       if (!sessionsMap.get(conversationId)?.stopping) steering.reconcile()

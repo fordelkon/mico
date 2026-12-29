@@ -90,7 +90,11 @@ async function reconcileSessionRecovery(
     }
     instance.restoreDraft = undefined
     instance.modelEntryId ??= persisted.defaultProfile?.modelEntryId ?? null
-    instance.chat.messages = toUiMessages(persisted.messages, persisted.steering)
+    instance.chat.messages = toUiMessages(persisted.messages, persisted.steering, {
+      conversationId,
+      branchId: instance.conversation.branchId,
+      existingMessages: instance.chat.messages
+    })
     for (const receipt of persisted.steering ?? []) instance.steering.receive(receipt)
     instance.recovery = persisted.recovery
     instance.recoveryNeedsRefresh = false

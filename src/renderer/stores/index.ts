@@ -33,6 +33,12 @@ export {
   useSessionModes
 } from './approval-grants-store'
 export {
+  getClockNow,
+  resetClockStoreForTests,
+  subscribeClockTick,
+  useSharedClockNow
+} from './clock-store'
+export {
   applyCodeModeEvent,
   type CodeModeApprovalPause,
   type CodeModeConsoleLine,
@@ -86,11 +92,14 @@ export {
   getSessionSubagentTree,
   getSubagentAwaitingApprovalSessionIds,
   getSubagentByToolCall,
+  getSubagentDeltas,
   getSubagentDetail,
+  getSubagentDetailMeta,
   getSubagentEvents,
   getSubagentLiveActivity,
   getSubagentRun,
   getSubagentsByToolCall,
+  getSubagentTailPreview,
   getSubagentThinking,
   hydrateSubagentDetail,
   isRunActive,
@@ -105,6 +114,7 @@ export {
   resumeSubagent,
   type SubagentDetailDeltas,
   type SubagentDetailEntry,
+  type SubagentDetailMeta,
   type SubagentLiveActivity,
   type SubagentLivePhase,
   type SubagentRecentToolItem,
@@ -121,13 +131,16 @@ export {
   useSessionSubagentTree,
   useSubagentAwaitingApprovalSessionIds,
   useSubagentByToolCall,
+  useSubagentDeltas,
   useSubagentDetail,
+  useSubagentDetailMeta,
   useSubagentEventSync,
   useSubagentEvents,
   useSubagentLiveActivity,
   useSubagentRun,
   useSubagentRunsByIds,
   useSubagentsByToolCall,
+  useSubagentTailPreview,
   useSubagentThinking,
   wrapUpSubagent
 } from './subagent-store'
@@ -159,6 +172,7 @@ export {
   MAX_TRACKED_TOOL_OUTPUTS,
   resetToolOutputStoreForTests,
   subscribeToolLiveOutput,
+  TOOL_OUTPUT_SLAB_CHARS,
   type ToolLiveOutput,
   type ToolLiveOutputChunk,
   type ToolOutputStreamKind,

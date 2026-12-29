@@ -4,6 +4,7 @@ import type {
   CodeModeInnerCallRecord,
   CodeModeMetrics
 } from '@mico/protocol'
+import { createFrameBatcher } from '@renderer/lib'
 import * as React from 'react'
 
 const MAX_CODE_MODE_RUNS = 64
@@ -47,7 +48,6 @@ const summariesByToolCallId = new Map<string, CodeModeRunSummary>()
 const listenersByToolCallId = new Map<string, Set<() => void>>()
 const summaryListenersByToolCallId = new Map<string, Set<() => void>>()
 const pendingConsoleNotifyIds = new Set<string>()
-let consoleNotifyFrameId: number | null = null
 
 function emitKeyed(map: Map<string, Set<() => void>>, toolCallId: string): void {
   const listeners = map.get(toolCallId)
@@ -67,11 +67,7 @@ function emitToolCallSummary(toolCallId: string): void {
   emitKeyed(summaryListenersByToolCallId, toolCallId)
 }
 
-function flushCodeModeConsoleNotifications(): void {
-  if (consoleNotifyFrameId !== null) {
-    globalThis.cancelAnimationFrame?.(consoleNotifyFrameId)
-    consoleNotifyFrameId = null
-  }
+function drainCodeModeConsoleNotifications(): void {
   if (pendingConsoleNotifyIds.size === 0) return
   const ids = Array.from(pendingConsoleNotifyIds)
   pendingConsoleNotifyIds.clear()
@@ -80,19 +76,15 @@ function flushCodeModeConsoleNotifications(): void {
   }
 }
 
+const consoleNotifyBatcher = createFrameBatcher(drainCodeModeConsoleNotifications)
+
+function flushCodeModeConsoleNotifications(): void {
+  consoleNotifyBatcher.flush()
+}
+
 function scheduleConsoleNotify(toolCallId: string): void {
-  const scheduleFrame = globalThis.requestAnimationFrame
-  if (!scheduleFrame) {
-    emitToolCall(toolCallId)
-    return
-  }
   pendingConsoleNotifyIds.add(toolCallId)
-  if (consoleNotifyFrameId === null) {
-    consoleNotifyFrameId = scheduleFrame(() => {
-      consoleNotifyFrameId = null
-      flushCodeModeConsoleNotifications()
-    })
-  }
+  consoleNotifyBatcher.schedule()
 }
 
 function toRunSummary(state: CodeModeRunState): CodeModeRunSummary {
@@ -409,10 +401,7 @@ function useCodeModeRunSummary(
 
 /** Test-only seam to clear live Code Mode state across Vitest cases without `vi.mock`. */
 function resetCodeModeStoreForTests(): void {
-  if (consoleNotifyFrameId !== null) {
-    globalThis.cancelAnimationFrame?.(consoleNotifyFrameId)
-    consoleNotifyFrameId = null
-  }
+  consoleNotifyBatcher.cancel()
   pendingConsoleNotifyIds.clear()
   const affectedRunIds = new Set<string>([
     ...runsByToolCallId.keys(),

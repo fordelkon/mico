@@ -7,6 +7,7 @@ import {
   toolLabel
 } from '@mico/protocol'
 import { getDesktopApi, useIpcEvent } from '@renderer/api'
+import { createFrameBatcher } from '@renderer/lib'
 import type {
   AgentsAbortRequest,
   AgentsDiscardWorktreeRequest,
@@ -33,6 +34,7 @@ const MAX_LIVE_TOOL_OUTPUT_ENTRIES = 16
 const MAX_RECENT_TOOLS = 6
 const MAX_TAIL_PREVIEW_CHARS = 140
 const MAX_LIVE_HEADLINE_CHARS = 120
+const TAIL_PREVIEW_FAST_SCAN_WINDOW = 2048
 
 const LIVE_TOOL_VERBS: Readonly<Record<string, string>> = Object.freeze({
   Read: 'Reading',
@@ -141,6 +143,31 @@ type SubagentDetailEntry = {
   readonly worktreeDiffError: string | null
 }
 
+type SubagentDetailMeta = Omit<SubagentDetailEntry, 'deltas' | 'liveActivity'> & {
+  readonly hasLiveText?: boolean
+  readonly hasLiveReasoning?: boolean
+}
+
+type DirtyToolLiveOutputBuffer = {
+  preview: string
+  stdout: string
+  stderr: string
+  lastStream: 'stdout' | 'stderr' | 'preview'
+}
+
+type DirtySubagentDeltaBuffer = {
+  sessionId: string
+  text: string
+  reasoning: string
+  output: string
+  stdout: string
+  stderr: string
+  preview: string
+  byToolCallId: Map<string, DirtyToolLiveOutputBuffer>
+  lastStep: number
+  updatedAt: number
+}
+
 type BubbledSubagentApproval = {
   readonly approvalId: string
   readonly sessionId: string
@@ -230,6 +257,9 @@ const runIdByToolCallId = new Map<string, string>()
 const runIdsByToolCallId = new Map<string, readonly string[]>()
 const runsByToolCallCache = new Map<string, readonly SubagentRunRecord[]>()
 const detailsByRunId = new Map<string, SubagentDetailEntry>()
+const detailMetaByRunId = new Map<string, SubagentDetailMeta>()
+const headlineActivityByRunId = new Map<string, SubagentLiveActivity>()
+const dirtyDeltasByRunId = new Map<string, DirtySubagentDeltaBuffer>()
 const detailEventIdsByRunId = new Map<string, Set<string>>()
 const livePermissionsBySession = new Map<string, readonly ToolPermissionData[]>()
 const bubbledApprovalsBySession = new Map<string, readonly BubbledSubagentApproval[]>()
@@ -237,6 +267,7 @@ const selectedRunIdBySession = new Map<string, string | null>()
 
 const summaryCacheBySession = new Map<string, SubagentSessionSummary>()
 const treeCacheBySession = new Map<string, readonly SubagentTreeNode[]>()
+const treeNodesBySession = new Map<string, ReadonlyMap<string, SubagentTreeNode>>()
 const activeRunsCacheBySession = new Map<string, readonly SubagentRunRecord[]>()
 const fallbackLiveActivityByRun = new WeakMap<SubagentRunRecord, SubagentLiveActivity>()
 let awaitingApprovalSessionIdsCache: ReadonlySet<string> = EMPTY_SESSION_ID_SET
@@ -247,57 +278,72 @@ const inFlightWorktreeDiffByRunId = new Map<string, Promise<AgentsWorktreeDiffRe
 
 const sessionSummaryListeners = new Map<string, Set<() => void>>()
 const sessionTreeListeners = new Map<string, Set<() => void>>()
+const sessionActiveRunsListeners = new Map<string, Set<() => void>>()
 const toolCallListeners = new Map<string, Set<() => void>>()
 const runListeners = new Map<string, Set<() => void>>()
 const detailListeners = new Map<string, Set<() => void>>()
+const detailMetaListeners = new Map<string, Set<() => void>>()
+const detailDeltaListeners = new Map<string, Set<() => void>>()
 const detailEventsListeners = new Map<string, Set<() => void>>()
 const detailThinkingListeners = new Map<string, Set<() => void>>()
 const detailActivityListeners = new Map<string, Set<() => void>>()
+const detailTailPreviewListeners = new Map<string, Set<() => void>>()
 const selectedRunListeners = new Map<string, Set<() => void>>()
 const bubbledApprovalListeners = new Map<string, Set<() => void>>()
 const awaitingApprovalSessionListeners = new Set<() => void>()
 
 const pendingDeltaNotifyRunIds = new Set<string>()
+const pendingDetailMetaNotifyRunIds = new Set<string>()
+const pendingDeltaStreamNotifyRunIds = new Set<string>()
 const pendingActivityNotifyRunIds = new Set<string>()
-let deltaNotifyFrameId: number | null = null
+const pendingTailPreviewNotifyRunIds = new Set<string>()
 
-function flushSubagentDeltaNotifications(): void {
-  if (deltaNotifyFrameId !== null) {
-    globalThis.cancelAnimationFrame?.(deltaNotifyFrameId)
-    deltaNotifyFrameId = null
+function drainSubagentDeltaNotifications(): void {
+  if (dirtyDeltasByRunId.size > 0) {
+    for (const runId of Array.from(dirtyDeltasByRunId.keys())) {
+      materializeDirtySubagentDelta(runId)
+    }
   }
-  if (pendingDeltaNotifyRunIds.size === 0 && pendingActivityNotifyRunIds.size === 0) return
+  if (
+    pendingDeltaNotifyRunIds.size === 0 &&
+    pendingDetailMetaNotifyRunIds.size === 0 &&
+    pendingDeltaStreamNotifyRunIds.size === 0 &&
+    pendingActivityNotifyRunIds.size === 0 &&
+    pendingTailPreviewNotifyRunIds.size === 0
+  ) {
+    return
+  }
   const detailRunIds = Array.from(pendingDeltaNotifyRunIds)
+  const metaRunIds = Array.from(pendingDetailMetaNotifyRunIds)
+  const deltaStreamRunIds = Array.from(pendingDeltaStreamNotifyRunIds)
   const activityRunIds = Array.from(pendingActivityNotifyRunIds)
+  const tailPreviewRunIds = Array.from(pendingTailPreviewNotifyRunIds)
   pendingDeltaNotifyRunIds.clear()
+  pendingDetailMetaNotifyRunIds.clear()
+  pendingDeltaStreamNotifyRunIds.clear()
   pendingActivityNotifyRunIds.clear()
+  pendingTailPreviewNotifyRunIds.clear()
   for (const runId of detailRunIds) {
     emitKeyed(detailListeners, runId)
+  }
+  for (const runId of metaRunIds) {
+    emitKeyed(detailMetaListeners, runId)
+  }
+  for (const runId of deltaStreamRunIds) {
+    emitKeyed(detailDeltaListeners, runId)
   }
   for (const runId of activityRunIds) {
     emitKeyed(detailActivityListeners, runId)
   }
+  for (const runId of tailPreviewRunIds) {
+    emitKeyed(detailTailPreviewListeners, runId)
+  }
 }
 
-function scheduleDeltaDetailNotify(runId: string, notifyActivity = false): void {
-  const scheduleFrame = globalThis.requestAnimationFrame
-  if (!scheduleFrame) {
-    emitKeyed(detailListeners, runId)
-    if (notifyActivity) {
-      emitKeyed(detailActivityListeners, runId)
-    }
-    return
-  }
-  pendingDeltaNotifyRunIds.add(runId)
-  if (notifyActivity) {
-    pendingActivityNotifyRunIds.add(runId)
-  }
-  if (deltaNotifyFrameId === null) {
-    deltaNotifyFrameId = scheduleFrame(() => {
-      deltaNotifyFrameId = null
-      flushSubagentDeltaNotifications()
-    })
-  }
+const deltaNotifyBatcher = createFrameBatcher(drainSubagentDeltaNotifications)
+
+function flushSubagentDeltaNotifications(): void {
+  deltaNotifyBatcher.flush()
 }
 
 function toolCallKey(sessionId: string, toolCallId: string): string {
@@ -490,11 +536,26 @@ function compareTreeNodes(left: SubagentTreeNode, right: SubagentTreeNode): numb
   return compareRecency(left.run, right.run)
 }
 
+function areTreeNodeListsEqual(
+  left: readonly SubagentTreeNode[] | undefined,
+  right: readonly SubagentTreeNode[]
+): boolean {
+  if (!left || left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
 function buildSessionTree(
+  sessionId: string,
   runs: ReadonlyMap<string, SubagentRunRecord> | undefined
 ): readonly SubagentTreeNode[] {
   if (!runs || runs.size === 0) return EMPTY_TREE
 
+  const prevNodes = treeNodesBySession.get(sessionId)
+  const prevTree = treeCacheBySession.get(sessionId)
+  const nextNodes = new Map<string, SubagentTreeNode>()
   const childrenByParentId = new Map<string, SubagentRunRecord[]>()
   const rootRuns: SubagentRunRecord[] = []
 
@@ -533,12 +594,26 @@ function buildSessionTree(
       children.sort(compareTreeNodes)
     }
 
-    return Object.freeze({
+    const prevNode = prevNodes?.get(run.runId)
+    if (
+      prevNode &&
+      prevNode.run === run &&
+      prevNode.depth === depth &&
+      prevNode.effectivePriority === effectivePriority &&
+      areTreeNodeListsEqual(prevNode.children, children)
+    ) {
+      nextNodes.set(run.runId, prevNode)
+      return prevNode
+    }
+
+    const node: SubagentTreeNode = Object.freeze({
       run,
       depth,
-      children: Object.freeze(children),
+      children: children.length === 0 ? EMPTY_TREE : Object.freeze(children),
       effectivePriority
     })
+    nextNodes.set(run.runId, node)
+    return node
   }
 
   const roots = rootRuns.map((run) => buildNode(run, 0))
@@ -549,6 +624,10 @@ function buildSessionTree(
     }
   }
   roots.sort(compareTreeNodes)
+  treeNodesBySession.set(sessionId, nextNodes)
+  if (prevTree && areTreeNodeListsEqual(prevTree, roots)) {
+    return prevTree
+  }
   return Object.freeze(roots)
 }
 
@@ -781,17 +860,37 @@ function truncateCleanText(text: string, maxChars: number): string {
   return `${text.slice(0, cut).trimEnd()}…`
 }
 
-function extractTailPreview(text: string): string | null {
-  if (!text) return null
-  const stripped = stripAnsiSequences(text)
-  const lines = stripped.split(/\r?\n/)
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const cleaned = lines[index].replace(/\s+/g, ' ').trim()
+function extractTailPreviewFromSlice(slice: string): string | null {
+  if (!slice) return null
+  const stripped = stripAnsiSequences(slice)
+  let end = stripped.length
+  while (end > 0) {
+    const lineStart = stripped.lastIndexOf('\n', end - 1)
+    const rawLine = stripped.slice(lineStart + 1, end)
+    const cleaned = rawLine.replace(/\s+/g, ' ').trim()
     if (cleaned) {
       return truncateCleanText(cleaned, MAX_TAIL_PREVIEW_CHARS)
     }
+    if (lineStart < 0) break
+    end = lineStart
   }
   return null
+}
+
+function extractTailPreview(text: string): string | null {
+  if (!text) return null
+  if (text.length <= TAIL_PREVIEW_FAST_SCAN_WINDOW) {
+    return extractTailPreviewFromSlice(text)
+  }
+  const windowStart = text.length - TAIL_PREVIEW_FAST_SCAN_WINDOW
+  const nextNewline = text.indexOf('\n', windowStart)
+  if (nextNewline >= 0 && nextNewline < text.length - 1) {
+    const aligned = extractTailPreviewFromSlice(text.slice(nextNewline + 1))
+    if (aligned) return aligned
+  }
+  const fromWindow = extractTailPreviewFromSlice(text.slice(windowStart))
+  if (fromWindow) return fromWindow
+  return extractTailPreviewFromSlice(text)
 }
 
 function stripLeadingPrefix(target: string, prefix: string): string {
@@ -890,7 +989,6 @@ function areLiveActivitiesEqual(left: SubagentLiveActivity, right: SubagentLiveA
   return (
     left.phase === right.phase &&
     left.headline === right.headline &&
-    left.tailPreview === right.tailPreview &&
     left.activeToolCount === right.activeToolCount &&
     left.retryAttempt === right.retryAttempt &&
     left.retryMaxAttempts === right.retryMaxAttempts &&
@@ -1313,6 +1411,56 @@ function computeSessionActiveRuns(
   return Object.freeze(active)
 }
 
+function toDetailMeta(entry: SubagentDetailEntry): SubagentDetailMeta {
+  return Object.freeze({
+    sessionId: entry.sessionId,
+    runId: entry.runId,
+    run: entry.run,
+    events: entry.events,
+    transcript: entry.transcript,
+    hydratedStepsUsed: entry.hydratedStepsUsed,
+    settledDeltasFallback: entry.settledDeltasFallback,
+    thinking: entry.thinking,
+    hasHistory: entry.hasHistory,
+    resumeUnavailableReason: entry.resumeUnavailableReason,
+    loading: entry.loading,
+    loaded: entry.loaded,
+    error: entry.error,
+    worktreeDiff: entry.worktreeDiff,
+    worktreeDiffLoading: entry.worktreeDiffLoading,
+    worktreeDiffError: entry.worktreeDiffError,
+    hasLiveText: Boolean(entry.deltas.text || entry.deltas.output),
+    hasLiveReasoning: Boolean(entry.deltas.reasoning)
+  })
+}
+
+function areDetailMetasEqual(
+  left: SubagentDetailMeta | undefined,
+  right: SubagentDetailMeta
+): boolean {
+  if (!left) return false
+  return (
+    left.sessionId === right.sessionId &&
+    left.runId === right.runId &&
+    left.run === right.run &&
+    left.events === right.events &&
+    left.transcript === right.transcript &&
+    left.hydratedStepsUsed === right.hydratedStepsUsed &&
+    left.settledDeltasFallback === right.settledDeltasFallback &&
+    left.thinking === right.thinking &&
+    left.hasHistory === right.hasHistory &&
+    left.resumeUnavailableReason === right.resumeUnavailableReason &&
+    left.loading === right.loading &&
+    left.loaded === right.loaded &&
+    left.error === right.error &&
+    left.worktreeDiff === right.worktreeDiff &&
+    left.worktreeDiffLoading === right.worktreeDiffLoading &&
+    left.worktreeDiffError === right.worktreeDiffError &&
+    left.hasLiveText === right.hasLiveText &&
+    left.hasLiveReasoning === right.hasLiveReasoning
+  )
+}
+
 function setDetailEntryLru(
   runId: string,
   entry: SubagentDetailEntry,
@@ -1320,19 +1468,40 @@ function setDetailEntryLru(
 ): void {
   const previous = detailsByRunId.get(runId)
   const eventsChanged = previous?.events !== entry.events
+  const deltasChanged = previous?.deltas !== entry.deltas
   const thinkingChanged = Boolean(previous?.thinking) !== Boolean(entry.thinking)
-  const prevActivity =
-    previous?.liveActivity ?? getFallbackLiveActivity(getSubagentRun(entry.sessionId, runId))
-  const activityChanged = !areLiveActivitiesEqual(prevActivity, entry.liveActivity)
+  const fallbackActivity = getFallbackLiveActivity(getSubagentRun(entry.sessionId, runId))
+  const prevHeadlineActivity = headlineActivityByRunId.get(runId) ?? fallbackActivity
+  const activityChanged = !areLiveActivitiesEqual(prevHeadlineActivity, entry.liveActivity)
+  const nextHeadlineActivity = activityChanged ? entry.liveActivity : prevHeadlineActivity
+  headlineActivityByRunId.set(runId, nextHeadlineActivity)
+
+  const prevTailPreview = previous
+    ? previous.liveActivity.tailPreview
+    : fallbackActivity.tailPreview
+  const tailPreviewChanged = prevTailPreview !== entry.liveActivity.tailPreview
+
   const stabilizedEntry =
-    !activityChanged && prevActivity !== entry.liveActivity
-      ? Object.freeze({ ...entry, liveActivity: prevActivity })
+    !activityChanged &&
+    !tailPreviewChanged &&
+    previous?.liveActivity !== undefined &&
+    previous.liveActivity !== entry.liveActivity
+      ? Object.freeze({ ...entry, liveActivity: previous.liveActivity })
       : entry
+
+  const prevMeta = detailMetaByRunId.get(runId)
+  const candidateMeta = toDetailMeta(stabilizedEntry)
+  const metaChanged = !areDetailMetasEqual(prevMeta, candidateMeta)
+  if (metaChanged) {
+    detailMetaByRunId.set(runId, candidateMeta)
+  }
 
   detailsByRunId.delete(runId)
   detailsByRunId.set(runId, stabilizedEntry)
 
-  const evictedEntries: Array<[string, SubagentDetailEntry | undefined]> = []
+  const evictedEntries: Array<
+    [string, SubagentDetailEntry | undefined, SubagentLiveActivity | undefined]
+  > = []
   while (detailsByRunId.size > MAX_HYDRATED_DETAILS) {
     let victim: string | undefined
     for (const candidate of detailsByRunId.keys()) {
@@ -1352,22 +1521,51 @@ function setDetailEntryLru(
     }
     if (victim === undefined) break
     const evictedEntry = detailsByRunId.get(victim)
+    const evictedHeadline = headlineActivityByRunId.get(victim)
     detailsByRunId.delete(victim)
+    detailMetaByRunId.delete(victim)
+    headlineActivityByRunId.delete(victim)
+    dirtyDeltasByRunId.delete(victim)
     detailEventIdsByRunId.delete(victim)
     pendingDeltaNotifyRunIds.delete(victim)
+    pendingDetailMetaNotifyRunIds.delete(victim)
+    pendingDeltaStreamNotifyRunIds.delete(victim)
     pendingActivityNotifyRunIds.delete(victim)
-    evictedEntries.push([victim, evictedEntry])
+    pendingTailPreviewNotifyRunIds.delete(victim)
+    evictedEntries.push([victim, evictedEntry, evictedHeadline])
   }
 
   if (options?.deltaOnly) {
-    scheduleDeltaDetailNotify(runId, activityChanged)
+    pendingDeltaNotifyRunIds.add(runId)
+    if (deltasChanged) {
+      pendingDeltaStreamNotifyRunIds.add(runId)
+    }
+    if (metaChanged) {
+      pendingDetailMetaNotifyRunIds.add(runId)
+    }
+    if (activityChanged) {
+      pendingActivityNotifyRunIds.add(runId)
+    }
+    if (tailPreviewChanged) {
+      pendingTailPreviewNotifyRunIds.add(runId)
+    }
+    deltaNotifyBatcher.schedule()
     if (thinkingChanged) {
       emitKeyed(detailThinkingListeners, runId)
     }
   } else {
+    const hadPendingMeta = pendingDetailMetaNotifyRunIds.delete(runId)
+    const hadPendingDeltas = pendingDeltaStreamNotifyRunIds.delete(runId)
     const hadPendingActivity = pendingActivityNotifyRunIds.delete(runId)
+    const hadPendingTailPreview = pendingTailPreviewNotifyRunIds.delete(runId)
     pendingDeltaNotifyRunIds.delete(runId)
     emitKeyed(detailListeners, runId)
+    if (metaChanged || hadPendingMeta) {
+      emitKeyed(detailMetaListeners, runId)
+    }
+    if (deltasChanged || hadPendingDeltas) {
+      emitKeyed(detailDeltaListeners, runId)
+    }
     if (eventsChanged) {
       emitKeyed(detailEventsListeners, runId)
     }
@@ -1377,16 +1575,24 @@ function setDetailEntryLru(
     if (activityChanged || hadPendingActivity) {
       emitKeyed(detailActivityListeners, runId)
     }
+    if (tailPreviewChanged || hadPendingTailPreview) {
+      emitKeyed(detailTailPreviewListeners, runId)
+    }
   }
 
-  for (const [evictedId, evictedEntry] of evictedEntries) {
+  for (const [evictedId, evictedEntry, evictedHeadline] of evictedEntries) {
     emitKeyed(detailListeners, evictedId)
+    emitKeyed(detailMetaListeners, evictedId)
+    emitKeyed(detailDeltaListeners, evictedId)
     emitKeyed(detailEventsListeners, evictedId)
     emitKeyed(detailThinkingListeners, evictedId)
     if (evictedEntry) {
       const fallback = getFallbackLiveActivity(getSubagentRun(evictedEntry.sessionId, evictedId))
-      if (!areLiveActivitiesEqual(evictedEntry.liveActivity, fallback)) {
+      if (!areLiveActivitiesEqual(evictedHeadline ?? evictedEntry.liveActivity, fallback)) {
         emitKeyed(detailActivityListeners, evictedId)
+      }
+      if (evictedEntry.liveActivity.tailPreview !== fallback.tailPreview) {
+        emitKeyed(detailTailPreviewListeners, evictedId)
       }
     }
   }
@@ -1399,44 +1605,7 @@ function appendBoundedText(base: string, chunk: string, maxChars = MAX_DELTA_STR
   return combined.slice(combined.length - maxChars)
 }
 
-function appendToolLiveOutput(
-  current: Readonly<Record<string, SubagentToolLiveOutput>>,
-  toolCallId: string,
-  stream: 'stdout' | 'stderr' | 'preview',
-  delta: string
-): Readonly<Record<string, SubagentToolLiveOutput>> {
-  const existing = current[toolCallId]
-  const nextEntry: SubagentToolLiveOutput = Object.freeze({
-    preview:
-      stream === 'preview'
-        ? appendBoundedText(existing?.preview ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
-        : (existing?.preview ?? ''),
-    stdout:
-      stream === 'stdout'
-        ? appendBoundedText(existing?.stdout ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
-        : (existing?.stdout ?? ''),
-    stderr:
-      stream === 'stderr'
-        ? appendBoundedText(existing?.stderr ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
-        : (existing?.stderr ?? ''),
-    lastStream: stream
-  })
-
-  const keys = Object.keys(current).filter((key) => key !== toolCallId)
-  const overflow = keys.length + 1 - MAX_LIVE_TOOL_OUTPUT_ENTRIES
-  const keptKeys = overflow > 0 ? keys.slice(overflow) : keys
-  const nextMap: Record<string, SubagentToolLiveOutput> = {}
-  for (const key of keptKeys) {
-    nextMap[key] = current[key]
-  }
-  nextMap[toolCallId] = nextEntry
-  return Object.freeze(nextMap)
-}
-
-// Keep incoming activity in the same bounded cache even before the inspector opens.
-function detailForRun(sessionId: string, runId: string): SubagentDetailEntry {
-  const existing = getSubagentDetail(sessionId, runId)
-  if (existing) return existing
+function createInitialDetailEntry(sessionId: string, runId: string): SubagentDetailEntry {
   const run = getSubagentRun(sessionId, runId)
   return {
     sessionId,
@@ -1453,6 +1622,162 @@ function detailForRun(sessionId: string, runId: string): SubagentDetailEntry {
     worktreeDiffLoading: false,
     worktreeDiffError: null
   }
+}
+
+function freezeDirtyDeltaBuffer(dirty: DirtySubagentDeltaBuffer): SubagentDetailDeltas {
+  let frozenByToolCallId: Readonly<Record<string, SubagentToolLiveOutput>> = EMPTY_TOOL_LIVE_OUTPUTS
+  if (dirty.byToolCallId.size > 0) {
+    const map: Record<string, SubagentToolLiveOutput> = {}
+    for (const [toolCallId, entry] of dirty.byToolCallId.entries()) {
+      map[toolCallId] = Object.freeze({
+        preview: entry.preview,
+        stdout: entry.stdout,
+        stderr: entry.stderr,
+        lastStream: entry.lastStream
+      })
+    }
+    frozenByToolCallId = Object.freeze(map)
+  }
+  return Object.freeze({
+    text: dirty.text,
+    reasoning: dirty.reasoning,
+    output: dirty.output,
+    stdout: dirty.stdout,
+    stderr: dirty.stderr,
+    preview: dirty.preview,
+    byToolCallId: frozenByToolCallId,
+    lastStep: dirty.lastStep,
+    updatedAt: dirty.updatedAt
+  })
+}
+
+function materializeDirtySubagentDelta(runId: string): void {
+  const dirty = dirtyDeltasByRunId.get(runId)
+  if (!dirty) return
+  dirtyDeltasByRunId.delete(runId)
+
+  const existing = detailsByRunId.get(runId)
+  const base =
+    existing && existing.sessionId === dirty.sessionId
+      ? existing
+      : createInitialDetailEntry(dirty.sessionId, runId)
+  const nextDeltas = freezeDirtyDeltaBuffer(dirty)
+  const nextLiveActivity = computeSubagentLiveActivity(base.run, base.events, nextDeltas, false)
+  setDetailEntryLru(
+    runId,
+    Object.freeze({
+      ...base,
+      thinking: false,
+      deltas: nextDeltas,
+      liveActivity: nextLiveActivity
+    }),
+    { deltaOnly: true }
+  )
+}
+
+function bufferSubagentDelta(
+  sessionId: string,
+  runId: string,
+  stream: SubagentDeltaStream,
+  delta: string,
+  step: number,
+  timestamp: number,
+  toolCallId?: string
+): void {
+  let dirty = dirtyDeltasByRunId.get(runId)
+  if (!dirty || dirty.sessionId !== sessionId) {
+    if (
+      !detailsByRunId.has(runId) &&
+      detailsByRunId.size + dirtyDeltasByRunId.size >= MAX_HYDRATED_DETAILS
+    ) {
+      const oldestDirtyKey = dirtyDeltasByRunId.keys().next().value
+      if (oldestDirtyKey !== undefined && oldestDirtyKey !== runId) {
+        materializeDirtySubagentDelta(oldestDirtyKey)
+      }
+    }
+    const existing = detailsByRunId.get(runId)
+    const baseDeltas =
+      existing && existing.sessionId === sessionId && existing.deltas.lastStep === step
+        ? existing.deltas
+        : EMPTY_DELTAS
+    const byToolCallId = new Map<string, DirtyToolLiveOutputBuffer>()
+    for (const [key, item] of Object.entries(baseDeltas.byToolCallId)) {
+      byToolCallId.set(key, {
+        preview: item.preview,
+        stdout: item.stdout,
+        stderr: item.stderr,
+        lastStream: item.lastStream ?? 'stdout'
+      })
+    }
+    dirty = {
+      sessionId,
+      text: baseDeltas.text,
+      reasoning: baseDeltas.reasoning,
+      output: baseDeltas.output,
+      stdout: baseDeltas.stdout,
+      stderr: baseDeltas.stderr,
+      preview: baseDeltas.preview,
+      byToolCallId,
+      lastStep: Math.max(baseDeltas.lastStep, step),
+      updatedAt: Math.max(baseDeltas.updatedAt, timestamp)
+    }
+    dirtyDeltasByRunId.set(runId, dirty)
+  } else if (step !== dirty.lastStep) {
+    dirty.text = ''
+    dirty.reasoning = ''
+    dirty.output = ''
+    dirty.stdout = ''
+    dirty.stderr = ''
+    dirty.preview = ''
+    dirty.byToolCallId.clear()
+    dirty.lastStep = Math.max(0, step)
+    dirty.updatedAt = Math.max(0, timestamp)
+  } else {
+    dirty.lastStep = Math.max(dirty.lastStep, step)
+    dirty.updatedAt = Math.max(dirty.updatedAt, timestamp)
+  }
+
+  if (stream === 'text') dirty.text = appendBoundedText(dirty.text, delta)
+  else if (stream === 'reasoning') dirty.reasoning = appendBoundedText(dirty.reasoning, delta)
+  else if (stream === 'output') dirty.output = appendBoundedText(dirty.output, delta)
+  else if (stream === 'stdout') dirty.stdout = appendBoundedText(dirty.stdout, delta)
+  else if (stream === 'stderr') dirty.stderr = appendBoundedText(dirty.stderr, delta)
+  else if (stream === 'preview') dirty.preview = appendBoundedText(dirty.preview, delta)
+
+  const trimmedToolCallId = toolCallId?.trim()
+  if (trimmedToolCallId && (stream === 'stdout' || stream === 'stderr' || stream === 'preview')) {
+    const prevTool = dirty.byToolCallId.get(trimmedToolCallId)
+    dirty.byToolCallId.delete(trimmedToolCallId)
+    dirty.byToolCallId.set(trimmedToolCallId, {
+      preview:
+        stream === 'preview'
+          ? appendBoundedText(prevTool?.preview ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
+          : (prevTool?.preview ?? ''),
+      stdout:
+        stream === 'stdout'
+          ? appendBoundedText(prevTool?.stdout ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
+          : (prevTool?.stdout ?? ''),
+      stderr:
+        stream === 'stderr'
+          ? appendBoundedText(prevTool?.stderr ?? '', delta, MAX_TOOL_DELTA_STREAM_CHARS)
+          : (prevTool?.stderr ?? ''),
+      lastStream: stream
+    })
+    while (dirty.byToolCallId.size > MAX_LIVE_TOOL_OUTPUT_ENTRIES) {
+      const oldestToolKey = dirty.byToolCallId.keys().next().value
+      if (oldestToolKey === undefined) break
+      dirty.byToolCallId.delete(oldestToolKey)
+    }
+  }
+
+  deltaNotifyBatcher.schedule()
+}
+
+// Keep incoming activity in the same bounded cache even before the inspector opens.
+function detailForRun(sessionId: string, runId: string): SubagentDetailEntry {
+  const existing = getSubagentDetail(sessionId, runId)
+  if (existing) return existing
+  return createInitialDetailEntry(sessionId, runId)
 }
 
 function mergeDetailEvents(
@@ -1480,35 +1805,6 @@ function isThinking(
         (event.payload?.step !== undefined || isLifecycleProgressPhase(event.payload?.phase)))
   )
   return last?.payload?.phase === 'thinking' && last.timestamp > deltas.updatedAt
-}
-
-function applyDeltaToDeltas(
-  current: SubagentDetailDeltas,
-  stream: SubagentDeltaStream,
-  delta: string,
-  step: number,
-  timestamp: number,
-  toolCallId?: string
-): SubagentDetailDeltas {
-  const nextStep = Math.max(current.lastStep, step)
-  const nextUpdatedAt = Math.max(current.updatedAt, timestamp)
-  const trimmedToolCallId = toolCallId?.trim()
-  const nextByToolCallId =
-    trimmedToolCallId && (stream === 'stdout' || stream === 'stderr' || stream === 'preview')
-      ? appendToolLiveOutput(current.byToolCallId, trimmedToolCallId, stream, delta)
-      : current.byToolCallId
-  return Object.freeze({
-    text: stream === 'text' ? appendBoundedText(current.text, delta) : current.text,
-    reasoning:
-      stream === 'reasoning' ? appendBoundedText(current.reasoning, delta) : current.reasoning,
-    output: stream === 'output' ? appendBoundedText(current.output, delta) : current.output,
-    stdout: stream === 'stdout' ? appendBoundedText(current.stdout, delta) : current.stdout,
-    stderr: stream === 'stderr' ? appendBoundedText(current.stderr, delta) : current.stderr,
-    preview: stream === 'preview' ? appendBoundedText(current.preview, delta) : current.preview,
-    byToolCallId: nextByToolCallId,
-    lastStep: nextStep,
-    updatedAt: nextUpdatedAt
-  })
 }
 
 function invalidateWorktreeRequests(runId: string): void {
@@ -1591,17 +1887,22 @@ function commitSessionRuns(
     summaryCacheBySession.set(sessionId, nextSummary)
   }
 
+  const prevTree = treeCacheBySession.get(sessionId) ?? EMPTY_TREE
+  const nextTree = nextMap.size === 0 ? EMPTY_TREE : buildSessionTree(sessionId, nextMap)
+  const treeChanged = prevTree !== nextTree
   if (nextMap.size === 0) {
     treeCacheBySession.delete(sessionId)
-  } else {
-    treeCacheBySession.set(sessionId, buildSessionTree(nextMap))
+    treeNodesBySession.delete(sessionId)
+  } else if (treeChanged) {
+    treeCacheBySession.set(sessionId, nextTree)
   }
 
   const nextActiveRuns = computeSessionActiveRuns(nextMap)
   const prevActiveRuns = activeRunsCacheBySession.get(sessionId) ?? EMPTY_RUNS
+  const activeRunsChanged = !areRunListsEqual(prevActiveRuns, nextActiveRuns)
   if (nextActiveRuns.length === 0) {
     activeRunsCacheBySession.delete(sessionId)
-  } else if (!areRunListsEqual(prevActiveRuns, nextActiveRuns)) {
+  } else if (activeRunsChanged) {
     activeRunsCacheBySession.set(sessionId, nextActiveRuns)
   }
 
@@ -1611,7 +1912,12 @@ function commitSessionRuns(
   if (summaryChanged) {
     emitKeyed(sessionSummaryListeners, sessionId)
   }
-  emitKeyed(sessionTreeListeners, sessionId)
+  if (treeChanged) {
+    emitKeyed(sessionTreeListeners, sessionId)
+  }
+  if (activeRunsChanged) {
+    emitKeyed(sessionActiveRunsListeners, sessionId)
+  }
   for (const key of affectedToolCallKeys) {
     emitKeyed(toolCallListeners, key)
   }
@@ -1627,6 +1933,9 @@ function commitSessionRuns(
         if (!areLiveActivitiesEqual(prevActivity, nextActivity)) {
           emitKeyed(detailActivityListeners, runId)
         }
+        if (prevActivity.tailPreview !== nextActivity.tailPreview) {
+          emitKeyed(detailTailPreviewListeners, runId)
+        }
       }
     } else {
       invalidateWorktreeRequests(runId)
@@ -1634,6 +1943,9 @@ function commitSessionRuns(
         const prevActivity = getFallbackLiveActivity(previousRun ?? null)
         if (!areLiveActivitiesEqual(prevActivity, EMPTY_SUBAGENT_LIVE_ACTIVITY)) {
           emitKeyed(detailActivityListeners, runId)
+        }
+        if (prevActivity.tailPreview !== EMPTY_SUBAGENT_LIVE_ACTIVITY.tailPreview) {
+          emitKeyed(detailTailPreviewListeners, runId)
         }
       }
     }
@@ -1694,29 +2006,14 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
       return
     }
     case 'subagent.delta': {
-      const hydrated = detailForRun(event.sessionId, event.subagentRunId)
-      const nextDeltas = applyDeltaToDeltas(
-        event.step !== hydrated.deltas.lastStep ? EMPTY_DELTAS : hydrated.deltas,
+      bufferSubagentDelta(
+        event.sessionId,
+        event.subagentRunId,
         event.stream,
         event.delta,
         event.step,
         event.timestamp,
         event.toolCallId
-      )
-      setDetailEntryLru(
-        event.subagentRunId,
-        Object.freeze({
-          ...hydrated,
-          thinking: false,
-          deltas: nextDeltas,
-          liveActivity: computeSubagentLiveActivity(
-            hydrated.run,
-            hydrated.events,
-            nextDeltas,
-            false
-          )
-        }),
-        { deltaOnly: true }
       )
       return
     }
@@ -1727,19 +2024,34 @@ function applySubagentEvent(event: SubagentIpcEvent): void {
         nextMap.delete(event.subagentRunId)
         commitSessionRuns(event.sessionId, nextMap, new Set([event.subagentRunId]))
       }
+      const hadDirtyDelta = dirtyDeltasByRunId.delete(event.subagentRunId)
       pendingDeltaNotifyRunIds.delete(event.subagentRunId)
+      pendingDetailMetaNotifyRunIds.delete(event.subagentRunId)
+      pendingDeltaStreamNotifyRunIds.delete(event.subagentRunId)
       pendingActivityNotifyRunIds.delete(event.subagentRunId)
+      pendingTailPreviewNotifyRunIds.delete(event.subagentRunId)
       detailEventIdsByRunId.delete(event.subagentRunId)
+      detailMetaByRunId.delete(event.subagentRunId)
+      const removedHeadline = headlineActivityByRunId.get(event.subagentRunId)
+      headlineActivityByRunId.delete(event.subagentRunId)
       const removedDetail = detailsByRunId.get(event.subagentRunId)
-      if (detailsByRunId.delete(event.subagentRunId)) {
+      if (detailsByRunId.delete(event.subagentRunId) || hadDirtyDelta) {
         emitKeyed(detailListeners, event.subagentRunId)
+        emitKeyed(detailMetaListeners, event.subagentRunId)
+        emitKeyed(detailDeltaListeners, event.subagentRunId)
         emitKeyed(detailEventsListeners, event.subagentRunId)
         emitKeyed(detailThinkingListeners, event.subagentRunId)
         if (
           removedDetail &&
-          !areLiveActivitiesEqual(removedDetail.liveActivity, EMPTY_SUBAGENT_LIVE_ACTIVITY)
+          !areLiveActivitiesEqual(
+            removedHeadline ?? removedDetail.liveActivity,
+            EMPTY_SUBAGENT_LIVE_ACTIVITY
+          )
         ) {
           emitKeyed(detailActivityListeners, event.subagentRunId)
+        }
+        if (removedDetail && removedDetail.liveActivity.tailPreview !== null) {
+          emitKeyed(detailTailPreviewListeners, event.subagentRunId)
         }
       }
       if (selectedRunIdBySession.get(event.sessionId) === event.subagentRunId) {
@@ -2210,9 +2522,32 @@ function getSubagentDetail(
   runId: string | null | undefined
 ): SubagentDetailEntry | null {
   if (!sessionId || !runId) return null
+  if (dirtyDeltasByRunId.has(runId)) {
+    materializeDirtySubagentDelta(runId)
+  }
   const entry = detailsByRunId.get(runId)
   if (!entry || entry.sessionId !== sessionId) return null
   return entry
+}
+
+function getSubagentDetailMeta(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentDetailMeta | null {
+  if (!sessionId || !runId) return null
+  if (dirtyDeltasByRunId.has(runId)) {
+    materializeDirtySubagentDelta(runId)
+  }
+  const meta = detailMetaByRunId.get(runId)
+  if (!meta || meta.sessionId !== sessionId) return null
+  return meta
+}
+
+function getSubagentDeltas(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentDetailDeltas {
+  return getSubagentDetail(sessionId, runId)?.deltas ?? EMPTY_DELTAS
 }
 
 function getSubagentEvents(
@@ -2237,6 +2572,25 @@ function getSubagentLiveActivity(
   const detail = getSubagentDetail(sessionId, runId)
   if (detail) return detail.liveActivity
   return getFallbackLiveActivity(getSubagentRun(sessionId, runId))
+}
+
+function getSubagentHeadlineActivity(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentLiveActivity {
+  if (!sessionId || !runId) return EMPTY_SUBAGENT_LIVE_ACTIVITY
+  const detail = getSubagentDetail(sessionId, runId)
+  if (detail) {
+    return headlineActivityByRunId.get(runId) ?? detail.liveActivity
+  }
+  return getFallbackLiveActivity(getSubagentRun(sessionId, runId))
+}
+
+function getSubagentTailPreview(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): string | null {
+  return getSubagentLiveActivity(sessionId, runId).tailPreview
 }
 
 function getSubagentByToolCall(
@@ -2307,7 +2661,7 @@ function useSessionActiveSubagents(
 ): readonly SubagentRunRecord[] {
   const key = sessionId || null
   const subscribe = React.useCallback(
-    (listener: () => void) => subscribeKeyed(sessionTreeListeners, key, listener),
+    (listener: () => void) => subscribeKeyed(sessionActiveRunsListeners, key, listener),
     [key]
   )
   const getSnapshot = React.useCallback(() => getSessionActiveSubagents(key), [key])
@@ -2338,6 +2692,40 @@ function useSubagentDetail(
   )
   const getSnapshot = React.useCallback(
     () => getSubagentDetail(sessionId, runId),
+    [sessionId, runId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+/** Subscribes strictly to detail metadata, milestones, and worktree diff state without re-rendering on streaming deltas. */
+function useSubagentDetailMeta(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentDetailMeta | null {
+  const key = sessionId && runId ? runId : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(detailMetaListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentDetailMeta(sessionId, runId),
+    [sessionId, runId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+/** Subscribes strictly to frame-coalesced streaming deltas for one run. */
+function useSubagentDeltas(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): SubagentDetailDeltas {
+  const key = sessionId && runId ? runId : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(detailDeltaListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentDeltas(sessionId, runId),
     [sessionId, runId]
   )
   return React.useSyncExternalStore(subscribe, getSnapshot)
@@ -2377,7 +2765,7 @@ function useSubagentThinking(
   return React.useSyncExternalStore(subscribe, getSnapshot)
 }
 
-/** Subscribes strictly to sticky live activity for one run, ignoring non-material updates. */
+/** Subscribes strictly to sticky live activity phase and headline for one run, ignoring `tailPreview` churn. */
 function useSubagentLiveActivity(
   sessionId: string | null | undefined,
   runId: string | null | undefined
@@ -2388,7 +2776,24 @@ function useSubagentLiveActivity(
     [key]
   )
   const getSnapshot = React.useCallback(
-    () => getSubagentLiveActivity(sessionId, runId),
+    () => getSubagentHeadlineActivity(sessionId, runId),
+    [sessionId, runId]
+  )
+  return React.useSyncExternalStore(subscribe, getSnapshot)
+}
+
+/** Subscribes strictly to the single-line tail preview for one run (e.g. open status popover). */
+function useSubagentTailPreview(
+  sessionId: string | null | undefined,
+  runId: string | null | undefined
+): string | null {
+  const key = sessionId && runId ? runId : null
+  const subscribe = React.useCallback(
+    (listener: () => void) => subscribeKeyed(detailTailPreviewListeners, key, listener),
+    [key]
+  )
+  const getSnapshot = React.useCallback(
+    () => getSubagentTailPreview(sessionId, runId),
     [sessionId, runId]
   )
   return React.useSyncExternalStore(subscribe, getSnapshot)
@@ -2515,23 +2920,27 @@ function useSubagentAwaitingApprovalSessionIds(): ReadonlySet<string> {
 
 /** Test-only seam to isolate subagent store state across Vitest cases without vi.mock. */
 function resetSubagentStoreForTests(): void {
-  if (deltaNotifyFrameId !== null) {
-    globalThis.cancelAnimationFrame?.(deltaNotifyFrameId)
-    deltaNotifyFrameId = null
-  }
+  deltaNotifyBatcher.cancel()
+  dirtyDeltasByRunId.clear()
   pendingDeltaNotifyRunIds.clear()
+  pendingDetailMetaNotifyRunIds.clear()
+  pendingDeltaStreamNotifyRunIds.clear()
   pendingActivityNotifyRunIds.clear()
+  pendingTailPreviewNotifyRunIds.clear()
   runsBySession.clear()
   runIdByToolCallId.clear()
   runIdsByToolCallId.clear()
   runsByToolCallCache.clear()
   detailsByRunId.clear()
+  detailMetaByRunId.clear()
+  headlineActivityByRunId.clear()
   detailEventIdsByRunId.clear()
   livePermissionsBySession.clear()
   bubbledApprovalsBySession.clear()
   selectedRunIdBySession.clear()
   summaryCacheBySession.clear()
   treeCacheBySession.clear()
+  treeNodesBySession.clear()
   activeRunsCacheBySession.clear()
   awaitingApprovalSessionIdsCache = EMPTY_SESSION_ID_SET
   inFlightListBySession.clear()
@@ -2539,12 +2948,16 @@ function resetSubagentStoreForTests(): void {
   inFlightWorktreeDiffByRunId.clear()
   sessionSummaryListeners.clear()
   sessionTreeListeners.clear()
+  sessionActiveRunsListeners.clear()
   toolCallListeners.clear()
   runListeners.clear()
   detailListeners.clear()
+  detailMetaListeners.clear()
+  detailDeltaListeners.clear()
   detailEventsListeners.clear()
   detailThinkingListeners.clear()
   detailActivityListeners.clear()
+  detailTailPreviewListeners.clear()
   selectedRunListeners.clear()
   bubbledApprovalListeners.clear()
   awaitingApprovalSessionListeners.clear()
@@ -2567,11 +2980,14 @@ export {
   getSessionSubagentTree,
   getSubagentAwaitingApprovalSessionIds,
   getSubagentByToolCall,
+  getSubagentDeltas,
   getSubagentDetail,
+  getSubagentDetailMeta,
   getSubagentEvents,
   getSubagentLiveActivity,
   getSubagentRun,
   getSubagentsByToolCall,
+  getSubagentTailPreview,
   getSubagentThinking,
   hydrateSubagentDetail,
   isRunActive,
@@ -2586,6 +3002,7 @@ export {
   resumeSubagent,
   type SubagentDetailDeltas,
   type SubagentDetailEntry,
+  type SubagentDetailMeta,
   type SubagentLiveActivity,
   type SubagentLivePhase,
   type SubagentRecentToolItem,
@@ -2602,13 +3019,16 @@ export {
   useSessionSubagentTree,
   useSubagentAwaitingApprovalSessionIds,
   useSubagentByToolCall,
+  useSubagentDeltas,
   useSubagentDetail,
+  useSubagentDetailMeta,
   useSubagentEventSync,
   useSubagentEvents,
   useSubagentLiveActivity,
   useSubagentRun,
   useSubagentRunsByIds,
   useSubagentsByToolCall,
+  useSubagentTailPreview,
   useSubagentThinking,
   wrapUpSubagent
 }

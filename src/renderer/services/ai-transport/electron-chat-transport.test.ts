@@ -658,4 +658,74 @@ describe('ElectronChatTransport', () => {
     })
     expect(statuses[2]).toBe(statuses[0])
   })
+
+  it('user streams tool argument deltas when a tool call prepares, then deltas coalesce and flush before availability', async () => {
+    vi.useFakeTimers()
+    const { api, transport } = createTransport()
+    const reader = (await transport.sendMessages(sendOptions)).getReader()
+
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'Write' }
+    })
+    await expect(reader.read()).resolves.toEqual({
+      done: false,
+      value: { type: 'tool-input-start', toolCallId: 'call-1', toolName: 'Write' }
+    })
+
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '{"file_path":' }
+    })
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '"src/a.ts",' }
+    })
+
+    await vi.advanceTimersByTimeAsync(16)
+    await expect(reader.read()).resolves.toEqual({
+      done: false,
+      value: {
+        type: 'tool-input-delta',
+        toolCallId: 'call-1',
+        inputTextDelta: '{"file_path":"src/a.ts",'
+      }
+    })
+
+    // Trailing buffered tool-input-delta must flush strictly before tool-input-available.
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '"content":"ok"}' }
+    })
+    api.emit({
+      type: 'chunk',
+      requestId,
+      chunk: {
+        type: 'tool-input-available',
+        toolCallId: 'call-1',
+        toolName: 'Write',
+        input: { file_path: 'src/a.ts', content: 'ok' }
+      }
+    })
+    api.emit({ type: 'finish', requestId })
+
+    await expect(reader.read()).resolves.toEqual({
+      done: false,
+      value: { type: 'tool-input-delta', toolCallId: 'call-1', inputTextDelta: '"content":"ok"}' }
+    })
+    await expect(reader.read()).resolves.toEqual({
+      done: false,
+      value: {
+        type: 'tool-input-available',
+        toolCallId: 'call-1',
+        toolName: 'Write',
+        input: { file_path: 'src/a.ts', content: 'ok' }
+      }
+    })
+    await expect(reader.read()).resolves.toEqual({ done: true, value: undefined })
+  })
 })

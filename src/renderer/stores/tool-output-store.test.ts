@@ -7,6 +7,7 @@ import {
   flushToolOutputNotifications,
   getToolLiveOutput,
   resetToolOutputStoreForTests,
+  TOOL_OUTPUT_SLAB_CHARS,
   useToolLiveOutput
 } from './tool-output-store'
 
@@ -77,5 +78,33 @@ describe('tool-output-store', () => {
     expect(getToolLiveOutput('tc-1')).toBeUndefined()
     expect(getToolLiveOutput('tc-2')).toBeUndefined()
     expect(getToolLiveOutput('tc-other')?.stdout).toBe('keep')
+  })
+
+  it('user streams large tool output when chunks exceed 4 KiB, then sealed slabs keep identical object references', () => {
+    const blockA = 'a'.repeat(TOOL_OUTPUT_SLAB_CHARS)
+    const blockB = 'b'.repeat(2048)
+    const blockC = 'c'.repeat(3000)
+
+    appendToolOutputDelta('tc-slab', 'stdout', blockA + blockB)
+    const firstSnapshot = getToolLiveOutput('tc-slab')
+    expect(firstSnapshot?.chunks).toHaveLength(2)
+    expect(firstSnapshot?.chunks?.[0].text).toHaveLength(TOOL_OUTPUT_SLAB_CHARS)
+    expect(firstSnapshot?.chunks?.[1].text).toHaveLength(2048)
+    const sealedSlabZero = firstSnapshot?.chunks?.[0]
+
+    appendToolOutputDelta('tc-slab', 'stdout', blockC)
+    const secondSnapshot = getToolLiveOutput('tc-slab')
+    expect(secondSnapshot?.chunks).toHaveLength(3)
+    expect(secondSnapshot?.chunks?.[0]).toBe(sealedSlabZero)
+    expect(secondSnapshot?.chunks?.[1].text).toHaveLength(TOOL_OUTPUT_SLAB_CHARS)
+    expect(secondSnapshot?.chunks?.[2].text).toHaveLength(952)
+
+    const sealedSlabOne = secondSnapshot?.chunks?.[1]
+    appendToolOutputDelta('tc-slab', 'stdout', 'tail\n')
+    const thirdSnapshot = getToolLiveOutput('tc-slab')
+    expect(thirdSnapshot?.chunks).toHaveLength(3)
+    expect(thirdSnapshot?.chunks?.[0]).toBe(sealedSlabZero)
+    expect(thirdSnapshot?.chunks?.[1]).toBe(sealedSlabOne)
+    expect(thirdSnapshot?.chunks?.[2].text).toBe(`${'c'.repeat(952)}tail\n`)
   })
 })

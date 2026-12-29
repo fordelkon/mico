@@ -1,5 +1,10 @@
 export { EDITABLE_ELEMENT_SELECTOR, isEditableElement } from './dom'
 export {
+  createFrameBatcher,
+  type FrameBatcher,
+  type FrameBatcherOptions
+} from './frame-scheduler'
+export {
   COMPACT_SIDEBAR_BREAKPOINT_QUERY,
   COMPACT_TABS_WIDTH_THRESHOLD,
   COMPACT_UNBOUND_TABS_WIDTH_THRESHOLD,

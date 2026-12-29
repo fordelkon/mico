@@ -26,14 +26,33 @@ import {
 type CoalesceableStreamDeltaChunk =
   | Extract<UIMessageChunk, { type: 'text-delta' }>
   | Extract<UIMessageChunk, { type: 'reasoning-delta' }>
+  | Extract<UIMessageChunk, { type: 'tool-input-delta' }>
 
 const STREAMING_STATUS: TurnTransportStatus = Object.freeze({ type: 'streaming' })
 
 function isCoalesceableStreamDelta(chunk: UIMessageChunk): chunk is CoalesceableStreamDeltaChunk {
+  if (chunk.type === 'tool-input-delta') return true
   return (
     (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') &&
     chunk.providerMetadata === undefined
   )
+}
+
+function getStreamDeltaKey(chunk: CoalesceableStreamDeltaChunk): string {
+  return chunk.type === 'tool-input-delta' ? chunk.toolCallId : chunk.id
+}
+
+function getStreamDeltaText(chunk: CoalesceableStreamDeltaChunk): string {
+  return chunk.type === 'tool-input-delta' ? chunk.inputTextDelta : chunk.delta
+}
+
+function withStreamDeltaText(
+  chunk: CoalesceableStreamDeltaChunk,
+  text: string
+): CoalesceableStreamDeltaChunk {
+  return chunk.type === 'tool-input-delta'
+    ? { ...chunk, inputTextDelta: text }
+    : { ...chunk, delta: text }
 }
 
 function toLatestUserMessage(messages: MicoUIMessage[]): ChatUserMessage {
@@ -181,24 +200,27 @@ class ElectronChatTransport implements ChatTransport<MicoUIMessage> {
           pendingDelta = undefined
         }
         const enqueueStreamDelta = (chunk: CoalesceableStreamDeltaChunk): void => {
-          let remainingDelta = chunk.delta
+          let remainingDelta = getStreamDeltaText(chunk)
+          const chunkKey = getStreamDeltaKey(chunk)
           while (remainingDelta) {
-            if (pendingDelta && (pendingDelta.type !== chunk.type || pendingDelta.id !== chunk.id))
+            if (
+              pendingDelta &&
+              (pendingDelta.type !== chunk.type || getStreamDeltaKey(pendingDelta) !== chunkKey)
+            )
               flushPendingDelta()
 
-            const pendingLength = pendingDelta?.delta.length ?? 0
+            const pendingText = pendingDelta ? getStreamDeltaText(pendingDelta) : ''
             const deltaLength = Math.min(
-              TEXT_DELTA_BATCH_MAX_CHARS - pendingLength,
+              TEXT_DELTA_BATCH_MAX_CHARS - pendingText.length,
               remainingDelta.length
             )
-            const delta = remainingDelta.slice(0, deltaLength)
+            const slice = remainingDelta.slice(0, deltaLength)
             remainingDelta = remainingDelta.slice(deltaLength)
+            const combined = pendingText + slice
 
-            pendingDelta = pendingDelta
-              ? { ...pendingDelta, delta: pendingDelta.delta + delta }
-              : { ...chunk, delta }
+            pendingDelta = withStreamDeltaText(pendingDelta ?? chunk, combined)
 
-            if (pendingDelta.delta.length === TEXT_DELTA_BATCH_MAX_CHARS) flushPendingDelta()
+            if (combined.length === TEXT_DELTA_BATCH_MAX_CHARS) flushPendingDelta()
             else if (!flushTimer)
               flushTimer = setTimeout(flushPendingDelta, TEXT_DELTA_BATCH_DELAY_MS)
           }
