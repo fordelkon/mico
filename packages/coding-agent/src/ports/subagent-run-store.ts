@@ -124,6 +124,9 @@ interface SubagentRunStorePort {
     runId: string
   ): readonly SubagentSteeringEntry[] | Promise<readonly SubagentSteeringEntry[]>
   getRun(runId: string): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  getRunsByIds?(
+    runIds: readonly string[]
+  ): ReadonlyMap<string, SubagentRunRecord> | Promise<ReadonlyMap<string, SubagentRunRecord>>
   listRuns(
     filter?: ListSubagentRunsFilter
   ): readonly SubagentRunRecord[] | Promise<readonly SubagentRunRecord[]>

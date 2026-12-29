@@ -39,7 +39,7 @@ import type { WorktreePool, WorktreeWorkerBashOperationsOptions } from '../isola
 const DEFAULT_MAX_DELEGATION_DEPTH = 2
 const DEFAULT_MAX_ACTIVE_WORKERS = DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS
 const DEFAULT_MAX_OUTPUT_TOKENS = 32_000
-const DEFAULT_FORK_STAGGER_MS = 5_000
+const DEFAULT_FORK_STAGGER_MS = 1_500
 const DEFAULT_SOFT_WARNING_RATIO = 0.8
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.85
 const DEFAULT_COMPACTION_MIN_REMAINING_STEPS = 3
@@ -62,6 +62,7 @@ interface SubagentForkContext {
   readonly inputBudgetTokens?: number
   readonly idleTtlExpired?: boolean
   readonly prefixDigest?: string
+  readonly prefixCacheWarm?: boolean
 }
 
 interface SubagentBudgetConfig {
@@ -246,6 +247,7 @@ interface SharedOrchestrationTreeState {
   readonly workerObservationsByRunId: Map<string, TurnObservations>
   readonly sessionAbortController: AbortController
   readonly fileLeases: FileLeaseRegistry
+  settlementRevision?: number
 }
 
 interface SubagentCoordinatorOptions {

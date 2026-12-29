@@ -561,4 +561,71 @@ describe('Five-stage atomic patch transaction', () => {
 
     await pool.cleanupAll()
   })
+
+  it('user merges git worktree edits without a verify command when persistMerge fails, then targeted pre-image rollback restores the workspace', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-ptx-gitfast-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-ptx-gitfast-pool-')
+    const { buildHardenedGitEnv, runGit } = await import('../../workspace/snapshot')
+    const env = buildHardenedGitEnv()
+    await runGit('git', ['-c', 'init.defaultBranch=main', 'init', '--quiet'], { cwd: mainCwd, env })
+    await runGit('git', ['config', 'user.email', 'test@mico.local'], { cwd: mainCwd, env })
+    await runGit('git', ['config', 'user.name', 'Mico Test'], { cwd: mainCwd, env })
+
+    await mkdir(join(mainCwd, 'src'), { recursive: true })
+    await writeFile(join(mainCwd, 'src', 'keep.ts'), 'export const keep = 1\n')
+    await writeFile(join(mainCwd, 'src', 'modify.ts'), 'export const mod = "v1"\n')
+    await writeFile(join(mainCwd, 'src', 'remove.ts'), 'export const rem = true\n')
+    await runGit('git', ['add', '.'], { cwd: mainCwd, env })
+    await runGit('git', ['commit', '-m', 'init', '--quiet'], { cwd: mainCwd, env })
+
+    const baselineTreeSha = await computeWorkspaceTreeHash(mainCwd)
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    try {
+      const lease = await pool.acquire('worker-targeted-rollback')
+      expect(lease.backend).toBe('git-worktree')
+
+      await writeFile(join(lease.worktreePath, 'src', 'modify.ts'), 'export const mod = "v2"\n')
+      await writeFile(join(lease.worktreePath, 'src', 'added.ts'), 'export const added = 42\n')
+      await rm(join(lease.worktreePath, 'src', 'remove.ts'))
+
+      // 1. No verifyCommand + persistMerge failure -> targeted in-memory pre-image rollback restores byte-for-byte state!
+      await expect(
+        executePatchTransaction({
+          mainCwd,
+          worktreePath: lease.worktreePath,
+          baseFileHashes: lease.baseFileHashes,
+          ownedPaths: ['src/**'],
+          persistMerge: async () => {
+            throw new Error('simulated durability failure')
+          }
+        })
+      ).rejects.toThrow('simulated durability failure')
+      expect(await computeWorkspaceTreeHash(mainCwd)).toBe(baselineTreeSha)
+      expect(await readFile(join(mainCwd, 'src', 'modify.ts'), 'utf8')).toBe(
+        'export const mod = "v1"\n'
+      )
+      expect(await readFile(join(mainCwd, 'src', 'remove.ts'), 'utf8')).toBe(
+        'export const rem = true\n'
+      )
+      expect(await pathExists(join(mainCwd, 'src', 'added.ts'))).toBe(false)
+
+      // 2. Subsequent commit without verifyCommand succeeds and stat-cached computeWorkspaceTreeHash matches fresh computation.
+      const committed = await executePatchTransaction({
+        mainCwd,
+        worktreePath: lease.worktreePath,
+        baseFileHashes: lease.baseFileHashes,
+        ownedPaths: ['src/**']
+      })
+      expect(committed.committed).toBe(true)
+      if (!committed.committed) {
+        throw new Error(committed.reason)
+      }
+      expect(committed.appliedFiles).toEqual(['src/added.ts', 'src/modify.ts', 'src/remove.ts'])
+      const postCommitSha = await computeWorkspaceTreeHash(mainCwd)
+      expect(postCommitSha).not.toBe(baselineTreeSha)
+      expect(committed.receipt.claimedTreeSha).toBe(postCommitSha)
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
 })

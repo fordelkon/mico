@@ -617,6 +617,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return
         }
         if (event.type === 'text_delta') {
+          notifyFirstStepOnce()
           input.budgetGuard.observeStreamDeltaChars(event.delta.length)
           if (input.holdOutputForReview) {
             if (lastWritingStep !== event.step) {
@@ -639,6 +640,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return
         }
         if (event.type === 'thinking_delta') {
+          notifyFirstStepOnce()
           input.budgetGuard.observeStreamDeltaChars(event.delta.length)
           // Redaction metadata can arrive at the end of the block. Publish only activity.
           if (lastThinkingStep !== event.step) {
@@ -651,6 +653,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return
         }
         if (event.type === 'tool_execution_start') {
+          notifyFirstStepOnce()
           const target = extractToolTarget(event.call.toolName, event.call.input)
           const inputPreview = sanitizeToolInputPreview(event.call.toolName, event.call.input)
           const payload: JsonObject = { phase: 'start', step: event.step }

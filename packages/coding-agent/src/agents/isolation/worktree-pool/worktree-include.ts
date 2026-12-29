@@ -7,7 +7,7 @@ import {
 } from '../../../workspace/fs/path-policy'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
 import { isGitMetadataPath, normalizeWorkspaceRelativePath } from '../file-leases/patterns'
-import { copyWorkspaceEntry } from './hash'
+import { copyWorkspaceEntry, DEFAULT_IO_CONCURRENCY, mapConcurrent } from './hash'
 
 const WORKTREE_INCLUDE_FILENAME = '.worktreeinclude'
 
@@ -37,6 +37,8 @@ interface ApplyWorktreeIncludeOptions {
   readonly repoRoot: string | null
   readonly gitExecutable?: string
   readonly deniedReadPaths?: readonly string[]
+  /** Optional pre-fetched gitignored candidate list shared across concurrent acquisitions. */
+  readonly prediscoveredGitignoredCandidates?: readonly string[] | null
 }
 
 function escapeRegexLiteral(text: string): string {
@@ -330,8 +332,13 @@ async function applyWorktreeInclude(
   }
 
   const allowNodeModules = rulesReferenceNodeModules(rules)
-  let candidates: string[] | null = null
-  if (options.backend === 'git-worktree' && options.repoRoot !== null) {
+  let candidates: string[] | null =
+    !allowNodeModules && options.prediscoveredGitignoredCandidates !== undefined
+      ? options.prediscoveredGitignoredCandidates
+        ? [...options.prediscoveredGitignoredCandidates]
+        : null
+      : null
+  if (candidates === null && options.backend === 'git-worktree' && options.repoRoot !== null) {
     candidates = await discoverGitignoredCandidates(mainCwd, gitExecutable, allowNodeModules)
   }
   if (candidates === null) {
@@ -340,6 +347,7 @@ async function applyWorktreeInclude(
   }
 
   const seen = new Set<string>()
+  const matchedRelPaths: string[] = []
   for (const rawCandidate of candidates) {
     let normalizedRel: string
     try {
@@ -366,48 +374,71 @@ async function applyWorktreeInclude(
       continue
     }
 
-    let resolvedSrc
-    try {
-      resolvedSrc = await resolveWorkspacePath(mainCwd, normalizedRel, {
-        deniedReadPaths: options.deniedReadPaths
-      })
-    } catch (error) {
-      skippedPaths.push({
-        path: normalizedRel,
-        reason:
-          error instanceof Error ? error.message : 'Workspace escape or external symlink blocked.'
-      })
-      continue
-    }
+    matchedRelPaths.push(normalizedRel)
+  }
 
-    if (resolvedSrc.isHardLocked) {
-      skippedPaths.push({ path: normalizedRel, reason: 'Tier-0 hard-locked target blocked.' })
-      continue
-    }
+  const outcomes = await mapConcurrent(
+    matchedRelPaths,
+    DEFAULT_IO_CONCURRENCY,
+    async (
+      normalizedRel
+    ): Promise<{ readonly copied?: string; readonly skipped?: WorktreeIncludeSkippedEntry }> => {
+      let resolvedSrc
+      try {
+        resolvedSrc = await resolveWorkspacePath(mainCwd, normalizedRel, {
+          deniedReadPaths: options.deniedReadPaths
+        })
+      } catch (error) {
+        return {
+          skipped: {
+            path: normalizedRel,
+            reason:
+              error instanceof Error
+                ? error.message
+                : 'Workspace escape or external symlink blocked.'
+          }
+        }
+      }
 
-    if (resolvedSrc.isDeniedRead) {
-      skippedPaths.push({ path: normalizedRel, reason: 'deniedReadPaths policy blocked.' })
-      continue
-    }
+      if (resolvedSrc.isHardLocked) {
+        return {
+          skipped: { path: normalizedRel, reason: 'Tier-0 hard-locked target blocked.' }
+        }
+      }
 
-    const srcFull = join(mainCwd, normalizedRel)
-    const destFull = resolve(worktreePath, normalizedRel)
-    if (!isContainedInDirectory(worktreePath, destFull)) {
-      skippedPaths.push({ path: normalizedRel, reason: 'Destination escape blocked.' })
-      continue
-    }
+      if (resolvedSrc.isDeniedRead) {
+        return {
+          skipped: { path: normalizedRel, reason: 'deniedReadPaths policy blocked.' }
+        }
+      }
 
-    try {
-      const info = await lstat(srcFull)
-      if (!info.isFile() && !info.isSymbolicLink()) continue
-      await copyWorkspaceEntry(srcFull, destFull)
-      copiedPaths.push(normalizedRel)
-    } catch (error) {
-      skippedPaths.push({
-        path: normalizedRel,
-        reason: error instanceof Error ? error.message : 'Failed to copy included file.'
-      })
+      const srcFull = join(mainCwd, normalizedRel)
+      const destFull = resolve(worktreePath, normalizedRel)
+      if (!isContainedInDirectory(worktreePath, destFull)) {
+        return {
+          skipped: { path: normalizedRel, reason: 'Destination escape blocked.' }
+        }
+      }
+
+      try {
+        const info = await lstat(srcFull)
+        if (!info.isFile() && !info.isSymbolicLink()) return {}
+        await copyWorkspaceEntry(srcFull, destFull)
+        return { copied: normalizedRel }
+      } catch (error) {
+        return {
+          skipped: {
+            path: normalizedRel,
+            reason: error instanceof Error ? error.message : 'Failed to copy included file.'
+          }
+        }
+      }
     }
+  )
+
+  for (const outcome of outcomes) {
+    if (outcome.copied !== undefined) copiedPaths.push(outcome.copied)
+    else if (outcome.skipped !== undefined) skippedPaths.push(outcome.skipped)
   }
 
   copiedPaths.sort()
@@ -417,8 +448,10 @@ async function applyWorktreeInclude(
 export {
   WORKTREE_INCLUDE_FILENAME,
   applyWorktreeInclude,
+  discoverGitignoredCandidates,
   matchesWorktreeInclude,
   parseWorktreeIncludeLines,
+  rulesReferenceNodeModules,
   type ApplyWorktreeIncludeOptions,
   type WorktreeIncludeResult,
   type WorktreeIncludeRule,

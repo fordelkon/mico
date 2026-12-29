@@ -147,3 +147,63 @@ it.each([
     }
   }
 )
+
+it('user delegates a forked batch when the parent step cache is warm, then all forked workers start concurrently without cold-cache delay', async () => {
+  const enteredForkWorkers: string[] = []
+  const allEntered = Promise.withResolvers<void>()
+  const releaseWorkers = Promise.withResolvers<void>()
+  const workerProvider = createFauxChatProvider({
+    responses: Array.from({ length: 4 }, (_, idx) => fauxResponse(`FORK_DONE_${idx}`))
+  })
+
+  const test = await createTestAgentSession({
+    toolProfile: 'full',
+    cacheRetention: 'short',
+    files: { 'readme.txt': 'hello' },
+    responses: [
+      fauxResponse([
+        fauxToolCall('SpawnAgent', {
+          agents: Array.from({ length: 4 }, (_, idx) => ({
+            role: 'explorer',
+            task: `Inspect FORK_BATCH_${idx}`,
+            contextMode: 'fork'
+          }))
+        })
+      ]),
+      fauxResponse('All 4 warm fork workers completed.')
+    ],
+    subagents: {
+      forkStaggerMs: 5_000,
+      provider: {
+        ...workerProvider,
+        async stream(request) {
+          const text = JSON.stringify(request.messages)
+          const match = /FORK_BATCH_(\d+)/.exec(text)
+          const tag = match ? `FORK_BATCH_${match[1]}` : 'UNKNOWN'
+          enteredForkWorkers.push(tag)
+          if (enteredForkWorkers.length === 4) {
+            allEntered.resolve()
+            releaseWorkers.resolve()
+          }
+          await releaseWorkers.promise
+          return workerProvider.stream(request)
+        }
+      }
+    }
+  })
+
+  try {
+    const startedAt = Date.now()
+    const result = await test.prompt('Spawn 4 forked explorers in parallel.')
+    await allEntered.promise
+    const elapsedMs = Date.now() - startedAt
+    expect(result.text).toBe('All 4 warm fork workers completed.')
+    expect(enteredForkWorkers).toHaveLength(4)
+    // If 5,000ms cold-cache stagger had fired while workers blocked on all 4 entering concurrently,
+    // the test would have waited >= 5,000ms instead of completing in < 1,000ms!
+    expect(elapsedMs).toBeLessThan(2_500)
+  } finally {
+    releaseWorkers.resolve()
+    await test.cleanup()
+  }
+})

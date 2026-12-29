@@ -1,4 +1,14 @@
-import { chmod, lstat, mkdir, readFile, readlink, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readFile,
+  readlink,
+  rm,
+  rmdir,
+  symlink,
+  writeFile
+} from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import {
   buildVerdictReceipt,
@@ -7,6 +17,7 @@ import {
 } from '../../../verification/receipt'
 import { WorkspaceSnapshotStore } from '../../../workspace/snapshot'
 import { computeWorkspaceTreeHash } from '../worktree-pool'
+import { DEFAULT_IO_CONCURRENCY, mapConcurrent } from '../worktree-pool/hash'
 import {
   createDefaultVerifyCommandRunner,
   hashSinglePath,
@@ -20,6 +31,144 @@ import {
   type PatchTransactionResult,
   type PatchVerifyCommandResult
 } from './types'
+
+type TargetedPreImageEntry =
+  | { readonly kind: 'missing'; readonly createdDirs: readonly string[] }
+  | { readonly kind: 'file'; readonly content: Buffer; readonly mode: number }
+  | { readonly kind: 'symlink'; readonly target: string }
+
+interface TargetedRollbackHandle {
+  readonly restore: () => Promise<void>
+  readonly dispose: () => Promise<void>
+}
+
+const registeredSnapshotStores = new Map<string, WorkspaceSnapshotStore>()
+
+function normalizeSnapshotStoreKey(mainCwd: string): string {
+  const resolved = resolve(mainCwd)
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? resolved.toLowerCase()
+    : resolved
+}
+
+function registerWorkspaceSnapshotStore(mainCwd: string, store: WorkspaceSnapshotStore): void {
+  registeredSnapshotStores.set(normalizeSnapshotStoreKey(mainCwd), store)
+}
+
+function unregisterWorkspaceSnapshotStore(mainCwd: string, store: WorkspaceSnapshotStore): void {
+  const key = normalizeSnapshotStoreKey(mainCwd)
+  if (registeredSnapshotStores.get(key) === store) {
+    registeredSnapshotStores.delete(key)
+  }
+}
+
+async function collectMissingParentDirs(mainCwd: string, relPath: string): Promise<string[]> {
+  const missing: string[] = []
+  let cursor = dirname(relPath)
+  while (cursor && cursor !== '.') {
+    try {
+      await lstat(join(mainCwd, cursor))
+      break
+    } catch {
+      missing.push(cursor)
+      cursor = dirname(cursor)
+    }
+  }
+  return missing
+}
+
+/**
+ * Captures an `O(|touchedFiles|)` in-memory pre-image snapshot when no external `verifyCommand`
+ * runs against `mainCwd`. Returns `null` if any target path is currently a directory so the
+ * caller falls back transparently to `WorkspaceSnapshotStore`.
+ */
+async function captureTargetedRollback(
+  mainCwd: string,
+  touchedFiles: readonly string[]
+): Promise<TargetedRollbackHandle | null> {
+  const captured = await mapConcurrent(
+    touchedFiles,
+    DEFAULT_IO_CONCURRENCY,
+    async (relPath): Promise<readonly [string, TargetedPreImageEntry | 'directory-conflict']> => {
+      const fullPath = join(mainCwd, relPath)
+      try {
+        const info = await lstat(fullPath)
+        if (info.isDirectory()) {
+          return [relPath, 'directory-conflict']
+        }
+        if (info.isSymbolicLink()) {
+          return [relPath, { kind: 'symlink', target: await readlink(fullPath) }]
+        }
+        if (info.isFile()) {
+          return [
+            relPath,
+            {
+              kind: 'file',
+              content: await readFile(fullPath),
+              mode: info.mode & 0o777
+            }
+          ]
+        }
+        return [relPath, 'directory-conflict']
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+          const createdDirs = await collectMissingParentDirs(mainCwd, relPath)
+          return [relPath, { kind: 'missing', createdDirs }]
+        }
+        throw error
+      }
+    }
+  )
+
+  const entries = new Map<string, TargetedPreImageEntry>()
+  const createdDirsSet = new Set<string>()
+  for (const [relPath, entry] of captured) {
+    if (entry === 'directory-conflict') return null
+    entries.set(relPath, entry)
+    if (entry.kind === 'missing') {
+      for (const dir of entry.createdDirs) createdDirsSet.add(dir)
+    }
+  }
+
+  const dirsDeepestFirst = [...createdDirsSet].sort((left, right) => {
+    const depthDelta = right.split('/').length - left.split('/').length
+    return depthDelta !== 0 ? depthDelta : right.length - left.length
+  })
+
+  return {
+    async restore(): Promise<void> {
+      for (const [relPath, entry] of entries.entries()) {
+        const dest = join(mainCwd, relPath)
+        if (entry.kind === 'missing') {
+          await rm(dest, { recursive: true, force: true })
+          continue
+        }
+        await mkdir(dirname(dest), { recursive: true })
+        if (entry.kind === 'symlink') {
+          await rm(dest, { recursive: true, force: true })
+          await symlink(entry.target, dest)
+        } else {
+          try {
+            const existing = await lstat(dest)
+            if (existing.isSymbolicLink() || existing.isDirectory()) {
+              await rm(dest, { recursive: true, force: true })
+            }
+          } catch {
+            // File does not exist yet.
+          }
+          await writeFile(dest, entry.content)
+          if (process.platform !== 'win32') {
+            await chmod(dest, entry.mode).catch(() => {})
+          }
+        }
+      }
+      for (const relDir of dirsDeepestFirst) {
+        await rmdir(join(mainCwd, relDir)).catch(() => {})
+      }
+    },
+    async dispose(): Promise<void> {}
+  }
+}
 
 /**
  * Five-stage atomic patch transaction merging isolated worktree changes into `mainCwd`:
@@ -58,14 +207,16 @@ async function executePatchTransaction(
   // so concurrent workers never interleave PlanFence checks, shadow-git backups, apply, or rollback.
   return withWorkspaceMergeLock(mainCwd, async () => {
     // Stage 2: Base Currency Check (PlanFence).
-    const conflicts: string[] = []
-    for (const relPath of touchedFiles) {
-      const expectedHash = input.baseFileHashes.get(relPath) ?? null
-      const currentHash = await hashSinglePath(join(mainCwd, relPath))
-      if (currentHash !== expectedHash) {
-        conflicts.push(relPath)
+    const currencyChecks = await mapConcurrent(
+      touchedFiles,
+      DEFAULT_IO_CONCURRENCY,
+      async (relPath) => {
+        const expectedHash = input.baseFileHashes.get(relPath) ?? null
+        const currentHash = await hashSinglePath(join(mainCwd, relPath))
+        return currentHash !== expectedHash ? relPath : null
       }
-    }
+    )
+    const conflicts = currencyChecks.filter((relPath): relPath is string => relPath !== null)
     if (conflicts.length > 0) {
       return {
         committed: false,
@@ -78,15 +229,39 @@ async function executePatchTransaction(
       }
     }
 
-    // Stage 3: Backup Snapshot via shadow-git WorkspaceSnapshotStore.
-    const snapshotStore = new WorkspaceSnapshotStore(mainCwd, {
-      gitExecutable: input.gitExecutable
-    })
-    let backupSnapshot
+    // Stage 3: Backup Snapshot (`O(|touchedFiles|)` pre-image fast-path when no shell verification runs;
+    // shadow-git `WorkspaceSnapshotStore` when `verifyCommand` can touch arbitrary workspace files).
+    let rollbackHandle: TargetedRollbackHandle
     try {
-      backupSnapshot = await snapshotStore.capture()
+      const targeted =
+        input.verifyCommand === undefined
+          ? await captureTargetedRollback(mainCwd, touchedFiles)
+          : null
+      if (targeted !== null) {
+        rollbackHandle = targeted
+      } else {
+        const sharedStore =
+          input.gitExecutable === undefined
+            ? registeredSnapshotStores.get(normalizeSnapshotStoreKey(mainCwd))
+            : undefined
+        const ownsStore = sharedStore === undefined
+        const snapshotStore =
+          sharedStore ??
+          new WorkspaceSnapshotStore(mainCwd, {
+            gitExecutable: input.gitExecutable
+          })
+        try {
+          const backupSnapshot = await snapshotStore.capture()
+          rollbackHandle = {
+            restore: () => snapshotStore.restore(backupSnapshot),
+            dispose: () => (ownsStore ? snapshotStore.dispose() : Promise.resolve())
+          }
+        } catch (error) {
+          if (ownsStore) await snapshotStore.dispose()
+          throw error
+        }
+      }
     } catch (error) {
-      await snapshotStore.dispose()
       return {
         committed: false,
         rolledBack: false,
@@ -106,7 +281,7 @@ async function executePatchTransaction(
       reason: string,
       verifyResult?: PatchVerifyCommandResult
     ): Promise<PatchTransactionResult> => {
-      await snapshotStore.restore(backupSnapshot)
+      await rollbackHandle.restore()
       const failure: Extract<PatchTransactionResult, { committed: false }> = {
         committed: false,
         rolledBack: true,
@@ -250,7 +425,7 @@ async function executePatchTransaction(
       try {
         await input.persistMerge?.()
       } catch (error) {
-        await snapshotStore.restore(backupSnapshot)
+        await rollbackHandle.restore()
         throw error
       }
       const committed: Extract<PatchTransactionResult, { committed: true }> = {
@@ -265,9 +440,9 @@ async function executePatchTransaction(
       }
       return verifyResult === undefined ? committed : { ...committed, verifyResult }
     } finally {
-      await snapshotStore.dispose()
+      await rollbackHandle.dispose()
     }
   })
 }
 
-export { executePatchTransaction }
+export { executePatchTransaction, registerWorkspaceSnapshotStore, unregisterWorkspaceSnapshotStore }

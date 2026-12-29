@@ -175,6 +175,11 @@ class FileLeaseRegistry {
     return patterns.map((entry) => entry.normalized)
   }
 
+  /** Returns pre-compiled lease patterns currently held by `workerId` without string round-tripping. */
+  getCompiledLeases(workerId: string): readonly CompiledLeasePattern[] {
+    return this.#leasesByWorker.get(workerId.trim()) ?? []
+  }
+
   /** Returns the owning worker ID if any active worker holds a lease covering `relPath`. */
   ownerOf(relPath: string): string | undefined {
     let normalizedPath: string
@@ -213,6 +218,11 @@ function createFileLeaseInterceptor(
 ): ToolInterceptors {
   const mutatingTools = options.mutatingTools ?? DEFAULT_MUTATING_TOOLS
   const lexicalWorkspace = resolve(cwd)
+  let canonicalWorkspacePromise: Promise<string> | undefined
+  const getCanonicalWorkspace = (): Promise<string> => {
+    canonicalWorkspacePromise ??= realpath(lexicalWorkspace).catch(() => lexicalWorkspace)
+    return canonicalWorkspacePromise
+  }
 
   return {
     async beforeToolCall(context) {
@@ -229,15 +239,12 @@ function createFileLeaseInterceptor(
 
       const rawTargetPath = parsed.data.file_path
       try {
-        const resolved = await resolveWorkspacePath(lexicalWorkspace, rawTargetPath, {
-          allowMissing: true
-        })
-        let canonicalWorkspace = lexicalWorkspace
-        try {
-          canonicalWorkspace = await realpath(lexicalWorkspace)
-        } catch {
-          // Fall back to lexical workspace when cwd cannot be canonicalized.
-        }
+        const [resolved, canonicalWorkspace] = await Promise.all([
+          resolveWorkspacePath(lexicalWorkspace, rawTargetPath, {
+            allowMissing: true
+          }),
+          getCanonicalWorkspace()
+        ])
         const relLexical = relative(lexicalWorkspace, resolved.path).replaceAll('\\', '/')
         const relCanonical = relative(canonicalWorkspace, resolved.canonical).replaceAll('\\', '/')
         if (

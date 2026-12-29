@@ -17,7 +17,36 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 const MAX_MEMORY_SNAPSHOT_FILE_BYTES = 4 * 1024 * 1024
 const GIT_COMMAND_TIMEOUT_MS = 30_000
+const SNAPSHOT_IO_CONCURRENCY = 16
 const NULL_DEVICE = process.platform === 'win32' ? 'NUL' : '/dev/null'
+
+async function mapSnapshotConcurrent<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const length = items.length
+  if (length === 0) return []
+  const limit = Math.max(1, Math.min(length, Math.floor(concurrency)))
+  const results: R[] = []
+  let nextIndex = 0
+
+  const runLane = async (): Promise<void> => {
+    for (;;) {
+      const current = nextIndex
+      if (current >= length) return
+      nextIndex += 1
+      results[current] = await worker(items[current])
+    }
+  }
+
+  const lanes: Promise<void>[] = []
+  for (let lane = 0; lane < limit; lane += 1) {
+    lanes.push(runLane())
+  }
+  await Promise.all(lanes)
+  return results
+}
 
 const CHECKPOINT_IGNORED_DIRS = new Set([
   '.git',
@@ -206,31 +235,39 @@ function runGit(
 
 async function scanWorkspace(
   rootDir: string,
-  excludedPaths: ReadonlySet<string>,
-  currentDir = rootDir,
-  files: string[] = [],
-  dirs: string[] = []
+  excludedPaths: ReadonlySet<string>
 ): Promise<{ files: string[]; dirs: string[] }> {
-  let entries
-  try {
-    entries = await readdir(currentDir, { withFileTypes: true })
-  } catch {
-    return { files, dirs }
-  }
-  entries.sort((left, right) => left.name.localeCompare(right.name))
+  const files: string[] = []
+  const dirs: string[] = []
+  let pendingDirs = [rootDir]
 
-  for (const entry of entries) {
-    if (CHECKPOINT_IGNORED_DIRS.has(entry.name)) continue
-    const fullPath = join(currentDir, entry.name)
-    const rel = relative(rootDir, fullPath).replaceAll('\\', '/')
-    if (excludedPaths.has(rel)) continue
-    if (entry.isSymbolicLink() || entry.isFile()) {
-      files.push(rel)
-    } else if (entry.isDirectory()) {
-      dirs.push(rel)
-      await scanWorkspace(rootDir, excludedPaths, fullPath, files, dirs)
-    }
+  while (pendingDirs.length > 0) {
+    const nextDirs: string[] = []
+    await mapSnapshotConcurrent(pendingDirs, SNAPSHOT_IO_CONCURRENCY, async (currentDir) => {
+      let entries
+      try {
+        entries = await readdir(currentDir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        if (CHECKPOINT_IGNORED_DIRS.has(entry.name)) continue
+        const fullPath = join(currentDir, entry.name)
+        const rel = relative(rootDir, fullPath).replaceAll('\\', '/')
+        if (excludedPaths.has(rel)) continue
+        if (entry.isSymbolicLink() || entry.isFile()) {
+          files.push(rel)
+        } else if (entry.isDirectory()) {
+          dirs.push(rel)
+          nextDirs.push(fullPath)
+        }
+      }
+    })
+    pendingDirs = nextDirs
   }
+
+  files.sort((left, right) => left.localeCompare(right))
+  dirs.sort((left, right) => left.localeCompare(right))
   return { files, dirs }
 }
 
@@ -239,23 +276,35 @@ async function captureInMemorySnapshot(
   files: readonly string[],
   dirs: readonly string[]
 ): Promise<Extract<WorkspaceSnapshotRecord, { backend: 'memory' }>> {
-  const entries = new Map<string, MemorySnapshotEntry>()
-  for (const relPath of files) {
-    const fullPath = join(cwd, relPath)
-    try {
-      const info = await lstat(fullPath)
-      if (info.isSymbolicLink()) {
-        entries.set(relPath, { kind: 'symlink', target: await readlink(fullPath) })
-      } else if (info.isFile() && info.size <= MAX_MEMORY_SNAPSHOT_FILE_BYTES) {
-        entries.set(relPath, {
-          kind: 'file',
-          content: await readFile(fullPath),
-          mode: info.mode & 0o777
-        })
+  const loaded = await mapSnapshotConcurrent(
+    files,
+    SNAPSHOT_IO_CONCURRENCY,
+    async (relPath): Promise<readonly [string, MemorySnapshotEntry | null]> => {
+      const fullPath = join(cwd, relPath)
+      try {
+        const info = await lstat(fullPath)
+        if (info.isSymbolicLink()) {
+          return [relPath, { kind: 'symlink', target: await readlink(fullPath) }]
+        }
+        if (info.isFile() && info.size <= MAX_MEMORY_SNAPSHOT_FILE_BYTES) {
+          return [
+            relPath,
+            {
+              kind: 'file',
+              content: await readFile(fullPath),
+              mode: info.mode & 0o777
+            }
+          ]
+        }
+      } catch {
+        // Ignore unreadable transient entries.
       }
-    } catch {
-      // Ignore unreadable transient entries.
+      return [relPath, null]
     }
+  )
+  const entries = new Map<string, MemorySnapshotEntry>()
+  for (const [relPath, entry] of loaded) {
+    if (entry !== null) entries.set(relPath, entry)
   }
   return {
     backend: 'memory',
@@ -285,6 +334,7 @@ class WorkspaceSnapshotStore {
   readonly #gitExecutable: string
   readonly #excludedPaths: ReadonlySet<string>
   #shadowGitDir: string | null = null
+  #lastIndexedFiles: ReadonlySet<string> | null = null
   #gitUnavailable = false
 
   constructor(cwd: string, options: WorkspaceSnapshotStoreOptions = {}) {
@@ -311,33 +361,64 @@ class WorkspaceSnapshotStore {
       if (gitDir !== null) {
         try {
           const indexFile = join(gitDir, 'index')
-          await rm(indexFile, { force: true })
           const env = buildHardenedGitEnv(gitDir, this.#cwd, indexFile)
+          const currentFilesSet = new Set(files)
 
-          if (files.length > 0) {
-            const nulPaths = Buffer.from(`${files.join('\0')}\0`, 'utf8')
-            await runGit(
-              this.#gitExecutable,
-              ['update-index', '--add', '--replace', '-z', '--stdin'],
-              {
-                cwd: this.#cwd,
-                env,
-                stdin: nulPaths
+          if (this.#lastIndexedFiles !== null) {
+            try {
+              const refreshPaths = [...files]
+              for (const prevPath of this.#lastIndexedFiles) {
+                if (!currentFilesSet.has(prevPath)) {
+                  refreshPaths.push(prevPath)
+                }
               }
-            )
+              if (refreshPaths.length > 0) {
+                const nulPaths = Buffer.from(`${refreshPaths.join('\0')}\0`, 'utf8')
+                await runGit(
+                  this.#gitExecutable,
+                  ['update-index', '--add', '--remove', '--replace', '-z', '--stdin'],
+                  {
+                    cwd: this.#cwd,
+                    env,
+                    stdin: nulPaths
+                  }
+                )
+              }
+            } catch {
+              this.#lastIndexedFiles = null
+            }
           }
+
+          if (this.#lastIndexedFiles === null) {
+            await rm(indexFile, { force: true })
+            if (files.length > 0) {
+              const nulPaths = Buffer.from(`${files.join('\0')}\0`, 'utf8')
+              await runGit(
+                this.#gitExecutable,
+                ['update-index', '--add', '--replace', '-z', '--stdin'],
+                {
+                  cwd: this.#cwd,
+                  env,
+                  stdin: nulPaths
+                }
+              )
+            }
+          }
+
           const treeHash = (
             await runGit(this.#gitExecutable, ['write-tree'], { cwd: this.#cwd, env })
           ).trim()
+          this.#lastIndexedFiles = currentFilesSet
 
           return {
             backend: 'shadow-git',
             treeHash,
-            files: new Set(files),
+            files: currentFilesSet,
             dirs: new Set(dirs),
             fileCount: files.length
           }
         } catch {
+          this.#lastIndexedFiles = null
           // Keep existing shadow-git directory intact for prior checkpoints; fall back for this snapshot.
         }
       }
@@ -367,6 +448,7 @@ class WorkspaceSnapshotStore {
         throw new Error('Shadow git repository has been disposed and cannot restore snapshots.')
       }
       const indexFile = join(gitDir, 'index')
+      this.#lastIndexedFiles = null
       await rm(indexFile, { force: true })
       const env = buildHardenedGitEnv(gitDir, this.#cwd, indexFile)
       if (snapshot.files.size > 0) {
@@ -440,6 +522,7 @@ class WorkspaceSnapshotStore {
   async #cleanupShadowGitDir(): Promise<void> {
     const dir = this.#shadowGitDir
     this.#shadowGitDir = null
+    this.#lastIndexedFiles = null
     if (dir !== null) {
       await rm(dir, { recursive: true, force: true }).catch(() => {})
     }

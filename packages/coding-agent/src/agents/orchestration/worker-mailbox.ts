@@ -10,6 +10,15 @@ type Question = {
   claimed: boolean
 }
 
+const DEFAULT_MAILBOX_COALESCE_QUIET_MS = 120
+const DEFAULT_MAILBOX_COALESCE_MAX_MS = 350
+const MAX_PENDING_UPDATES_PER_WORKER = 4
+
+interface WaitForActivityOptions {
+  readonly quietMs?: number
+  readonly maxMs?: number
+}
+
 /** One parent turn owns the inbox. Reading a question does not answer it. */
 class WorkerMailbox {
   readonly #pending = new Set<WorkerMessage>()
@@ -64,21 +73,76 @@ class WorkerMailbox {
     return [...this.#questions].filter(([, question]) => !question.claimed).map(([runId]) => runId)
   }
 
-  async waitForActivity(signal: AbortSignal, steering: AbortSignal): Promise<void> {
+  async waitForActivity(
+    signal: AbortSignal,
+    steering: AbortSignal,
+    options?: WaitForActivityOptions
+  ): Promise<void> {
     signal.throwIfAborted()
     if (!this.#background.size || this.hasMessages || steering.aborted) return
+
+    const quietMs = Math.max(0, Math.floor(options?.quietMs ?? DEFAULT_MAILBOX_COALESCE_QUIET_MS))
+    const maxMs = Math.max(quietMs, Math.floor(options?.maxMs ?? DEFAULT_MAILBOX_COALESCE_MAX_MS))
     const next = Promise.withResolvers<void>()
-    const wake = (): void => next.resolve()
-    this.#listeners.add(wake)
-    signal.addEventListener('abort', wake, { once: true })
-    steering.addEventListener('abort', wake, { once: true })
+    let quietTimer: ReturnType<typeof setTimeout> | undefined
+    let maxTimer: ReturnType<typeof setTimeout> | undefined
+
+    const clearTimers = (): void => {
+      if (quietTimer !== undefined) {
+        clearTimeout(quietTimer)
+        quietTimer = undefined
+      }
+      if (maxTimer !== undefined) {
+        clearTimeout(maxTimer)
+        maxTimer = undefined
+      }
+    }
+
+    const wakeImmediate = (): void => {
+      clearTimers()
+      next.resolve()
+    }
+
+    const onActivity = (event: WorkerMessage | undefined): void => {
+      // Urgent signals wake in 0 ms without scheduling a timer:
+      // - Last tracked background worker settled (`#background.size === 0`)
+      // - Worker paused on a `waitForReply: true` question
+      // - Parent steering or cancellation
+      if (
+        quietMs === 0 ||
+        !this.#background.size ||
+        event?.waitForReply === true ||
+        this.unanswered.length > 0 ||
+        steering.aborted ||
+        signal.aborted
+      ) {
+        wakeImmediate()
+        return
+      }
+
+      // Active sibling background workers remain in flight: coalesce rapid
+      // sibling settlements and progress updates over a short quiet window
+      // capped by `maxMs` from the first activity in this wakeup cycle.
+      if (maxTimer === undefined) {
+        maxTimer = setTimeout(wakeImmediate, maxMs)
+      }
+      if (quietTimer !== undefined) {
+        clearTimeout(quietTimer)
+      }
+      quietTimer = setTimeout(wakeImmediate, quietMs)
+    }
+
+    this.#listeners.add(onActivity)
+    signal.addEventListener('abort', wakeImmediate, { once: true })
+    steering.addEventListener('abort', wakeImmediate, { once: true })
     try {
       await next.promise
       signal.throwIfAborted()
     } finally {
-      this.#listeners.delete(wake)
-      signal.removeEventListener('abort', wake)
-      steering.removeEventListener('abort', wake)
+      clearTimers()
+      this.#listeners.delete(onActivity)
+      signal.removeEventListener('abort', wakeImmediate)
+      steering.removeEventListener('abort', wakeImmediate)
     }
   }
 
@@ -168,10 +232,15 @@ class WorkerMailbox {
           'The parent cannot accept another question. Report unresolved work.'
         )
       }
-      if (this.pending().filter((entry) => entry.runId === runId).length >= 4) {
-        throw new ToolValidationError(
-          'Update queue full. Include further findings in your final report.'
-        )
+      const workerPending = this.pending().filter((entry) => entry.runId === runId)
+      if (workerPending.length >= MAX_PENDING_UPDATES_PER_WORKER) {
+        const oldestUnreadUpdate = workerPending.find((entry) => !entry.waitForReply)
+        if (!oldestUnreadUpdate) {
+          throw new ToolValidationError(
+            'Update queue full. Include further findings in your final report.'
+          )
+        }
+        this.#pending.delete(oldestUnreadUpdate)
       }
       const id = `evt_${randomUUID()}`
       const entry: WorkerMessage = waiting
@@ -219,4 +288,11 @@ class WorkerMailbox {
   }
 }
 
-export { WorkerMailbox, type WorkerMessage }
+export {
+  DEFAULT_MAILBOX_COALESCE_MAX_MS,
+  DEFAULT_MAILBOX_COALESCE_QUIET_MS,
+  MAX_PENDING_UPDATES_PER_WORKER,
+  type WaitForActivityOptions,
+  WorkerMailbox,
+  type WorkerMessage
+}

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createLocalBashOperations } from '../../../tools/operations/bash'
@@ -19,12 +18,18 @@ import {
   resolveWorkspacePath
 } from '../../../workspace/fs/path-policy'
 import {
+  type CompiledLeasePattern,
   compileLeasePattern,
-  matchesAnyLeasePattern,
+  matchesAnyCompiledLeasePattern,
   matchesCompiledLease,
   normalizeWorkspaceRelativePath
 } from '../file-leases/patterns'
-import { computeWorkspaceFileHashes } from '../worktree-pool/hash'
+import {
+  DEFAULT_IO_CONCURRENCY,
+  extractWorktreeChanges,
+  hashEntry,
+  mapConcurrent
+} from '../worktree-pool/hash'
 import type {
   ExecutePatchTransactionInput,
   PatchTransactionResult,
@@ -71,27 +76,31 @@ function hasGlobWildcard(segment: string): boolean {
   return /[*?[\]]/.test(segment)
 }
 
-/**
- * Tier-1 manifests (`package.json`, `Cargo.toml`, `Makefile`, `.github/**`, `AGENTS.md`, etc.)
- * are permitted through the patch security gate ONLY when explicitly targeted by `ownedPaths`,
- * never via overbroad whole-workspace wildcards (`**`, `.`) or unrelated directory globs.
- */
-function isTier1ExplicitlyLeased(
-  normalizedRel: string,
+function compileValidOwnedPatterns(
   ownedPaths: readonly string[] | undefined
+): readonly CompiledLeasePattern[] | undefined {
+  if (ownedPaths === undefined) return undefined
+  const compiled: CompiledLeasePattern[] = []
+  for (const rawPattern of ownedPaths) {
+    try {
+      compiled.push(compileLeasePattern(rawPattern))
+    } catch {
+      // Ignore invalid pattern entries fail-closed.
+    }
+  }
+  return compiled
+}
+
+function isTier1ExplicitlyLeasedCompiled(
+  normalizedRel: string,
+  compiledOwned: readonly CompiledLeasePattern[] | undefined
 ): boolean {
-  if (!ownedPaths || ownedPaths.length === 0) return false
+  if (!compiledOwned || compiledOwned.length === 0) return false
   const relSegments = normalizedRel.split('/').filter(Boolean).map(normalizePolicySegment)
   const relBase = relSegments.at(-1)
   const isInTier1Dir = relSegments.some((segment) => TIER1_DIRECTORY_SET.has(segment))
 
-  for (const rawPattern of ownedPaths) {
-    let compiled
-    try {
-      compiled = compileLeasePattern(rawPattern)
-    } catch {
-      continue
-    }
+  for (const compiled of compiledOwned) {
     if (compiled.isWholeWorkspace) continue
     if (!matchesCompiledLease(compiled, normalizedRel)) continue
 
@@ -119,21 +128,20 @@ function isTier1ExplicitlyLeased(
   return false
 }
 
+/**
+ * Tier-1 manifests (`package.json`, `Cargo.toml`, `Makefile`, `.github/**`, `AGENTS.md`, etc.)
+ * are permitted through the patch security gate ONLY when explicitly targeted by `ownedPaths`,
+ * never via overbroad whole-workspace wildcards (`**`, `.`) or unrelated directory globs.
+ */
+function isTier1ExplicitlyLeased(
+  normalizedRel: string,
+  ownedPaths: readonly string[] | undefined
+): boolean {
+  return isTier1ExplicitlyLeasedCompiled(normalizedRel, compileValidOwnedPatterns(ownedPaths))
+}
+
 async function hashSinglePath(fullPath: string): Promise<string | null> {
-  try {
-    const info = await lstat(fullPath)
-    if (info.isSymbolicLink()) {
-      const target = await readlink(fullPath)
-      return createHash('sha256').update('symlink\0').update(target).digest('hex')
-    }
-    if (info.isFile()) {
-      const content = await readFile(fullPath)
-      return createHash('sha256').update('file\0').update(content).digest('hex')
-    }
-    return null
-  } catch {
-    return null
-  }
+  return hashEntry(fullPath)
 }
 
 async function readUtf8TextIfRegularFile(fullPath: string): Promise<string | null> {
@@ -258,33 +266,14 @@ async function runExtractAndSecurityGate(
   worktreePath: string,
   input: Pick<ExecutePatchTransactionInput, 'baseFileHashes' | 'ownedPaths'>
 ): Promise<ExtractSecurityGateOutcome> {
-  const worktreeHashes = await computeWorkspaceFileHashes(worktreePath)
-  const added: string[] = []
-  const modified: string[] = []
-  const deleted: string[] = []
-
-  for (const [relPath, wtHash] of worktreeHashes.entries()) {
-    const baseHash = input.baseFileHashes.get(relPath)
-    if (baseHash === undefined) {
-      added.push(relPath)
-    } else if (baseHash !== wtHash) {
-      modified.push(relPath)
-    }
-  }
-  for (const basePath of input.baseFileHashes.keys()) {
-    if (!worktreeHashes.has(basePath)) {
-      deleted.push(basePath)
-    }
-  }
-
-  added.sort()
-  modified.sort()
-  deleted.sort()
-  const touchedFiles = [...added, ...modified, ...deleted].sort()
+  const { added, modified, deleted, touchedFiles } = await extractWorktreeChanges(
+    worktreePath,
+    input.baseFileHashes
+  )
 
   const protectedPaths: string[] = []
   const outOfLeasePaths: string[] = []
-  const antiCheatViolations: AntiCheatViolation[] = []
+  const compiledOwned = compileValidOwnedPatterns(input.ownedPaths)
 
   let canonicalMainCwd = mainCwd
   try {
@@ -293,113 +282,128 @@ async function runExtractAndSecurityGate(
     // Keep lexical mainCwd if canonicalization fails.
   }
 
-  for (const relPath of touchedFiles) {
-    let normalizedRel: string
-    try {
-      normalizedRel = normalizeWorkspaceRelativePath(relPath)
-      if (normalizedRel === '.') {
-        return {
-          ok: false,
-          rejection: {
-            committed: false,
-            rolledBack: false,
-            stage: 'extract_security_gate',
-            reason: `Patch transaction rejected invalid target path "${relPath}".`,
-            appliedFiles: [],
-            worktreePreserved: true
-          }
-        }
-      }
-    } catch (error) {
-      return {
-        ok: false,
-        rejection: {
-          committed: false,
-          rolledBack: false,
-          stage: 'extract_security_gate',
-          reason:
-            error instanceof Error
-              ? `Patch transaction rejected workspace escape "${relPath}": ${error.message}`
-              : `Patch transaction rejected workspace escape "${relPath}".`,
-          appliedFiles: [],
-          worktreePreserved: true
-        }
-      }
-    }
-
-    // Verify worktree symlink targets cannot escape `mainCwd` when applied.
-    const srcPath = join(worktreePath, normalizedRel)
-    try {
-      const srcStat = await lstat(srcPath)
-      if (srcStat.isSymbolicLink()) {
-        const linkTarget = await readlink(srcPath)
-        const resolvedDest = resolve(dirname(join(canonicalMainCwd, normalizedRel)), linkTarget)
-        if (!isContainedInDirectory(canonicalMainCwd, resolvedDest)) {
+  const perFileChecks = await mapConcurrent(
+    touchedFiles,
+    DEFAULT_IO_CONCURRENCY,
+    async (
+      relPath
+    ): Promise<{
+      readonly rejection?: Extract<PatchTransactionResult, { committed: false }>
+      readonly protectedPath?: string
+      readonly outOfLeasePath?: string
+    }> => {
+      let normalizedRel: string
+      try {
+        normalizedRel = normalizeWorkspaceRelativePath(relPath)
+        if (normalizedRel === '.') {
           return {
-            ok: false,
             rejection: {
               committed: false,
               rolledBack: false,
               stage: 'extract_security_gate',
-              reason: `Patch transaction rejected symlink "${normalizedRel}" pointing outside workspace ("${linkTarget}").`,
+              reason: `Patch transaction rejected invalid target path "${relPath}".`,
               appliedFiles: [],
               worktreePreserved: true
             }
           }
         }
-      }
-    } catch {
-      // Deleted file does not exist in worktree.
-    }
-
-    // Check containment and protection tier against mainCwd via path-policy.
-    let resolvedMainTarget
-    try {
-      resolvedMainTarget = await resolveWorkspacePath(mainCwd, normalizedRel, {
-        allowMissing: true
-      })
-    } catch (error) {
-      return {
-        ok: false,
-        rejection: {
-          committed: false,
-          rolledBack: false,
-          stage: 'extract_security_gate',
-          reason:
-            error instanceof Error
-              ? `Patch transaction rejected unsafe path "${normalizedRel}": ${error.message}`
-              : `Patch transaction rejected unsafe path "${normalizedRel}".`,
-          appliedFiles: [],
-          worktreePreserved: true
+      } catch (error) {
+        return {
+          rejection: {
+            committed: false,
+            rolledBack: false,
+            stage: 'extract_security_gate',
+            reason:
+              error instanceof Error
+                ? `Patch transaction rejected workspace escape "${relPath}": ${error.message}`
+                : `Patch transaction rejected workspace escape "${relPath}".`,
+            appliedFiles: [],
+            worktreePreserved: true
+          }
         }
       }
-    }
 
-    const relTier = getPathProtectionTier(normalizedRel)
-    const effectiveTier =
-      resolvedMainTarget.protectionTier <= relTier ? resolvedMainTarget.protectionTier : relTier
-
-    if (
-      effectiveTier === 0 ||
-      resolvedMainTarget.isHardLocked ||
-      isTier0ProtectedRelativePath(normalizedRel)
-    ) {
-      // Tier-0 credentials, git hooks, shell profiles, and agent settings are ALWAYS hard-blocked.
-      protectedPaths.push(normalizedRel)
-    } else if (effectiveTier === 1) {
-      // Tier-1 manifests (package.json, Cargo.toml, Makefile, .github/**, AGENTS.md)
-      // are allowed ONLY when explicitly covered by ownedPaths.
-      if (!isTier1ExplicitlyLeased(normalizedRel, input.ownedPaths)) {
-        protectedPaths.push(normalizedRel)
+      // Verify worktree symlink targets cannot escape `mainCwd` when applied.
+      const srcPath = join(worktreePath, normalizedRel)
+      try {
+        const srcStat = await lstat(srcPath)
+        if (srcStat.isSymbolicLink()) {
+          const linkTarget = await readlink(srcPath)
+          const resolvedDest = resolve(dirname(join(canonicalMainCwd, normalizedRel)), linkTarget)
+          if (!isContainedInDirectory(canonicalMainCwd, resolvedDest)) {
+            return {
+              rejection: {
+                committed: false,
+                rolledBack: false,
+                stage: 'extract_security_gate',
+                reason: `Patch transaction rejected symlink "${normalizedRel}" pointing outside workspace ("${linkTarget}").`,
+                appliedFiles: [],
+                worktreePreserved: true
+              }
+            }
+          }
+        }
+      } catch {
+        // Deleted file does not exist in worktree.
       }
-    }
 
-    if (
-      input.ownedPaths !== undefined &&
-      !matchesAnyLeasePattern(normalizedRel, input.ownedPaths)
-    ) {
-      outOfLeasePaths.push(normalizedRel)
+      // Check containment and protection tier against mainCwd via path-policy.
+      let resolvedMainTarget
+      try {
+        resolvedMainTarget = await resolveWorkspacePath(mainCwd, normalizedRel, {
+          allowMissing: true
+        })
+      } catch (error) {
+        return {
+          rejection: {
+            committed: false,
+            rolledBack: false,
+            stage: 'extract_security_gate',
+            reason:
+              error instanceof Error
+                ? `Patch transaction rejected unsafe path "${normalizedRel}": ${error.message}`
+                : `Patch transaction rejected unsafe path "${normalizedRel}".`,
+            appliedFiles: [],
+            worktreePreserved: true
+          }
+        }
+      }
+
+      const relTier = getPathProtectionTier(normalizedRel)
+      const effectiveTier =
+        resolvedMainTarget.protectionTier <= relTier ? resolvedMainTarget.protectionTier : relTier
+
+      let protectedPath: string | undefined
+      if (
+        effectiveTier === 0 ||
+        resolvedMainTarget.isHardLocked ||
+        isTier0ProtectedRelativePath(normalizedRel)
+      ) {
+        // Tier-0 credentials, git hooks, shell profiles, and agent settings are ALWAYS hard-blocked.
+        protectedPath = normalizedRel
+      } else if (effectiveTier === 1) {
+        // Tier-1 manifests (package.json, Cargo.toml, Makefile, .github/**, AGENTS.md)
+        // are allowed ONLY when explicitly covered by ownedPaths.
+        if (!isTier1ExplicitlyLeasedCompiled(normalizedRel, compiledOwned)) {
+          protectedPath = normalizedRel
+        }
+      }
+
+      const outOfLeasePath =
+        compiledOwned !== undefined && !matchesAnyCompiledLeasePattern(normalizedRel, compiledOwned)
+          ? normalizedRel
+          : undefined
+
+      return { protectedPath, outOfLeasePath }
     }
+  )
+
+  for (const check of perFileChecks) {
+    if (check.rejection !== undefined) {
+      return { ok: false, rejection: check.rejection }
+    }
+    if (check.protectedPath !== undefined) protectedPaths.push(check.protectedPath)
+    if (check.outOfLeasePath !== undefined) outOfLeasePaths.push(check.outOfLeasePath)
   }
 
   if (protectedPaths.length > 0) {
@@ -433,16 +437,22 @@ async function runExtractAndSecurityGate(
   }
 
   // Stage 1d: Added-line anti-cheat scan on added and modified files.
-  for (const relPath of [...added, ...modified]) {
-    const afterText = await readUtf8TextIfRegularFile(join(worktreePath, relPath))
-    if (afterText === null) continue
-    const beforeText = input.baseFileHashes.has(relPath)
-      ? await readUtf8TextIfRegularFile(join(mainCwd, relPath))
-      : null
-    const violations = scanAddedAntiCheatViolations(beforeText, afterText, relPath)
-    if (violations.length > 0) {
-      antiCheatViolations.push(...violations)
+  const writtenPaths = [...added, ...modified]
+  const violationBatches = await mapConcurrent(
+    writtenPaths,
+    DEFAULT_IO_CONCURRENCY,
+    async (relPath): Promise<readonly AntiCheatViolation[]> => {
+      const afterText = await readUtf8TextIfRegularFile(join(worktreePath, relPath))
+      if (afterText === null) return []
+      const beforeText = input.baseFileHashes.has(relPath)
+        ? await readUtf8TextIfRegularFile(join(mainCwd, relPath))
+        : null
+      return scanAddedAntiCheatViolations(beforeText, afterText, relPath)
     }
+  )
+  const antiCheatViolations: AntiCheatViolation[] = []
+  for (const batch of violationBatches) {
+    if (batch.length > 0) antiCheatViolations.push(...batch)
   }
 
   if (antiCheatViolations.length > 0) {

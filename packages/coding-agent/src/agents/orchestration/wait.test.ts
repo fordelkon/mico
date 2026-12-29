@@ -291,3 +291,204 @@ it('user waits with default mode:all when one worker asks a question and a sibli
     await coordinator.drain()
   }
 })
+
+it('user waits for worker activity when 8 background siblings finish staggered, then wakeup coalesces and fires immediately on the final worker', async () => {
+  vi.useFakeTimers()
+  const cwd = await createTemporaryWorkspace('mico-wait-coalesce-all8-')
+  const gates = Array.from({ length: 8 }, () => Promise.withResolvers<void>())
+  const provider = createFauxChatProvider({
+    responses: Array.from({ length: 8 }, (_, idx) => fauxResponse(`Done ${idx}`))
+  })
+  const coordinator = new SubagentCoordinator({
+    sessionId: 'wait-coalesce-all8',
+    maxActiveWorkers: 8,
+    parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
+    provider: {
+      ...provider,
+      async stream(request) {
+        const text = JSON.stringify(request.messages)
+        const match = /BG_TASK_(\d+)/.exec(text)
+        const idx = match ? Number(match[1]) : 0
+        await gates[idx].promise
+        return provider.stream(request)
+      }
+    }
+  })
+
+  try {
+    const batch = await coordinator.spawn({
+      agents: Array.from({ length: 8 }, (_, idx) => ({
+        task: `Run BG_TASK_${idx}`
+      })),
+      background: true
+    })
+    expect(batch.runs).toHaveLength(8)
+
+    let woke = false
+    const activityPromise = coordinator
+      .waitForWorkerActivity(new AbortController().signal)
+      .then(() => {
+        woke = true
+      })
+
+    // Settle workers 0..6 staggered 10ms apart (0..60ms). Quiet window (120ms) holds wakeup.
+    for (let i = 0; i < 7; i += 1) {
+      gates[i].resolve()
+      await vi.advanceTimersByTimeAsync(10)
+      expect(woke).toBe(false)
+    }
+
+    // Settling the 8th (last) worker drops tracked background count to 0 -> immediate 0ms wakeup!
+    gates[7].resolve()
+    await vi.advanceTimersByTimeAsync(0)
+    await activityPromise
+    expect(woke).toBe(true)
+    expect(coordinator.activeWorkerCount).toBe(0)
+  } finally {
+    for (const gate of gates) gate.resolve()
+    await coordinator.drain()
+  }
+})
+
+it('user waits in any mode when a partial wave of siblings finishes together, then WaitAgents batches completions via getRunsByIds', async () => {
+  vi.useFakeTimers()
+  const cwd = await createTemporaryWorkspace('mico-wait-coalesce-partial-')
+  const gates = Array.from({ length: 4 }, () => Promise.withResolvers<void>())
+  const baseStore = new InMemorySubagentRunStore()
+  const batchLookupCalls: number[] = []
+  const runStore: SubagentRunStorePort = {
+    createRun: baseStore.createRun.bind(baseStore),
+    updateRunProgress: baseStore.updateRunProgress.bind(baseStore),
+    settleRun: baseStore.settleRun.bind(baseStore),
+    updateWorktreeState: baseStore.updateWorktreeState.bind(baseStore),
+    appendEvent: baseStore.appendEvent.bind(baseStore),
+    enqueueSteering: baseStore.enqueueSteering.bind(baseStore),
+    consumePendingSteering: baseStore.consumePendingSteering.bind(baseStore),
+    getRun: baseStore.getRun.bind(baseStore),
+    getRunsByIds(ids) {
+      batchLookupCalls.push(ids.length)
+      const out = new Map<string, NonNullable<ReturnType<typeof baseStore.getRun>>>()
+      for (const id of ids) {
+        const rec = baseStore.getRun(id)
+        if (rec) out.set(id, rec)
+      }
+      return out
+    },
+    listRuns: baseStore.listRuns.bind(baseStore),
+    listEvents: baseStore.listEvents.bind(baseStore),
+    loadWorkerHistory: baseStore.loadWorkerHistory.bind(baseStore),
+    recoverInterrupted: baseStore.recoverInterrupted.bind(baseStore)
+  }
+
+  const provider = createFauxChatProvider({
+    responses: Array.from({ length: 4 }, (_, idx) => fauxResponse(`Wave ${idx}`))
+  })
+  const coordinator = new SubagentCoordinator({
+    sessionId: 'wait-coalesce-partial',
+    runStore,
+    parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
+    provider: {
+      ...provider,
+      async stream(request) {
+        const text = JSON.stringify(request.messages)
+        const match = /WAVE_(\d+)/.exec(text)
+        const idx = match ? Number(match[1]) : 0
+        await gates[idx].promise
+        return provider.stream(request)
+      }
+    }
+  })
+
+  try {
+    const batch = await coordinator.spawn({
+      agents: Array.from({ length: 4 }, (_, idx) => ({ task: `Run WAVE_${idx}` })),
+      background: true
+    })
+    const runIds = batch.runs.map((r) => r.runId)
+
+    const anyWait = coordinator.wait({ runIds, mode: 'any' })
+    // Settle 3 of 4 siblings within 20ms (inside the 50ms WaitAgents(mode:'any') drain window).
+    gates[0].resolve()
+    await vi.advanceTimersByTimeAsync(10)
+    gates[1].resolve()
+    await vi.advanceTimersByTimeAsync(10)
+    gates[2].resolve()
+    await vi.advanceTimersByTimeAsync(40)
+
+    const waitResult = await anyWait
+    expect(waitResult.completed.map((r) => r.runId)).toEqual([runIds[0], runIds[1], runIds[2]])
+    expect(waitResult.pending.map((r) => r.runId)).toEqual([runIds[3]])
+    expect(batchLookupCalls).toEqual([4, 4])
+  } finally {
+    for (const gate of gates) gate.resolve()
+    await coordinator.drain()
+  }
+})
+
+it('user sends more than 4 progress updates when parent has not drained the mailbox, then oldest non-question updates evict cleanly', async () => {
+  const cwd = await createTemporaryWorkspace('mico-mailbox-overflow-')
+  const doneGate = Promise.withResolvers<void>()
+  const provider = createFauxChatProvider({
+    responses: [
+      fauxResponse([
+        fauxToolCall('MessageParent', { message: 'Update 1' }, 'u1'),
+        fauxToolCall('MessageParent', { message: 'Update 2' }, 'u2'),
+        fauxToolCall('MessageParent', { message: 'Update 3' }, 'u3'),
+        fauxToolCall('MessageParent', { message: 'Update 4' }, 'u4'),
+        fauxToolCall('MessageParent', { message: 'Update 5' }, 'u5'),
+        fauxToolCall('MessageParent', { message: 'Update 6' }, 'u6')
+      ]),
+      fauxResponse('Completed after 6 updates.')
+    ]
+  })
+  const coordinator = new SubagentCoordinator({
+    sessionId: 'mailbox-overflow',
+    managedDelegation: true,
+    parentOrchestrationTools: ['SpawnAgent', 'SendAgent', 'WaitAgents'],
+    parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
+    provider: {
+      ...provider,
+      async stream(request) {
+        if (provider.getState().callCount === 1) {
+          await doneGate.promise
+        }
+        return provider.stream(request)
+      }
+    }
+  })
+  const closeTurn = coordinator.openParentTurn(
+    () => true,
+    () => false
+  )
+  try {
+    const [{ runId }] = (
+      await coordinator.spawn(
+        { task: 'Send 6 progress updates', background: true },
+        { receiveMessages: true }
+      )
+    ).runs
+
+    // Wait until step 1's 6 MessageParent tool calls execute and worker enters step 2.
+    while (provider.getState().callCount < 1 || !coordinator.hasWorkerMessages()) {
+      await Promise.resolve()
+    }
+    // Give tool execution microtasks a tick to finish all 6 calls.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    const drained = coordinator.takeWorkerMessages()
+    expect(drained).toEqual([
+      { runId, message: 'Update 3' },
+      { runId, message: 'Update 4' },
+      { runId, message: 'Update 5' },
+      { runId, message: 'Update 6' }
+    ])
+
+    doneGate.resolve()
+    const final = await coordinator.wait({ runIds: [runId] })
+    expect(final.completed[0]?.state).toBe('completed')
+  } finally {
+    doneGate.resolve()
+    closeTurn()
+    await coordinator.drain()
+  }
+})

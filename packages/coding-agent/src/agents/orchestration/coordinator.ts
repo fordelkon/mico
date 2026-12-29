@@ -125,6 +125,7 @@ const ORCHESTRATION_TOOL_NAMES = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'Stop
 const SUBAGENT_RECEIPT_PREFIX = 'subagent:'
 const MAX_TASK_GRAPH_CAS_RETRIES = 3
 const MAX_TASK_GRAPH_SYNC_NOTES_CHARS = 300
+const WAIT_ANY_COALESCE_MS = 50
 
 // All turns and descendants share the gap between reservation and live handle registration.
 const pendingLaunches = new WeakMap<SharedOrchestrationTreeState, Set<Promise<void>>>()
@@ -133,6 +134,14 @@ const verifiedReceiptsByTree = new WeakMap<
   SharedOrchestrationTreeState,
   Map<string, string | undefined>
 >()
+const hydratedReceiptsByTree = new WeakSet<SharedOrchestrationTreeState>()
+
+function hasNonEmptySettledForkPrefix(messages: readonly ChatProviderMessage[]): boolean {
+  if (messages.length === 0) return false
+  if (messages.length > 1) return true
+  const only = messages[0]
+  return !(only.role === 'assistant' && only.parts.some((part) => part.type === 'tool-call'))
+}
 
 function isPromiseLike<T extends object, P extends Promise<T | null>>(
   value: T | null | P
@@ -407,6 +416,7 @@ interface PreparedLaunchSpec {
   readonly forkPrefix: readonly ChatProviderMessage[]
   readonly forkPrefixTokens: number
   readonly forkPrefixDigest?: string
+  readonly prefixCacheWarm?: boolean
   readonly forkTools?: readonly ChatProviderTool[]
   readonly forkSessionId?: string
   readonly forkInputBudgetTokens?: number
@@ -507,6 +517,8 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   }
 
   private hydrateVerifiedReceipts(): void {
+    if (hydratedReceiptsByTree.has(this.#treeState)) return
+    hydratedReceiptsByTree.add(this.#treeState)
     const populate = (runs: readonly SubagentRunRecord[]): void => {
       const receipts = this.getVerifiedReceiptsMap()
       for (const run of runs) {
@@ -524,12 +536,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         states: ['completed', 'merged']
       })
       if (isPromiseLike(maybeRuns)) {
-        void maybeRuns.then(populate, () => {})
+        void maybeRuns.then(populate, () => {
+          hydratedReceiptsByTree.delete(this.#treeState)
+        })
       } else {
         populate(maybeRuns)
       }
     } catch {
-      // Best-effort hydration from existing settled runs.
+      hydratedReceiptsByTree.delete(this.#treeState)
     }
   }
 
@@ -692,6 +706,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
   get effectiveMaxDepth(): number {
     return this.#effectiveMaxDepth
+  }
+
+  get settlementRevision(): number {
+    return this.#treeState.settlementRevision ?? 0
+  }
+
+  private bumpSettlementRevision(): void {
+    this.#treeState.settlementRevision = (this.#treeState.settlementRevision ?? 0) + 1
   }
 
   private reserveLaunches(runIds: readonly string[], signal?: AbortSignal): () => void {
@@ -1040,28 +1062,32 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       : (input.foregroundPromoteAfterMs ?? this.#options.foregroundPromoteAfterMs)
 
     this.#turnBudget.assertAvailable(specs.length, this.#treeState.semaphore)
-    // Stage every spec (resolving profiles, tools, writable preconditions, and outbound hooks),
+    // Stage every spec concurrently (preserving deterministic runId/workerId allocation order),
     // then resolve batch-level isolation/conflict auto-upgrade and build final launch prompts.
-    const staged: StagedLaunchSpec[] = []
-    for (let i = 0; i < specs.length; i += 1) {
-      const item = await this.stageLaunchSpec(
-        i,
-        specs[i],
-        taskNodesByIndex.get(i),
-        input.maxOutputTokens,
-        context?.parentToolCallId,
-        context?.signal
+    const staged = await Promise.all(
+      specs.map((spec, i) =>
+        this.stageLaunchSpec(
+          i,
+          spec,
+          taskNodesByIndex.get(i),
+          input.maxOutputTokens,
+          context?.parentToolCallId,
+          context?.signal
+        )
       )
-      staged.push(item)
-    }
-    const prepared = this.finalizePreparedSpecs(staged)
+    )
+    const prepared = this.finalizePreparedSpecs(staged, {
+      runInBackground,
+      promoteOnMessage
+    })
 
-    // Build fork stagger plan (when >= 2 fork workers share a parent prefix digest).
+    // Build fork stagger plan (when >= 2 cold-cache fork workers share a parent prefix digest).
     const staggerPlan = createForkStaggerPlan(
       prepared.map((item) => ({
         index: item.index,
         effectiveContextMode: item.effectiveContextMode,
-        prefixDigest: item.forkPrefixDigest
+        prefixDigest: item.forkPrefixDigest,
+        prefixCacheWarm: item.prefixCacheWarm
       })),
       {
         forkStaggerMs: this.#options.forkStaggerMs,
@@ -1582,12 +1608,25 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       readonly completed: SubagentRunRecord[]
       readonly pending: SubagentRunRecord[]
     }> => {
+      const orderedIds = [...uniqueIds]
+      // A worker can settle and unregister while the store returns an earlier snapshot.
+      const liveBefore = new Map<string, LiveSubagentHandle | undefined>()
+      for (const id of orderedIds) {
+        liveBefore.set(id, this.getOwnedLiveHandle(id))
+      }
+      const storedById: ReadonlyMap<string, SubagentRunRecord | null | undefined> = this.#runStore
+        .getRunsByIds
+        ? await this.#runStore.getRunsByIds(orderedIds)
+        : new Map(
+            await Promise.all(
+              orderedIds.map(async (id) => [id, await this.#runStore.getRun(id)] as const)
+            )
+          )
       const completed: SubagentRunRecord[] = []
       const pending: SubagentRunRecord[] = []
-      for (const id of uniqueIds) {
-        // A worker can settle and unregister while the store returns an earlier snapshot.
-        const live = this.getOwnedLiveHandle(id)
-        const stored = await this.#runStore.getRun(id)
+      for (const id of orderedIds) {
+        const live = liveBefore.get(id)
+        const stored = storedById.get(id) ?? null
         const record = this.requireOwnedRun(id, stored ?? live?.getRecord())
         if (isSettledSubagentState(record.state)) {
           completed.push(record)
@@ -1624,13 +1663,28 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         : undefined
     if (steering?.aborted) return { ...result(initial, false), interrupted: true }
 
+    let unsettledCount = activePromises.length
+    const allWatchedSettled = Promise.withResolvers<'all_settled'>()
+    if (mode === 'any' && activePromises.length > 1) {
+      for (const promise of activePromises) {
+        void promise.finally(() => {
+          unsettledCount -= 1
+          if (unsettledCount <= 0) {
+            allWatchedSettled.resolve('all_settled')
+          }
+        })
+      }
+    }
+
     const waitTarget =
       mode === 'any'
         ? Promise.race(activePromises).then(() => 'settled' as const)
         : Promise.allSettled(activePromises).then(() => 'settled' as const)
 
+    const waitStartedAt = this.#now()
     let timedOut: boolean
     const timer = new AbortController()
+    const coalesceTimer = new AbortController()
     const cancelled = Promise.withResolvers<'aborted'>()
     const onAbort = (): void => cancelled.resolve('aborted')
     context?.signal?.addEventListener('abort', onAbort, { once: true })
@@ -1659,11 +1713,45 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       context?.signal?.throwIfAborted()
       timedOut = winner === 'timeout'
       interrupted = winner === 'steering'
+
+      // When waiting in `mode: 'any'` across >= 2 siblings and one worker settles while
+      // siblings remain in flight, drain rapid sibling completions over a bounded micro-window
+      // (`min(50ms, remainingTimeout)`) unless steering, cancellation, or a pending question fires.
+      if (
+        winner === 'settled' &&
+        mode === 'any' &&
+        activePromises.length > 1 &&
+        unsettledCount > 0 &&
+        !steering?.aborted &&
+        !context?.signal?.aborted &&
+        !(context?.receiveMessages && this.#workerUpdates.unanswered.length > 0)
+      ) {
+        const remainingTimeoutMs =
+          input.timeoutMs !== undefined && input.timeoutMs > 0
+            ? Math.max(0, input.timeoutMs - Math.max(0, this.#now() - waitStartedAt))
+            : WAIT_ANY_COALESCE_MS
+        const coalesceMs = Math.min(WAIT_ANY_COALESCE_MS, remainingTimeoutMs)
+        if (coalesceMs > 0) {
+          const drainWinner = await Promise.race([
+            allWatchedSettled.promise,
+            update.promise,
+            cancelled.promise,
+            defaultAbortableDelay(coalesceMs, coalesceTimer.signal)
+              .then(() => 'window_elapsed' as const)
+              .catch(() => 'window_elapsed' as const)
+          ])
+          context?.signal?.throwIfAborted()
+          if (drainWinner === 'steering') {
+            interrupted = true
+          }
+        }
+      }
     } finally {
       steering?.removeEventListener('abort', onSteering)
       unsubscribe?.()
       context?.signal?.removeEventListener('abort', onAbort)
       timer.abort(new Error('WaitAgents finished'))
+      coalesceTimer.abort(new Error('WaitAgents coalesce finished'))
     }
 
     const finalSnapshot = await collectSnapshot()
@@ -1801,6 +1889,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         ? { check, signal: this.#treeState.sessionAbortController.signal }
         : undefined
     })
+    this.bumpSettlementRevision()
     await this.syncTaskNodeOutcome(result.run)
     this.emitWorktreeDecision(
       result.run,
@@ -1812,6 +1901,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
   async discardWorktree(runId: string, reason?: string): Promise<DiscardWorktreeResult> {
     const context = this.worktreeReview(await this.#runStore.getRun(runId.trim()), runId)
     const result = await discardRetainedWorktree(context, reason)
+    this.bumpSettlementRevision()
     await this.syncTaskNodeOutcome(result.run)
     this.emitWorktreeDecision(result.run, result.run.summary ?? 'Worktree discarded.')
     return result
@@ -1876,10 +1966,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const candidate = this.#options.getForkContext?.()
     if (!candidate) return { fallbackReason: 'missing_context' }
     if (candidate.idleTtlExpired) return { fallbackReason: 'cold_cache' }
-    if (
-      candidate.messages.length === 0 ||
-      buildSettledForkPrefix(candidate.messages).length === 0
-    ) {
+    if (!hasNonEmptySettledForkPrefix(candidate.messages)) {
       return { fallbackReason: 'missing_context' }
     }
     return { forkContext: candidate }
@@ -1892,7 +1979,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const candidate = compileOwnedPatterns(ownedPaths)
     for (const activeWorkerId of this.#treeState.fileLeases.listActiveWorkers()) {
       if (activeWorkerId === excludeWorkerId) continue
-      const existing = compileOwnedPatterns(this.#treeState.fileLeases.getLeases(activeWorkerId))
+      const existing = this.#treeState.fileLeases.getCompiledLeases(activeWorkerId)
       if (ownedPatternSetsOverlap(candidate, existing)) return true
     }
     return false
@@ -1983,7 +2070,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     }
   }
 
-  private finalizePreparedSpecs(staged: readonly StagedLaunchSpec[]): PreparedLaunchSpec[] {
+  private finalizePreparedSpecs(
+    staged: readonly StagedLaunchSpec[],
+    launchContext: {
+      readonly runInBackground?: boolean
+      readonly promoteOnMessage?: boolean
+    } = {}
+  ): PreparedLaunchSpec[] {
     const activeWritableLive = [...this.#treeState.liveHandles.values()]
       .map((handle) => handle.getRecord())
       .filter((rec) => rec.isolationMode !== 'shared-readonly')
@@ -1992,7 +2085,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     for (const activeWorkerId of activeLeaseWorkers) {
       activeLeasePatternsByWorker.set(
         activeWorkerId,
-        compileOwnedPatterns(this.#treeState.fileLeases.getLeases(activeWorkerId))
+        this.#treeState.fileLeases.getCompiledLeases(activeWorkerId)
       )
     }
     const hasActiveUnscopedWriter = activeWritableLive.some(
@@ -2011,6 +2104,23 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     }
     const hasConcurrentWritable = writableIndices.length > 1 || hasAnyActiveWritable
+
+    const forkBatchMemo = new Map<
+      readonly ChatProviderMessage[],
+      {
+        readonly prefix: ChatProviderMessage[]
+        readonly tokens: number
+        readonly toolNameSet?: ReadonlySet<string>
+        readonly digestsByToolset: Map<string, string>
+      }
+    >()
+    const controls = this.#options.parentOrchestrationTools
+    const parentSupportsMailbox = Boolean(
+      this.#currentDepth + 1 === 1 &&
+        !this.#options.onAfterDelegate &&
+        controls?.includes('SendAgent') &&
+        (controls.includes('WaitAgents') || controls.includes('SpawnAgent'))
+    )
 
     return staged.map((item): PreparedLaunchSpec => {
       let useWorktree = false
@@ -2094,23 +2204,77 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         item.spec.contextMode ?? item.profile.contextMode
       const forkResolution = this.resolveForkContext(requestedContextMode, workerModelKey)
       let effectiveContextMode: SubagentContextMode = 'isolated'
-      let forkPrefix: ChatProviderMessage[] = []
+      let forkPrefix: readonly ChatProviderMessage[] = []
       let forkPrefixTokens = 0
       let forkPrefixDigest: string | undefined
+      let prefixCacheWarm: boolean | undefined
       let forkTools: readonly ChatProviderTool[] | undefined
       let forkSessionId: string | undefined
       let forkInputBudgetTokens: number | undefined
 
       if (forkResolution.forkContext) {
+        const fc = forkResolution.forkContext
         effectiveContextMode = 'fork'
-        forkPrefix = buildSettledForkPrefix(forkResolution.forkContext.messages)
-        forkTools = forkResolution.forkContext.tools
-        forkSessionId = forkResolution.forkContext.sessionId
-        forkInputBudgetTokens = forkResolution.forkContext.inputBudgetTokens
-        // The worker measures its active tool declarations when preparing each request.
-        forkPrefixTokens = estimatePreparedContextTokens(forkPrefix).estimatedInputTokens
-        forkPrefixDigest =
-          forkResolution.forkContext.prefixDigest ?? computeForkPrefixDigest(forkPrefix)
+        forkTools = fc.tools
+        forkSessionId = fc.sessionId
+        forkInputBudgetTokens = fc.inputBudgetTokens
+
+        let memo = forkBatchMemo.get(fc.messages)
+        if (!memo) {
+          const settledPrefix = buildSettledForkPrefix(fc.messages)
+          memo = {
+            prefix: settledPrefix,
+            // The worker measures its active tool declarations when preparing each request.
+            tokens: estimatePreparedContextTokens(settledPrefix).estimatedInputTokens,
+            toolNameSet: fc.tools ? new Set(fc.tools.map((tool) => tool.name)) : undefined,
+            digestsByToolset: new Map<string, string>()
+          }
+          forkBatchMemo.set(fc.messages, memo)
+        }
+        forkPrefix = memo.prefix
+        forkPrefixTokens = memo.tokens
+
+        const attachesMessageParent =
+          Boolean(launchContext.runInBackground) &&
+          parentSupportsMailbox &&
+          item.profile.allowedTools.includes('MessageParent')
+        const effectiveToolNames =
+          attachesMessageParent && !item.allowedTools.includes('MessageParent')
+            ? [...item.allowedTools, 'MessageParent']
+            : item.allowedTools
+        const usesParentForkTools =
+          memo.toolNameSet !== undefined &&
+          effectiveToolNames.every((name) => memo.toolNameSet?.has(name))
+        const sortedToolNames = usesParentForkTools ? undefined : [...effectiveToolNames].sort()
+        const toolsetKey = `${workerModelKey ?? ''}\0${
+          usesParentForkTools ? '__fork_tools__' : (sortedToolNames?.join('\0') ?? '')
+        }`
+
+        let digest = memo.digestsByToolset.get(toolsetKey)
+        if (digest === undefined) {
+          if (
+            fc.prefixDigest !== undefined &&
+            (usesParentForkTools || fc.tools === undefined) &&
+            (this.#options.parentModelKey === undefined ||
+              workerModelKey === undefined ||
+              workerModelKey === this.#options.parentModelKey)
+          ) {
+            digest = fc.prefixDigest
+          } else {
+            digest = computeForkPrefixDigest(memo.prefix, {
+              modelKey: workerModelKey,
+              toolNames: sortedToolNames
+            })
+          }
+          memo.digestsByToolset.set(toolsetKey, digest)
+        }
+        forkPrefixDigest = digest
+        prefixCacheWarm =
+          fc.prefixCacheWarm === true &&
+          (usesParentForkTools || fc.tools === undefined) &&
+          (this.#options.parentModelKey === undefined ||
+            workerModelKey === undefined ||
+            workerModelKey === this.#options.parentModelKey)
       }
 
       const budget: SubagentBudgetConfig = {
@@ -2177,6 +2341,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         forkPrefix,
         forkPrefixTokens,
         forkPrefixDigest,
+        prefixCacheWarm,
         forkTools,
         forkSessionId,
         forkInputBudgetTokens,
@@ -2254,13 +2419,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       role: item.profile.id,
       outputFormat: item.outputFormat,
       effectiveContextMode: item.effectiveContextMode,
-      forkPrefix: structuredClone([...item.forkPrefix]),
+      forkPrefix: [...item.forkPrefix],
       forkTools: item.forkTools,
       forkSessionId: item.forkSessionId,
       forkInputBudgetTokens: item.forkInputBudgetTokens,
       ownedPaths: item.ownedPaths ? [...item.ownedPaths] : undefined,
       verifyCommand: item.verifyCommand,
-      messages: structuredClone([...item.initialMessages]),
+      messages: [...item.initialMessages],
       updatedAt: createdAt
     }
 
@@ -2666,6 +2831,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         await this.syncTaskNodeOutcome(record)
         // Publish the report and end the wait in one turn of the event loop.
         // A parent that already read the report must not wake again on cleanup.
+        this.bumpSettlementRevision()
         this.#workerUpdates.settle(params.runId)
         emitEventSafe(this.#eventSink, { type: 'run_snapshot', run: record })
       } else if (outcome.worktree?.state === 'ready_for_merge') {
@@ -3125,6 +3291,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         this.#treeState.liveHandles.delete(params.runId)
         this.#treeState.semaphore.release(params.runId)
         // A failed settlement write may never publish a terminal snapshot.
+        this.bumpSettlementRevision()
         this.#workerUpdates.settle(params.runId)
       }
     }

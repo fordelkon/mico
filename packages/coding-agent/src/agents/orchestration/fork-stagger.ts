@@ -7,6 +7,12 @@ interface ForkStaggerEntryInput {
   readonly index: number
   readonly effectiveContextMode: SubagentContextMode
   readonly prefixDigest?: string
+  readonly prefixCacheWarm?: boolean
+}
+
+interface ForkPrefixDigestOptions {
+  readonly modelKey?: string
+  readonly toolNames?: readonly string[]
 }
 
 interface ForkStaggerSlot {
@@ -31,8 +37,24 @@ interface ForkStaggerPlanOptions {
  * Deterministic SHA-256 digest over a settled fork prefix so sibling workers sharing
  * an identical KV-cache prefix coordinate through the same stagger leader.
  */
-function computeForkPrefixDigest(messages: readonly ChatProviderMessage[]): string {
+function computeForkPrefixDigest(
+  messages: readonly ChatProviderMessage[],
+  options?: ForkPrefixDigestOptions
+): string {
   const hash = createHash('sha256')
+  if (options?.modelKey !== undefined) {
+    hash.update('model:')
+    hash.update(options.modelKey)
+    hash.update('\n')
+  }
+  if (options?.toolNames !== undefined) {
+    hash.update('tools:')
+    for (const toolName of options.toolNames) {
+      hash.update(toolName)
+      hash.update('\0')
+    }
+    hash.update('\n')
+  }
   for (const message of messages) {
     hash.update(message.role)
     hash.update('\0')
@@ -151,7 +173,13 @@ function createForkStaggerPlan(
 
   const groupsByDigest = new Map<string, number[]>()
   for (const entry of entries) {
-    if (entry.effectiveContextMode !== 'fork' || !entry.prefixDigest) continue
+    if (
+      entry.effectiveContextMode !== 'fork' ||
+      !entry.prefixDigest ||
+      entry.prefixCacheWarm === true
+    ) {
+      continue
+    }
     const list = groupsByDigest.get(entry.prefixDigest)
     if (list) list.push(entry.index)
     else groupsByDigest.set(entry.prefixDigest, [entry.index])
@@ -176,7 +204,10 @@ function createForkStaggerPlan(
   }
 
   return entries.map((entry): ForkStaggerSlot => {
-    const digest = entry.effectiveContextMode === 'fork' ? entry.prefixDigest : undefined
+    const digest =
+      entry.effectiveContextMode === 'fork' && entry.prefixCacheWarm !== true
+        ? entry.prefixDigest
+        : undefined
     const leaderIndex = digest !== undefined ? leaderIndexByDigest.get(digest) : undefined
     const leaderState = digest !== undefined ? leaderResolvers.get(digest) : undefined
 
@@ -227,6 +258,7 @@ export {
   computeForkPrefixDigest,
   createForkStaggerPlan,
   defaultAbortableDelay,
+  type ForkPrefixDigestOptions,
   type ForkStaggerEntryInput,
   type ForkStaggerPlanOptions,
   type ForkStaggerSlot

@@ -2,7 +2,7 @@ import { lstat, readFile, readlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SubagentWorktreeDiffStat } from '@mico/protocol'
 import { normalizeWorkspaceRelativePath } from '../file-leases/patterns'
-import { computeWorkspaceFileHashes } from './hash'
+import { DEFAULT_IO_CONCURRENCY, extractWorktreeChanges, mapConcurrent } from './hash'
 import type { WorktreeLease } from './types'
 
 const DEFAULT_MAX_DIFF_BYTES = 256 * 1024
@@ -244,26 +244,32 @@ async function inspectWorktreeDiff(
   const filterPath =
     options.filePath !== undefined ? normalizeWorkspaceRelativePath(options.filePath) : undefined
 
-  const worktreeHashes = await computeWorkspaceFileHashes(lease.worktreePath)
+  const extracted = await extractWorktreeChanges(lease.worktreePath, lease.baseFileHashes)
   const changed: Array<{ readonly path: string; readonly status: WorktreeDiffFileStatus }> = []
 
-  for (const [relPath, wtHash] of worktreeHashes.entries()) {
-    if (!matchesFilter(relPath, filterPath)) continue
-    const baseHash = lease.baseFileHashes.get(relPath)
-    if (baseHash === undefined) {
-      changed.push({ path: relPath, status: 'added' })
-    } else if (baseHash !== wtHash) {
-      changed.push({ path: relPath, status: 'modified' })
-    }
+  for (const relPath of extracted.added) {
+    if (matchesFilter(relPath, filterPath)) changed.push({ path: relPath, status: 'added' })
   }
-  for (const basePath of lease.baseFileHashes.keys()) {
-    if (!matchesFilter(basePath, filterPath)) continue
-    if (!worktreeHashes.has(basePath)) {
-      changed.push({ path: basePath, status: 'deleted' })
-    }
+  for (const relPath of extracted.modified) {
+    if (matchesFilter(relPath, filterPath)) changed.push({ path: relPath, status: 'modified' })
+  }
+  for (const relPath of extracted.deleted) {
+    if (matchesFilter(relPath, filterPath)) changed.push({ path: relPath, status: 'deleted' })
   }
 
   changed.sort((left, right) => left.path.localeCompare(right.path))
+
+  const loadedPairs = await mapConcurrent(changed, DEFAULT_IO_CONCURRENCY, async (entry) => {
+    const [beforeContent, afterContent] = await Promise.all([
+      entry.status === 'added'
+        ? Promise.resolve({ kind: 'missing' } as const)
+        : readFileForDiff(join(lease.mainCwd, entry.path)),
+      entry.status === 'deleted'
+        ? Promise.resolve({ kind: 'missing' } as const)
+        : readFileForDiff(join(lease.worktreePath, entry.path))
+    ])
+    return { entry, beforeContent, afterContent }
+  })
 
   const files: WorktreeDiffFileEntry[] = []
   const patchSections: string[] = []
@@ -272,16 +278,7 @@ async function inspectWorktreeDiff(
   let diffBytes = 0
   let truncated = false
 
-  for (const entry of changed) {
-    const beforeContent =
-      entry.status === 'added'
-        ? ({ kind: 'missing' } as const)
-        : await readFileForDiff(join(lease.mainCwd, entry.path))
-    const afterContent =
-      entry.status === 'deleted'
-        ? ({ kind: 'missing' } as const)
-        : await readFileForDiff(join(lease.worktreePath, entry.path))
-
+  for (const { entry, beforeContent, afterContent } of loadedPairs) {
     if (beforeContent.kind === 'binary' || afterContent.kind === 'binary') {
       files.push({
         path: entry.path,

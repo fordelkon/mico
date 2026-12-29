@@ -6,9 +6,13 @@ import {
   isSensitiveCredentialPath,
   prepareWorkspaceReadDenials
 } from '../../../workspace/fs/path-policy'
-import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
+import { buildHardenedGitEnv, runGit, WorkspaceSnapshotStore } from '../../../workspace/snapshot'
 import type { FileLeaseRegistry } from '../file-leases'
-import { executePatchTransaction } from '../patch-transaction/transaction'
+import {
+  executePatchTransaction,
+  registerWorkspaceSnapshotStore,
+  unregisterWorkspaceSnapshotStore
+} from '../patch-transaction/transaction'
 import type {
   ExecutePatchTransactionInput,
   PatchTransactionResult
@@ -18,12 +22,21 @@ import {
   computeWorkspaceFileHashes,
   copyWorkspaceEntry,
   copyWorkspaceTree,
+  DEFAULT_IO_CONCURRENCY,
+  hashEntry,
   hasIgnoredSegment,
-  sanitizeSegment
+  mapConcurrent,
+  registerGitWorktreeMetadata,
+  sanitizeSegment,
+  toSubpathRelative,
+  unregisterGitWorktreeMetadata,
+  walkWorkspaceFiles
 } from './hash'
 import {
   DEFAULT_MAX_ACTIVE_WORKTREES,
+  DEFAULT_MAX_STANDBY_WORKTREES,
   META_FILE_SUFFIX,
+  STANDBY_META_FILE_SUFFIX,
   type WorktreeAcquireOptions,
   type WorktreeLease,
   type WorktreeMergeOptions,
@@ -32,7 +45,74 @@ import {
   type WorktreePoolOptions,
   type WorktreePruneReport
 } from './types'
-import { applyWorktreeInclude } from './worktree-include'
+import {
+  applyWorktreeInclude,
+  discoverGitignoredCandidates,
+  parseWorktreeIncludeLines,
+  rulesReferenceNodeModules,
+  WORKTREE_INCLUDE_FILENAME
+} from './worktree-include'
+
+const MAX_CLEAN_HEAD_CACHE_ENTRIES = 8
+
+const repoGitAdminLocks = new Map<string, Promise<void>>()
+const cleanHeadHashesCache = new Map<string, ReadonlyMap<string, string>>()
+const inflightCleanHeadHashes = new Map<string, Promise<ReadonlyMap<string, string>>>()
+
+function normalizeRepoLockKey(repoRoot: string): string {
+  const resolved = resolve(repoRoot)
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? resolved.toLowerCase()
+    : resolved
+}
+
+/**
+ * Serializes Git worktree administrative operations (`worktree add/move/remove/prune`)
+ * per canonical `repoRoot` so concurrent batch acquisitions never race on `.git/config.lock`
+ * or silently degrade to full-directory copies.
+ */
+async function withRepoGitAdminLock<T>(repoRoot: string, fn: () => Promise<T>): Promise<T> {
+  const key = normalizeRepoLockKey(repoRoot)
+  const previous = repoGitAdminLocks.get(key) ?? Promise.resolve()
+  const current = Promise.withResolvers<void>()
+  repoGitAdminLocks.set(key, current.promise)
+  await previous
+  try {
+    return await fn()
+  } finally {
+    current.resolve()
+    if (repoGitAdminLocks.get(key) === current.promise) {
+      repoGitAdminLocks.delete(key)
+    }
+  }
+}
+
+function getCleanHeadCacheKey(repoRoot: string, headSha: string, subpath: string): string {
+  return `${normalizeRepoLockKey(repoRoot)}\0${headSha}\0${subpath}`
+}
+
+function rememberCleanHeadHashes(key: string, hashes: ReadonlyMap<string, string>): void {
+  cleanHeadHashesCache.delete(key)
+  cleanHeadHashesCache.set(key, hashes)
+  if (cleanHeadHashesCache.size > MAX_CLEAN_HEAD_CACHE_ENTRIES) {
+    const oldest = cleanHeadHashesCache.keys().next().value
+    if (oldest !== undefined) cleanHeadHashesCache.delete(oldest)
+  }
+}
+
+interface StandbyWorktreeEntry {
+  readonly standbyId: string
+  readonly repoRoot: string
+  readonly worktreeRoot: string
+  readonly headSha: string | null
+  readonly createdAt: number
+}
+
+interface SharedMainWorkspaceInspection {
+  readonly gitInfo: GitRepoInfo | null
+  readonly dirtyPaths: PorcelainDirtyPaths | null
+  readonly gitignoredCandidatesNoNodeModules: readonly string[] | null
+}
 
 interface PorcelainDirtyPaths {
   readonly syncPaths: readonly string[]
@@ -88,16 +168,30 @@ function parsePorcelainV1Z(output: string): PorcelainDirtyPaths {
 async function syncDirtyFilesIntoWorktree(
   gitExecutable: string,
   repoRoot: string,
-  worktreeRoot: string
-): Promise<void> {
-  const env = buildHardenedGitEnv()
-  const porcelain = await runGit(gitExecutable, ['status', '--porcelain=v1', '-z', '-uall'], {
-    cwd: repoRoot,
-    env
-  })
-  const { syncPaths, deletePaths } = parsePorcelainV1Z(porcelain)
+  worktreeRoot: string,
+  subpath: string,
+  precomputedDirty?: PorcelainDirtyPaths | null
+): Promise<Set<string>> {
+  const dirty =
+    precomputedDirty ??
+    parsePorcelainV1Z(
+      await runGit(gitExecutable, ['status', '--porcelain=v1', '-z', '-uall'], {
+        cwd: repoRoot,
+        env: buildHardenedGitEnv()
+      })
+    )
+  const { syncPaths, deletePaths } = dirty
+  const overlayPaths = new Set<string>()
 
-  for (const relPath of deletePaths) {
+  const recordOverlay = (repoRelPath: string): void => {
+    const subRel = toSubpathRelative(repoRelPath, subpath)
+    if (subRel && !hasIgnoredSegment(subRel)) {
+      overlayPaths.add(subRel)
+    }
+  }
+
+  await mapConcurrent(deletePaths, DEFAULT_IO_CONCURRENCY, async (relPath) => {
+    recordOverlay(relPath)
     const srcPath = join(repoRoot, relPath)
     const destPath = join(worktreeRoot, relPath)
     try {
@@ -107,23 +201,32 @@ async function syncDirtyFilesIntoWorktree(
     } catch {
       await rm(destPath, { recursive: true, force: true })
     }
-  }
+  })
 
-  for (const relPath of syncPaths) {
+  await mapConcurrent(syncPaths, DEFAULT_IO_CONCURRENCY, async (relPath) => {
     const srcPath = join(repoRoot, relPath)
-    if (isSensitiveCredentialPath(srcPath)) continue
+    if (isSensitiveCredentialPath(srcPath)) return
     const destPath = join(worktreeRoot, relPath)
     try {
       const info = await lstat(srcPath)
       if (info.isDirectory()) {
         await copyWorkspaceTree(srcPath, destPath, { excludeTier0: true })
+        const copiedNested: string[] = []
+        await walkWorkspaceFiles(worktreeRoot, destPath, copiedNested)
+        for (const nestedRepoRel of copiedNested) {
+          recordOverlay(nestedRepoRel)
+        }
       } else {
+        recordOverlay(relPath)
         await copyWorkspaceEntry(srcPath, destPath)
       }
     } catch {
+      recordOverlay(relPath)
       await rm(destPath, { recursive: true, force: true })
     }
-  }
+  })
+
+  return overlayPaths
 }
 
 interface GitRepoInfo {
@@ -166,21 +269,23 @@ async function removeWorktreeOnDisk(
   worktreeRoot: string
 ): Promise<void> {
   if (backend === 'git-worktree' && repoRoot !== null) {
-    const env = buildHardenedGitEnv()
-    try {
-      await runGit(gitExecutable, ['worktree', 'remove', '--force', worktreeRoot], {
-        cwd: repoRoot,
-        env
-      })
-    } catch {
+    await withRepoGitAdminLock(repoRoot, async () => {
+      const env = buildHardenedGitEnv()
+      try {
+        await runGit(gitExecutable, ['worktree', 'remove', '--force', worktreeRoot], {
+          cwd: repoRoot,
+          env
+        })
+      } catch {
+        await rm(worktreeRoot, { recursive: true, force: true })
+        await runGit(gitExecutable, ['worktree', 'prune'], {
+          cwd: repoRoot,
+          env
+        }).catch(() => {})
+      }
+      // Ensure directory is completely gone even if git left untracked nested artifacts.
       await rm(worktreeRoot, { recursive: true, force: true })
-      await runGit(gitExecutable, ['worktree', 'prune'], {
-        cwd: repoRoot,
-        env
-      }).catch(() => {})
-    }
-    // Ensure directory is completely gone even if git left untracked nested artifacts.
-    await rm(worktreeRoot, { recursive: true, force: true })
+    })
     return
   }
   await rm(worktreeRoot, { recursive: true, force: true })
@@ -197,11 +302,15 @@ class WorktreePool {
   readonly #poolRootDir: string
   readonly #gitExecutable: string
   readonly #maxActiveWorktrees: number
+  readonly #maxStandbyWorktrees: number
   readonly #deniedReadPaths: readonly string[]
   readonly #fileLeases?: FileLeaseRegistry
   readonly #now: () => number
   readonly #active = new Map<string, WorktreeLease>()
+  readonly #standby: StandbyWorktreeEntry[] = []
   readonly #decisions = new Map<string, Promise<void>>()
+  #inflightInspection?: Promise<SharedMainWorkspaceInspection>
+  #snapshotStore?: WorkspaceSnapshotStore
   #cleaning = false
 
   constructor(options: WorktreePoolOptions) {
@@ -214,6 +323,10 @@ class WorktreePool {
       1,
       Math.floor(options.maxActiveWorktrees ?? DEFAULT_MAX_ACTIVE_WORKTREES)
     )
+    this.#maxStandbyWorktrees = Math.max(
+      0,
+      Math.floor(options.maxStandbyWorktrees ?? DEFAULT_MAX_STANDBY_WORKTREES)
+    )
     this.#deniedReadPaths = options.deniedReadPaths ?? []
     this.#fileLeases = options.fileLeases
     this.#now = options.now ?? (() => Date.now())
@@ -221,6 +334,151 @@ class WorktreePool {
 
   get poolRootDir(): string {
     return this.#poolRootDir
+  }
+
+  get standbyCount(): number {
+    return this.#standby.length
+  }
+
+  private ensureSnapshotStore(): void {
+    if (this.#snapshotStore !== undefined) return
+    this.#snapshotStore = new WorkspaceSnapshotStore(this.#mainCwd, {
+      gitExecutable: this.#gitExecutable
+    })
+    registerWorkspaceSnapshotStore(this.#mainCwd, this.#snapshotStore)
+  }
+
+  /**
+   * Coalesces concurrent `mainCwd` Git discovery (`rev-parse`, `status --porcelain`, and
+   * `.worktreeinclude` gitignored candidate discovery) across an `N`-worker batch while
+   * clearing immediately upon completion so later sequential acquisitions always read fresh state.
+   */
+  private inspectMainWorkspace(): Promise<SharedMainWorkspaceInspection> {
+    if (this.#inflightInspection !== undefined) {
+      return this.#inflightInspection
+    }
+    const promise = (async (): Promise<SharedMainWorkspaceInspection> => {
+      const gitInfo = await detectGitRepo(this.#gitExecutable, this.#mainCwd)
+      if (gitInfo === null) {
+        return {
+          gitInfo: null,
+          dirtyPaths: null,
+          gitignoredCandidatesNoNodeModules: null
+        }
+      }
+      const env = buildHardenedGitEnv()
+      const [porcelain, includeText] = await Promise.all([
+        runGit(this.#gitExecutable, ['status', '--porcelain=v1', '-z', '-uall'], {
+          cwd: gitInfo.repoRoot,
+          env
+        }).catch(() => null),
+        readFile(join(this.#mainCwd, WORKTREE_INCLUDE_FILENAME), 'utf8').catch(() => null)
+      ])
+      let gitignoredCandidatesNoNodeModules: readonly string[] | null = null
+      if (includeText !== null) {
+        const rules = parseWorktreeIncludeLines(includeText)
+        if (rules.some((rule) => !rule.negated) && !rulesReferenceNodeModules(rules)) {
+          gitignoredCandidatesNoNodeModules = await discoverGitignoredCandidates(
+            this.#mainCwd,
+            this.#gitExecutable,
+            false
+          )
+        }
+      }
+      return {
+        gitInfo,
+        dirtyPaths: porcelain !== null ? parsePorcelainV1Z(porcelain) : null,
+        gitignoredCandidatesNoNodeModules
+      }
+    })().finally(() => {
+      if (this.#inflightInspection === promise) {
+        this.#inflightInspection = undefined
+      }
+    })
+    this.#inflightInspection = promise
+    return promise
+  }
+
+  private async getOrComputeCleanHeadHashes(
+    gitInfo: GitRepoInfo,
+    cleanWorktreePath: string
+  ): Promise<ReadonlyMap<string, string>> {
+    const cacheKey = getCleanHeadCacheKey(gitInfo.repoRoot, gitInfo.headSha, gitInfo.subpath)
+    const cached = cleanHeadHashesCache.get(cacheKey)
+    if (cached !== undefined) {
+      cleanHeadHashesCache.delete(cacheKey)
+      cleanHeadHashesCache.set(cacheKey, cached)
+      return cached
+    }
+    const existingInflight = inflightCleanHeadHashes.get(cacheKey)
+    if (existingInflight !== undefined) {
+      return existingInflight
+    }
+    const computePromise = computeWorkspaceFileHashes(cleanWorktreePath)
+      .then((computed): ReadonlyMap<string, string> => {
+        rememberCleanHeadHashes(cacheKey, computed)
+        return computed
+      })
+      .finally(() => {
+        if (inflightCleanHeadHashes.get(cacheKey) === computePromise) {
+          inflightCleanHeadHashes.delete(cacheKey)
+        }
+      })
+    inflightCleanHeadHashes.set(cacheKey, computePromise)
+    return computePromise
+  }
+
+  private async tryCheckoutFromStandby(
+    gitInfo: GitRepoInfo,
+    worktreeRoot: string
+  ): Promise<boolean> {
+    const index = this.#standby.findIndex(
+      (entry) => normalizeRepoLockKey(entry.repoRoot) === normalizeRepoLockKey(gitInfo.repoRoot)
+    )
+    if (index < 0) return false
+    const [standby] = this.#standby.splice(index, 1)
+    const standbyMetaPath = join(
+      this.#poolRootDir,
+      `${standby.standbyId}${STANDBY_META_FILE_SUFFIX}`
+    )
+    try {
+      await withRepoGitAdminLock(gitInfo.repoRoot, async () => {
+        const env = buildHardenedGitEnv()
+        await runGit(
+          this.#gitExecutable,
+          ['worktree', 'move', standby.worktreeRoot, worktreeRoot],
+          {
+            cwd: gitInfo.repoRoot,
+            env
+          }
+        )
+        await rm(standbyMetaPath, { force: true }).catch(() => {})
+        await runGit(this.#gitExecutable, ['reset', '--hard', gitInfo.headSha], {
+          cwd: worktreeRoot,
+          env
+        })
+        await runGit(this.#gitExecutable, ['clean', '-ffd'], {
+          cwd: worktreeRoot,
+          env
+        })
+      })
+      return true
+    } catch {
+      await rm(standbyMetaPath, { force: true }).catch(() => {})
+      await removeWorktreeOnDisk(
+        this.#gitExecutable,
+        'git-worktree',
+        standby.repoRoot,
+        standby.worktreeRoot
+      ).catch(() => {})
+      await removeWorktreeOnDisk(
+        this.#gitExecutable,
+        'git-worktree',
+        gitInfo.repoRoot,
+        worktreeRoot
+      ).catch(() => {})
+      return false
+    }
   }
 
   /**
@@ -253,17 +511,21 @@ class WorktreePool {
     const worktreeRoot = join(this.#poolRootDir, entryId)
     const createdAt = Math.max(0, Math.floor(this.#now()))
 
-    const gitInfo = await detectGitRepo(this.#gitExecutable, this.#mainCwd)
+    const inspection = await this.inspectMainWorkspace()
+    const { gitInfo } = inspection
     let backend: 'git-worktree' | 'copy' = 'copy'
     let repoRoot: string | null = null
     let headSha: string | null = null
     let worktreePath = worktreeRoot
-
-    if (
+    let cleanHeadHashes: ReadonlyMap<string, string> | undefined
+    let dirtyOverlayPaths = new Set<string>()
+    const isRestrictedCopy = Boolean(
       restrictions &&
-      (restrictions.relativePaths.length ||
-        (gitInfo && restrictions.appliesWithin(gitInfo.repoRoot)))
-    ) {
+        (restrictions.relativePaths.length ||
+          (gitInfo && restrictions.appliesWithin(gitInfo.repoRoot)))
+    )
+
+    if (isRestrictedCopy) {
       // A full Git checkout would materialize denied tracked files before filtering.
       // Keep Git's ignore rules for the copy, and let .worktreeinclude opt in files separately.
       let includedFiles: Set<string> | undefined
@@ -276,34 +538,56 @@ class WorktreePool {
         includedFiles = new Set(listed.split('\0'))
       }
       await copyWorkspaceTree(this.#mainCwd, worktreeRoot, {
-        excludes: restrictions.excludes,
+        excludes: restrictions!.excludes,
         includedFiles,
         excludeTier0: true
       })
     } else if (gitInfo !== null) {
       try {
-        const env = buildHardenedGitEnv()
-        await runGit(
-          this.#gitExecutable,
-          ['worktree', 'add', '--detach', '--force', worktreeRoot, gitInfo.headSha],
-          {
-            cwd: gitInfo.repoRoot,
-            env
-          }
-        )
-        await syncDirtyFilesIntoWorktree(this.#gitExecutable, gitInfo.repoRoot, worktreeRoot)
+        const reusedStandby = await this.tryCheckoutFromStandby(gitInfo, worktreeRoot)
+        if (!reusedStandby) {
+          await withRepoGitAdminLock(gitInfo.repoRoot, async () => {
+            const env = buildHardenedGitEnv()
+            await runGit(
+              this.#gitExecutable,
+              ['worktree', 'add', '--detach', '--force', worktreeRoot, gitInfo.headSha],
+              {
+                cwd: gitInfo.repoRoot,
+                env
+              }
+            )
+          })
+        }
         backend = 'git-worktree'
         repoRoot = gitInfo.repoRoot
         headSha = gitInfo.headSha
         worktreePath = gitInfo.subpath ? join(worktreeRoot, gitInfo.subpath) : worktreeRoot
+
+        // Capture clean HEAD baseline hashes once per `(repoRoot, headSha, subpath)` before
+        // overlaying dirty working-tree files so sibling workers share the clean baseline in O(1).
+        cleanHeadHashes = await this.getOrComputeCleanHeadHashes(gitInfo, worktreePath)
+        dirtyOverlayPaths = await syncDirtyFilesIntoWorktree(
+          this.#gitExecutable,
+          gitInfo.repoRoot,
+          worktreeRoot,
+          gitInfo.subpath,
+          inspection.dirtyPaths
+        )
       } catch {
         // Fall back transparently to an isolated directory copy if git worktree creation fails.
-        await rm(worktreeRoot, { recursive: true, force: true }).catch(() => {})
+        await removeWorktreeOnDisk(
+          this.#gitExecutable,
+          'git-worktree',
+          gitInfo.repoRoot,
+          worktreeRoot
+        ).catch(() => {})
         await copyWorkspaceTree(this.#mainCwd, worktreeRoot, { excludeTier0: true })
         backend = 'copy'
         repoRoot = null
         headSha = null
         worktreePath = worktreeRoot
+        cleanHeadHashes = undefined
+        dirtyOverlayPaths = new Set()
       }
     } else {
       await copyWorkspaceTree(this.#mainCwd, worktreeRoot, { excludeTier0: true })
@@ -315,14 +599,57 @@ class WorktreePool {
       backend: gitInfo ? 'git-worktree' : backend,
       repoRoot: gitInfo?.repoRoot ?? repoRoot,
       gitExecutable: this.#gitExecutable,
-      deniedReadPaths
+      deniedReadPaths,
+      prediscoveredGitignoredCandidates: inspection.gitignoredCandidatesNoNodeModules
     })
+
+    const overlayPaths = new Set<string>(dirtyOverlayPaths)
+    for (const copiedPath of includeResult.copiedPaths) {
+      if (!hasIgnoredSegment(copiedPath)) {
+        overlayPaths.add(copiedPath)
+      }
+    }
 
     // Snapshot baseFileHashes from the freshly initialized worktree so gitignored files
     // absent from the worktree do not appear as phantom deletions in diffs or PlanFence,
     // while every file present in the worktree (tracked, dirty, and .worktreeinclude) has
     // its exact initial hash recorded.
-    const baseFileHashes = await computeWorkspaceFileHashes(worktreePath)
+    let baseFileHashes: Map<string, string>
+    if (backend === 'git-worktree' && cleanHeadHashes !== undefined) {
+      baseFileHashes = new Map(cleanHeadHashes)
+      if (overlayPaths.size > 0) {
+        const overlayList = [...overlayPaths]
+        const overlayDigests = await mapConcurrent(overlayList, DEFAULT_IO_CONCURRENCY, (relPath) =>
+          hashEntry(join(worktreePath, relPath))
+        )
+        for (let i = 0; i < overlayList.length; i += 1) {
+          const relPath = overlayList[i]
+          const digest = overlayDigests[i]
+          if (digest !== null) {
+            baseFileHashes.set(relPath, digest)
+          } else {
+            baseFileHashes.delete(relPath)
+            const dirPrefix = `${relPath}/`
+            for (const existingKey of baseFileHashes.keys()) {
+              if (existingKey.startsWith(dirPrefix)) {
+                baseFileHashes.delete(existingKey)
+              }
+            }
+          }
+        }
+      }
+      registerGitWorktreeMetadata(worktreePath, {
+        gitExecutable: this.#gitExecutable,
+        worktreeRoot,
+        worktreePath,
+        subpath: gitInfo?.subpath ?? '',
+        overlayPaths
+      })
+    } else {
+      baseFileHashes = await computeWorkspaceFileHashes(worktreePath)
+    }
+
+    this.ensureSnapshotStore()
 
     const metadata: WorktreeMetadata = {
       entryId,
@@ -356,7 +683,9 @@ class WorktreePool {
       state: 'active',
       deniedReadPaths: [...new Set([...deniedReadPaths, ...(restrictions?.relativePaths ?? [])])],
       ownedPaths: options.ownedPaths !== undefined ? [...options.ownedPaths] : undefined,
-      includedPaths: includeResult.copiedPaths.length > 0 ? includeResult.copiedPaths : undefined
+      includedPaths: includeResult.copiedPaths.length > 0 ? includeResult.copiedPaths : undefined,
+      overlayPaths,
+      isRestrictedCopy
     }
     this.#active.set(trimmedWorkerId, lease)
     return lease
@@ -472,6 +801,7 @@ class WorktreePool {
     }
     const result = await executePatchTransaction(txInput)
     if (result.committed) {
+      this.#inflightInspection = undefined
       releaseLeases?.()
       this.#fileLeases?.release(lease.workerId)
       if (cleanupOnCommit) {
@@ -502,8 +832,86 @@ class WorktreePool {
     return this.removeLease(lease)
   }
 
+  private async tryRecycleToStandby(lease: WorktreeLease): Promise<boolean> {
+    if (
+      this.#cleaning ||
+      this.#maxStandbyWorktrees <= 0 ||
+      this.#standby.length >= this.#maxStandbyWorktrees ||
+      lease.backend !== 'git-worktree' ||
+      lease.repoRoot === null ||
+      lease.isRestrictedCopy === true
+    ) {
+      return false
+    }
+    const repoRoot = lease.repoRoot
+    const standbyId = `standby-${randomUUID().slice(0, 8)}`
+    const standbyRoot = join(this.#poolRootDir, standbyId)
+    const activeMetaPath = join(this.#poolRootDir, `${lease.entryId}${META_FILE_SUFFIX}`)
+    const standbyMetaPath = join(this.#poolRootDir, `${standbyId}${STANDBY_META_FILE_SUFFIX}`)
+
+    try {
+      if (lease.includedPaths?.length) {
+        await mapConcurrent(lease.includedPaths, DEFAULT_IO_CONCURRENCY, (relPath) =>
+          rm(join(lease.worktreePath, relPath), { recursive: true, force: true }).catch(() => {})
+        )
+      }
+      const env = buildHardenedGitEnv()
+      await runGit(this.#gitExecutable, ['reset', '--hard', 'HEAD'], {
+        cwd: lease.worktreeRoot,
+        env
+      })
+      await runGit(this.#gitExecutable, ['clean', '-ffd'], {
+        cwd: lease.worktreeRoot,
+        env
+      })
+      // Also strip any gitignored local artifacts left outside tracked tree before standby reuse.
+      await runGit(this.#gitExecutable, ['clean', '-ffdX'], {
+        cwd: lease.worktreeRoot,
+        env
+      })
+
+      await withRepoGitAdminLock(repoRoot, async () => {
+        await runGit(this.#gitExecutable, ['worktree', 'move', lease.worktreeRoot, standbyRoot], {
+          cwd: repoRoot,
+          env
+        })
+      })
+      await rm(lease.worktreeRoot, { recursive: true, force: true }).catch(() => {})
+      await rm(activeMetaPath, { force: true }).catch(() => {})
+
+      const createdAt = Math.max(0, Math.floor(this.#now()))
+      const standbyMeta: WorktreeMetadata = {
+        entryId: standbyId,
+        workerId: '__standby__',
+        backend: 'git-worktree',
+        mainCwd: this.#mainCwd,
+        repoRoot,
+        worktreeRoot: standbyRoot,
+        worktreePath: standbyRoot,
+        headSha: lease.headSha,
+        createdAt
+      }
+      await writeFile(standbyMetaPath, JSON.stringify(standbyMeta, null, 2), 'utf8')
+      this.#standby.push({
+        standbyId,
+        repoRoot,
+        worktreeRoot: standbyRoot,
+        headSha: lease.headSha,
+        createdAt
+      })
+      return true
+    } catch {
+      await rm(standbyMetaPath, { force: true }).catch(() => {})
+      return false
+    }
+  }
+
   private async removeLease(lease: WorktreeLease): Promise<boolean> {
     this.#active.delete(lease.workerId)
+    unregisterGitWorktreeMetadata(lease.worktreePath)
+    if (await this.tryRecycleToStandby(lease)) {
+      return true
+    }
     await removeWorktreeOnDisk(
       this.#gitExecutable,
       lease.backend,
@@ -526,7 +934,7 @@ class WorktreePool {
     }
   }
 
-  /** Cleans up all currently active worktrees tracked by this pool. */
+  /** Cleans up all currently active and warm-standby worktrees tracked by this pool. */
   async cleanupAll(): Promise<number> {
     this.#cleaning = true
     try {
@@ -535,6 +943,24 @@ class WorktreePool {
       let count = 0
       for (const workerId of workers) {
         if (await this.cleanup(workerId)) count += 1
+      }
+      const standbyEntries = this.#standby.splice(0, this.#standby.length)
+      for (const standby of standbyEntries) {
+        await removeWorktreeOnDisk(
+          this.#gitExecutable,
+          'git-worktree',
+          standby.repoRoot,
+          standby.worktreeRoot
+        ).catch(() => {})
+        await rm(join(this.#poolRootDir, `${standby.standbyId}${STANDBY_META_FILE_SUFFIX}`), {
+          force: true
+        }).catch(() => {})
+      }
+      if (this.#snapshotStore !== undefined) {
+        const store = this.#snapshotStore
+        this.#snapshotStore = undefined
+        unregisterWorkspaceSnapshotStore(this.#mainCwd, store)
+        await store.dispose().catch(() => {})
       }
       return count
     } finally {
@@ -561,7 +987,35 @@ class WorktreePool {
 
     const handledDirs = new Set<string>()
     for (const entry of entries) {
-      if (!entry.isFile() || !entry.name.endsWith(META_FILE_SUFFIX)) continue
+      if (!entry.isFile()) continue
+      if (entry.name.endsWith(STANDBY_META_FILE_SUFFIX)) {
+        const standbyMetaPath = join(this.#poolRootDir, entry.name)
+        try {
+          const rawText = await readFile(standbyMetaPath, 'utf8')
+          const parsed = WorktreeMetadataSchema.safeParse(JSON.parse(rawText))
+          if (!parsed.success) {
+            await rm(standbyMetaPath, { force: true })
+            continue
+          }
+          const meta = parsed.data
+          handledDirs.add(meta.entryId)
+          const ageMs = currentNow - meta.createdAt
+          if (ageMs < threshold) continue
+          const memIdx = this.#standby.findIndex((item) => item.standbyId === meta.entryId)
+          if (memIdx >= 0) this.#standby.splice(memIdx, 1)
+          await removeWorktreeOnDisk(
+            this.#gitExecutable,
+            meta.backend,
+            meta.repoRoot,
+            meta.worktreeRoot
+          )
+          await rm(standbyMetaPath, { force: true })
+        } catch {
+          // Best-effort standby cache eviction.
+        }
+        continue
+      }
+      if (!entry.name.endsWith(META_FILE_SUFFIX)) continue
       const metaPath = join(this.#poolRootDir, entry.name)
       try {
         const rawText = await readFile(metaPath, 'utf8')
@@ -576,6 +1030,7 @@ class WorktreePool {
         const ageMs = currentNow - meta.createdAt
         if (ageMs < threshold) continue
 
+        unregisterGitWorktreeMetadata(meta.worktreePath)
         await removeWorktreeOnDisk(
           this.#gitExecutable,
           meta.backend,

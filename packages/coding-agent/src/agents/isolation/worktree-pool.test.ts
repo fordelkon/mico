@@ -1,5 +1,14 @@
 import { ChildProcess, type SpawnOptions } from 'node:child_process'
-import { access, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -595,4 +604,77 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
       await pool.cleanupAll()
     }
   )
+
+  it('user acquires 8 git worktrees concurrently when standby recycling is enabled, then checkouts succeed without fallback and recycle cleanly', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-wt-concurrent8-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-concurrent8-pool-')
+    await initGitRepo(mainCwd)
+    await writeFile(join(mainCwd, '.gitignore'), 'local-cache/\n')
+    await writeFile(join(mainCwd, '.worktreeinclude'), 'local-cache/**\n')
+    await mkdir(join(mainCwd, 'local-cache'), { recursive: true })
+    await writeFile(join(mainCwd, 'local-cache', 'seed.txt'), 'seed-v1\n')
+
+    const pool = new WorktreePool({ mainCwd, poolRootDir, maxStandbyWorktrees: 4 })
+    try {
+      // 1. Wave 1: 8 concurrent acquire() calls all succeed as `git-worktree` (zero fallback to `copy`).
+      const wave1 = await Promise.all(
+        Array.from({ length: 8 }, (_, idx) => pool.acquire(`wave1-worker-${idx}`))
+      )
+      expect(wave1.every((lease) => lease.backend === 'git-worktree')).toBe(true)
+      expect(new Set(wave1.map((lease) => lease.worktreePath)).size).toBe(8)
+
+      // Mutate wave1 checkouts (dirty tracked, untracked, and .worktreeinclude files) before cleanup.
+      for (let i = 0; i < wave1.length; i += 1) {
+        await writeFile(join(wave1[i].worktreePath, 'tracked.ts'), `export const dirty = ${i}\n`)
+        await writeFile(join(wave1[i].worktreePath, `stray-${i}.txt`), 'untracked\n')
+        await writeFile(join(wave1[i].worktreePath, 'local-cache', 'extra.txt'), 'ephemeral\n')
+      }
+
+      // 2. Cleanup all 8 leases: old worktreeRoot paths disappear immediately; standby caps at 4.
+      for (const lease of wave1) {
+        expect(await pool.cleanup(lease.workerId)).toBe(true)
+        expect(await pathExists(lease.worktreeRoot)).toBe(false)
+      }
+      expect(pool.standbyCount).toBe(4)
+
+      // Update main workspace dirty file + .worktreeinclude file before Wave 2 re-acquires from standby.
+      await writeFile(join(mainCwd, 'tracked.ts'), 'export const value = 777\n')
+      await writeFile(join(mainCwd, 'local-cache', 'seed.txt'), 'seed-v2\n')
+
+      // 3. Restricted `deniedReadPaths` worker never consumes unfiltered standby and omits denied files.
+      const restricted = await pool.acquire('wave2-restricted', {
+        deniedReadPaths: ['to-delete.ts']
+      })
+      expect(pool.standbyCount).toBe(4)
+      expect(await pathExists(join(restricted.worktreePath, 'to-delete.ts'))).toBe(false)
+
+      // 4. Wave 2 acquires 4 normal leases from warm standby: zero leaked wave1 artifacts, fresh main overlay applied.
+      const wave2 = await Promise.all(
+        Array.from({ length: 4 }, (_, idx) => pool.acquire(`wave2-worker-${idx}`))
+      )
+      expect(pool.standbyCount).toBe(0)
+      for (const lease of wave2) {
+        expect(lease.backend).toBe('git-worktree')
+        expect(await readFile(join(lease.worktreePath, 'tracked.ts'), 'utf8')).toBe(
+          'export const value = 777\n'
+        )
+        expect(await readFile(join(lease.worktreePath, 'local-cache', 'seed.txt'), 'utf8')).toBe(
+          'seed-v2\n'
+        )
+        expect(await pathExists(join(lease.worktreePath, 'local-cache', 'extra.txt'))).toBe(false)
+        expect(await pathExists(join(lease.worktreePath, 'stray-0.txt'))).toBe(false)
+      }
+
+      // 5. cleanupAll() drains both active leases and warm standby checkouts leaving poolRootDir empty.
+      for (const lease of wave2) {
+        await pool.cleanup(lease.workerId)
+      }
+      expect(pool.standbyCount).toBe(4)
+      await pool.cleanupAll()
+      expect(pool.standbyCount).toBe(0)
+      expect(await readdir(poolRootDir)).toEqual([])
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
 })

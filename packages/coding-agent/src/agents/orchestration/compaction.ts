@@ -9,6 +9,38 @@ const SUBAGENT_KEEP_RECENT_RATIO = 0.3
 const SUBAGENT_MAX_SUMMARY_CHARS = 8_000
 const MAX_CONSECUTIVE_SUBAGENT_COMPACTION_FAILURES = 2
 
+const toolSchemaTokenCache = new WeakMap<readonly ChatProviderTool[], number>()
+
+function getCachedToolTokens(tools: readonly ChatProviderTool[] | undefined): number {
+  if (!tools || tools.length === 0) return 0
+  const cached = toolSchemaTokenCache.get(tools)
+  if (cached !== undefined) return cached
+  const computed = estimatePreparedContextTokens([], tools).estimatedInputTokens
+  toolSchemaTokenCache.set(tools, computed)
+  return computed
+}
+
+/**
+ * O(parts) strict upper bound on message token estimates without scanning characters:
+ * for every UTF-16 string `s`, `Math.ceil(ascii / 4 + nonAscii) <= s.length`.
+ */
+function computeMessagesTokenUpperBound(messages: readonly ChatProviderMessage[]): number {
+  let upperBound = 0
+  for (const message of messages) {
+    upperBound += message.role.length
+    for (const part of message.parts) {
+      if (part.type === 'text' || part.type === 'reasoning') {
+        upperBound += part.text.length
+      } else if (part.type === 'tool-call') {
+        upperBound += part.toolName.length + part.argumentsJson.length
+      } else {
+        upperBound += part.toolName.length + part.output.length
+      }
+    }
+  }
+  return upperBound
+}
+
 interface SubagentCompactionInput {
   readonly history: readonly ChatProviderMessage[]
   readonly tools?: readonly ChatProviderTool[]
@@ -51,28 +83,38 @@ async function maybeCompactSubagentHistory(
   const minRemainingSteps = input.minRemainingSteps ?? DEFAULT_COMPACTION_MIN_REMAINING_STEPS
   const consecutiveFailures = input.consecutiveFailures ?? 0
 
-  const tokensBefore = estimatePreparedContextTokens(
-    input.history,
-    input.tools
-  ).estimatedInputTokens
-
   if (
     input.remainingSteps < minRemainingSteps ||
-    consecutiveFailures >= MAX_CONSECUTIVE_SUBAGENT_COMPACTION_FAILURES ||
-    tokensBefore <= input.maxInputTokens * thresholdRatio
+    consecutiveFailures >= MAX_CONSECUTIVE_SUBAGENT_COMPACTION_FAILURES
   ) {
-    return { compacted: false, tokensBefore }
+    return { compacted: false, tokensBefore: 0 }
   }
 
   let bodyStart = 0
   while (bodyStart < input.history.length && input.history[bodyStart].role === 'system') {
     bodyStart += 1
   }
-  const leadingSystem = input.history.slice(0, bodyStart)
-  const body = input.history.slice(bodyStart)
-  if (body.length < 3) {
+  if (input.history.length - bodyStart < 3) {
+    return { compacted: false, tokensBefore: 0 }
+  }
+
+  const thresholdTokens = input.maxInputTokens * thresholdRatio
+  const upperBoundTokens =
+    getCachedToolTokens(input.tools) + computeMessagesTokenUpperBound(input.history)
+  if (upperBoundTokens <= thresholdTokens) {
+    return { compacted: false, tokensBefore: upperBoundTokens }
+  }
+
+  const tokensBefore = estimatePreparedContextTokens(
+    input.history,
+    input.tools
+  ).estimatedInputTokens
+  if (tokensBefore <= thresholdTokens) {
     return { compacted: false, tokensBefore }
   }
+
+  const leadingSystem = input.history.slice(0, bodyStart)
+  const body = input.history.slice(bodyStart)
 
   const keepRecentTokens = Math.max(
     512,

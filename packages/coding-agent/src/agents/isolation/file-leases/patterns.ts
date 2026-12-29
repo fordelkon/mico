@@ -18,10 +18,16 @@ interface CompiledLeasePattern {
   readonly isGlob: boolean
   readonly isWholeWorkspace: boolean
   readonly segments: readonly string[]
+  readonly segmentRegexes: readonly (RegExp | null)[]
   readonly staticPrefix: string
   readonly hasGlobstar: boolean
   readonly regex: RegExp
 }
+
+const MAX_COMPILED_LEASE_CACHE_SIZE = 256
+const MAX_SEGMENT_REGEX_CACHE_SIZE = 256
+const compiledLeasePatternCache = new Map<string, CompiledLeasePattern>()
+const compiledSegmentRegexCache = new Map<string, RegExp>()
 
 function escapeRegexLiteral(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -123,19 +129,53 @@ function compileGlobRegex(segments: readonly string[]): RegExp {
   return new RegExp(source)
 }
 
+function getCachedSegmentRegex(segment: string): RegExp {
+  const existing = compiledSegmentRegexCache.get(segment)
+  if (existing !== undefined) {
+    compiledSegmentRegexCache.delete(segment)
+    compiledSegmentRegexCache.set(segment, existing)
+    return existing
+  }
+  const compiled = new RegExp(`^${compileSegmentPattern(segment)}$`)
+  compiledSegmentRegexCache.set(segment, compiled)
+  if (compiledSegmentRegexCache.size > MAX_SEGMENT_REGEX_CACHE_SIZE) {
+    const oldestKey = compiledSegmentRegexCache.keys().next().value
+    if (oldestKey !== undefined) compiledSegmentRegexCache.delete(oldestKey)
+  }
+  return compiled
+}
+
+function cacheCompiledLeasePattern(key: string, value: CompiledLeasePattern): CompiledLeasePattern {
+  compiledLeasePatternCache.set(key, value)
+  if (compiledLeasePatternCache.size > MAX_COMPILED_LEASE_CACHE_SIZE) {
+    const oldestKey = compiledLeasePatternCache.keys().next().value
+    if (oldestKey !== undefined) compiledLeasePatternCache.delete(oldestKey)
+  }
+  return value
+}
+
 function compileLeasePattern(raw: string): CompiledLeasePattern {
+  const cached = compiledLeasePatternCache.get(raw)
+  if (cached !== undefined) {
+    compiledLeasePatternCache.delete(raw)
+    compiledLeasePatternCache.set(raw, cached)
+    return cached
+  }
+
   const normalized = normalizeWorkspaceRelativePath(raw)
   if (normalized === '.' || normalized === '**' || normalized === '**/*') {
-    return {
+    const segments = normalized === '.' ? [] : normalized.split('/')
+    return cacheCompiledLeasePattern(raw, {
       raw,
       normalized,
       isGlob: normalized !== '.',
       isWholeWorkspace: true,
-      segments: normalized === '.' ? [] : normalized.split('/'),
+      segments,
+      segmentRegexes: segments.map(() => null),
       staticPrefix: '',
       hasGlobstar: true,
       regex: /^.*$/
-    }
+    })
   }
 
   const segments = normalized.split('/')
@@ -146,31 +186,36 @@ function compileLeasePattern(raw: string): CompiledLeasePattern {
     staticSegments.push(segment)
   }
   const hasGlobstar = segments.includes('**')
+  const segmentRegexes = segments.map((segment) =>
+    segment !== '**' && hasGlobWildcard(segment) ? getCachedSegmentRegex(segment) : null
+  )
 
   if (!isGlob) {
     const escaped = escapeRegexLiteral(normalized)
-    return {
+    return cacheCompiledLeasePattern(raw, {
       raw,
       normalized,
       isGlob: false,
       isWholeWorkspace: false,
       segments,
+      segmentRegexes,
       staticPrefix: normalized,
       hasGlobstar: false,
       regex: new RegExp(`^${escaped}(?:/.*)?$`)
-    }
+    })
   }
 
-  return {
+  return cacheCompiledLeasePattern(raw, {
     raw,
     normalized,
     isGlob: true,
     isWholeWorkspace: false,
     segments,
+    segmentRegexes,
     staticPrefix: staticSegments.join('/'),
     hasGlobstar,
     regex: compileGlobRegex(segments)
-  }
+  })
 }
 
 function isPathWithinPrefix(prefix: string, candidate: string): boolean {
@@ -186,17 +231,22 @@ function matchesCompiledLease(pattern: CompiledLeasePattern, relPath: string): b
   return pattern.regex.test(relPath)
 }
 
-function segmentsCanOverlap(left: string, right: string): boolean {
+function segmentsCanOverlap(
+  left: string,
+  right: string,
+  leftRegex?: RegExp | null,
+  rightRegex?: RegExp | null
+): boolean {
   if (left === right) return true
   if (left === '**' || right === '**') return true
-  const leftWild = hasGlobWildcard(left)
-  const rightWild = hasGlobWildcard(right)
+  const leftWild = leftRegex !== undefined ? leftRegex !== null : hasGlobWildcard(left)
+  const rightWild = rightRegex !== undefined ? rightRegex !== null : hasGlobWildcard(right)
   if (!leftWild && !rightWild) return left === right
   if (!leftWild && rightWild) {
-    return new RegExp(`^${compileSegmentPattern(right)}$`).test(left)
+    return (rightRegex ?? getCachedSegmentRegex(right)).test(left)
   }
   if (leftWild && !rightWild) {
-    return new RegExp(`^${compileSegmentPattern(left)}$`).test(right)
+    return (leftRegex ?? getCachedSegmentRegex(left)).test(right)
   }
   // Both segments contain wildcards: check literal prefix/suffix incompatibility (e.g. `*.ts` vs `*.md`).
   const leftParts = left.split('*')
@@ -240,7 +290,14 @@ function exactAndGlobOverlap(exact: CompiledLeasePattern, glob: CompiledLeasePat
     const globstarIndex = glob.segments.indexOf('**')
     const compareLen = Math.min(globstarIndex, exact.segments.length)
     for (let index = 0; index < compareLen; index += 1) {
-      if (!segmentsCanOverlap(exact.segments[index], glob.segments[index])) {
+      if (
+        !segmentsCanOverlap(
+          exact.segments[index],
+          glob.segments[index],
+          exact.segmentRegexes[index],
+          glob.segmentRegexes[index]
+        )
+      ) {
         return false
       }
     }
@@ -250,7 +307,14 @@ function exactAndGlobOverlap(exact: CompiledLeasePattern, glob: CompiledLeasePat
   // and every prefix segment matches `exact`.
   if (glob.segments.length <= exact.segments.length) return false
   for (let index = 0; index < exact.segments.length; index += 1) {
-    if (!segmentsCanOverlap(exact.segments[index], glob.segments[index])) {
+    if (
+      !segmentsCanOverlap(
+        exact.segments[index],
+        glob.segments[index],
+        exact.segmentRegexes[index],
+        glob.segmentRegexes[index]
+      )
+    ) {
       return false
     }
   }
@@ -289,7 +353,14 @@ function leasePatternsOverlap(left: CompiledLeasePattern, right: CompiledLeasePa
   if (!left.hasGlobstar && !right.hasGlobstar) {
     if (left.segments.length !== right.segments.length) return false
     for (let index = 0; index < left.segments.length; index += 1) {
-      if (!segmentsCanOverlap(left.segments[index], right.segments[index])) {
+      if (
+        !segmentsCanOverlap(
+          left.segments[index],
+          right.segments[index],
+          left.segmentRegexes[index],
+          right.segmentRegexes[index]
+        )
+      ) {
         return false
       }
     }
@@ -298,12 +369,43 @@ function leasePatternsOverlap(left: CompiledLeasePattern, right: CompiledLeasePa
 
   // Conservative fail-closed when globstar (`**`) patterns share a compatible prefix:
   // still allow disjoint leaf extensions when both end in a non-`**` segment (e.g. `**/*.ts` vs `**/*.md`).
-  const leftLast = left.segments[left.segments.length - 1]
-  const rightLast = right.segments[right.segments.length - 1]
-  if (leftLast !== '**' && rightLast !== '**' && !segmentsCanOverlap(leftLast, rightLast)) {
+  const leftLastIdx = left.segments.length - 1
+  const rightLastIdx = right.segments.length - 1
+  const leftLast = left.segments[leftLastIdx]
+  const rightLast = right.segments[rightLastIdx]
+  if (
+    leftLast !== '**' &&
+    rightLast !== '**' &&
+    !segmentsCanOverlap(
+      leftLast,
+      rightLast,
+      left.segmentRegexes[leftLastIdx],
+      right.segmentRegexes[rightLastIdx]
+    )
+  ) {
     return false
   }
   return true
+}
+
+/**
+ * Checks whether a normalized workspace-relative path matches at least one precompiled lease pattern.
+ */
+function matchesAnyCompiledLeasePattern(
+  relPath: string,
+  patterns: readonly CompiledLeasePattern[]
+): boolean {
+  if (patterns.length === 0) return false
+  let normalizedPath: string
+  try {
+    normalizedPath = normalizeWorkspaceRelativePath(relPath)
+  } catch {
+    return false
+  }
+  for (const compiled of patterns) {
+    if (matchesCompiledLease(compiled, normalizedPath)) return true
+  }
+  return false
 }
 
 /**
@@ -332,6 +434,7 @@ export {
   compileLeasePattern,
   isGitMetadataPath,
   leasePatternsOverlap,
+  matchesAnyCompiledLeasePattern,
   matchesAnyLeasePattern,
   matchesCompiledLease,
   normalizeWorkspaceRelativePath,

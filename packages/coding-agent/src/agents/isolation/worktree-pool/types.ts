@@ -5,7 +5,9 @@ import type { FileLeaseRegistry } from '../file-leases'
 import type { ExecutePatchTransactionInput } from '../patch-transaction/types'
 
 const DEFAULT_MAX_ACTIVE_WORKTREES = 8
+const DEFAULT_MAX_STANDBY_WORKTREES = 4
 const META_FILE_SUFFIX = '.meta.json'
+const STANDBY_META_FILE_SUFFIX = '.standby.json'
 
 type WorktreeLeaseLifecycleState = 'active' | 'ready_for_merge'
 
@@ -48,6 +50,10 @@ interface WorktreeLease {
   readonly includedPaths?: readonly string[]
   /** Original host restrictions plus their workspace-relative counterparts. */
   readonly deniedReadPaths?: readonly string[]
+  /** Workspace-relative paths synced from dirty main working tree or `.worktreeinclude` at acquisition. */
+  readonly overlayPaths?: ReadonlySet<string>
+  /** True when `deniedReadPaths` forced a filtered directory copy that must never enter warm standby. */
+  readonly isRestrictedCopy?: boolean
 }
 
 type WorktreeMergeOptions = Omit<
@@ -65,6 +71,7 @@ interface WorktreePoolOptions {
   readonly poolRootDir?: string
   readonly gitExecutable?: string
   readonly maxActiveWorktrees?: number
+  readonly maxStandbyWorktrees?: number
   readonly deniedReadPaths?: readonly string[]
   readonly fileLeases?: FileLeaseRegistry
   readonly now?: () => number
@@ -100,7 +107,9 @@ type WorktreeWorkerBashOperationsOptions = Omit<
 
 export {
   DEFAULT_MAX_ACTIVE_WORKTREES,
+  DEFAULT_MAX_STANDBY_WORKTREES,
   META_FILE_SUFFIX,
+  STANDBY_META_FILE_SUFFIX,
   WorktreeMetadataSchema,
   type WorktreeAcquireOptions,
   type WorktreeLease,

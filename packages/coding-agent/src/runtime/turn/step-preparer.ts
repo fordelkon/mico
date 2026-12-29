@@ -166,6 +166,22 @@ function createPreparedTurnContext(
   const pendingNotices = deps.sessionState?.backgroundCompletionNotices
   const stagedKeys = new Set<string>()
   const stagedMessages = new Set<WorkerMessage>()
+  const verifiedEmptyRevisions = new Map<string, number>()
+  const turnBoundPolicies = new Set<string>()
+  const currentSettlementRevision = (): number =>
+    Math.max(
+      deps.coordinator?.settlementRevision ?? 0,
+      deps.sessionState?.subagentTreeState?.settlementRevision ?? 0
+    )
+  const canSkipPersistedNoticeQuery = (policyKey: string): boolean => {
+    if (!turnBoundPolicies.has(policyKey)) {
+      return false
+    }
+    if ((deps.coordinator?.activeWorkerCount ?? 0) > 0 || stagedKeys.size > 0) {
+      return false
+    }
+    return verifiedEmptyRevisions.get(policyKey) === currentSettlementRevision()
+  }
   const backgroundNoticePolicy = (): string | undefined => {
     if (!deps.noticePolicyKey || activeTools?.hasAnyExecutionGate()) return
     if (activeTools) {
@@ -179,7 +195,12 @@ function createPreparedTurnContext(
     if (!policyKey) return false
     if (deps.coordinator?.hasWorkerMessages()) return true
     if (acceptedHandle.stageBackgroundNotices) {
-      return acceptedHandle.hasPendingBackgroundNotices?.(policyKey) ?? false
+      if (canSkipPersistedNoticeQuery(policyKey)) return false
+      const hasPending = acceptedHandle.hasPendingBackgroundNotices?.(policyKey) ?? false
+      if (hasPending) {
+        verifiedEmptyRevisions.delete(policyKey)
+      }
+      return hasPending
     }
     return [...(pendingNotices?.values() ?? [])].some(
       (notice) => notice.policyKey === policyKey && !stagedKeys.has(notice.key)
@@ -188,10 +209,28 @@ function createPreparedTurnContext(
   const stageBackgroundNotices = (): string[] | undefined => {
     const policyKey = backgroundNoticePolicy()
     if (!policyKey) return
-    const pending = acceptedHandle.stageBackgroundNotices
-      ? acceptedHandle.stageBackgroundNotices(policyKey)
-      : pendingNotices &&
-        [...pendingNotices.values()].filter((notice) => notice.policyKey === policyKey)
+    let pending: readonly { key: string; text: string }[] | undefined
+    if (acceptedHandle.stageBackgroundNotices) {
+      if (!canSkipPersistedNoticeQuery(policyKey)) {
+        const revBefore = currentSettlementRevision()
+        const activeBefore = deps.coordinator?.activeWorkerCount ?? 0
+        turnBoundPolicies.add(policyKey)
+        pending = acceptedHandle.stageBackgroundNotices(policyKey)
+        if (
+          pending.length === 0 &&
+          activeBefore === 0 &&
+          (deps.coordinator?.activeWorkerCount ?? 0) === 0 &&
+          stagedKeys.size === 0 &&
+          currentSettlementRevision() === revBefore
+        ) {
+          verifiedEmptyRevisions.set(policyKey, revBefore)
+        } else if (pending.length > 0) {
+          verifiedEmptyRevisions.delete(policyKey)
+        }
+      }
+    } else if (pendingNotices) {
+      pending = [...pendingNotices.values()].filter((notice) => notice.policyKey === policyKey)
+    }
     // Explicit waits consume the same turn-local mailbox. A report may follow an
     // unread question from the same worker, so deliver updates before settlements.
     const notices: string[] = []
@@ -236,7 +275,9 @@ function createPreparedTurnContext(
           deadline ? AbortSignal.any([signal, deadline]) : signal
         )
       } catch (error) {
-        if (!signal.aborted && deadline?.aborted && error === deadline.reason) return false
+        if (!signal.aborted && deadline?.aborted && error === deadline.reason) {
+          return hasPendingNotices()
+        }
         throw error
       }
       return hasPendingNotices()
@@ -466,7 +507,11 @@ function createPreparedTurnContext(
           unverifiedModifiedFiles: deps.activity.unverifiedCount,
           stepBuilder
         })
-      deps.setLatestForkContext(forkContext)
+      const warmForkContext: SubagentForkContext =
+        stepContext !== undefined && deps.effectiveCacheRetention !== 'none' && !idleTtlExpired
+          ? { ...forkContext, prefixCacheWarm: true }
+          : forkContext
+      deps.setLatestForkContext(warmForkContext)
 
       if (captureProjection && stepBuilder && trace) {
         const activeExtensions =
