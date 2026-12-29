@@ -176,4 +176,85 @@ describe('Checkpoint provider replay', () => {
       { role: 'assistant', parts: [{ type: 'text', text: 'New detail.' }] }
     ])
   })
+
+  it('user admits a previewed turn when history is unchanged or mutated, then watermark reuse and invalidation preserve exact replay', async () => {
+    const { service, session, begin } = await setup()
+    begin('turn-1').complete({ role: 'assistant', parts: [{ type: 'text', text: 'First reply.' }] })
+    const source = service.getCompactionSource(session.id)
+    if (!source) throw new Error('Expected compaction source.')
+    service.acceptContextCheckpoint({
+      sessionId: session.id,
+      summary: 'Pinned checkpoint summary.',
+      coverage: { throughSequence: source.throughSequence },
+      sourceDigest: source.sourceDigest
+    })
+
+    // Add multiple post-checkpoint turns (both pure-text and embedded tool-trace) to exercise
+    // batched getSessionReplay and readSessionTranscript fast paths.
+    const toolTurn = begin('turn-2')
+    toolTurn.recordModelStep({ index: 1, assistant: TOOL_CALL_FIXTURE.assistant })
+    toolTurn.recordToolExecutionStarted({ index: 1, toolCallId: 'read', startedAt: 10 })
+    toolTurn.recordToolExecutionSettled(TOOL_CALL_FIXTURE.settlement)
+    toolTurn.recordModelStep({
+      index: 2,
+      assistant: { role: 'assistant', parts: [{ type: 'text', text: 'Inspected file a.' }] }
+    })
+    toolTurn.complete({
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-trace',
+          toolCallId: 'read',
+          toolName: 'Read',
+          state: 'output-available',
+          input: { path: 'a' },
+          output: 'contents'
+        },
+        { type: 'text', text: 'Inspected file a.' }
+      ]
+    })
+
+    // Preview next turn, then admit immediately: watermark reuse must match exact replayMessages.
+    const nextPrompt = {
+      role: 'user' as const,
+      parts: [{ type: 'text' as const, text: 'Follow-up question.' }]
+    }
+    const previewed = service.previewTurn(session.id, 'turn-3', nextPrompt)
+    const admitted = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'turn-3',
+      userMessage: nextPrompt,
+      profile: TEST_PROFILE,
+      retry: false
+    })
+    expect(admitted.replayMessages).toEqual(previewed.replayMessages)
+    expect(admitted.turnContextEnd).toBe(previewed.replayMessages.length)
+    admitted.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Third reply.' }] })
+
+    // Preview, mutate history before beginTurn, and confirm watermark invalidates cleanly.
+    const stalePreview = service.previewTurn(session.id, 'turn-5', nextPrompt)
+    begin('turn-4').complete({
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'Intervening fourth reply.' }]
+    })
+    const afterMutation = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'turn-5',
+      userMessage: nextPrompt,
+      profile: TEST_PROFILE,
+      retry: false
+    })
+    expect(afterMutation.replayMessages.length).toBeGreaterThan(stalePreview.replayMessages.length)
+    afterMutation.complete({ role: 'assistant', parts: [{ type: 'text', text: 'Fifth reply.' }] })
+
+    const loaded = service.loadSession(session.id)
+    expect(loaded.messages).toHaveLength(10)
+    expect(loaded.messages[3]).toMatchObject({
+      role: 'assistant',
+      parts: [
+        expect.objectContaining({ type: 'tool-trace', toolCallId: 'read' }),
+        { type: 'text', text: 'Inspected file a.' }
+      ]
+    })
+  })
 })

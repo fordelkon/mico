@@ -170,12 +170,30 @@ class McpServers implements McpToolSource {
       if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) return // Fail closed without preventing the rest of the workspace from opening.
     }
     this.#document = new JsonDocument(this.#path, value, { mode: 0o600 })
+    const existingById = this.#catalogStore
+      ? new Map(this.#catalogStore.listMcpServers().map((server) => [server.serverId, server]))
+      : undefined
     for (const entry of value.entries) {
       if (entry.protocolMode) {
         this.#protocolModes.set(
           this.#protocolKey(entry.server.id, entry.revision),
           entry.protocolMode
         )
+      }
+      const effectiveMode = this.#resolveProtocolMode(
+        entry.server.id,
+        entry.revision,
+        entry.protocolMode
+      )
+      const stored = existingById?.get(entry.server.id)
+      if (
+        stored &&
+        stored.revision === entry.revision &&
+        stored.protocolMode === effectiveMode &&
+        stored.enabled === entry.server.enabled &&
+        stored.name === entry.server.name
+      ) {
+        continue
       }
       this.#syncEntryToCatalogStore(entry)
     }

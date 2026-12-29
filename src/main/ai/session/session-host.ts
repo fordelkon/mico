@@ -5,6 +5,7 @@ import type { Models } from '@main/ai/models'
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { TelemetrySink } from '@mico/agent-core'
 import type { ChatProvider, ChatProviderConfiguration } from '@mico/ai-providers'
 import {
@@ -189,6 +190,16 @@ const ToolArgsSummarySchema = z.object({
 })
 
 const MAX_HISTORY_TARGET_CHARS = 160
+const MAX_TOOL_TARGET_SUMMARY_CACHE = 512
+const MAX_SUBAGENT_DETAIL_CACHE = 64
+
+type CachedSubagentRunDetail = {
+  readonly sessionId: string
+  readonly versionKey: string
+  readonly events: SubagentEventRecord[]
+  readonly transcript: AgentsGetRunDetailResponse['transcript']
+  readonly hasHistory: boolean
+}
 
 function sanitizeTargetFragment(value: string, maxChars = MAX_HISTORY_TARGET_CHARS): string {
   const collapsed = redactSecrets(value).text.replace(/\s+/g, ' ').trim()
@@ -324,6 +335,8 @@ class SessionHost {
     { readonly key: string; readonly instance: AutoPermissionClassifier }
   >()
   private readonly scheduledReadonlySessions = new Set<string>()
+  private readonly toolTargetSummaryCache = new Map<string, string | null>()
+  private readonly subagentDetailCache = new Map<string, CachedSubagentRunDetail>()
   private readonly createId: () => string
   private readonly nowFn: () => number
 
@@ -374,7 +387,13 @@ class SessionHost {
           throw new Error('Session has an active request. Wait for it to settle before continuing.')
       },
       onSessionDeleted: (sessionId) => {
+        runtime.approvalGrants.invalidateCache()
         this.activeTurnModes.delete(sessionId)
+        for (const [cacheKey, detail] of this.subagentDetailCache.entries()) {
+          if (detail.sessionId === sessionId) {
+            this.subagentDetailCache.delete(cacheKey)
+          }
+        }
         for (const key of this.routedSubagentModels.keys()) {
           if (key.startsWith(`${sessionId}:`)) {
             this.routedSubagentModels.delete(key)
@@ -869,28 +888,72 @@ class SessionHost {
     input: AgentsGetRunDetailRequest
   ): Promise<AgentsGetRunDetailResponse> {
     const run = await this.requireOwnedSubagentRun(input.sessionId, input.runId)
-    const events = await this.runtime.subagentRuns.listEvents(run.runId, {
+    const versionRow = prepareCached<
+      [string],
+      { updated_tx: number; last_event_seq: number; history_blob_digest: string | null }
+    >(
+      this.database.connection,
+      'SELECT updated_tx, last_event_seq, history_blob_digest FROM subagent_runs WHERE id = ?'
+    ).get(run.runId)
+    const versionKey = versionRow
+      ? `${versionRow.updated_tx}:${versionRow.last_event_seq}:${versionRow.history_blob_digest ?? ''}:${input.eventLimit ?? ''}:${input.afterTimestamp ?? ''}`
+      : undefined
+    const cached = versionKey ? this.subagentDetailCache.get(run.runId) : undefined
+    if (cached && versionKey && cached.versionKey === versionKey) {
+      return {
+        run,
+        events: cached.events,
+        transcript: cached.transcript,
+        hasHistory: cached.hasHistory,
+        resumeUnavailableReason: cached.hasHistory
+          ? this.resumeUnavailableReason(input.sessionId)
+          : undefined
+      }
+    }
+
+    const rawEvents = await this.runtime.subagentRuns.listEvents(run.runId, {
       limit: input.eventLimit,
       afterTimestamp: input.afterTimestamp
     })
     const history = await this.runtime.subagentRuns.loadWorkerHistory(run.runId)
+    const redactedEvents = rawEvents.map((event) =>
+      event.kind === 'message_sent' && event.message
+        ? { ...event, message: redactSecrets(event.message).text.slice(0, 4_096) }
+        : event
+    )
+    const transcript = history
+      ? subagentTranscript(
+          history.messages,
+          rawEvents.flatMap((event) =>
+            event.kind === 'message_sent' && event.message ? [event.message] : []
+          )
+        )
+      : []
+    const hasHistory = history !== null
+
+    if (versionKey) {
+      this.subagentDetailCache.delete(run.runId)
+      if (this.subagentDetailCache.size >= MAX_SUBAGENT_DETAIL_CACHE) {
+        const oldestKey = this.subagentDetailCache.keys().next().value
+        if (oldestKey !== undefined) this.subagentDetailCache.delete(oldestKey)
+      }
+      this.subagentDetailCache.set(run.runId, {
+        sessionId: input.sessionId,
+        versionKey,
+        events: redactedEvents,
+        transcript,
+        hasHistory
+      })
+    }
+
     return {
       run,
-      events: events.map((event) =>
-        event.kind === 'message_sent' && event.message
-          ? { ...event, message: redactSecrets(event.message).text.slice(0, 4_096) }
-          : event
-      ),
-      transcript: history
-        ? subagentTranscript(
-            history.messages,
-            events.flatMap((event) =>
-              event.kind === 'message_sent' && event.message ? [event.message] : []
-            )
-          )
-        : [],
-      hasHistory: history !== null,
-      resumeUnavailableReason: history ? this.resumeUnavailableReason(input.sessionId) : undefined
+      events: redactedEvents,
+      transcript,
+      hasHistory,
+      resumeUnavailableReason: hasHistory
+        ? this.resumeUnavailableReason(input.sessionId)
+        : undefined
     }
   }
 
@@ -1170,6 +1233,8 @@ class SessionHost {
     this.unsubscribeAgentSubagentEvents?.()
     this.unsubscribeAgentSubagentEvents = undefined
     this.subagentEventListeners.clear()
+    this.toolTargetSummaryCache.clear()
+    this.subagentDetailCache.clear()
     for (const cached of this.defaultAutoClassifiers.values()) {
       cached.instance.dispose()
     }
@@ -1346,11 +1411,10 @@ class SessionHost {
   }
 
   private readSessionMeta(sessionId: string): SessionMetaRow | null {
-    const row = this.database.connection
-      .prepare<[string], SessionMetaRow>(
-        'SELECT cwd, project_id, sandbox_mode, approval_mode FROM sessions WHERE id = ?'
-      )
-      .get(sessionId)
+    const row = prepareCached<[string], SessionMetaRow>(
+      this.database.connection,
+      'SELECT cwd, project_id, sandbox_mode, approval_mode FROM sessions WHERE id = ?'
+    ).get(sessionId)
     return row ?? null
   }
 
@@ -1422,45 +1486,56 @@ class SessionHost {
   }
 
   private listEnrichedToolHistory(sessionId: string): ClassifierToolHistoryEntry[] {
-    const rows = this.database.connection
-      .prepare<[string, string], VisibleDecisionLedgerRow>(
-        `SELECT
-           d.tool_name AS toolName,
-           d.decision AS decision,
-           d.intent AS intent,
-           d.reason AS reason,
-           (
-             SELECT l.args_blob_digest
-             FROM tool_ledger l
-             WHERE l.session_id = d.session_id
-               AND l.tool_call_id = d.tool_call_id
-               AND (d.run_id IS NULL OR l.run_id = d.run_id)
-             ORDER BY l.step_index DESC
-             LIMIT 1
-           ) AS argsBlobDigest
-         FROM authorization_decisions d
-         JOIN sessions s ON s.id = d.session_id
-         WHERE d.session_id = ?
-           AND (
-             d.run_id IN (${visibleRuns})
-             OR (d.run_id IS NULL AND s.active_branch_id = 'main')
-           )
-         ORDER BY d.tx_id DESC, d.rowid DESC
-         LIMIT 24`
-      )
+    const rows = prepareCached<[string, string], VisibleDecisionLedgerRow>(
+      this.database.connection,
+      `SELECT
+         d.tool_name AS toolName,
+         d.decision AS decision,
+         d.intent AS intent,
+         d.reason AS reason,
+         (
+           SELECT l.args_blob_digest
+           FROM tool_ledger l
+           WHERE l.session_id = d.session_id
+             AND l.tool_call_id = d.tool_call_id
+             AND (d.run_id IS NULL OR l.run_id = d.run_id)
+           ORDER BY l.step_index DESC
+           LIMIT 1
+         ) AS argsBlobDigest
+       FROM authorization_decisions d
+       JOIN sessions s ON s.id = d.session_id
+       WHERE d.session_id = ?
+         AND (
+           d.run_id IN (${visibleRuns})
+           OR (d.run_id IS NULL AND s.active_branch_id = 'main')
+         )
+       ORDER BY d.tx_id DESC, d.rowid DESC
+       LIMIT 24`
+    )
       .all(sessionId, sessionId)
       .reverse()
 
     return rows.map((row) => {
-      let argsText: string | null = null
+      let targetSummary: string | null = null
       if (row.argsBlobDigest) {
-        try {
-          argsText = this.blobs.getText(row.argsBlobDigest) ?? null
-        } catch {
-          argsText = null
+        const summaryKey = `${row.toolName}\0${row.argsBlobDigest}`
+        if (this.toolTargetSummaryCache.has(summaryKey)) {
+          targetSummary = this.toolTargetSummaryCache.get(summaryKey) ?? null
+        } else {
+          let argsText: string | null
+          try {
+            argsText = this.blobs.getText(row.argsBlobDigest) ?? null
+          } catch {
+            argsText = null
+          }
+          targetSummary = summarizeToolTargetFromArgs(row.toolName, argsText)
+          if (this.toolTargetSummaryCache.size >= MAX_TOOL_TARGET_SUMMARY_CACHE) {
+            const oldestKey = this.toolTargetSummaryCache.keys().next().value
+            if (oldestKey !== undefined) this.toolTargetSummaryCache.delete(oldestKey)
+          }
+          this.toolTargetSummaryCache.set(summaryKey, targetSummary)
         }
       }
-      const targetSummary = summarizeToolTargetFromArgs(row.toolName, argsText)
       const fallback = row.intent
         ? `${row.intent}: ${sanitizeTargetFragment(row.reason)}`
         : sanitizeTargetFragment(row.reason)

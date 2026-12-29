@@ -1,6 +1,7 @@
-import { canonicalJson } from '@main/data/canonical-json'
+import { canonicalJson, canonicalJsonFromUnknown } from '@main/data/canonical-json'
 import { computeArtifactHandle } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type {
   ModelStepAccepted,
   ToolExecutionSettled,
@@ -8,7 +9,6 @@ import type {
 } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, toStoredToolTrace } from '@mico/coding-agent'
-import * as z from 'zod'
 import {
   assertDigestMatches,
   buildModelStepDigestPayload,
@@ -33,19 +33,56 @@ import {
 } from './tool-journal-types'
 import { stripToolTracePresentation } from './transcript'
 
+type AssistantToolCallPart = Extract<
+  Extract<ChatProviderMessage, { role: 'assistant' }>['parts'][number],
+  { type: 'tool-call' }
+>
+
+const MAX_CACHED_ACCEPTED_STEPS = 128
+
 class SessionToolJournal {
+  private readonly acceptedCallsByStep = new Map<
+    string,
+    ReadonlyMap<string, AssistantToolCallPart>
+  >()
+
   constructor(
     private readonly database: SessionDatabase,
     private readonly log: SessionEventLog
   ) {}
 
+  private cacheAcceptedCalls(
+    runId: string,
+    stepIndex: number,
+    calls: readonly AssistantToolCallPart[]
+  ): ReadonlyMap<string, AssistantToolCallPart> {
+    const key = `${runId}\0${stepIndex}`
+    this.acceptedCallsByStep.delete(key)
+    if (this.acceptedCallsByStep.size >= MAX_CACHED_ACCEPTED_STEPS) {
+      const oldest = this.acceptedCallsByStep.keys().next().value
+      if (oldest !== undefined) this.acceptedCallsByStep.delete(oldest)
+    }
+    const map = new Map<string, AssistantToolCallPart>()
+    for (const call of calls) {
+      map.set(call.toolCallId, call)
+    }
+    this.acceptedCallsByStep.set(key, map)
+    return map
+  }
+
+  private clearRunAcceptedCalls(runId: string): void {
+    const prefix = `${runId}\0`
+    for (const key of this.acceptedCallsByStep.keys()) {
+      if (key.startsWith(prefix)) this.acceptedCallsByStep.delete(key)
+    }
+  }
+
   hasAcceptedSteps(runId: string): boolean {
     return Boolean(
-      this.database.connection
-        .prepare(
-          "SELECT 1 FROM model_steps WHERE run_id = ? AND source_kind = 'model_step' LIMIT 1"
-        )
-        .get(runId)
+      prepareCached<[string]>(
+        this.database.connection,
+        "SELECT 1 FROM model_steps WHERE run_id = ? AND source_kind = 'model_step' LIMIT 1"
+      ).get(runId)
     )
   }
 
@@ -59,8 +96,7 @@ class SessionToolJournal {
     const parsedUsage =
       step.usage === undefined ? undefined : ModelStepUsageSchema.parse(step.usage)
     const usage = normalizeUsage(parsedUsage)
-    const normalizedAssistant = z.json().parse(JSON.parse(JSON.stringify(step.assistant)))
-    const assistantJson = canonicalJson(normalizedAssistant)
+    const assistantJson = canonicalJsonFromUnknown(step.assistant)
     const canonicalPayload = buildModelStepDigestPayload({
       stepIndex: step.index,
       assistantJson,
@@ -70,16 +106,15 @@ class SessionToolJournal {
 
     const db = this.database.connection
     const blobs = this.log.blobs
-    const existing = db
-      .prepare<[string, number], ModelStepRow>(
-        `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
-                input_tokens, output_tokens, reasoning_tokens,
-                cached_input_tokens, cache_write_tokens, total_tokens,
-                continuation_prompt, payload_digest
-         FROM model_steps
-         WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'`
-      )
-      .get(run.id, step.index)
+    const existing = prepareCached<[string, number], ModelStepRow>(
+      db,
+      `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
+              input_tokens, output_tokens, reasoning_tokens,
+              cached_input_tokens, cache_write_tokens, total_tokens,
+              continuation_prompt, payload_digest
+       FROM model_steps
+       WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'`
+    ).get(run.id, step.index)
     if (existing) {
       const existingAssistantJson = readVerifiedBlob(blobs, existing.assistant_blob_digest)
       const existingCanonical = buildModelStepDigestPayload({
@@ -105,56 +140,88 @@ class SessionToolJournal {
       txId: appended.txId,
       now: appended.createdAt
     })
-    const toolCalls = step.assistant.parts.filter((part) => part.type === 'tool-call')
+    const toolCalls = step.assistant.parts.filter(
+      (part): part is AssistantToolCallPart => part.type === 'tool-call'
+    )
     const continuationResponseId =
       step.assistant.replay && 'responseId' in step.assistant.replay
         ? step.assistant.replay.responseId
         : null
-    const insertedStep = db
-      .prepare(
-        `INSERT OR IGNORE INTO model_steps (
-           run_id, step_index, source_kind, session_id, turn_id, session_sequence,
-           assistant_blob_digest, has_tool_calls, tool_call_count,
-           continuation_provider, continuation_response_id,
-           input_tokens, output_tokens, reasoning_tokens,
-           cached_input_tokens, cache_write_tokens, total_tokens,
-           continuation_prompt, payload_digest, created_tx, created_at
-         ) VALUES (?, ?, 'model_step', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
-      )
-      .run(
-        run.id,
-        step.index,
-        run.session_id,
-        run.turn_id,
-        appended.sessionSequence,
-        assistantBlob.digest,
-        toolCalls.length > 0 ? 1 : 0,
-        toolCalls.length,
-        step.assistant.replay?.provider ?? null,
-        continuationResponseId,
-        usage?.inputTokens ?? null,
-        usage?.outputTokens ?? null,
-        usage?.reasoningTokens ?? null,
-        usage?.cachedInputTokens ?? null,
-        usage?.cacheWriteTokens ?? null,
-        usage?.totalTokens ?? null,
-        payloadDigest,
-        appended.txId,
-        appended.createdAt
-      )
-    if (insertedStep.changes === 0) blobs.release(assistantBlob.digest)
+    const insertedStep = prepareCached<
+      [
+        string,
+        number,
+        string,
+        string,
+        number,
+        string,
+        number,
+        number,
+        string | null,
+        string | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        number | null,
+        string,
+        number,
+        number
+      ]
+    >(
+      db,
+      `INSERT OR IGNORE INTO model_steps (
+         run_id, step_index, source_kind, session_id, turn_id, session_sequence,
+         assistant_blob_digest, has_tool_calls, tool_call_count,
+         continuation_provider, continuation_response_id,
+         input_tokens, output_tokens, reasoning_tokens,
+         cached_input_tokens, cache_write_tokens, total_tokens,
+         continuation_prompt, payload_digest, created_tx, created_at
+       ) VALUES (?, ?, 'model_step', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+    ).run(
+      run.id,
+      step.index,
+      run.session_id,
+      run.turn_id,
+      appended.sessionSequence,
+      assistantBlob.digest,
+      toolCalls.length > 0 ? 1 : 0,
+      toolCalls.length,
+      step.assistant.replay?.provider ?? null,
+      continuationResponseId,
+      usage?.inputTokens ?? null,
+      usage?.outputTokens ?? null,
+      usage?.reasoningTokens ?? null,
+      usage?.cachedInputTokens ?? null,
+      usage?.cacheWriteTokens ?? null,
+      usage?.totalTokens ?? null,
+      payloadDigest,
+      appended.txId,
+      appended.createdAt
+    )
+    if (insertedStep.changes === 0) {
+      blobs.release(assistantBlob.digest)
+    } else {
+      this.cacheAcceptedCalls(run.id, step.index, toolCalls)
+    }
 
-    const insertToolAccepted = db.prepare(
+    const insertToolAccepted = prepareCached<
+      [string, number, string, number, string, string, string, string, string, number, number]
+    >(
+      db,
       `INSERT OR IGNORE INTO tool_ledger (
          run_id, step_index, tool_call_id, call_ordinal, session_id, turn_id,
          tool_name, args_blob_digest, args_sha256, state, created_tx, updated_tx
        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)`
     )
     for (const [ordinal, call] of toolCalls.entries()) {
+      const argsSha256 = sha256Utf8(call.argumentsJson)
       const argsBlob = blobs.putText(call.argumentsJson, {
         encoding: 'json',
         txId: appended.txId,
-        now: appended.createdAt
+        now: appended.createdAt,
+        precomputedDigest: argsSha256
       })
       const inserted = insertToolAccepted.run(
         run.id,
@@ -165,7 +232,7 @@ class SessionToolJournal {
         run.turn_id,
         call.toolName,
         argsBlob.digest,
-        sha256Utf8(call.argumentsJson),
+        argsSha256,
         appended.txId,
         appended.txId
       )
@@ -178,11 +245,13 @@ class SessionToolJournal {
     if (run.status !== 'running')
       throw new Error('Tool journal cannot be written after the run ended.')
     const db = this.database.connection
-    const existing = db
-      .prepare<[string, number, string], { started_seq: number | null; started_at: number | null }>(
-        'SELECT started_seq, started_at FROM tool_ledger WHERE run_id = ? AND step_index = ? AND tool_call_id = ?'
-      )
-      .get(run.id, started.index, started.toolCallId)
+    const existing = prepareCached<
+      [string, number, string],
+      { started_seq: number | null; started_at: number | null }
+    >(
+      db,
+      'SELECT started_seq, started_at FROM tool_ledger WHERE run_id = ? AND step_index = ? AND tool_call_id = ?'
+    ).get(run.id, started.index, started.toolCallId)
     if (existing && existing.started_seq !== null) {
       if (existing.started_at !== started.startedAt)
         throw new Error('Tool journal identity already has different content.')
@@ -203,7 +272,8 @@ class SessionToolJournal {
       kind: 'tool_execution_started',
       payloadDigest: startedDigest
     })
-    db.prepare(
+    prepareCached<[number, number, number, string, number, string]>(
+      db,
       `UPDATE tool_ledger
        SET state = CASE WHEN state = 'accepted' THEN 'started' ELSE state END,
            started_at = ?,
@@ -237,7 +307,7 @@ class SessionToolJournal {
     const outputBlobDigest = sha256Utf8(result.output)
     const artifactHandle = computeArtifactHandle(result.output)
     const compactTrace = stripToolTracePresentation(toStoredToolTrace(trace))
-    const traceMetaJson = canonicalJson(z.json().parse(JSON.parse(JSON.stringify(compactTrace))))
+    const traceMetaJson = canonicalJsonFromUnknown(compactTrace)
     const canonicalPayload = buildToolLedgerDigestPayload({
       stepIndex: settled.index,
       toolCallId: result.toolCallId,
@@ -250,15 +320,14 @@ class SessionToolJournal {
     const payloadDigest = digest(canonicalPayload)
 
     const db = this.database.connection
-    const existing = db
-      .prepare<[string, number, string], ToolLedgerRow>(
-        `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
-                result_blob_digest, result_handle, trace_meta_json,
-                reconciliation_evidence_json, payload_digest, started_seq, started_at
-         FROM tool_ledger
-         WHERE run_id = ? AND step_index = ? AND tool_call_id = ?`
-      )
-      .get(run.id, settled.index, result.toolCallId)
+    const existing = prepareCached<[string, number, string], ToolLedgerRow>(
+      db,
+      `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
+              result_blob_digest, result_handle, trace_meta_json,
+              reconciliation_evidence_json, payload_digest, started_seq, started_at
+       FROM tool_ledger
+       WHERE run_id = ? AND step_index = ? AND tool_call_id = ?`
+    ).get(run.id, settled.index, result.toolCallId)
     if (existing && existing.state === 'settled') {
       if (!existing.payload_digest)
         throw new Error('Runtime event payload digest does not match its stored value.')
@@ -289,7 +358,8 @@ class SessionToolJournal {
     const outputBlob = blobs.putText(result.output, {
       encoding: 'utf-8',
       txId: appended.txId,
-      now: appended.createdAt
+      now: appended.createdAt,
+      precomputedDigest: outputBlobDigest
     })
     this.log.artifacts.put(run.session_id, artifactHandle, result.output, {
       runId: run.id,
@@ -297,7 +367,8 @@ class SessionToolJournal {
       toolName: result.toolName,
       kind: result.isError ? 'tool_error' : 'tool_output',
       txId: appended.txId,
-      now: appended.createdAt
+      now: appended.createdAt,
+      precomputedBlobDigest: outputBlobDigest
     })
 
     const isDenied = isPermissionDeniedResult(
@@ -308,7 +379,30 @@ class SessionToolJournal {
     const durationMs =
       compactTrace.durationMs ?? Math.max(0, compactTrace.finishedAt - compactTrace.startedAt)
 
-    db.prepare(
+    prepareCached<
+      [
+        string,
+        number,
+        string,
+        string,
+        string,
+        string,
+        number,
+        string | null,
+        number,
+        number,
+        string,
+        string,
+        string,
+        string,
+        number,
+        number,
+        number,
+        number,
+        number
+      ]
+    >(
+      db,
       `INSERT INTO tool_ledger (
          run_id, step_index, tool_call_id, call_ordinal, session_id, turn_id,
          tool_name, state, is_error, error_kind, is_permission_denied,
@@ -355,10 +449,14 @@ class SessionToolJournal {
     if (result.toolName === RECORD_TASK_PROGRESS && !result.isError) {
       const task = TaskProgressSchema.safeParse(JSON.parse(result.output))
       if (task.success) {
-        db.prepare(
+        prepareCached<[string, string]>(
+          db,
           "UPDATE working_tasks SET status = 'superseded' WHERE session_id = ? AND branch_id = ? AND status = 'active'"
         ).run(run.session_id, appended.branchId)
-        db.prepare(
+        prepareCached<
+          [string, string, string, string, number, string, string, string, string, number, number]
+        >(
+          db,
           `INSERT INTO working_tasks (
              id, session_id, branch_id, run_id, session_sequence,
              goal, completed_json, next_json, blockers_json, status, created_tx, created_at
@@ -397,26 +495,25 @@ class SessionToolJournal {
 
   /** Transitions all started-but-unsettled tool executions on a terminated run to `unknown_pending_reconcile`. */
   markUnsettledAsUnknown(runId: string, txId: number): number {
-    const result = this.database.connection
-      .prepare(
-        `UPDATE tool_ledger
-         SET state = 'unknown_pending_reconcile', updated_tx = ?
-         WHERE run_id = ? AND state = 'started'`
-      )
-      .run(txId, runId)
+    this.clearRunAcceptedCalls(runId)
+    const result = prepareCached<[number, string]>(
+      this.database.connection,
+      `UPDATE tool_ledger
+       SET state = 'unknown_pending_reconcile', updated_tx = ?
+       WHERE run_id = ? AND state = 'started'`
+    ).run(txId, runId)
     return result.changes
   }
 
   /** O(1) check backed by the `tool_ledger_turn_unknown` covering partial index. */
   hasUnknown(turnId: string): boolean {
     return Boolean(
-      this.database.connection
-        .prepare(
-          `SELECT 1 FROM tool_ledger INDEXED BY tool_ledger_turn_unknown
-           WHERE turn_id = ? AND state IN ('started', 'unknown_pending_reconcile')
-           LIMIT 1`
-        )
-        .get(turnId)
+      prepareCached<[string]>(
+        this.database.connection,
+        `SELECT 1 FROM tool_ledger INDEXED BY tool_ledger_turn_unknown
+         WHERE turn_id = ? AND state IN ('started', 'unknown_pending_reconcile')
+         LIMIT 1`
+      ).get(turnId)
     )
   }
 
@@ -433,17 +530,24 @@ class SessionToolJournal {
     return replayToolJournalRun(this.database, this.log, runId)
   }
 
-  private assertCall(runId: string, index: number, callId: string) {
-    const row = this.database.connection
-      .prepare<[string, number], ModelStepRow>(
-        `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
-                input_tokens, output_tokens, reasoning_tokens,
-                cached_input_tokens, cache_write_tokens, total_tokens,
-                continuation_prompt, payload_digest
-         FROM model_steps
-         WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'`
-      )
-      .get(runId, index)
+  private assertCall(runId: string, index: number, callId: string): AssistantToolCallPart {
+    const cacheKey = `${runId}\0${index}`
+    const cachedStep = this.acceptedCallsByStep.get(cacheKey)
+    if (cachedStep) {
+      const cachedCall = cachedStep.get(callId)
+      if (!cachedCall) throw new Error('Tool execution has no accepted call.')
+      return cachedCall
+    }
+
+    const row = prepareCached<[string, number], ModelStepRow>(
+      this.database.connection,
+      `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
+              input_tokens, output_tokens, reasoning_tokens,
+              cached_input_tokens, cache_write_tokens, total_tokens,
+              continuation_prompt, payload_digest
+       FROM model_steps
+       WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'`
+    ).get(runId, index)
     if (!row) throw new Error('Tool execution has no accepted call.')
     const assistantJson = readVerifiedBlob(this.log.blobs, row.assistant_blob_digest)
     assertDigestMatches(
@@ -459,10 +563,12 @@ class SessionToolJournal {
       ChatProviderMessage,
       { role: 'assistant' }
     >
-    const call = assistant.parts.find(
-      (part) => part.type === 'tool-call' && part.toolCallId === callId
+    const calls = assistant.parts.filter(
+      (part): part is AssistantToolCallPart => part.type === 'tool-call'
     )
-    if (!call || call.type !== 'tool-call') throw new Error('Tool execution has no accepted call.')
+    const callMap = this.cacheAcceptedCalls(runId, index, calls)
+    const call = callMap.get(callId)
+    if (!call) throw new Error('Tool execution has no accepted call.')
     return call
   }
 }

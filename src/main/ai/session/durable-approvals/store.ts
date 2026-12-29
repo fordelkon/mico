@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { CasBlobStore, type CasJsonValue } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import {
   filterInterruptedApprovalReminders,
   findApprovalForSettlement,
@@ -9,7 +10,8 @@ import {
   listApprovalsByGoal,
   listApprovalsBySession,
   listPendingApprovalsForSession,
-  readApprovalArgs
+  readApprovalArgs,
+  sessionHasAnyDurableApprovals
 } from './queries'
 import {
   cancelApprovedDurableApproval,
@@ -43,11 +45,14 @@ import {
  * - Pre-wake drift invalidation when `workspace_tree_sha` or `mcp_catalog_revision` changed.
  * - Only a live approval can record a witness. Expiry at settlement cannot undo a tool effect.
  */
+const MAX_NEGATIVE_SESSION_CACHE = 1_024
+
 class DurableApprovalStore {
   private readonly database: SessionDatabase
   private readonly createId: () => string
   private readonly now: () => number
   private readonly defaultTtlMs: number
+  private readonly sessionsWithoutApprovals = new Set<string>()
 
   constructor(options: DurableApprovalStoreOptions) {
     this.database = options.database
@@ -64,6 +69,7 @@ class DurableApprovalStore {
   }
 
   hibernatePending(input: HibernatePendingApprovalInput): DurableApprovalRecord {
+    this.sessionsWithoutApprovals.delete(input.sessionId)
     return this.database.transaction(() => {
       const db = this.database.connection
       const now = input.now ?? this.now()
@@ -73,15 +79,14 @@ class DurableApprovalStore {
         input.toolCallId
       )
 
-      const existing = db
-        .prepare<[string, string], DurableApprovalRow>(
-          `SELECT ${APPROVAL_SELECT_COLUMNS}
-           FROM durable_approvals
-           WHERE session_id = ? AND idempotency_key = ?
-           ORDER BY requested_at ASC
-           LIMIT 1`
-        )
-        .get(input.sessionId, idempotencyKey)
+      const existing = prepareCached<[string, string], DurableApprovalRow>(
+        db,
+        `SELECT ${APPROVAL_SELECT_COLUMNS}
+         FROM durable_approvals
+         WHERE session_id = ? AND idempotency_key = ?
+         ORDER BY requested_at ASC
+         LIMIT 1`
+      ).get(input.sessionId, idempotencyKey)
       if (existing) {
         return toApprovalRecord(existing)
       }
@@ -104,7 +109,30 @@ class DurableApprovalStore {
       const initialOwnerId = input.ownerId ?? null
       const initialClaimEpoch = initialOwnerId !== null ? 1 : 0
 
-      db.prepare(
+      prepareCached<
+        [
+          string,
+          string,
+          string | null,
+          string | null,
+          string,
+          string,
+          string,
+          string,
+          string,
+          string,
+          string | null,
+          number | null,
+          string,
+          string | null,
+          number,
+          number,
+          number,
+          number,
+          number
+        ]
+      >(
+        db,
         `INSERT INTO durable_approvals (
            approval_id, session_id, run_id, goal_id, tool_call_id, tool_name,
            args_sha256, args_blob_digest, cwd, reason, workspace_tree_sha,
@@ -315,7 +343,17 @@ class DurableApprovalStore {
     runId: string,
     toolCallId: string
   ): DurableApprovalRecord | null {
-    return findApprovalForSettlement(this.database, sessionId, runId, toolCallId)
+    if (this.sessionsWithoutApprovals.has(sessionId)) return null
+    const matched = findApprovalForSettlement(this.database, sessionId, runId, toolCallId)
+    if (matched) return matched
+    if (!sessionHasAnyDurableApprovals(this.database, sessionId)) {
+      if (this.sessionsWithoutApprovals.size >= MAX_NEGATIVE_SESSION_CACHE) {
+        const oldest = this.sessionsWithoutApprovals.values().next().value
+        if (oldest !== undefined) this.sessionsWithoutApprovals.delete(oldest)
+      }
+      this.sessionsWithoutApprovals.add(sessionId)
+    }
+    return null
   }
 
   cancelApproved(approvalId: string, reason?: string, now?: number): DurableApprovalRecord | null {

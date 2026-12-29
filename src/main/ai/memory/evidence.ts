@@ -49,7 +49,66 @@ interface ContainedFileSnapshot {
   bytes: Buffer
   mtimeMs: number
   size: number
+  normalizedShas: Map<string, string>
 }
+
+interface CachedContainedFileEntry {
+  readonly rawMtimeMs: number
+  readonly size: number
+  readonly snapshot: ContainedFileSnapshot
+}
+
+const MAX_EVIDENCE_CACHE_ENTRIES = 256
+const MAX_EVIDENCE_CACHE_TOTAL_BYTES = 16 * 1024 * 1024
+const MAX_EVIDENCE_CACHE_FILE_BYTES = 256 * 1024
+
+class EvidenceSnapshotLru {
+  private readonly entries = new Map<string, CachedContainedFileEntry>()
+  private totalBytes = 0
+
+  get(
+    canonicalTarget: string,
+    rawMtimeMs: number,
+    size: number
+  ): ContainedFileSnapshot | undefined {
+    const existing = this.entries.get(canonicalTarget)
+    if (!existing) return undefined
+    if (existing.rawMtimeMs !== rawMtimeMs || existing.size !== size) {
+      this.totalBytes -= existing.snapshot.bytes.byteLength
+      this.entries.delete(canonicalTarget)
+      return undefined
+    }
+    this.entries.delete(canonicalTarget)
+    this.entries.set(canonicalTarget, existing)
+    return existing.snapshot
+  }
+
+  set(canonicalTarget: string, rawMtimeMs: number, snapshot: ContainedFileSnapshot): void {
+    const byteLength = snapshot.bytes.byteLength
+    if (byteLength > MAX_EVIDENCE_CACHE_FILE_BYTES || byteLength > MAX_EVIDENCE_CACHE_TOTAL_BYTES) {
+      return
+    }
+    const prior = this.entries.get(canonicalTarget)
+    if (prior) {
+      this.totalBytes -= prior.snapshot.bytes.byteLength
+      this.entries.delete(canonicalTarget)
+    }
+    while (
+      this.entries.size >= MAX_EVIDENCE_CACHE_ENTRIES ||
+      (this.totalBytes + byteLength > MAX_EVIDENCE_CACHE_TOTAL_BYTES && this.entries.size > 0)
+    ) {
+      const oldestKey = this.entries.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = this.entries.get(oldestKey)
+      if (oldest) this.totalBytes -= oldest.snapshot.bytes.byteLength
+      this.entries.delete(oldestKey)
+    }
+    this.entries.set(canonicalTarget, { rawMtimeMs, size: snapshot.size, snapshot })
+    this.totalBytes += byteLength
+  }
+}
+
+const evidenceSnapshotCache = new EvidenceSnapshotLru()
 
 type ContainedFileReadResult =
   | { kind: 'ok'; snapshot: ContainedFileSnapshot }
@@ -336,17 +395,24 @@ async function readContainedFile(
     if (!metadata.isFile() || metadata.size > MAX_EVIDENCE_VERIFY_BYTES) {
       return { kind: 'unreadable' }
     }
+    const cached = evidenceSnapshotCache.get(canonicalTarget, metadata.mtimeMs, metadata.size)
+    if (cached) {
+      return { kind: 'ok', snapshot: cached }
+    }
     const bytes = await readFile(canonicalTarget)
     if (bytes.byteLength > MAX_EVIDENCE_VERIFY_BYTES) return { kind: 'unreadable' }
     const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const snapshot: ContainedFileSnapshot = {
+      sha256,
+      bytes,
+      mtimeMs: Math.trunc(metadata.mtimeMs),
+      size: metadata.size,
+      normalizedShas: new Map()
+    }
+    evidenceSnapshotCache.set(canonicalTarget, metadata.mtimeMs, snapshot)
     return {
       kind: 'ok',
-      snapshot: {
-        sha256,
-        bytes,
-        mtimeMs: Math.trunc(metadata.mtimeMs),
-        size: metadata.size
-      }
+      snapshot
     }
   } catch {
     return { kind: 'unreadable' }
@@ -561,10 +627,15 @@ async function verifyMemoryEvidence(
             }
           }
           if (entry.normalizedTokenSha) {
-            const normSha = computeNormalizedTokenSha(block.text, {
-              ext,
-              symbolName: entry.symbol
-            })
+            const normKey = `${ext}\0${entry.symbol}\0${block.startLine}:${block.endLine}`
+            let normSha = read.snapshot.normalizedShas.get(normKey)
+            if (normSha === undefined) {
+              normSha = computeNormalizedTokenSha(block.text, {
+                ext,
+                symbolName: entry.symbol
+              })
+              read.snapshot.normalizedShas.set(normKey, normSha)
+            }
             if (normSha === entry.normalizedTokenSha) {
               continue
             }

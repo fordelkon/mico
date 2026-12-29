@@ -2,6 +2,7 @@ import { posix } from 'node:path'
 
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import {
   APPROVAL_GRANT_MATCHERS,
   APPROVAL_GRANT_SCOPES,
@@ -187,7 +188,7 @@ function tokenizeBashPrefix(command: string): readonly string[] | null {
             if (index + 1 >= trimmed.length) return null
             const next = trimmed[index + 1]
             if (next === '\n') return null
-            if (next === '"' || next === '\\') {
+            if (next === '"' || next === '\\' || next === '$' || next === '`') {
               word += next
               index += 2
               continue
@@ -219,7 +220,11 @@ function tokenizeBashPrefix(command: string): readonly string[] | null {
 function formatBashToken(token: string): string {
   if (!/[\s"'\\|&;()<>$`]/.test(token)) return token
   if (!token.includes("'")) return `'${token}'`
-  return `"${token.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
+  return `"${token
+    .replaceAll('\\', '\\\\')
+    .replaceAll('"', '\\"')
+    .replaceAll('$', '\\$')
+    .replaceAll('`', '\\`')}"`
 }
 
 function normalizeCanonicalPath(raw: string): string {
@@ -234,19 +239,6 @@ function normalizeCanonicalPath(raw: string): string {
 
 function isEscapingPath(normalizedPath: string): boolean {
   return normalizedPath === '..' || normalizedPath.startsWith('../')
-}
-
-function isPathWithinDirectory(grantDir: string, targetPath: string): boolean {
-  const dir = normalizeCanonicalPath(grantDir)
-  const target = normalizeCanonicalPath(targetPath)
-  if (!dir || !target || isEscapingPath(dir) || isEscapingPath(target)) return false
-  if (dir === '.') {
-    return !target.startsWith('/') && !WINDOWS_DRIVE_RE.test(target)
-  }
-  if (dir === '/') {
-    return target.startsWith('/')
-  }
-  return target === dir || target.startsWith(`${dir}/`)
 }
 
 function normalizeMatcherValue(kind: ApprovalGrantMatcherKind, rawValue: string): string {
@@ -334,18 +326,135 @@ function toProtocolApprovalGrant(record: ApprovalGrantRecord): ApprovalGrant {
   return grant
 }
 
+type IndexedApprovalGrant = {
+  row: ApprovalGrantRow
+  readonly bashTokens: readonly string[] | null
+  readonly normalizedFileDir: string | null
+  readonly loweredMatcherValue: string
+}
+
+type GrantMatcherBucket = {
+  readonly bashByFirstToken: Map<string, IndexedApprovalGrant[]>
+  readonly fileDirs: IndexedApprovalGrant[]
+  readonly exactByValue: Map<string, IndexedApprovalGrant[]>
+}
+
+type ActiveGrantIndex = {
+  readonly byId: Map<string, IndexedApprovalGrant>
+  readonly buckets: Map<string, GrantMatcherBucket>
+}
+
+function isNormalizedPathWithinDir(normalizedDir: string, normalizedTarget: string): boolean {
+  if (!normalizedDir || !normalizedTarget || isEscapingPath(normalizedDir)) return false
+  if (normalizedDir === '.') {
+    return !normalizedTarget.startsWith('/') && !WINDOWS_DRIVE_RE.test(normalizedTarget)
+  }
+  if (normalizedDir === '/') {
+    return normalizedTarget.startsWith('/')
+  }
+  return normalizedTarget === normalizedDir || normalizedTarget.startsWith(`${normalizedDir}/`)
+}
+
+function grantScopeMatchesLookup(
+  row: ApprovalGrantRow,
+  sessionId: string | null,
+  branchId: string | null,
+  projectId: string | null,
+  normalizedCwd: string | null
+): boolean {
+  if (row.canonical_cwd !== null) {
+    if (normalizedCwd === null || row.canonical_cwd !== normalizedCwd) return false
+  }
+  if (row.scope === 'global') return true
+  if (row.scope === 'workspace') {
+    return projectId !== null && row.project_id === projectId
+  }
+  // 'turn' | 'session'
+  if (sessionId === null || row.session_id !== sessionId) return false
+  if (branchId !== null) {
+    return row.branch_id === null || row.branch_id === branchId
+  }
+  return row.branch_id === null
+}
+
 /**
  * Owns durable, scope-layered `approval_grants` persistence with exact
  * `schema_digest` binding (fail-closed on MCP schema drift), canonical path
- * containment, normalized bash prefix-array matching, expiry, and audit trail.
+ * containment, normalized bash prefix-array matching, expiry, audit trail,
+ * and a generational in-memory active-grant index.
  */
 class ApprovalGrantsRepo {
+  private activeIndex: ActiveGrantIndex | undefined
+
   constructor(private readonly deps: ApprovalGrantsRepoDependencies) {}
 
+  invalidateCache(): void {
+    this.activeIndex = undefined
+  }
+
+  private ensureActiveIndex(): ActiveGrantIndex {
+    if (this.activeIndex) return this.activeIndex
+    const rows = prepareCached<[], ApprovalGrantRow>(
+      this.deps.database.connection,
+      'SELECT * FROM approval_grants WHERE revoked_at IS NULL'
+    ).all()
+
+    const byId = new Map<string, IndexedApprovalGrant>()
+    const buckets = new Map<string, GrantMatcherBucket>()
+
+    for (const row of rows) {
+      const bashTokens =
+        row.matcher_kind === 'bash_prefix' ? tokenizeBashPrefix(row.matcher_value) : null
+      const normalizedFileDir =
+        row.matcher_kind === 'file_dir' ? normalizeCanonicalPath(row.matcher_value) : null
+      const loweredMatcherValue =
+        row.matcher_kind === 'network_domain' ? row.matcher_value.toLowerCase() : row.matcher_value
+
+      const entry: IndexedApprovalGrant = {
+        row,
+        bashTokens,
+        normalizedFileDir,
+        loweredMatcherValue
+      }
+      byId.set(row.id, entry)
+
+      const bucketKey = `${row.matcher_kind}\0${row.schema_digest}`
+      let bucket = buckets.get(bucketKey)
+      if (!bucket) {
+        bucket = {
+          bashByFirstToken: new Map(),
+          fileDirs: [],
+          exactByValue: new Map()
+        }
+        buckets.set(bucketKey, bucket)
+      }
+
+      if (row.matcher_kind === 'bash_prefix') {
+        const firstToken = bashTokens?.[0]
+        if (firstToken !== undefined) {
+          const list = bucket.bashByFirstToken.get(firstToken)
+          if (list) list.push(entry)
+          else bucket.bashByFirstToken.set(firstToken, [entry])
+        }
+      } else if (row.matcher_kind === 'file_dir') {
+        bucket.fileDirs.push(entry)
+      } else {
+        const key = row.matcher_kind === 'network_domain' ? loweredMatcherValue : row.matcher_value
+        const list = bucket.exactByValue.get(key)
+        if (list) list.push(entry)
+        else bucket.exactByValue.set(key, [entry])
+      }
+    }
+
+    this.activeIndex = { byId, buckets }
+    return this.activeIndex
+  }
+
   getGrant(grantId: string): ApprovalGrantRecord | null {
-    const row = this.deps.database.connection
-      .prepare<[string], ApprovalGrantRow>('SELECT * FROM approval_grants WHERE id = ?')
-      .get(grantId)
+    const row = prepareCached<[string], ApprovalGrantRow>(
+      this.deps.database.connection,
+      'SELECT * FROM approval_grants WHERE id = ?'
+    ).get(grantId)
     return row ? toApprovalGrantRecord(row) : null
   }
 
@@ -387,15 +496,17 @@ class ApprovalGrantsRepo {
     const expiresAt = normalizeOptionalTimestamp(input.expiresAt)
     const storedBranchId = input.scope === 'turn' || input.scope === 'session' ? branchId : null
 
+    this.invalidateCache()
     return this.deps.database.transaction(() => {
-      const db = this.deps.database.connection
-      const now = input.now ?? this.deps.now()
+      try {
+        const db = this.deps.database.connection
+        const now = input.now ?? this.deps.now()
 
-      const existing = db
-        .prepare<
+        const existing = prepareCached<
           [string, string, string, string, string, string, string, string],
           ApprovalGrantRow
         >(
+          db,
           `SELECT * FROM approval_grants
            WHERE revoked_at IS NULL
              AND scope = ?
@@ -407,8 +518,7 @@ class ApprovalGrantsRepo {
              AND COALESCE(canonical_cwd, '') = ?
              AND schema_digest = ?
            LIMIT 1`
-        )
-        .get(
+        ).get(
           input.scope,
           sessionId ?? '',
           storedBranchId ?? '',
@@ -419,53 +529,130 @@ class ApprovalGrantsRepo {
           schemaDigest
         )
 
-      let activeExisting: ApprovalGrantRow | undefined = existing
-      if (existing && existing.expires_at !== null && existing.expires_at <= now) {
-        const expireTxId = beginTx(db, {
-          sessionId: existing.session_id,
-          actor: this.deps.ownerId,
-          op: 'approval_grant_expired',
+        let activeExisting: ApprovalGrantRow | undefined = existing
+        if (existing && existing.expires_at !== null && existing.expires_at <= now) {
+          const expireTxId = beginTx(db, {
+            sessionId: existing.session_id,
+            actor: this.deps.ownerId,
+            op: 'approval_grant_expired',
+            now
+          })
+          prepareCached<[number, number, number, string]>(
+            db,
+            `UPDATE approval_grants
+             SET revoked_at = ?, revoked_reason = 'expired', updated_tx = ?, updated_at = ?
+             WHERE id = ? AND revoked_at IS NULL`
+          ).run(now, expireTxId, now, existing.id)
+          this.deps.eventLog.recordAudit({
+            txId: expireTxId,
+            sessionId: existing.session_id,
+            branchId: existing.branch_id,
+            actor: this.deps.ownerId,
+            action: 'approval_grant_expired',
+            targetKind: 'approval_grant',
+            targetId: existing.id,
+            details: {
+              scope: existing.scope,
+              matcherKind: existing.matcher_kind,
+              matcherValue: existing.matcher_value,
+              expiresAt: existing.expires_at
+            },
+            now
+          })
+          activeExisting = undefined
+        }
+
+        const txId = beginTx(db, {
+          sessionId,
+          actor: createdBy,
+          op: 'approval_grant_created',
           now
         })
-        db.prepare(
-          `UPDATE approval_grants
-           SET revoked_at = ?, revoked_reason = 'expired', updated_tx = ?, updated_at = ?
-           WHERE id = ? AND revoked_at IS NULL`
-        ).run(now, expireTxId, now, existing.id)
-        this.deps.eventLog.recordAudit({
-          txId: expireTxId,
-          sessionId: existing.session_id,
-          branchId: existing.branch_id,
-          actor: this.deps.ownerId,
-          action: 'approval_grant_expired',
-          targetKind: 'approval_grant',
-          targetId: existing.id,
-          details: {
-            scope: existing.scope,
-            matcherKind: existing.matcher_kind,
-            matcherValue: existing.matcher_value,
-            expiresAt: existing.expires_at
-          },
-          now
-        })
-        activeExisting = undefined
-      }
 
-      const txId = beginTx(db, {
-        sessionId,
-        actor: createdBy,
-        op: 'approval_grant_created',
-        now
-      })
+        if (activeExisting) {
+          const nextLabel = input.label !== undefined ? label : activeExisting.label
+          const nextExpiresAt =
+            input.expiresAt !== undefined ? expiresAt : activeExisting.expires_at
+          const updated = prepareCached<
+            [string | null, number | null, number, number, string],
+            ApprovalGrantRow
+          >(
+            db,
+            `UPDATE approval_grants
+             SET label = ?, expires_at = ?, updated_tx = ?, updated_at = ?
+             WHERE id = ?
+             RETURNING *`
+          ).get(nextLabel, nextExpiresAt, txId, now, activeExisting.id)
+          this.deps.eventLog.recordAudit({
+            txId,
+            sessionId,
+            branchId: storedBranchId,
+            actor: createdBy,
+            action: 'approval_grant_created',
+            targetKind: 'approval_grant',
+            targetId: activeExisting.id,
+            details: {
+              scope: input.scope,
+              matcherKind: input.matcherKind,
+              matcherValue,
+              projectId,
+              schemaDigest,
+              expiresAt: nextExpiresAt,
+              upserted: true
+            },
+            now
+          })
+          if (!updated) throw new Error('Approval grant disappeared during upsert.')
+          return toApprovalGrantRecord(updated)
+        }
 
-      if (activeExisting) {
-        const nextLabel = input.label !== undefined ? label : activeExisting.label
-        const nextExpiresAt = input.expiresAt !== undefined ? expiresAt : activeExisting.expires_at
-        db.prepare(
-          `UPDATE approval_grants
-           SET label = ?, expires_at = ?, updated_tx = ?, updated_at = ?
-           WHERE id = ?`
-        ).run(nextLabel, nextExpiresAt, txId, now, activeExisting.id)
+        const id = input.id ?? this.deps.createId()
+        const inserted = prepareCached<
+          [
+            string,
+            ApprovalGrantScope,
+            string | null,
+            string | null,
+            string | null,
+            ApprovalGrantMatcherKind,
+            string,
+            string | null,
+            string,
+            string | null,
+            string,
+            number,
+            number,
+            number,
+            number,
+            number | null
+          ],
+          ApprovalGrantRow
+        >(
+          db,
+          `INSERT INTO approval_grants (
+             id, scope, session_id, branch_id, project_id, matcher_kind, matcher_value,
+             canonical_cwd, schema_digest, label, created_by, created_tx, updated_tx,
+             created_at, updated_at, expires_at, last_used_at, use_count, revoked_at, revoked_reason
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL)
+           RETURNING *`
+        ).get(
+          id,
+          input.scope,
+          sessionId,
+          storedBranchId,
+          projectId,
+          input.matcherKind,
+          matcherValue,
+          canonicalCwd,
+          schemaDigest,
+          label,
+          createdBy,
+          txId,
+          txId,
+          now,
+          now,
+          expiresAt
+        )
         this.deps.eventLog.recordAudit({
           txId,
           sessionId,
@@ -473,75 +660,24 @@ class ApprovalGrantsRepo {
           actor: createdBy,
           action: 'approval_grant_created',
           targetKind: 'approval_grant',
-          targetId: activeExisting.id,
+          targetId: id,
           details: {
             scope: input.scope,
             matcherKind: input.matcherKind,
             matcherValue,
             projectId,
             schemaDigest,
-            expiresAt: nextExpiresAt,
-            upserted: true
+            expiresAt,
+            upserted: false
           },
           now
         })
-        const updated = db
-          .prepare<[string], ApprovalGrantRow>('SELECT * FROM approval_grants WHERE id = ?')
-          .get(activeExisting.id)
-        if (!updated) throw new Error('Approval grant disappeared during upsert.')
-        return toApprovalGrantRecord(updated)
+
+        if (!inserted) throw new Error('Approval grant failed to persist.')
+        return toApprovalGrantRecord(inserted)
+      } finally {
+        this.invalidateCache()
       }
-
-      const id = input.id ?? this.deps.createId()
-      db.prepare(
-        `INSERT INTO approval_grants (
-           id, scope, session_id, branch_id, project_id, matcher_kind, matcher_value,
-           canonical_cwd, schema_digest, label, created_by, created_tx, updated_tx,
-           created_at, updated_at, expires_at, last_used_at, use_count, revoked_at, revoked_reason
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, NULL, NULL)`
-      ).run(
-        id,
-        input.scope,
-        sessionId,
-        storedBranchId,
-        projectId,
-        input.matcherKind,
-        matcherValue,
-        canonicalCwd,
-        schemaDigest,
-        label,
-        createdBy,
-        txId,
-        txId,
-        now,
-        now,
-        expiresAt
-      )
-      this.deps.eventLog.recordAudit({
-        txId,
-        sessionId,
-        branchId: storedBranchId,
-        actor: createdBy,
-        action: 'approval_grant_created',
-        targetKind: 'approval_grant',
-        targetId: id,
-        details: {
-          scope: input.scope,
-          matcherKind: input.matcherKind,
-          matcherValue,
-          projectId,
-          schemaDigest,
-          expiresAt,
-          upserted: false
-        },
-        now
-      })
-
-      const inserted = db
-        .prepare<[string], ApprovalGrantRow>('SELECT * FROM approval_grants WHERE id = ?')
-        .get(id)
-      if (!inserted) throw new Error('Approval grant failed to persist.')
-      return toApprovalGrantRecord(inserted)
     })
   }
 
@@ -571,87 +707,77 @@ class ApprovalGrantsRepo {
       if (!normalizedTargetValue) return null
     }
 
-    const scopeClauses: string[] = ["scope = 'global'"]
-    const params: Array<string | number> = [input.matcherKind, schemaDigest, effectiveNow]
+    const index = this.ensureActiveIndex()
+    const bucket = index.buckets.get(`${input.matcherKind}\0${schemaDigest}`)
+    if (!bucket) return null
 
-    if (sessionId !== null) {
-      if (branchId !== null) {
-        scopeClauses.push(
-          "(scope IN ('turn', 'session') AND session_id = ? AND (branch_id IS NULL OR branch_id = ?))"
-        )
-        params.push(sessionId, branchId)
-      } else {
-        scopeClauses.push("(scope IN ('turn', 'session') AND session_id = ? AND branch_id IS NULL)")
-        params.push(sessionId)
-      }
+    let candidates: readonly IndexedApprovalGrant[]
+    if (input.matcherKind === 'bash_prefix') {
+      if (!targetBashTokens || targetBashTokens.length === 0) return null
+      candidates = bucket.bashByFirstToken.get(targetBashTokens[0]) ?? []
+    } else if (input.matcherKind === 'file_dir') {
+      candidates = bucket.fileDirs
+    } else {
+      candidates = bucket.exactByValue.get(normalizedTargetValue) ?? []
     }
-
-    if (projectId !== null) {
-      scopeClauses.push("(scope = 'workspace' AND project_id = ?)")
-      params.push(projectId)
-    }
-
-    let cwdClause = 'AND canonical_cwd IS NULL'
-    if (normalizedCwd !== null) {
-      cwdClause = 'AND (canonical_cwd IS NULL OR canonical_cwd = ?)'
-      params.push(normalizedCwd)
-    }
-
-    const candidates = this.deps.database.connection
-      .prepare<Array<string | number>, ApprovalGrantRow>(
-        `SELECT * FROM approval_grants
-         WHERE revoked_at IS NULL
-           AND matcher_kind = ?
-           AND schema_digest = ?
-           AND (expires_at IS NULL OR expires_at > ?)
-           AND (${scopeClauses.join(' OR ')})
-           ${cwdClause}`
-      )
-      .all(...params)
+    if (candidates.length === 0) return null
 
     const matched: Array<{ row: ApprovalGrantRow; specificity: number }> = []
-    for (const row of candidates) {
+    for (const candidate of candidates) {
+      const { row } = candidate
+      if (row.revoked_at !== null) continue
+      if (row.expires_at !== null && row.expires_at <= effectiveNow) continue
+      if (!grantScopeMatchesLookup(row, sessionId, branchId, projectId, normalizedCwd)) {
+        continue
+      }
+
       if (input.matcherKind === 'bash_prefix') {
-        const grantTokens = tokenizeBashPrefix(row.matcher_value)
+        const grantTokens = candidate.bashTokens
         if (!grantTokens || !targetBashTokens || targetBashTokens.length < grantTokens.length) {
           continue
         }
-        const prefixMatches = grantTokens.every((token, index) => targetBashTokens[index] === token)
+        let prefixMatches = true
+        for (let i = 1; i < grantTokens.length; i += 1) {
+          if (targetBashTokens[i] !== grantTokens[i]) {
+            prefixMatches = false
+            break
+          }
+        }
         if (!prefixMatches) continue
         matched.push({ row, specificity: grantTokens.length * 10_000 + row.matcher_value.length })
       } else if (input.matcherKind === 'file_dir') {
-        if (!isPathWithinDirectory(row.matcher_value, normalizedTargetValue)) continue
-        const normalizedDir = normalizeCanonicalPath(row.matcher_value)
+        const normalizedDir = candidate.normalizedFileDir
+        if (!normalizedDir || !isNormalizedPathWithinDir(normalizedDir, normalizedTargetValue)) {
+          continue
+        }
         matched.push({
           row,
           specificity: normalizedDir === '.' ? 0 : normalizedDir.length
         })
-      } else if (input.matcherKind === 'network_domain') {
-        if (row.matcher_value.toLowerCase() !== normalizedTargetValue) continue
-        matched.push({ row, specificity: row.matcher_value.length })
       } else {
-        if (row.matcher_value !== normalizedTargetValue) continue
         matched.push({ row, specificity: row.matcher_value.length })
       }
     }
 
     if (matched.length === 0) return null
 
-    matched.sort((left, right) => {
-      const scopeDiff = SCOPE_PRECEDENCE[left.row.scope] - SCOPE_PRECEDENCE[right.row.scope]
-      if (scopeDiff !== 0) return scopeDiff
-      const specificityDiff = right.specificity - left.specificity
-      if (specificityDiff !== 0) return specificityDiff
-      const branchPinDiff =
-        (left.row.branch_id !== null ? 0 : 1) - (right.row.branch_id !== null ? 0 : 1)
-      if (branchPinDiff !== 0) return branchPinDiff
-      const cwdPinDiff =
-        (left.row.canonical_cwd !== null ? 0 : 1) - (right.row.canonical_cwd !== null ? 0 : 1)
-      if (cwdPinDiff !== 0) return cwdPinDiff
-      const updatedDiff = right.row.updated_at - left.row.updated_at
-      if (updatedDiff !== 0) return updatedDiff
-      return left.row.id.localeCompare(right.row.id)
-    })
+    if (matched.length > 1) {
+      matched.sort((left, right) => {
+        const scopeDiff = SCOPE_PRECEDENCE[left.row.scope] - SCOPE_PRECEDENCE[right.row.scope]
+        if (scopeDiff !== 0) return scopeDiff
+        const specificityDiff = right.specificity - left.specificity
+        if (specificityDiff !== 0) return specificityDiff
+        const branchPinDiff =
+          (left.row.branch_id !== null ? 0 : 1) - (right.row.branch_id !== null ? 0 : 1)
+        if (branchPinDiff !== 0) return branchPinDiff
+        const cwdPinDiff =
+          (left.row.canonical_cwd !== null ? 0 : 1) - (right.row.canonical_cwd !== null ? 0 : 1)
+        if (cwdPinDiff !== 0) return cwdPinDiff
+        const updatedDiff = right.row.updated_at - left.row.updated_at
+        if (updatedDiff !== 0) return updatedDiff
+        return left.row.id.localeCompare(right.row.id)
+      })
+    }
 
     const winner = matched[0]
     return winner ? toApprovalGrantRecord(winner.row) : null
@@ -661,22 +787,23 @@ class ApprovalGrantsRepo {
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
       const effectiveNow = now ?? this.deps.now()
-      const result = db
-        .prepare(
-          `UPDATE approval_grants
-           SET use_count = use_count + 1,
-               last_used_at = ?,
-               updated_at = ?
-           WHERE id = ?
-             AND revoked_at IS NULL
-             AND (expires_at IS NULL OR expires_at > ?)`
-        )
-        .run(effectiveNow, effectiveNow, grantId, effectiveNow)
-      if (result.changes === 0) return null
-      const updated = db
-        .prepare<[string], ApprovalGrantRow>('SELECT * FROM approval_grants WHERE id = ?')
-        .get(grantId)
-      return updated ? toApprovalGrantRecord(updated) : null
+      const updated = prepareCached<[number, number, string, number], ApprovalGrantRow>(
+        db,
+        `UPDATE approval_grants
+         SET use_count = use_count + 1,
+             last_used_at = ?,
+             updated_at = ?
+         WHERE id = ?
+           AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > ?)
+         RETURNING *`
+      ).get(effectiveNow, effectiveNow, grantId, effectiveNow)
+      if (!updated) return null
+      const cached = this.activeIndex?.byId.get(grantId)
+      if (cached) {
+        cached.row = updated
+      }
+      return toApprovalGrantRecord(updated)
     })
   }
 
@@ -710,24 +837,22 @@ class ApprovalGrantsRepo {
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-    const rows = this.deps.database.connection
-      .prepare<Array<string | number>, ApprovalGrantRow>(
-        `SELECT * FROM approval_grants
-         ${whereClause}
-         ORDER BY created_at DESC, id ASC`
-      )
-      .all(...params)
+    const rows = prepareCached<Array<string | number>, ApprovalGrantRow>(
+      this.deps.database.connection,
+      `SELECT * FROM approval_grants
+       ${whereClause}
+       ORDER BY created_at DESC, id ASC`
+    ).all(...params)
     return rows.map(toApprovalGrantRecord)
   }
 
   revokeGrant(grantId: string, reason = 'user_revoked', now?: number): boolean {
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
-      const existing = db
-        .prepare<[string], ApprovalGrantRow>(
-          'SELECT * FROM approval_grants WHERE id = ? AND revoked_at IS NULL'
-        )
-        .get(grantId)
+      const existing = prepareCached<[string], ApprovalGrantRow>(
+        db,
+        'SELECT * FROM approval_grants WHERE id = ? AND revoked_at IS NULL'
+      ).get(grantId)
       if (!existing) return false
 
       const effectiveNow = now ?? this.deps.now()
@@ -738,15 +863,15 @@ class ApprovalGrantsRepo {
         op: 'approval_grant_revoked',
         now: effectiveNow
       })
-      const result = db
-        .prepare(
-          `UPDATE approval_grants
-           SET revoked_at = ?, revoked_reason = ?, updated_tx = ?, updated_at = ?
-           WHERE id = ? AND revoked_at IS NULL`
-        )
-        .run(effectiveNow, normalizedReason, txId, effectiveNow, grantId)
+      const result = prepareCached<[number, string, number, number, string]>(
+        db,
+        `UPDATE approval_grants
+         SET revoked_at = ?, revoked_reason = ?, updated_tx = ?, updated_at = ?
+         WHERE id = ? AND revoked_at IS NULL`
+      ).run(effectiveNow, normalizedReason, txId, effectiveNow, grantId)
       if (result.changes === 0) return false
 
+      this.invalidateCache()
       this.deps.eventLog.recordAudit({
         txId,
         sessionId: existing.session_id,
@@ -791,11 +916,10 @@ class ApprovalGrantsRepo {
       }
 
       const whereClause = `WHERE ${conditions.join(' AND ')}`
-      const matching = db
-        .prepare<Array<string | number>, ApprovalGrantRow>(
-          `SELECT * FROM approval_grants ${whereClause}`
-        )
-        .all(...params)
+      const matching = prepareCached<Array<string | number>, ApprovalGrantRow>(
+        db,
+        `SELECT * FROM approval_grants ${whereClause}`
+      ).all(...params)
       if (matching.length === 0) return 0
 
       const effectiveNow = input.now ?? this.deps.now()
@@ -806,13 +930,13 @@ class ApprovalGrantsRepo {
         op: 'approval_grant_revoked',
         now: effectiveNow
       })
-      const result = db
-        .prepare(
-          `UPDATE approval_grants
-           SET revoked_at = ?, revoked_reason = ?, updated_tx = ?, updated_at = ?
-           ${whereClause}`
-        )
-        .run(effectiveNow, normalizedReason, txId, effectiveNow, ...params)
+      const result = prepareCached<Array<string | number>>(
+        db,
+        `UPDATE approval_grants
+         SET revoked_at = ?, revoked_reason = ?, updated_tx = ?, updated_at = ?
+         ${whereClause}`
+      ).run(effectiveNow, normalizedReason, txId, effectiveNow, ...params)
+      this.invalidateCache()
 
       for (const row of matching) {
         this.deps.eventLog.recordAudit({
@@ -852,15 +976,14 @@ class ApprovalGrantsRepo {
             : matcherValue.trim()
       const trimmedDigest = currentSchemaDigest.trim()
 
-      const matching = db
-        .prepare<[string, string, string], ApprovalGrantRow>(
-          `SELECT * FROM approval_grants
-           WHERE revoked_at IS NULL
-             AND matcher_kind = ?
-             AND matcher_value = ?
-             AND schema_digest != ?`
-        )
-        .all(matcherKind, normalizedValue, trimmedDigest)
+      const matching = prepareCached<[string, string, string], ApprovalGrantRow>(
+        db,
+        `SELECT * FROM approval_grants
+         WHERE revoked_at IS NULL
+           AND matcher_kind = ?
+           AND matcher_value = ?
+           AND schema_digest != ?`
+      ).all(matcherKind, normalizedValue, trimmedDigest)
       if (matching.length === 0) return 0
 
       const effectiveNow = now ?? this.deps.now()
@@ -870,16 +993,16 @@ class ApprovalGrantsRepo {
         op: 'approval_grant_revoked',
         now: effectiveNow
       })
-      const result = db
-        .prepare(
-          `UPDATE approval_grants
-           SET revoked_at = ?, revoked_reason = 'schema_drift', updated_tx = ?, updated_at = ?
-           WHERE revoked_at IS NULL
-             AND matcher_kind = ?
-             AND matcher_value = ?
-             AND schema_digest != ?`
-        )
-        .run(effectiveNow, txId, effectiveNow, matcherKind, normalizedValue, trimmedDigest)
+      const result = prepareCached<[number, number, number, string, string, string]>(
+        db,
+        `UPDATE approval_grants
+         SET revoked_at = ?, revoked_reason = 'schema_drift', updated_tx = ?, updated_at = ?
+         WHERE revoked_at IS NULL
+           AND matcher_kind = ?
+           AND matcher_value = ?
+           AND schema_digest != ?`
+      ).run(effectiveNow, txId, effectiveNow, matcherKind, normalizedValue, trimmedDigest)
+      this.invalidateCache()
 
       for (const row of matching) {
         this.deps.eventLog.recordAudit({
@@ -909,14 +1032,13 @@ class ApprovalGrantsRepo {
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
       const effectiveNow = now ?? this.deps.now()
-      const expired = db
-        .prepare<[number], ApprovalGrantRow>(
-          `SELECT * FROM approval_grants
-           WHERE revoked_at IS NULL
-             AND expires_at IS NOT NULL
-             AND expires_at <= ?`
-        )
-        .all(effectiveNow)
+      const expired = prepareCached<[number], ApprovalGrantRow>(
+        db,
+        `SELECT * FROM approval_grants
+         WHERE revoked_at IS NULL
+           AND expires_at IS NOT NULL
+           AND expires_at <= ?`
+      ).all(effectiveNow)
       if (expired.length === 0) return 0
 
       const txId = beginTx(db, {
@@ -925,15 +1047,15 @@ class ApprovalGrantsRepo {
         op: 'approval_grant_expired',
         now: effectiveNow
       })
-      const result = db
-        .prepare(
-          `UPDATE approval_grants
-           SET revoked_at = ?, revoked_reason = 'expired', updated_tx = ?, updated_at = ?
-           WHERE revoked_at IS NULL
-             AND expires_at IS NOT NULL
-             AND expires_at <= ?`
-        )
-        .run(effectiveNow, txId, effectiveNow, effectiveNow)
+      const result = prepareCached<[number, number, number, number]>(
+        db,
+        `UPDATE approval_grants
+         SET revoked_at = ?, revoked_reason = 'expired', updated_tx = ?, updated_at = ?
+         WHERE revoked_at IS NULL
+           AND expires_at IS NOT NULL
+           AND expires_at <= ?`
+      ).run(effectiveNow, txId, effectiveNow, effectiveNow)
+      this.invalidateCache()
 
       for (const row of expired) {
         this.deps.eventLog.recordAudit({

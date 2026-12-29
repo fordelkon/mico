@@ -2,7 +2,7 @@ import { ApprovalGrantSchema } from '@mico/protocol/schemas'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { TEST_PROFILE, createSessionStore, removeTemporaryPaths } from '../__tests__/test-helpers'
-import { toProtocolApprovalGrant } from './approval-grants-repo'
+import { tokenizeBashPrefix, toProtocolApprovalGrant } from './approval-grants-repo'
 
 const DIGEST_V1 = 'a'.repeat(64)
 const DIGEST_V2 = 'b'.repeat(64)
@@ -478,5 +478,76 @@ describe('ApprovalGrantsRepo', () => {
       previousSandboxMode: 'read-only',
       sandboxMode: 'read-only'
     })
+  })
+
+  it('user grants escaped bash prefixes when matching commands, then cache stays coherent', async () => {
+    let clock = 30_000
+    const { runtime } = await createSessionStore({ now: () => clock })
+    const session = runtime.createSession({
+      title: 'Bash Escapes & Cache',
+      defaultProfile: TEST_PROFILE,
+      projectId: 'proj-cache',
+      cwd: '/repo/cache'
+    })
+
+    // Escaped \$ and \` inside double quotes produce literal characters in POSIX sh,
+    // whereas unescaped $ or ` inside double quotes fail closed.
+    expect(tokenizeBashPrefix('echo "\\$HOME" "\\`literal\\`"')).toEqual([
+      'echo',
+      '$HOME',
+      '`literal`'
+    ])
+    expect(tokenizeBashPrefix('echo "$HOME"')).toBeNull()
+    expect(tokenizeBashPrefix('echo "`id`"')).toBeNull()
+
+    // Tokens containing both single quotes and literal '$' roundtrip cleanly through formatBashToken.
+    const literalDollarGrant = runtime.approvalGrants.createGrant({
+      scope: 'session',
+      sessionId: session.id,
+      matcherKind: 'bash_prefix',
+      matcherValue: `python3 -c 'print("ok")' "arg'\\$literal"`
+    })
+    expect(
+      runtime.approvalGrants.findMatchingGrant({
+        sessionId: session.id,
+        matcherKind: 'bash_prefix',
+        matcherValue: `python3 -c 'print("ok")' "arg'\\$literal" --verbose`
+      })?.id
+    ).toBe(literalDollarGrant.id)
+
+    // Generational cache synchronizes updatedAt/useCount on recordUse and invalidates on expiry/revocation.
+    const used = runtime.approvalGrants.recordUse(literalDollarGrant.id, 31_000)
+    expect(used?.useCount).toBe(1)
+    expect(
+      runtime.approvalGrants.findMatchingGrant({
+        sessionId: session.id,
+        matcherKind: 'bash_prefix',
+        matcherValue: `python3 -c 'print("ok")' "arg'\\$literal"`
+      })?.useCount
+    ).toBe(1)
+
+    const expiring = runtime.approvalGrants.createGrant({
+      scope: 'workspace',
+      projectId: 'proj-cache',
+      matcherKind: 'network_domain',
+      matcherValue: 'cache.example.com',
+      expiresAt: 35_000
+    })
+    expect(
+      runtime.approvalGrants.findMatchingGrant({
+        projectId: 'proj-cache',
+        matcherKind: 'network_domain',
+        matcherValue: 'cache.example.com',
+        now: 34_999
+      })?.id
+    ).toBe(expiring.id)
+    expect(
+      runtime.approvalGrants.findMatchingGrant({
+        projectId: 'proj-cache',
+        matcherKind: 'network_domain',
+        matcherValue: 'cache.example.com',
+        now: 35_000
+      })
+    ).toBeNull()
   })
 })

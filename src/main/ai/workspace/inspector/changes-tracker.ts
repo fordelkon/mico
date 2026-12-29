@@ -50,13 +50,9 @@ function classifyGitStatus(x: string, y: string): ClassifiedGitStatus {
   return { status: 'modified', staged, unstaged }
 }
 
-/**
- * Inspects git branch and working tree status for `rootPath` using hardened read-only git flags.
- */
-export async function getWorkspaceGitChanges(rootPath: string): Promise<WorkspaceGitChangesResult> {
-  const realRoot = await realpath(rootPath).catch(() => {
-    throw new Error('Cannot open this workspace. Check the folder location and permissions.')
-  })
+const inFlightGitChangesByRoot = new Map<string, Promise<WorkspaceGitChangesResult>>()
+
+async function readWorkspaceGitChanges(realRoot: string): Promise<WorkspaceGitChangesResult> {
   const workspace = await probeGitWorkspace(realRoot)
   if (!workspace) {
     return { isGitRepo: false, branch: null, files: [], truncated: false }
@@ -119,4 +115,24 @@ export async function getWorkspaceGitChanges(rootPath: string): Promise<Workspac
     files,
     truncated
   }
+}
+
+/**
+ * Inspects git branch and working tree status for `rootPath` using hardened read-only git flags,
+ * coalescing concurrent in-flight polls for the same canonical workspace root.
+ */
+export async function getWorkspaceGitChanges(rootPath: string): Promise<WorkspaceGitChangesResult> {
+  const realRoot = await realpath(rootPath).catch(() => {
+    throw new Error('Cannot open this workspace. Check the folder location and permissions.')
+  })
+  const existing = inFlightGitChangesByRoot.get(realRoot)
+  if (existing) return existing
+
+  const task = readWorkspaceGitChanges(realRoot).finally(() => {
+    if (inFlightGitChangesByRoot.get(realRoot) === task) {
+      inFlightGitChangesByRoot.delete(realRoot)
+    }
+  })
+  inFlightGitChangesByRoot.set(realRoot, task)
+  return task
 }

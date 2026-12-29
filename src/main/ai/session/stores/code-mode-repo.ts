@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { JsonValue } from '@mico/ai-providers'
 import {
   type CodeModeReplayStorePort,
@@ -157,33 +158,30 @@ class CodeModeStoreRepo implements CodeModeStorePort {
 
   get(key: string): JsonValue | undefined {
     const { sessionId, branchId } = this.resolveScope()
-    const row = this.deps.database.connection
-      .prepare<[string, string, string], { value_json: string }>(
-        'SELECT value_json FROM code_mode_store WHERE session_id = ? AND branch_id = ? AND key = ?'
-      )
-      .get(sessionId, branchId, key)
+    const row = prepareCached<[string, string, string], { value_json: string }>(
+      this.deps.database.connection,
+      'SELECT value_json FROM code_mode_store WHERE session_id = ? AND branch_id = ? AND key = ?'
+    ).get(sessionId, branchId, key)
     if (!row) return undefined
     return JsonValueSchema.parse(JSON.parse(row.value_json))
   }
 
   keys(prefix?: string): readonly string[] {
     const { sessionId, branchId } = this.resolveScope()
-    const rows = this.deps.database.connection
-      .prepare<[string, string], { key: string }>(
-        'SELECT key FROM code_mode_store WHERE session_id = ? AND branch_id = ? ORDER BY key ASC'
-      )
-      .all(sessionId, branchId)
+    const rows = prepareCached<[string, string], { key: string }>(
+      this.deps.database.connection,
+      'SELECT key FROM code_mode_store WHERE session_id = ? AND branch_id = ? ORDER BY key ASC'
+    ).all(sessionId, branchId)
     const allKeys = rows.map((row) => row.key)
     return prefix !== undefined ? allKeys.filter((key) => key.startsWith(prefix)) : allKeys
   }
 
   snapshot() {
     const { sessionId, branchId } = this.resolveScope()
-    const rows = this.deps.database.connection
-      .prepare<[string, string], CodeModeStoreRow>(
-        'SELECT key, value_json, value_bytes FROM code_mode_store WHERE session_id = ? AND branch_id = ? ORDER BY key ASC'
-      )
-      .all(sessionId, branchId)
+    const rows = prepareCached<[string, string], CodeModeStoreRow>(
+      this.deps.database.connection,
+      'SELECT key, value_json, value_bytes FROM code_mode_store WHERE session_id = ? AND branch_id = ? ORDER BY key ASC'
+    ).all(sessionId, branchId)
     const out: Record<string, JsonValue> = {}
     for (const row of rows) {
       out[row.key] = JsonValueSchema.parse(JSON.parse(row.value_json))
@@ -199,11 +197,10 @@ class CodeModeStoreRepo implements CodeModeStorePort {
     const { sessionId, branchId } = this.resolveScope()
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
-      const existing = db
-        .prepare<[string, string, string], { key: string }>(
-          'SELECT key FROM code_mode_store WHERE session_id = ? AND branch_id = ? AND key = ?'
-        )
-        .get(sessionId, branchId, key)
+      const existing = prepareCached<[string, string, string], { key: string }>(
+        db,
+        'SELECT key FROM code_mode_store WHERE session_id = ? AND branch_id = ? AND key = ?'
+      ).get(sessionId, branchId, key)
       if (!existing) return false
 
       const now = this.deps.now()
@@ -213,7 +210,8 @@ class CodeModeStoreRepo implements CodeModeStorePort {
         op: 'code_mode_store_updated',
         now
       })
-      db.prepare(
+      prepareCached<[string, string, string]>(
+        db,
         'DELETE FROM code_mode_store WHERE session_id = ? AND branch_id = ? AND key = ?'
       ).run(sessionId, branchId, key)
       this.deps.eventLog.recordAudit({
@@ -236,15 +234,24 @@ class CodeModeStoreRepo implements CodeModeStorePort {
     const { sessionId, branchId } = this.resolveScope()
     this.deps.database.transaction(() => {
       const db = this.deps.database.connection
-      const existingRows = db
-        .prepare<[string, string], CodeModeStoreRow>(
-          'SELECT key, value_json, value_bytes FROM code_mode_store WHERE session_id = ? AND branch_id = ?'
-        )
-        .all(sessionId, branchId)
+      const existingRows = prepareCached<[string, string], CodeModeStoreRow>(
+        db,
+        'SELECT key, value_json, value_bytes FROM code_mode_store WHERE session_id = ? AND branch_id = ?'
+      ).all(sessionId, branchId)
 
-      const working = new Map<string, { valueJson: string; valueBytes: number }>()
+      const working = new Map<
+        string,
+        { valueJson: string; valueBytes: number; entryBytes: number }
+      >()
+      let runningTotalBytes = 0
       for (const row of existingRows) {
-        working.set(row.key, { valueJson: row.value_json, valueBytes: row.value_bytes })
+        const entryBytes = Buffer.byteLength(row.key, 'utf8') + row.value_bytes
+        runningTotalBytes += entryBytes
+        working.set(row.key, {
+          valueJson: row.value_json,
+          valueBytes: row.value_bytes,
+          entryBytes
+        })
       }
 
       const upserts = new Map<string, { valueJson: string; valueBytes: number }>()
@@ -253,32 +260,36 @@ class CodeModeStoreRepo implements CodeModeStorePort {
       for (const mutation of mutations) {
         if (mutation.op === 'delete') {
           assertValidStoreKey(mutation.key)
-          working.delete(mutation.key)
+          const prior = working.get(mutation.key)
+          if (prior) {
+            runningTotalBytes -= prior.entryBytes
+            working.delete(mutation.key)
+          }
           upserts.delete(mutation.key)
           deletes.add(mutation.key)
           continue
         }
 
         const measured = serializeAndMeasureValue(mutation.key, mutation.value)
-        const nextCount = working.has(mutation.key) ? working.size : working.size + 1
+        const prior = working.get(mutation.key)
+        const nextCount = prior ? working.size : working.size + 1
         if (nextCount > MAX_CODE_MODE_STORE_KEYS) {
           throw new Error(
             `Code Mode store exceeded maximum branch key limit (${MAX_CODE_MODE_STORE_KEYS} keys).`
           )
         }
-        let totalBytes = measured.entryTotalBytes
-        for (const [existingKey, existingEntry] of working.entries()) {
-          if (existingKey === mutation.key) continue
-          totalBytes += Buffer.byteLength(existingKey, 'utf8') + existingEntry.valueBytes
-        }
-        if (totalBytes > MAX_CODE_MODE_STORE_TOTAL_BYTES) {
+        const nextTotalBytes =
+          runningTotalBytes - (prior?.entryBytes ?? 0) + measured.entryTotalBytes
+        if (nextTotalBytes > MAX_CODE_MODE_STORE_TOTAL_BYTES) {
           throw new Error(
             `Code Mode store exceeded maximum branch store size (${MAX_CODE_MODE_STORE_TOTAL_BYTES / 1024} KiB).`
           )
         }
+        runningTotalBytes = nextTotalBytes
         working.set(mutation.key, {
           valueJson: measured.valueJson,
-          valueBytes: measured.valueBytes
+          valueBytes: measured.valueBytes,
+          entryBytes: measured.entryTotalBytes
         })
         deletes.delete(mutation.key)
         upserts.set(mutation.key, {
@@ -295,14 +306,16 @@ class CodeModeStoreRepo implements CodeModeStorePort {
         now
       })
 
-      const deleteStmt = db.prepare(
+      const deleteStmt = prepareCached<[string, string, string]>(
+        db,
         'DELETE FROM code_mode_store WHERE session_id = ? AND branch_id = ? AND key = ?'
       )
       for (const key of deletes) {
         deleteStmt.run(sessionId, branchId, key)
       }
 
-      const upsertStmt = db.prepare(
+      const upsertStmt = prepareCached<[string, string, string, string, number, number, number]>(
+        db,
         `INSERT INTO code_mode_store (
            session_id, branch_id, key, value_json, value_bytes, updated_tx, updated_at
          ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -358,21 +371,19 @@ class CodeModeReplayRepo implements CodeModeReplayStorePort {
     if (this.binding) {
       const session = this.deps.findSession(this.binding.sessionId)
       const branchId = this.binding.branchId ?? session.active_branch_id
-      row = db
-        .prepare<[string, string, string], CodeModeReplayRow>(
-          `SELECT id, session_id, branch_id, run_id, log_blob_digest
-           FROM code_mode_replay_logs
-           WHERE id = ? AND session_id = ? AND branch_id = ?`
-        )
-        .get(runId, session.id, branchId)
+      row = prepareCached<[string, string, string], CodeModeReplayRow>(
+        db,
+        `SELECT id, session_id, branch_id, run_id, log_blob_digest
+         FROM code_mode_replay_logs
+         WHERE id = ? AND session_id = ? AND branch_id = ?`
+      ).get(runId, session.id, branchId)
     } else {
-      row = db
-        .prepare<[string], CodeModeReplayRow>(
-          `SELECT id, session_id, branch_id, run_id, log_blob_digest
-           FROM code_mode_replay_logs
-           WHERE id = ?`
-        )
-        .get(runId)
+      row = prepareCached<[string], CodeModeReplayRow>(
+        db,
+        `SELECT id, session_id, branch_id, run_id, log_blob_digest
+         FROM code_mode_replay_logs
+         WHERE id = ?`
+      ).get(runId)
     }
     if (!row?.log_blob_digest) return null
     const rawText = this.deps.eventLog.blobs.getText(row.log_blob_digest)
@@ -388,11 +399,10 @@ class CodeModeReplayRepo implements CodeModeReplayStorePort {
 
     this.deps.database.transaction(() => {
       const db = this.deps.database.connection
-      const existing = db
-        .prepare<[string], CodeModeReplayRow>(
-          'SELECT id, session_id, branch_id, run_id, log_blob_digest FROM code_mode_replay_logs WHERE id = ?'
-        )
-        .get(validated.runId)
+      const existing = prepareCached<[string], CodeModeReplayRow>(
+        db,
+        'SELECT id, session_id, branch_id, run_id, log_blob_digest FROM code_mode_replay_logs WHERE id = ?'
+      ).get(validated.runId)
 
       let sessionId: string
       let branchId: string
@@ -409,20 +419,20 @@ class CodeModeReplayRepo implements CodeModeReplayStorePort {
         }
         const candidateRunId = this.binding.getRunId?.() ?? null
         if (candidateRunId) {
-          const existsRun = db
-            .prepare<[string, string], { id: string }>(
-              'SELECT id FROM runs WHERE id = ? AND session_id = ?'
-            )
-            .get(candidateRunId, sessionId)
+          const existsRun = prepareCached<[string, string], { id: string }>(
+            db,
+            'SELECT id FROM runs WHERE id = ? AND session_id = ?'
+          ).get(candidateRunId, sessionId)
           parentRunId = existsRun ? existsRun.id : null
         }
       } else if (existing) {
         sessionId = existing.session_id
         branchId = existing.branch_id
       } else {
-        const runRow = db
-          .prepare<[string], RunOwnerRow>('SELECT session_id, branch_id FROM runs WHERE id = ?')
-          .get(validated.runId)
+        const runRow = prepareCached<[string], RunOwnerRow>(
+          db,
+          'SELECT session_id, branch_id FROM runs WHERE id = ?'
+        ).get(validated.runId)
         if (!runRow) {
           throw new Error(
             'CodeModeReplayRepo.save requires bind(sessionId) or an existing run/replay row.'
@@ -448,11 +458,13 @@ class CodeModeReplayRepo implements CodeModeReplayStorePort {
           : this.deps.eventLog.blobs.putText(serialized, {
               encoding: 'json',
               txId,
-              now
+              now,
+              precomputedDigest: contentDigest
             }).digest
 
       if (existing) {
-        db.prepare(
+        prepareCached<[number, ReplayDbStatus, string, number, number, string]>(
+          db,
           `UPDATE code_mode_replay_logs
            SET epoch = ?, status = ?, log_blob_digest = ?, updated_tx = ?, updated_at = ?
            WHERE id = ?`
@@ -460,7 +472,24 @@ class CodeModeReplayRepo implements CodeModeReplayStorePort {
       } else {
         const toolCallId = this.binding?.toolCallId ?? validated.runId
         const codeHash = this.binding?.codeHash ?? validated.fingerprint
-        db.prepare(
+        prepareCached<
+          [
+            string,
+            string,
+            string,
+            string | null,
+            string,
+            string,
+            number,
+            ReplayDbStatus,
+            string,
+            number,
+            number,
+            number,
+            number
+          ]
+        >(
+          db,
           `INSERT INTO code_mode_replay_logs (
              id, session_id, branch_id, run_id, tool_call_id, code_hash, epoch, status,
              log_blob_digest, created_tx, updated_tx, created_at, updated_at
@@ -507,12 +536,13 @@ class CodeModeReplayRepo implements CodeModeReplayStorePort {
     if (this.binding) {
       const session = this.deps.findSession(this.binding.sessionId)
       const branchId = this.binding.branchId ?? session.active_branch_id
-      db.prepare(
+      prepareCached<[string, string, string]>(
+        db,
         'DELETE FROM code_mode_replay_logs WHERE id = ? AND session_id = ? AND branch_id = ?'
       ).run(runId, session.id, branchId)
       return
     }
-    db.prepare('DELETE FROM code_mode_replay_logs WHERE id = ?').run(runId)
+    prepareCached<[string]>(db, 'DELETE FROM code_mode_replay_logs WHERE id = ?').run(runId)
   }
 }
 

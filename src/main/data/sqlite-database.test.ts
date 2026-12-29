@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { SqliteDatabase } from './sqlite-database'
+import { prepareCached, SqliteDatabase } from './sqlite-database'
 
 const probeMigrations = [
   { id: '0001_probe', sql: 'CREATE TABLE log (id TEXT NOT NULL);' },
@@ -83,6 +83,21 @@ describe('SqliteDatabase', () => {
     expect(store.connection.pragma('mmap_size', { simple: true })).toBe(0)
     expect(store.connection.pragma('temp_store', { simple: true })).toBe(2)
     expect(store.connection.pragma('cache_size', { simple: true })).toBe(-16384)
+    expect(store.connection.pragma('auto_vacuum', { simple: true })).toBe(2)
+  })
+
+  it('user executes repeated queries when prepareCached is used, then statements reuse per connection', async () => {
+    const store = await openStore(':memory:')
+    const firstStmt = prepareCached<[], { id: string }>(store.connection, 'SELECT id FROM log')
+    const secondStmt = prepareCached<[], { id: string }>(store.connection, 'SELECT id FROM log')
+    const otherStmt = prepareCached<[], { count: number }>(
+      store.connection,
+      'SELECT COUNT(*) AS count FROM log'
+    )
+
+    expect(secondStmt).toBe(firstStmt)
+    expect(otherStmt).not.toBe(firstStmt)
+    expect(secondStmt.all()).toEqual([{ id: '0002' }])
   })
 
   it.skipIf(process.platform === 'win32')(

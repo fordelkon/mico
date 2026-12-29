@@ -151,4 +151,36 @@ describe('CasBlobStore and ArtifactHandleStore', () => {
     ).toEqual([])
     expect(new CasBlobStore(reopened.connection).pruneUnreferenced()).toBe(1)
   })
+
+  it('user reads verified blobs when cached, then LRU serves hits and evicts on prune', async () => {
+    const database = await openSessionDb()
+    expect(database.connection.pragma('cache_size', { simple: true })).toBe(-65536)
+
+    const writer = new CasBlobStore(database.connection)
+    const reader = new CasBlobStore(database.connection)
+
+    const validPayload = `${'immutable verified cas payload line\n'.repeat(180)}`
+    const validRef = writer.putText(validPayload, { now: 100 })
+    expect(validRef.compression).toBe('gzip')
+
+    // First verified read decompresses, verifies SHA-256, and populates the connection-scoped LRU.
+    expect(reader.getVerifiedText(validRef.digest)).toBe(validPayload)
+    expect(writer.getVerifiedText(validRef.digest)).toBe(validPayload)
+
+    // Pre-read disk tampering must never be cached by putText and must fail closed on getVerifiedText.
+    const tamperedRef = writer.putText('authentic payload before disk bit-rot', { now: 110 })
+    database.connection
+      .prepare(
+        "UPDATE blobs SET payload = CAST('corrupted' AS BLOB), compression = 'none' WHERE digest = ?"
+      )
+      .run(tamperedRef.digest)
+    expect(() => reader.getVerifiedText(tamperedRef.digest)).toThrow(/digest/i)
+    expect(() => reader.getVerifiedText(tamperedRef.digest)).toThrow(/digest/i)
+
+    // Releasing and pruning evicts the cached entry from the connection-scoped LRU immediately.
+    expect(writer.release(validRef.digest)).toBe(0)
+    expect(writer.pruneUnreferenced()).toBe(1)
+    expect(reader.getVerifiedText(validRef.digest)).toBeUndefined()
+    expect(reader.getText(validRef.digest)).toBeUndefined()
+  })
 })

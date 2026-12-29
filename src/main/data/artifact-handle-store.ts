@@ -10,6 +10,7 @@ import {
 import { CasBlobStore, sha256Buffer, type StoredBlobRef } from './cas-blobs'
 import { beginTx } from './mvcc'
 import { visibleRuns } from './sessions/branch-history'
+import { prepareCached } from './sqlite-database'
 
 const DEFAULT_SEARCH_LIMIT = 10
 const MAX_SEARCH_LIMIT = 100
@@ -22,6 +23,8 @@ type ArtifactHandleMeta = {
   kind?: string
   txId?: number
   now?: number
+  /** Optional caller-computed SHA-256 hex digest of `text` to avoid re-hashing large outputs. */
+  precomputedBlobDigest?: string
 }
 
 type ArtifactSearchOptions = {
@@ -106,24 +109,21 @@ class ArtifactHandleStore {
     // Some tools spill before the execution ledger settles and supply no run id.
     type ArtifactRun = { id: string; branch_id: string }
     const run = meta.runId
-      ? this.db
-          .prepare<[string, string], ArtifactRun>(
-            'SELECT id, branch_id FROM runs WHERE session_id = ? AND id = ?'
-          )
-          .get(sessionId, meta.runId)
-      : this.db
-          .prepare<[string], ArtifactRun>(
-            "SELECT id, branch_id FROM runs WHERE session_id = ? AND status = 'running'"
-          )
-          .get(sessionId)
+      ? prepareCached<[string, string], ArtifactRun>(
+          this.db,
+          'SELECT id, branch_id FROM runs WHERE session_id = ? AND id = ?'
+        ).get(sessionId, meta.runId)
+      : prepareCached<[string], ArtifactRun>(
+          this.db,
+          "SELECT id, branch_id FROM runs WHERE session_id = ? AND status = 'running'"
+        ).get(sessionId)
     if (meta.runId && !run) throw new Error('Artifact run does not belong to this session.')
-    this.db
-      .prepare(
-        `INSERT INTO artifact_run_links(session_id, handle, branch_id, run_id, tool_name)
+    prepareCached<[string, string | null, string | null, string | null, string]>(
+      this.db,
+      `INSERT INTO artifact_run_links(session_id, handle, branch_id, run_id, tool_name)
        SELECT id, ?, COALESCE(?, active_branch_id), ?, ? FROM sessions WHERE id = ?
        ON CONFLICT DO UPDATE SET tool_name = COALESCE(tool_name, excluded.tool_name)`
-      )
-      .run(handle, run?.branch_id ?? null, run?.id ?? null, meta.toolName ?? null, sessionId)
+    ).run(handle, run?.branch_id ?? null, run?.id ?? null, meta.toolName ?? null, sessionId)
   }
 
   put(
@@ -133,32 +133,31 @@ class ArtifactHandleStore {
     meta: ArtifactHandleMeta = {}
   ): StoredBlobRef {
     const runPut = this.db.transaction((): StoredBlobRef => {
-      const existing = this.db
-        .prepare<[string, string], { blob_digest: string }>(
-          'SELECT blob_digest FROM artifact_handles WHERE session_id = ? AND handle = ?'
-        )
-        .get(sessionId, handle)
+      const existing = prepareCached<[string, string], { blob_digest: string }>(
+        this.db,
+        'SELECT blob_digest FROM artifact_handles WHERE session_id = ? AND handle = ?'
+      ).get(sessionId, handle)
       if (existing) {
-        if (existing.blob_digest !== sha256Buffer(Buffer.from(text, 'utf8'))) {
+        const expectedDigest = meta.precomputedBlobDigest ?? sha256Buffer(Buffer.from(text, 'utf8'))
+        if (existing.blob_digest !== expectedDigest) {
           throw new Error('The observation handle already belongs to different content.')
         }
         this.linkArtifact(sessionId, handle, meta)
         if (meta.runId || meta.toolCallId || meta.toolName) {
-          this.db
-            .prepare(
-              `UPDATE artifact_handles
-               SET run_id = COALESCE(run_id, ?),
-                   tool_call_id = COALESCE(tool_call_id, ?),
-                   tool_name = COALESCE(tool_name, ?)
-               WHERE session_id = ? AND handle = ?`
-            )
-            .run(
-              meta.runId ?? null,
-              meta.toolCallId ?? null,
-              meta.toolName ?? null,
-              sessionId,
-              handle
-            )
+          prepareCached<[string | null, string | null, string | null, string, string]>(
+            this.db,
+            `UPDATE artifact_handles
+             SET run_id = COALESCE(run_id, ?),
+                 tool_call_id = COALESCE(tool_call_id, ?),
+                 tool_name = COALESCE(tool_name, ?)
+             WHERE session_id = ? AND handle = ?`
+          ).run(
+            meta.runId ?? null,
+            meta.toolCallId ?? null,
+            meta.toolName ?? null,
+            sessionId,
+            handle
+          )
         }
         const stat = this.blobs.stat(existing.blob_digest)
         if (stat) return { ...stat, deduplicated: true }
@@ -173,34 +172,56 @@ class ArtifactHandleStore {
           op: 'put_artifact',
           now
         })
-      const blob = this.blobs.putText(text, { encoding: 'utf-8', txId, now })
+      const blob = this.blobs.putText(text, {
+        encoding: 'utf-8',
+        txId,
+        now,
+        precomputedDigest: meta.precomputedBlobDigest
+      })
       const preview = buildL0Preview(text)
 
-      this.db
-        .prepare(
-          `INSERT INTO artifact_handles (
-             session_id, handle, run_id, tool_call_id, tool_name, kind,
-             blob_digest, l0_preview, byte_length, utf16_length,
-             pinned_checkpoint_id, created_tx, created_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
-        )
-        .run(
-          sessionId,
-          handle,
-          meta.runId ?? null,
-          meta.toolCallId ?? null,
-          meta.toolName ?? null,
-          meta.kind ?? 'tool_output',
-          blob.digest,
-          preview,
-          blob.rawBytes,
-          blob.utf16Length,
-          txId,
-          now
-        )
+      prepareCached<
+        [
+          string,
+          string,
+          string | null,
+          string | null,
+          string | null,
+          string,
+          string,
+          string,
+          number,
+          number,
+          number,
+          number
+        ]
+      >(
+        this.db,
+        `INSERT INTO artifact_handles (
+           session_id, handle, run_id, tool_call_id, tool_name, kind,
+           blob_digest, l0_preview, byte_length, utf16_length,
+           pinned_checkpoint_id, created_tx, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+      ).run(
+        sessionId,
+        handle,
+        meta.runId ?? null,
+        meta.toolCallId ?? null,
+        meta.toolName ?? null,
+        meta.kind ?? 'tool_output',
+        blob.digest,
+        preview,
+        blob.rawBytes,
+        blob.utf16Length,
+        txId,
+        now
+      )
 
       this.linkArtifact(sessionId, handle, meta)
-      const insertChunk = this.db.prepare(
+      const insertChunk = prepareCached<
+        [string, string, number, number, number, number, number, string]
+      >(
+        this.db,
         `INSERT INTO artifact_chunks (
            session_id, handle, chunk_index, start_line, end_line,
            byte_offset, byte_length, content
@@ -231,12 +252,11 @@ class ArtifactHandleStore {
   }
 
   private visibleDigest(sessionId: string, handle: string): string | undefined {
-    return this.db
-      .prepare<[string, string, string], { blob_digest: string }>(
-        `SELECT h.blob_digest FROM artifact_handles h WHERE h.session_id = ? AND h.handle = ?
+    return prepareCached<[string, string, string], { blob_digest: string }>(
+      this.db,
+      `SELECT h.blob_digest FROM artifact_handles h WHERE h.session_id = ? AND h.handle = ?
           AND EXISTS (SELECT 1 ${visibleArtifactLink})`
-      )
-      .get(sessionId, handle, sessionId)?.blob_digest
+    ).get(sessionId, handle, sessionId)?.blob_digest
   }
 
   get(sessionId: string, handle: string): string | undefined {
@@ -251,7 +271,8 @@ class ArtifactHandleStore {
   pinHandles(sessionId: string, handles: ReadonlySet<string>, checkpointId: string): number {
     if (handles.size === 0) return 0
     const runPin = this.db.transaction((): number => {
-      const stmt = this.db.prepare(
+      const stmt = prepareCached<[string, string, string]>(
+        this.db,
         'UPDATE artifact_handles SET pinned_checkpoint_id = ? WHERE session_id = ? AND handle = ?'
       )
       let pinned = 0
@@ -277,22 +298,24 @@ class ArtifactHandleStore {
       : DEFAULT_SEARCH_LIMIT
 
     // Filter before ranking and limiting, including when several runs share the same content.
-    const rows = this.db
-      .prepare<[string, string, string, string | null, string | null, number], SearchChunkRow>(
-        `SELECT h.handle, origin.tool_name, h.start_line, h.end_line,
-                snippet(artifact_chunks_fts, 0, '[', ']', '...', 24) AS snippet,
-                bm25(artifact_chunks_fts) AS rank
-         FROM artifact_chunks_fts
-         JOIN artifact_chunks h ON h.id = artifact_chunks_fts.rowid
-         JOIN artifact_run_links origin ON origin.rowid = (
-           SELECT a.rowid ${visibleArtifactLink}
-           ORDER BY a.tool_name IS NULL, a.rowid LIMIT 1
-         )
-         WHERE artifact_chunks_fts MATCH ? AND h.session_id = ? AND (? IS NULL OR h.handle = ?)
-         ORDER BY rank ASC, h.handle ASC, h.chunk_index ASC
-         LIMIT ?`
-      )
-      .all(sessionId, ftsQuery, sessionId, options.handle ?? null, options.handle ?? null, limit)
+    const rows = prepareCached<
+      [string, string, string, string | null, string | null, number],
+      SearchChunkRow
+    >(
+      this.db,
+      `SELECT h.handle, origin.tool_name, h.start_line, h.end_line,
+              snippet(artifact_chunks_fts, 0, '[', ']', '...', 24) AS snippet,
+              bm25(artifact_chunks_fts) AS rank
+       FROM artifact_chunks_fts
+       JOIN artifact_chunks h ON h.id = artifact_chunks_fts.rowid
+       JOIN artifact_run_links origin ON origin.rowid = (
+         SELECT a.rowid ${visibleArtifactLink}
+         ORDER BY a.tool_name IS NULL, a.rowid LIMIT 1
+       )
+       WHERE artifact_chunks_fts MATCH ? AND h.session_id = ? AND (? IS NULL OR h.handle = ?)
+       ORDER BY rank ASC, h.handle ASC, h.chunk_index ASC
+       LIMIT ?`
+    ).all(sessionId, ftsQuery, sessionId, options.handle ?? null, options.handle ?? null, limit)
 
     return rows.map((row) => ({
       handle: row.handle,

@@ -1,3 +1,4 @@
+import type { Stats } from 'node:fs'
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 
@@ -217,30 +218,80 @@ export async function listWorkspaceFiles(
       continue
     }
 
+    type PreparedCandidate =
+      | {
+          readonly kind: 'search-dir'
+          readonly fullPath: string
+        }
+      | {
+          readonly kind: 'dir'
+          readonly name: string
+          readonly fullPath: string
+          readonly relPath: string
+        }
+      | {
+          readonly kind: 'file'
+          readonly name: string
+          readonly fullPath: string
+          readonly relPath: string
+        }
+
+    const preparedCandidates: PreparedCandidate[] = []
+    const filePathsToStat: string[] = []
     for (const dirent of candidates) {
       const fullPath = join(current.dirPath, dirent.name)
       const relPath = toPosixRelative(realRoot, fullPath)
       if (searching) {
         if (dirent.isDirectory()) {
           if (paths && !requestedDirectories.has(relPath)) continue
-          if (current.depth < maxDepth) {
-            queue.push({ dirPath: fullPath, depth: current.depth + 1, children: rootChildren })
-          } else depthLimited = true
+          preparedCandidates.push({ kind: 'search-dir', fullPath })
           continue
         }
         if (query && !relPath.toLowerCase().includes(query)) continue
         if (paths && !paths.has(relPath)) continue
+      }
+      if (dirent.isDirectory()) {
+        preparedCandidates.push({ kind: 'dir', name: dirent.name, fullPath, relPath })
+      } else {
+        preparedCandidates.push({ kind: 'file', name: dirent.name, fullPath, relPath })
+        filePathsToStat.push(fullPath)
+      }
+    }
+
+    const statsByPath = new Map<string, Stats | null>()
+    if (filePathsToStat.length > 0) {
+      const maxNeededFileStats = Math.max(1, maxEntries - collectedCount + 4)
+      const batchPaths =
+        filePathsToStat.length <= maxNeededFileStats
+          ? filePathsToStat
+          : filePathsToStat.slice(0, maxNeededFileStats)
+      const batchResults = await Promise.all(
+        batchPaths.map((targetPath) => lstat(targetPath).catch(() => null))
+      )
+      for (let i = 0; i < batchPaths.length; i += 1) {
+        statsByPath.set(batchPaths[i], batchResults[i])
+      }
+    }
+
+    for (const item of preparedCandidates) {
+      if (item.kind === 'search-dir') {
+        if (current.depth < maxDepth) {
+          queue.push({ dirPath: item.fullPath, depth: current.depth + 1, children: rootChildren })
+        } else {
+          depthLimited = true
+        }
+        continue
       }
       if (collectedCount >= maxEntries) {
         truncated = true
         break
       }
 
-      if (dirent.isDirectory()) {
+      if (item.kind === 'dir') {
         const node: MutableFileTreeNode = {
           entry: {
-            path: relPath,
-            name: dirent.name,
+            path: item.relPath,
+            name: item.name,
             kind: 'directory',
             depth: current.depth
           },
@@ -250,26 +301,24 @@ export async function listWorkspaceFiles(
         collectedCount += 1
         if (current.depth + 1 <= maxDepth) {
           queue.push({
-            dirPath: fullPath,
+            dirPath: item.fullPath,
             depth: current.depth + 1,
             children: node.children
           })
-        } else depthLimited = true
-      } else {
-        let size: number | undefined
-        try {
-          const info = await lstat(fullPath)
-          if (info.isSymbolicLink() || !info.isFile()) continue
-          size = info.size
-        } catch {
-          continue
+        } else {
+          depthLimited = true
         }
+      } else {
+        const info = statsByPath.has(item.fullPath)
+          ? statsByPath.get(item.fullPath)
+          : await lstat(item.fullPath).catch(() => null)
+        if (!info || info.isSymbolicLink() || !info.isFile()) continue
         const entry: WorkspaceFileEntry = {
-          path: relPath,
-          name: dirent.name,
+          path: item.relPath,
+          name: item.name,
           kind: 'file',
           depth: current.depth,
-          size
+          size: info.size
         }
         current.children.push({ entry, children: [] })
         collectedCount += 1

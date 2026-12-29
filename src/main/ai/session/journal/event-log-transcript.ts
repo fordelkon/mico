@@ -1,6 +1,7 @@
 import type { CasBlobStore } from '@main/data/cas-blob-store'
 import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import {
   type InterruptedDisplayEntry,
@@ -43,23 +44,23 @@ function readSessionTranscript(
   sessionId: string
 ): VisibleMessage[] {
   const db = database.connection
-  const turns = db
-    .prepare<[string], TurnTranscriptRow>(
-      `SELECT id, ordinal, user_message_blob_digest, user_message_digest
-       FROM turns
-       WHERE id IN (SELECT turn_id FROM runs WHERE id IN (${visibleRuns}))
-       ORDER BY ordinal ASC`
-    )
-    .all(sessionId)
-  const runs = db
-    .prepare<[string], RunTranscriptRow>(
-      `SELECT id, turn_id, attempt, status,
-              final_message_blob_digest, final_message_digest, final_message_kind
-       FROM runs
-       WHERE id IN (${visibleRuns})
-       ORDER BY attempt ASC`
-    )
-    .all(sessionId)
+  const turns = prepareCached<[string], TurnTranscriptRow>(
+    db,
+    `SELECT id, ordinal, user_message_blob_digest, user_message_digest
+     FROM turns
+     WHERE id IN (SELECT turn_id FROM runs WHERE id IN (${visibleRuns}))
+     ORDER BY ordinal ASC`
+  ).all(sessionId)
+  if (turns.length === 0) return []
+
+  const runs = prepareCached<[string], RunTranscriptRow>(
+    db,
+    `SELECT id, turn_id, attempt, status,
+            final_message_blob_digest, final_message_digest, final_message_kind
+     FROM runs
+     WHERE id IN (${visibleRuns})
+     ORDER BY attempt ASC`
+  ).all(sessionId)
   const runsByTurn = new Map<string, RunTranscriptRow[]>()
   for (const run of runs) {
     const list = runsByTurn.get(run.turn_id) ?? []
@@ -67,7 +68,7 @@ function readSessionTranscript(
     runsByTurn.set(run.turn_id, list)
   }
 
-  const selectAppliedSteering = db.prepare<
+  const selectAppliedSteering = prepareCached<
     [string],
     {
       session_id: string
@@ -78,12 +79,14 @@ function readSessionTranscript(
       payload_digest: string
     }
   >(
+    db,
     `SELECT session_id, id, request_id, text, applied_seq, payload_digest
      FROM turn_steering
      WHERE run_id = ? AND status = 'applied' AND applied_seq IS NOT NULL
      ORDER BY applied_seq ASC`
   )
-  const selectRunSteps = db.prepare<[string], StoredStepRow>(
+  const selectRunSteps = prepareCached<[string], StoredStepRow>(
+    db,
     `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
             input_tokens, output_tokens, reasoning_tokens,
             cached_input_tokens, cache_write_tokens, total_tokens,
@@ -92,13 +95,28 @@ function readSessionTranscript(
      WHERE run_id = ?
      ORDER BY session_sequence ASC`
   )
-  const selectRunTraces = db.prepare<[string], StoredToolTraceRow>(
+  const selectRunTraces = prepareCached<[string], StoredToolTraceRow>(
+    db,
     `SELECT step_index, session_sequence, tool_name, status,
             trace_meta_json, presentation_ref_json, payload_digest
      FROM tool_traces
      WHERE run_id = ?
      ORDER BY session_sequence ASC`
   )
+
+  let runIdsWithFallbackActivity: Set<string> | undefined
+  const getRunIdsWithFallbackActivity = (): Set<string> => {
+    if (!runIdsWithFallbackActivity) {
+      const rows = prepareCached<[string, string], { run_id: string }>(
+        db,
+        `SELECT DISTINCT run_id FROM tool_traces WHERE run_id IN (${visibleRuns})
+         UNION
+         SELECT DISTINCT run_id FROM model_steps WHERE run_id IN (${visibleRuns}) AND source_kind = 'agent_step'`
+      ).all(sessionId, sessionId)
+      runIdsWithFallbackActivity = new Set(rows.map((row) => row.run_id))
+    }
+    return runIdsWithFallbackActivity
+  }
 
   const transcript: VisibleMessage[] = []
   for (const turn of turns) {
@@ -169,6 +187,30 @@ function readSessionTranscript(
         continue
       }
 
+      // Fast path: finalized/snapshot messages that already embed `tool-trace` parts carry exact
+      // stream order and never consume `model_steps` or `tool_traces` rows. For pure-text Q&A runs,
+      // one session-scoped activity check skips `2 * R` empty per-run SQLite queries.
+      let parsedFinalMessage: VisibleMessage | undefined
+      if (run.final_message_blob_digest && run.final_message_digest) {
+        const rawFinal = readVerifiedBlob(
+          blobs,
+          run.final_message_blob_digest,
+          run.final_message_digest
+        )
+        parsedFinalMessage = parseVisibleMessage(rawFinal)
+        if (parsedFinalMessage.parts.some((part) => part.type === 'tool-trace')) {
+          transcript.push(parsedFinalMessage)
+          continue
+        }
+      }
+
+      if (!getRunIdsWithFallbackActivity().has(run.id)) {
+        if (parsedFinalMessage) {
+          transcript.push(parsedFinalMessage)
+        }
+        continue
+      }
+
       const traceRows = selectRunTraces.all(run.id)
       const activityItems: Array<{ seq: number; parts: ChatMessage['parts'] }> = []
       for (const step of selectRunSteps.all(run.id)) {
@@ -220,23 +262,13 @@ function readSessionTranscript(
       activityItems.sort((left, right) => left.seq - right.seq)
       const activityParts = activityItems.flatMap((item) => item.parts)
 
-      if (run.final_message_blob_digest && run.final_message_digest) {
-        const rawFinal = readVerifiedBlob(
-          blobs,
-          run.final_message_blob_digest,
-          run.final_message_digest
-        )
-        const message = parseVisibleMessage(rawFinal)
-        // Finalized outputs that embed their tool traces already carry exact stream order.
-        if (
-          message.parts.some((part) => part.type === 'tool-trace') ||
-          activityParts.length === 0
-        ) {
-          transcript.push(message)
+      if (parsedFinalMessage) {
+        if (activityParts.length === 0) {
+          transcript.push(parsedFinalMessage)
         } else {
           transcript.push({
-            ...message,
-            parts: [...activityParts, ...message.parts]
+            ...parsedFinalMessage,
+            parts: [...activityParts, ...parsedFinalMessage.parts]
           })
         }
       } else if (traceRows.length > 0) {
@@ -257,26 +289,24 @@ function readRunReplaySteps(
   runId: string
 ): ChatProviderMessage[] {
   const db = database.connection
-  const stepRows = db
-    .prepare<[string], StoredStepRow>(
-      `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
-              input_tokens, output_tokens, reasoning_tokens,
-              cached_input_tokens, cache_write_tokens, total_tokens,
-              continuation_prompt, payload_digest
-       FROM model_steps
-       WHERE run_id = ? AND source_kind = 'agent_step'
-       ORDER BY session_sequence ASC`
-    )
-    .all(runId)
-  const resultRows = db
-    .prepare<[string], RecordedToolResultRow>(
-      `SELECT step_index, tool_call_id, tool_name, is_error,
-              result_blob_digest, result_handle, trace_meta_json, payload_digest
-       FROM tool_ledger
-       WHERE run_id = ? AND state = 'recorded'
-       ORDER BY step_index ASC, call_ordinal ASC`
-    )
-    .all(runId)
+  const stepRows = prepareCached<[string], StoredStepRow>(
+    db,
+    `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
+            input_tokens, output_tokens, reasoning_tokens,
+            cached_input_tokens, cache_write_tokens, total_tokens,
+            continuation_prompt, payload_digest
+     FROM model_steps
+     WHERE run_id = ? AND source_kind = 'agent_step'
+     ORDER BY session_sequence ASC`
+  ).all(runId)
+  const resultRows = prepareCached<[string], RecordedToolResultRow>(
+    db,
+    `SELECT step_index, tool_call_id, tool_name, is_error,
+            result_blob_digest, result_handle, trace_meta_json, payload_digest
+     FROM tool_ledger
+     WHERE run_id = ? AND state = 'recorded'
+     ORDER BY step_index ASC, call_ordinal ASC`
+  ).all(runId)
   const resultsByStep = new Map<number, ChatProviderToolResultPart[]>()
   for (const row of resultRows) {
     if (!row.payload_digest || !row.result_blob_digest)
@@ -329,18 +359,17 @@ function readRunReplaySteps(
     return step
   })
 
-  const finalRow = db
-    .prepare<
-      [string],
-      {
-        final_message_blob_digest: string | null
-        final_message_digest: string | null
-        final_message_kind: 'finalized' | 'snapshot' | null
-      }
-    >(
-      'SELECT final_message_blob_digest, final_message_digest, final_message_kind FROM runs WHERE id = ?'
-    )
-    .get(runId)
+  const finalRow = prepareCached<
+    [string],
+    {
+      final_message_blob_digest: string | null
+      final_message_digest: string | null
+      final_message_kind: 'finalized' | 'snapshot' | null
+    }
+  >(
+    db,
+    'SELECT final_message_blob_digest, final_message_digest, final_message_kind FROM runs WHERE id = ?'
+  ).get(runId)
   let finalizedMessage: VisibleMessage | undefined
   if (
     finalRow?.final_message_kind === 'finalized' &&
@@ -371,25 +400,24 @@ function readLegacyReplayMessages(
   const sessionId = 'id' in target ? target.session_id : target.sessionId
   // Checkpoint-pinned replay is assembled by replay.ts; this legacy assembly
   // replays the full raw history from session start ordered by terminal completion.
-  const priorRuns = database.connection
-    .prepare<
-      [string, string | null, string | null, string | null],
-      { id: string; turn_id: string }
-    >(
-      `SELECT accepted_run.id, accepted_run.turn_id
-       FROM runs AS accepted_run
-       WHERE accepted_run.id IN (${visibleRuns})
-         AND accepted_run.status IN ('completed', 'cancelled')
-         AND accepted_run.terminal_seq IS NOT NULL
-         AND (? IS NULL OR accepted_run.id <> ?)
-         AND accepted_run.terminal_seq < COALESCE(
-           (SELECT started_seq FROM runs WHERE id = ?),
-           9007199254740991
-         )
-         AND accepted_run.terminal_seq > 0
-       ORDER BY accepted_run.terminal_seq`
-    )
-    .all(sessionId, runId, runId, runId)
+  const priorRuns = prepareCached<
+    [string, string | null, string | null, string | null],
+    { id: string; turn_id: string }
+  >(
+    database.connection,
+    `SELECT accepted_run.id, accepted_run.turn_id
+     FROM runs AS accepted_run
+     WHERE accepted_run.id IN (${visibleRuns})
+       AND accepted_run.status IN ('completed', 'cancelled')
+       AND accepted_run.terminal_seq IS NOT NULL
+       AND (? IS NULL OR accepted_run.id <> ?)
+       AND accepted_run.terminal_seq < COALESCE(
+         (SELECT started_seq FROM runs WHERE id = ?),
+         9007199254740991
+       )
+       AND accepted_run.terminal_seq > 0
+     ORDER BY accepted_run.terminal_seq`
+  ).all(sessionId, runId, runId, runId)
   const messages: ChatProviderMessage[] = []
   for (const prior of priorRuns) {
     messages.push(toProviderReplayContext(readers.getTurnUserMessage(prior.turn_id)))
@@ -404,11 +432,10 @@ function readLegacyReplayMessages(
   messages.push(toProviderReplayContext(readers.getTurnUserMessage(run.turn_id)))
   messages.push(...(readers.getTurnContext(run.turn_id) ?? []))
   const turnContextEnd = messages.length
-  const retryRuns = database.connection
-    .prepare<[string, number], { id: string }>(
-      'SELECT id FROM runs WHERE turn_id = ? AND attempt < ? ORDER BY attempt'
-    )
-    .all(run.turn_id, run.attempt)
+  const retryRuns = prepareCached<[string, number], { id: string }>(
+    database.connection,
+    'SELECT id FROM runs WHERE turn_id = ? AND attempt < ? ORDER BY attempt'
+  ).all(run.turn_id, run.attempt)
   for (const retry of retryRuns) messages.push(...readRunReplaySteps(database, blobs, retry.id))
   return { messages, turnContextEnd }
 }

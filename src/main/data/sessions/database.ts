@@ -44,6 +44,8 @@ class SessionDatabase {
       migrations: sessionMigrations,
       migrationTable: 'session_schema_migrations',
       label: 'Session',
+      // Override the base 16 MiB cache to 64 MiB for multi-turn CAS + session journal workloads.
+      extraPragmas: ['cache_size = -65536'],
       open: this.dependencies.openDatabase
     })
   }

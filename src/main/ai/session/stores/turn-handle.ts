@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { canonicalJson } from '@main/data/canonical-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { ToolExecution, ToolExecutionTrace } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
@@ -29,7 +30,14 @@ import type { SessionSteering } from '../journal/steering'
 import type { SessionToolJournal } from '../journal/tool-journal'
 import { type AgentStep, sanitizeAgentStep } from '../journal/transcript'
 import type { RetainedUserIntentStore } from '../retained-intents'
-import type { RetryTurnInput, RunOutcome, SessionRuns, StartedRun, StartTurnInput } from '../runs'
+import type {
+  PrevalidatedStartReplay,
+  RetryTurnInput,
+  RunOutcome,
+  SessionRuns,
+  StartedRun,
+  StartTurnInput
+} from '../runs'
 import type { SessionRow } from './session-crud-repo'
 import type { SubagentRunsRepo } from './subagent-runs-repo'
 
@@ -157,9 +165,28 @@ interface TurnHandleCoordinatorDependencies {
   readonly assertNoCompaction: (sessionId: string) => void
 }
 
+type PreviewReplayWatermark = {
+  readonly sessionId: string
+  readonly activeBranchId: string
+  readonly headTxId: number
+  readonly totalChanges: number
+  readonly prevalidated: PrevalidatedStartReplay
+}
+
 /** Owns turn admission, preview, run-scoped `TurnRunHandle` wiring, witness digest, and auth settlement. */
 class TurnHandleCoordinator {
+  private lastPreviewWatermark: PreviewReplayWatermark | undefined
+
   constructor(private readonly deps: TurnHandleCoordinatorDependencies) {}
+
+  private totalChanges(): number {
+    return (
+      prepareCached<[], { changes: number }>(
+        this.deps.database.connection,
+        'SELECT total_changes() AS changes'
+      ).get()?.changes ?? -1
+    )
+  }
 
   recordAuthorizationDecision(input: SessionAuthorizationDecisionInput): void {
     this.deps.findSession(input.sessionId)
@@ -238,18 +265,44 @@ class TurnHandleCoordinator {
         )
       this.deps.followUps.checkHead(sessionId, requestId, userMessage)
     }
+    if (existing) {
+      return {
+        cwd: session.cwd,
+        projectId: session.project_id,
+        replayMessages: this.getReplayMessages(existing.id),
+        contextMessages: this.deps.eventLog.getTurnContext(existing.turn_id),
+        existing: true,
+        profile: this.deps.eventLog.getExecutionProfile(existing.id)
+      }
+    }
+
+    const totalChangesBefore = this.totalChanges()
+    const latestCheckpointId = this.deps.eventLog.checkpoints.latestId(sessionId)
+    const replay = getSessionReplay(this.deps.database, this.deps.eventLog, this.deps.journal, {
+      sessionId,
+      userMessage
+    })
+    const totalChangesAfter = this.totalChanges()
+    if (totalChangesBefore >= 0 && totalChangesBefore === totalChangesAfter) {
+      this.lastPreviewWatermark = {
+        sessionId,
+        activeBranchId: session.active_branch_id,
+        headTxId: session.head_tx_id,
+        totalChanges: totalChangesAfter,
+        prevalidated: {
+          latestCheckpointId,
+          priorMessages: replay.messages.slice(0, -1),
+          checkpointCoverage: replay.checkpointCoverage
+        }
+      }
+    }
     return {
       cwd: session.cwd,
       projectId: session.project_id,
-      replayMessages: existing
-        ? this.getReplayMessages(existing.id)
-        : getSessionReplay(this.deps.database, this.deps.eventLog, this.deps.journal, {
-            sessionId,
-            userMessage
-          }).messages,
-      contextMessages: existing ? this.deps.eventLog.getTurnContext(existing.turn_id) : undefined,
-      existing: existing !== undefined,
-      profile: existing ? this.deps.eventLog.getExecutionProfile(existing.id) : undefined
+      replayMessages: replay.messages,
+      contextMessages: undefined,
+      existing: false,
+      profile: undefined
     }
   }
 
@@ -270,12 +323,26 @@ class TurnHandleCoordinator {
   ) {
     return this.deps.database.transaction(() => {
       this.deps.assertNoCompaction(request.input.sessionId)
-      if (request.kind === 'retry') return this.deps.runs.retry(request.input)
-      this.deps.findSession(request.input.sessionId)
+      if (request.kind === 'retry') {
+        this.lastPreviewWatermark = undefined
+        return this.deps.runs.retry(request.input)
+      }
+      const session = this.deps.findSession(request.input.sessionId)
       const isIdempotentReplay =
         this.deps.eventLog.findRunByRequestId(request.input.sessionId, request.input.requestId) !==
         undefined
-      const accepted = this.deps.runs.start(request.input)
+      const wm = this.lastPreviewWatermark
+      this.lastPreviewWatermark = undefined
+      const prevalidated =
+        !isIdempotentReplay &&
+        wm !== undefined &&
+        wm.sessionId === session.id &&
+        wm.activeBranchId === session.active_branch_id &&
+        wm.headTxId === session.head_tx_id &&
+        wm.totalChanges === this.totalChanges()
+          ? wm.prevalidated
+          : undefined
+      const accepted = this.deps.runs.start(request.input, prevalidated)
       if (!isIdempotentReplay) {
         const verbatimText = extractVerbatimUserMessageText(request.input.userMessage)
         if (verbatimText !== null) {
@@ -321,15 +388,13 @@ class TurnHandleCoordinator {
       },
       // A retry has its own run but refers to the same original user message.
       getSourceEventSeq: () =>
-        this.deps.database.connection
-          .prepare<[string], number>(
-            `SELECT n.session_sequence FROM runs accepted
-         JOIN runs first ON first.turn_id = accepted.turn_id AND first.attempt = 1
-         JOIN session_nodes n ON n.run_id = first.id AND n.kind = 'user_message_recorded'
-         WHERE accepted.id = ?`
-          )
-          .pluck()
-          .get(runId),
+        prepareCached<[string], { session_sequence: number }>(
+          this.deps.database.connection,
+          `SELECT n.session_sequence FROM runs accepted
+           JOIN runs first ON first.turn_id = accepted.turn_id AND first.attempt = 1
+           JOIN session_nodes n ON n.run_id = first.id AND n.kind = 'user_message_recorded'
+           WHERE accepted.id = ?`
+        ).get(runId)?.session_sequence,
       profile: started.profile,
       steering: {
         receive: (request) => this.deps.steering.receive(runId, request),

@@ -21,6 +21,31 @@ type SqliteDatabaseOptions = {
   open?: (path: string) => Database.Database
 }
 
+const preparedStatementCache = new WeakMap<Database.Database, Map<string, unknown>>()
+
+function prepareCached<BindParameters extends unknown[] = unknown[], Result = unknown>(
+  db: Database.Database,
+  sql: string
+): Database.Statement<BindParameters, Result> {
+  let bySql = preparedStatementCache.get(db)
+  if (!bySql) {
+    bySql = new Map()
+    preparedStatementCache.set(db, bySql)
+  }
+  const cached = bySql.get(sql)
+  if (cached !== undefined) {
+    // SAFETY: A fixed SQL query on a single better-sqlite3 Database handle uniquely determines its bind tuple and row shape.
+    return cached as Database.Statement<BindParameters, Result>
+  }
+  const compiled = db.prepare<BindParameters, Result>(sql)
+  bySql.set(sql, compiled)
+  return compiled
+}
+
+function clearPreparedCache(db: Database.Database): void {
+  preparedStatementCache.delete(db)
+}
+
 async function restrictDatabaseFilePermissions(dbPath: string): Promise<void> {
   if (process.platform === 'win32') return
   const targets = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]
@@ -53,6 +78,12 @@ class SqliteDatabase {
     if (path !== ':memory:') await mkdir(dirname(path), { recursive: true })
     const sqlite = (open ?? ((p: string) => new Database(p)))(path)
     try {
+      if (path !== ':memory:' && !sqlite.memory) {
+        const pageCount = sqlite.pragma('page_count', { simple: true })
+        if (pageCount === 0) {
+          sqlite.pragma('auto_vacuum = INCREMENTAL')
+        }
+      }
       // WAL + synchronous=NORMAL: commits skip the full fsync on every transaction.
       // Durability is preserved against app crashes; an OS crash or power loss can roll
       // back the last transactions, which is the accepted trade-off for chat logs.
@@ -98,6 +129,7 @@ class SqliteDatabase {
       }
       return new SqliteDatabase(sqlite)
     } catch (error) {
+      clearPreparedCache(sqlite)
       sqlite.close()
       throw error
     }
@@ -112,9 +144,10 @@ class SqliteDatabase {
   }
 
   close(): void {
+    clearPreparedCache(this.sqlite)
     this.sqlite.close()
   }
 }
 
-export { SqliteDatabase }
+export { clearPreparedCache, prepareCached, SqliteDatabase }
 export type { SqliteMigration }

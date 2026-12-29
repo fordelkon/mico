@@ -110,19 +110,27 @@ function hydrateToolTraceRecord(
   presentationRefJson: string | null,
   blobs: CasBlobStore
 ): StoredToolTrace {
-  const base = parseToolTracePayload(JSON.stringify({ trace: JSON.parse(traceMetaJson) })).trace
-  if (!presentationRefJson) return base
+  if (!presentationRefJson) {
+    return parseToolTracePayload(`{"trace":${traceMetaJson}}`).trace
+  }
 
+  // SAFETY: traceMetaJson stores canonical JSON of StoredToolTrace without presentation, validated below by parseToolTracePayload.
+  const base = JSON.parse(traceMetaJson) as StoredToolTrace
   const ref = PresentationRefSchema.parse(JSON.parse(presentationRefJson))
   if (ref.type === 'edit') {
     const editsJson = readVerifiedBlob(blobs, ref.editsBlobDigest)
+    // SAFETY: editsBlobDigest stores JSON-serialized edit entries validated below by parseToolTracePayload.
+    const edits = JSON.parse(editsJson) as Extract<
+      NonNullable<StoredToolTrace['presentation']>,
+      { type: 'edit' }
+    >['edits']
     return parseToolTracePayload(
       JSON.stringify({
         trace: {
           ...base,
           presentation: {
             type: 'edit',
-            edits: JSON.parse(editsJson),
+            edits,
             isTruncated: ref.isTruncated
           }
         }

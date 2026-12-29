@@ -1,13 +1,16 @@
 import { createHash } from 'node:crypto'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { constants as zlibConstants, gunzipSync, gzipSync } from 'node:zlib'
 
 import type Database from 'better-sqlite3'
 import * as z from 'zod'
 
-import { canonicalJson } from './canonical-json'
+import { canonicalJsonFromUnknown } from './canonical-json'
 import { currentTx } from './mvcc'
+import { prepareCached } from './sqlite-database'
 
 const GZIP_THRESHOLD_BYTES = 2 * 1024
+const DEFAULT_VERIFIED_LRU_MAX_BYTES = 32 * 1024 * 1024
+const MAX_VERIFIED_LRU_ENTRY_BYTES = 2 * 1024 * 1024
 
 const CasJsonSchema = z.json()
 type CasJsonValue = z.infer<typeof CasJsonSchema>
@@ -18,6 +21,8 @@ type PutBlobOptions = {
   encoding?: string
   txId?: number
   now?: number
+  /** Optional caller-computed SHA-256 hex digest of the UTF-8 text to skip duplicate hashing. */
+  precomputedDigest?: string
 }
 
 type StoredBlobRef = {
@@ -46,31 +51,108 @@ type BlobPayloadRow = {
   payload: Buffer
 }
 
+type VerifiedLruEntry = {
+  text: string
+  bytes: number
+}
+
+class VerifiedBlobTextLru {
+  private readonly entries = new Map<string, VerifiedLruEntry>()
+  private totalBytes = 0
+
+  constructor(
+    private readonly maxBytes = DEFAULT_VERIFIED_LRU_MAX_BYTES,
+    private readonly maxEntryBytes = MAX_VERIFIED_LRU_ENTRY_BYTES
+  ) {}
+
+  get(digest: string): string | undefined {
+    const existing = this.entries.get(digest)
+    if (!existing) return undefined
+    this.entries.delete(digest)
+    this.entries.set(digest, existing)
+    return existing.text
+  }
+
+  set(digest: string, text: string, byteLength: number): void {
+    if (byteLength > this.maxEntryBytes || byteLength > this.maxBytes) return
+    const prior = this.entries.get(digest)
+    if (prior) {
+      this.totalBytes -= prior.bytes
+      this.entries.delete(digest)
+    }
+    while (this.totalBytes + byteLength > this.maxBytes && this.entries.size > 0) {
+      const oldestKey = this.entries.keys().next().value
+      if (oldestKey === undefined) break
+      const oldest = this.entries.get(oldestKey)
+      if (oldest) this.totalBytes -= oldest.bytes
+      this.entries.delete(oldestKey)
+    }
+    this.entries.set(digest, { text, bytes: byteLength })
+    this.totalBytes += byteLength
+  }
+
+  delete(digest: string): void {
+    const existing = this.entries.get(digest)
+    if (!existing) return
+    this.totalBytes -= existing.bytes
+    this.entries.delete(digest)
+  }
+}
+
+const verifiedCacheByConnection = new WeakMap<Database.Database, VerifiedBlobTextLru>()
+
+function getVerifiedCache(db: Database.Database): VerifiedBlobTextLru {
+  let cache = verifiedCacheByConnection.get(db)
+  if (!cache) {
+    cache = new VerifiedBlobTextLru()
+    verifiedCacheByConnection.set(db, cache)
+  }
+  return cache
+}
+
+const SELECT_BLOB_META_SQL =
+  'SELECT digest, encoding, compression, raw_bytes, stored_bytes, utf16_length, ref_count FROM blobs WHERE digest = ?'
+const RETAIN_BLOB_SQL = 'UPDATE blobs SET ref_count = ref_count + 1 WHERE digest = ?'
+const INSERT_BLOB_SQL = `INSERT INTO blobs (
+  digest, encoding, compression, raw_bytes, stored_bytes,
+  utf16_length, payload, ref_count, created_tx, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+const SELECT_BLOB_PAYLOAD_SQL = 'SELECT compression, payload FROM blobs WHERE digest = ?'
+const HAS_BLOB_SQL = 'SELECT 1 FROM blobs WHERE digest = ?'
+const DECREMENT_BLOB_REF_SQL = 'UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = ?'
+const SELECT_BLOB_REF_COUNT_SQL = 'SELECT ref_count FROM blobs WHERE digest = ?'
+const DELETE_BLOB_IF_UNREFERENCED_SQL = 'DELETE FROM blobs WHERE digest = ? AND ref_count <= 0'
+const PRUNE_UNREFERENCED_BLOBS_SQL = 'DELETE FROM blobs WHERE ref_count <= 0 RETURNING digest'
+
 function sha256Buffer(buffer: Buffer): string {
   return createHash('sha256').update(buffer).digest('hex')
 }
 
 /**
- * SHA-256 content-addressed blob store backed by SQLite `blobs`.
+ * SHA-256 content-addressed blob store backed by SQLite `blobs` with a
+ * connection-scoped 32 MiB verified-text LRU cache populated exclusively
+ * after read-time decompression and SHA-256 verification.
  *
- * Payloads larger than 2 KiB are transparently gzip-compressed when compression
- * reduces stored byte size. Identical digests deduplicate and increment `ref_count`.
+ * Payloads larger than 2 KiB are transparently gzip-compressed (`Z_BEST_SPEED`)
+ * when compression reduces stored byte size. Identical digests deduplicate and
+ * increment `ref_count`.
  */
 class CasBlobStore {
   constructor(private readonly db: Database.Database) {}
 
   putText(text: string, options: PutBlobOptions = {}): StoredBlobRef {
-    const rawBuffer = Buffer.from(text, 'utf8')
-    const digest = sha256Buffer(rawBuffer)
     const encoding = options.encoding ?? 'utf-8'
+    let rawBuffer: Buffer | undefined
+    const digest =
+      options.precomputedDigest ??
+      (() => {
+        rawBuffer = Buffer.from(text, 'utf8')
+        return sha256Buffer(rawBuffer)
+      })()
 
-    const existing = this.db
-      .prepare<[string], BlobMetaRow>(
-        'SELECT digest, encoding, compression, raw_bytes, stored_bytes, utf16_length, ref_count FROM blobs WHERE digest = ?'
-      )
-      .get(digest)
+    const existing = prepareCached<[string], BlobMetaRow>(this.db, SELECT_BLOB_META_SQL).get(digest)
     if (existing) {
-      this.db.prepare('UPDATE blobs SET ref_count = ref_count + 1 WHERE digest = ?').run(digest)
+      prepareCached<[string]>(this.db, RETAIN_BLOB_SQL).run(digest)
       return {
         digest: existing.digest,
         encoding: existing.encoding,
@@ -83,10 +165,11 @@ class CasBlobStore {
       }
     }
 
+    rawBuffer ??= Buffer.from(text, 'utf8')
     let compression: BlobCompression = 'none'
     let payload = rawBuffer
     if (rawBuffer.byteLength > GZIP_THRESHOLD_BYTES) {
-      const compressed = gzipSync(rawBuffer)
+      const compressed = gzipSync(rawBuffer, { level: zlibConstants.Z_BEST_SPEED })
       if (compressed.byteLength < rawBuffer.byteLength) {
         compression = 'gzip'
         payload = compressed
@@ -95,24 +178,19 @@ class CasBlobStore {
 
     const now = options.now ?? Date.now()
     const txId = options.txId ?? currentTx(this.db)
-    this.db
-      .prepare(
-        `INSERT INTO blobs (
-           digest, encoding, compression, raw_bytes, stored_bytes,
-           utf16_length, payload, ref_count, created_tx, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-      )
-      .run(
-        digest,
-        encoding,
-        compression,
-        rawBuffer.byteLength,
-        payload.byteLength,
-        text.length,
-        payload,
-        txId,
-        now
-      )
+    prepareCached<
+      [string, string, BlobCompression, number, number, number, Buffer, number, number]
+    >(this.db, INSERT_BLOB_SQL).run(
+      digest,
+      encoding,
+      compression,
+      rawBuffer.byteLength,
+      payload.byteLength,
+      text.length,
+      payload,
+      txId,
+      now
+    )
 
     return {
       digest,
@@ -127,17 +205,59 @@ class CasBlobStore {
   }
 
   putJson(value: CasJsonValue, options: Omit<PutBlobOptions, 'encoding'> = {}): StoredBlobRef {
-    const normalized = CasJsonSchema.parse(JSON.parse(JSON.stringify(value)))
-    return this.putText(canonicalJson(normalized), { ...options, encoding: 'json' })
+    return this.putText(canonicalJsonFromUnknown(value), { ...options, encoding: 'json' })
   }
 
   getText(digest: string): string | undefined {
-    const row = this.db
-      .prepare<[string], BlobPayloadRow>('SELECT compression, payload FROM blobs WHERE digest = ?')
-      .get(digest)
+    const cache = getVerifiedCache(this.db)
+    const cached = cache.get(digest)
+    if (cached !== undefined) return cached
+
+    const row = prepareCached<[string], BlobPayloadRow>(this.db, SELECT_BLOB_PAYLOAD_SQL).get(
+      digest
+    )
     if (!row) return undefined
     const buffer = row.compression === 'gzip' ? gunzipSync(row.payload) : row.payload
-    return buffer.toString('utf8')
+    const text = buffer.toString('utf8')
+    if (sha256Buffer(buffer) === digest) {
+      cache.set(digest, text, buffer.byteLength)
+    }
+    return text
+  }
+
+  /**
+   * Reads a CAS blob, verifying SHA-256 integrity on first disk read and caching
+   * immutable verified text in the 32 MiB LRU so subsequent reads skip both
+   * `gunzipSync` and SHA-256 re-hashing.
+   */
+  getVerifiedText(digest: string, expectedDigest?: string): string | undefined {
+    if (expectedDigest !== undefined && expectedDigest !== digest) {
+      // Still probe existence so missing blobs report missing vs digest mismatch consistently.
+      const exists = this.has(digest)
+      if (!exists) return undefined
+      throw new Error('Runtime event payload digest does not match its stored value.')
+    }
+    const cache = getVerifiedCache(this.db)
+    const cached = cache.get(digest)
+    if (cached !== undefined) return cached
+
+    const row = prepareCached<[string], BlobPayloadRow>(this.db, SELECT_BLOB_PAYLOAD_SQL).get(
+      digest
+    )
+    if (!row) return undefined
+    let buffer: Buffer
+    try {
+      buffer = row.compression === 'gzip' ? gunzipSync(row.payload) : row.payload
+    } catch {
+      throw new Error('Runtime event payload digest does not match its stored value.')
+    }
+    const actual = sha256Buffer(buffer)
+    if (actual !== digest) {
+      throw new Error('Runtime event payload digest does not match its stored value.')
+    }
+    const text = buffer.toString('utf8')
+    cache.set(digest, text, buffer.byteLength)
+    return text
   }
 
   getJson(digest: string): CasJsonValue | undefined {
@@ -147,15 +267,11 @@ class CasBlobStore {
   }
 
   has(digest: string): boolean {
-    return Boolean(this.db.prepare('SELECT 1 FROM blobs WHERE digest = ?').get(digest))
+    return Boolean(prepareCached<[string]>(this.db, HAS_BLOB_SQL).get(digest))
   }
 
   stat(digest: string): Omit<StoredBlobRef, 'deduplicated'> | undefined {
-    const row = this.db
-      .prepare<[string], BlobMetaRow>(
-        'SELECT digest, encoding, compression, raw_bytes, stored_bytes, utf16_length, ref_count FROM blobs WHERE digest = ?'
-      )
-      .get(digest)
+    const row = prepareCached<[string], BlobMetaRow>(this.db, SELECT_BLOB_META_SQL).get(digest)
     if (!row) return undefined
     return {
       digest: row.digest,
@@ -169,32 +285,50 @@ class CasBlobStore {
   }
 
   retain(digest: string): boolean {
-    const result = this.db
-      .prepare('UPDATE blobs SET ref_count = ref_count + 1 WHERE digest = ?')
-      .run(digest)
+    const result = prepareCached<[string]>(this.db, RETAIN_BLOB_SQL).run(digest)
     return result.changes > 0
   }
 
   release(digest: string, options: { prune?: boolean } = {}): number {
-    this.db
-      .prepare('UPDATE blobs SET ref_count = MAX(0, ref_count - 1) WHERE digest = ?')
-      .run(digest)
-    const row = this.db
-      .prepare<[string], { ref_count: number }>('SELECT ref_count FROM blobs WHERE digest = ?')
-      .get(digest)
-    if (!row) return 0
+    prepareCached<[string]>(this.db, DECREMENT_BLOB_REF_SQL).run(digest)
+    const row = prepareCached<[string], { ref_count: number }>(
+      this.db,
+      SELECT_BLOB_REF_COUNT_SQL
+    ).get(digest)
+    if (!row) {
+      getVerifiedCache(this.db).delete(digest)
+      return 0
+    }
     if (options.prune && row.ref_count <= 0) {
-      this.db.prepare('DELETE FROM blobs WHERE digest = ? AND ref_count <= 0').run(digest)
+      const deleted = prepareCached<[string]>(this.db, DELETE_BLOB_IF_UNREFERENCED_SQL).run(digest)
+      if (deleted.changes > 0) {
+        getVerifiedCache(this.db).delete(digest)
+      }
       return 0
     }
     return row.ref_count
   }
 
   pruneUnreferenced(): number {
-    const result = this.db.prepare('DELETE FROM blobs WHERE ref_count <= 0').run()
-    return result.changes
+    const deleted = prepareCached<[], { digest: string }>(
+      this.db,
+      PRUNE_UNREFERENCED_BLOBS_SQL
+    ).all()
+    if (deleted.length > 0) {
+      const cache = getVerifiedCache(this.db)
+      for (const row of deleted) {
+        cache.delete(row.digest)
+      }
+    }
+    return deleted.length
   }
 }
 
-export { CasBlobStore, GZIP_THRESHOLD_BYTES, sha256Buffer }
+export {
+  CasBlobStore,
+  DEFAULT_VERIFIED_LRU_MAX_BYTES,
+  GZIP_THRESHOLD_BYTES,
+  MAX_VERIFIED_LRU_ENTRY_BYTES,
+  sha256Buffer
+}
 export type { BlobCompression, CasJsonValue, PutBlobOptions, StoredBlobRef }

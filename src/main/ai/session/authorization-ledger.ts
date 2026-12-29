@@ -4,6 +4,7 @@ import { canonicalJson } from '@main/data/canonical-json'
 import { beginTx } from '@main/data/mvcc'
 import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { JsonObject } from '@mico/ai-providers'
 import type { ApprovalMode, PermissionResponse } from '@mico/protocol'
 import * as z from 'zod'
@@ -338,11 +339,10 @@ class AuthorizationLedger {
         now: createdAt
       })
 
-      const prev = db
-        .prepare<[string], { entry_hash: string }>(
-          'SELECT entry_hash FROM authorization_decisions WHERE session_id = ? ORDER BY rowid DESC LIMIT 1'
-        )
-        .get(input.sessionId)
+      const prev = prepareCached<[string], { entry_hash: string }>(
+        db,
+        'SELECT entry_hash FROM authorization_decisions WHERE session_id = ? ORDER BY rowid DESC LIMIT 1'
+      ).get(input.sessionId)
       const prevHash = prev?.entry_hash ?? null
 
       const ruleScopeJson = input.ruleScope ? canonicalJson(input.ruleScope) : null
@@ -383,7 +383,35 @@ class AuthorizationLedger {
         createdAt
       })
 
-      db.prepare(
+      prepareCached<
+        [
+          string,
+          number,
+          string,
+          string | null,
+          number | null,
+          string | null,
+          string,
+          string,
+          string,
+          AuthorizationLedgerDecision,
+          string,
+          string | null,
+          string | null,
+          ApprovalMode | null,
+          string | null,
+          string,
+          string | null,
+          string | null,
+          string | null,
+          AuthorizationDecisionSource | null,
+          string | null,
+          string | null,
+          string,
+          number
+        ]
+      >(
+        db,
         `INSERT INTO authorization_decisions (
            id, tx_id, session_id, run_id, step_index, approval_id,
            tool_call_id, tool_name, args_sha256, decision, reason,
@@ -464,47 +492,37 @@ class AuthorizationLedger {
     }
     return this.#database.transaction(() => {
       const db = this.#database.connection
-      const existing = db
-        .prepare<[string], DecisionRow>(
-          `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
-                  tool_call_id, tool_name, args_sha256, decision, reason,
-                  intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
-                  modified_args_sha256, feedback, decision_source, rationale,
-                  discharged_at, witness_digest, prev_hash, entry_hash, created_at
-           FROM authorization_decisions
-           WHERE id = ?`
-        )
-        .get(decisionId)
-      if (!existing) return null
-
-      if (existing.discharged_at !== null) {
-        if (existing.witness_digest === trimmedDigest) {
-          return toDecisionRecord(existing)
-        }
-        throw new Error(
-          `Authorization decision "${decisionId}" was already discharged with a different witness digest.`
-        )
-      }
-
       const timestamp = dischargedAt ?? this.#now()
-      db.prepare(
+      const updated = prepareCached<[number, string, string], DecisionRow>(
+        db,
         `UPDATE authorization_decisions
          SET discharged_at = ?, witness_digest = ?
-         WHERE id = ? AND discharged_at IS NULL`
-      ).run(timestamp, trimmedDigest, decisionId)
+         WHERE id = ? AND discharged_at IS NULL
+         RETURNING id, tx_id, session_id, run_id, step_index, approval_id,
+                   tool_call_id, tool_name, args_sha256, decision, reason,
+                   intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                   modified_args_sha256, feedback, decision_source, rationale,
+                   discharged_at, witness_digest, prev_hash, entry_hash, created_at`
+      ).get(timestamp, trimmedDigest, decisionId)
+      if (updated) return toDecisionRecord(updated)
 
-      const updated = db
-        .prepare<[string], DecisionRow>(
-          `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
-                  tool_call_id, tool_name, args_sha256, decision, reason,
-                  intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
-                  modified_args_sha256, feedback, decision_source, rationale,
-                  discharged_at, witness_digest, prev_hash, entry_hash, created_at
-           FROM authorization_decisions
-           WHERE id = ?`
-        )
-        .get(decisionId)
-      return updated ? toDecisionRecord(updated) : null
+      const existing = prepareCached<[string], DecisionRow>(
+        db,
+        `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
+                tool_call_id, tool_name, args_sha256, decision, reason,
+                intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                modified_args_sha256, feedback, decision_source, rationale,
+                discharged_at, witness_digest, prev_hash, entry_hash, created_at
+         FROM authorization_decisions
+         WHERE id = ?`
+      ).get(decisionId)
+      if (!existing) return null
+      if (existing.witness_digest === trimmedDigest) {
+        return toDecisionRecord(existing)
+      }
+      throw new Error(
+        `Authorization decision "${decisionId}" was already discharged with a different witness digest.`
+      )
     })
   }
 
@@ -515,35 +533,69 @@ class AuthorizationLedger {
   dischargeDecisionForToolCall(
     input: DischargeDecisionForToolCallInput
   ): AuthorizationDecisionRecord | null {
+    const trimmedDigest = input.witnessDigest.trim()
+    if (!trimmedDigest) {
+      throw new Error('Witness digest must be a non-empty string.')
+    }
     return this.#database.transaction(() => {
-      const latest = this.#database.connection
-        .prepare<[string, string, string], { id: string; decision: AuthorizationLedgerDecision }>(
-          `SELECT id, decision
+      const db = this.#database.connection
+      const timestamp = input.dischargedAt ?? this.#now()
+      const updated = prepareCached<[number, string, string, string, string], DecisionRow>(
+        db,
+        `UPDATE authorization_decisions
+         SET discharged_at = ?, witness_digest = ?
+         WHERE id = (
+           SELECT id
            FROM authorization_decisions
            WHERE session_id = ? AND run_id = ? AND tool_call_id = ?
            ORDER BY rowid DESC
-           LIMIT 1`
-        )
-        .get(input.sessionId, input.runId, input.toolCallId)
-      if (!latest || !AUTHORIZED_LEDGER_DECISIONS.has(latest.decision)) return null
-      return this.dischargeDecision(latest.id, input.witnessDigest, input.dischargedAt)
-    })
-  }
+           LIMIT 1
+         )
+           AND decision IN ('auto_approved', 'user_approved', 'user_modified', 'session_rule_approved')
+           AND discharged_at IS NULL
+         RETURNING id, tx_id, session_id, run_id, step_index, approval_id,
+                   tool_call_id, tool_name, args_sha256, decision, reason,
+                   intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+                   modified_args_sha256, feedback, decision_source, rationale,
+                   discharged_at, witness_digest, prev_hash, entry_hash, created_at`
+      ).get(timestamp, trimmedDigest, input.sessionId, input.runId, input.toolCallId)
+      if (updated) return toDecisionRecord(updated)
 
-  verifyChain(sessionId: string): AuthorizationChainVerification {
-    const db = this.#database.connection
-    const rows = db
-      .prepare<[string], DecisionRow>(
+      const latest = prepareCached<[string, string, string], DecisionRow>(
+        db,
         `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                 tool_call_id, tool_name, args_sha256, decision, reason,
                 intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
                 modified_args_sha256, feedback, decision_source, rationale,
                 discharged_at, witness_digest, prev_hash, entry_hash, created_at
          FROM authorization_decisions
-         WHERE session_id = ?
-         ORDER BY rowid ASC`
+         WHERE session_id = ? AND run_id = ? AND tool_call_id = ?
+         ORDER BY rowid DESC
+         LIMIT 1`
+      ).get(input.sessionId, input.runId, input.toolCallId)
+      if (!latest || !AUTHORIZED_LEDGER_DECISIONS.has(latest.decision)) return null
+      if (latest.witness_digest === trimmedDigest) {
+        return toDecisionRecord(latest)
+      }
+      throw new Error(
+        `Authorization decision "${latest.id}" was already discharged with a different witness digest.`
       )
-      .all(sessionId)
+    })
+  }
+
+  verifyChain(sessionId: string): AuthorizationChainVerification {
+    const db = this.#database.connection
+    const rows = prepareCached<[string], DecisionRow>(
+      db,
+      `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
+              tool_call_id, tool_name, args_sha256, decision, reason,
+              intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+              modified_args_sha256, feedback, decision_source, rationale,
+              discharged_at, witness_digest, prev_hash, entry_hash, created_at
+       FROM authorization_decisions
+       WHERE session_id = ?
+       ORDER BY rowid ASC`
+    ).all(sessionId)
 
     let expectedPrevHash: string | null = null
     for (const row of rows) {
@@ -595,56 +647,40 @@ class AuthorizationLedger {
 
   /** Only history on the current path can inform the next permission decision. */
   listVisibleDecisions(sessionId: string) {
-    return this.#database.connection
-      .prepare<
-        [string, string],
-        Pick<AuthorizationDecisionRecord, 'toolName' | 'decision' | 'intent' | 'reason'>
-      >(
-        `SELECT d.tool_name AS toolName, d.decision, d.intent, d.reason
+    return prepareCached<
+      [string, string],
+      Pick<AuthorizationDecisionRecord, 'toolName' | 'decision' | 'intent' | 'reason'>
+    >(
+      this.#database.connection,
+      `SELECT d.tool_name AS toolName, d.decision, d.intent, d.reason
        FROM authorization_decisions d JOIN sessions s ON s.id = d.session_id
        WHERE d.session_id = ? AND (d.run_id IN (${visibleRuns}) OR (d.run_id IS NULL AND s.active_branch_id = 'main'))
        ORDER BY d.tx_id DESC, d.rowid DESC LIMIT 24`
-      )
+    )
       .all(sessionId, sessionId)
       .reverse()
   }
 
   recentDecisions(sessionId: string) {
-    return this.#database.connection
-      .prepare<
-        [string],
-        Pick<
-          AuthorizationDecisionRecord,
-          'id' | 'toolName' | 'decision' | 'createdAt' | 'reason' | 'decisionSource' | 'rationale'
-        >
-      >(
-        `SELECT id, tool_name AS toolName, decision, created_at AS createdAt, reason, decision_source AS decisionSource, rationale
+    return prepareCached<
+      [string],
+      Pick<
+        AuthorizationDecisionRecord,
+        'id' | 'toolName' | 'decision' | 'createdAt' | 'reason' | 'decisionSource' | 'rationale'
+      >
+    >(
+      this.#database.connection,
+      `SELECT id, tool_name AS toolName, decision, created_at AS createdAt, reason, decision_source AS decisionSource, rationale
        FROM authorization_decisions WHERE session_id = ? ORDER BY tx_id DESC, rowid DESC LIMIT 100`
-      )
-      .all(sessionId)
+    ).all(sessionId)
   }
 
   listDecisions(sessionId: string, limit?: number): AuthorizationDecisionRecord[] {
     const db = this.#database.connection
     if (limit !== undefined && Number.isFinite(limit)) {
       const safeLimit = Math.max(1, Math.trunc(limit))
-      const rows = db
-        .prepare<[string, number], DecisionRow>(
-          `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
-                  tool_call_id, tool_name, args_sha256, decision, reason,
-                  intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
-                  modified_args_sha256, feedback, decision_source, rationale,
-                  discharged_at, witness_digest, prev_hash, entry_hash, created_at
-           FROM authorization_decisions
-           WHERE session_id = ?
-           ORDER BY tx_id ASC, rowid ASC
-           LIMIT ?`
-        )
-        .all(sessionId, safeLimit)
-      return rows.map(toDecisionRecord)
-    }
-    const rows = db
-      .prepare<[string], DecisionRow>(
+      const rows = prepareCached<[string, number], DecisionRow>(
+        db,
         `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
                 tool_call_id, tool_name, args_sha256, decision, reason,
                 intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
@@ -652,22 +688,34 @@ class AuthorizationLedger {
                 discharged_at, witness_digest, prev_hash, entry_hash, created_at
          FROM authorization_decisions
          WHERE session_id = ?
-         ORDER BY tx_id ASC, rowid ASC`
-      )
-      .all(sessionId)
+         ORDER BY tx_id ASC, rowid ASC
+         LIMIT ?`
+      ).all(sessionId, safeLimit)
+      return rows.map(toDecisionRecord)
+    }
+    const rows = prepareCached<[string], DecisionRow>(
+      db,
+      `SELECT id, tx_id, session_id, run_id, step_index, approval_id,
+              tool_call_id, tool_name, args_sha256, decision, reason,
+              intent, sandbox_mode, approval_mode, grant_id, actor, rule_scope_json,
+              modified_args_sha256, feedback, decision_source, rationale,
+              discharged_at, witness_digest, prev_hash, entry_hash, created_at
+       FROM authorization_decisions
+       WHERE session_id = ?
+       ORDER BY tx_id ASC, rowid ASC`
+    ).all(sessionId)
     return rows.map(toDecisionRecord)
   }
 
   readSessionTaint(sessionId: string): SessionTaintRecord {
-    const row = this.#database.connection
-      .prepare<[string], SessionTaintRow>(
-        `SELECT session_id, private_data_read, untrusted_external_ingested,
-                sensitivity_tier, tainted_turn_id, declassified_at_tx,
-                tainted_at_tx, updated_at
-         FROM session_taint
-         WHERE session_id = ?`
-      )
-      .get(sessionId)
+    const row = prepareCached<[string], SessionTaintRow>(
+      this.#database.connection,
+      `SELECT session_id, private_data_read, untrusted_external_ingested,
+              sensitivity_tier, tainted_turn_id, declassified_at_tx,
+              tainted_at_tx, updated_at
+       FROM session_taint
+       WHERE session_id = ?`
+    ).get(sessionId)
     if (!row) {
       return {
         sessionId,
@@ -695,15 +743,14 @@ class AuthorizationLedger {
     const untrustedBit = update.untrustedExternalIngested ? 1 : 0
     return this.#database.transaction(() => {
       const db = this.#database.connection
-      const existing = db
-        .prepare<[string], SessionTaintRow>(
-          `SELECT session_id, private_data_read, untrusted_external_ingested,
-                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
-                  tainted_at_tx, updated_at
-           FROM session_taint
-           WHERE session_id = ?`
-        )
-        .get(sessionId)
+      const existing = prepareCached<[string], SessionTaintRow>(
+        db,
+        `SELECT session_id, private_data_read, untrusted_external_ingested,
+                sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                tainted_at_tx, updated_at
+         FROM session_taint
+         WHERE session_id = ?`
+      ).get(sessionId)
 
       const now = update.now ?? this.#now()
       const existingTier: SessionSensitivityTier = existing?.sensitivity_tier ?? 'none'
@@ -739,7 +786,20 @@ class AuthorizationLedger {
       const nextDeclassifiedAtTx = existing?.declassified_at_tx ?? null
       const nextUpdatedAt = existing ? Math.max(existing.updated_at, now) : now
 
-      db.prepare(
+      const persisted = prepareCached<
+        [
+          string,
+          number,
+          number,
+          SessionSensitivityTier,
+          string | null,
+          number | null,
+          number,
+          number
+        ],
+        SessionTaintRow
+      >(
+        db,
         `INSERT INTO session_taint (
            session_id, private_data_read, untrusted_external_ingested,
            sensitivity_tier, tainted_turn_id, declassified_at_tx,
@@ -752,8 +812,11 @@ class AuthorizationLedger {
            tainted_turn_id = excluded.tainted_turn_id,
            declassified_at_tx = excluded.declassified_at_tx,
            tainted_at_tx = excluded.tainted_at_tx,
-           updated_at = excluded.updated_at`
-      ).run(
+           updated_at = excluded.updated_at
+         RETURNING session_id, private_data_read, untrusted_external_ingested,
+                   sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                   tainted_at_tx, updated_at`
+      ).get(
         sessionId,
         nextPrivate,
         nextUntrusted,
@@ -763,16 +826,6 @@ class AuthorizationLedger {
         taintedAtTx,
         nextUpdatedAt
       )
-
-      const persisted = db
-        .prepare<[string], SessionTaintRow>(
-          `SELECT session_id, private_data_read, untrusted_external_ingested,
-                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
-                  tainted_at_tx, updated_at
-           FROM session_taint
-           WHERE session_id = ?`
-        )
-        .get(sessionId)
       if (!persisted) {
         return {
           sessionId,
@@ -799,15 +852,14 @@ class AuthorizationLedger {
   ): SessionTaintRecord {
     return this.#database.transaction(() => {
       const db = this.#database.connection
-      const existing = db
-        .prepare<[string], SessionTaintRow>(
-          `SELECT session_id, private_data_read, untrusted_external_ingested,
-                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
-                  tainted_at_tx, updated_at
-           FROM session_taint
-           WHERE session_id = ?`
-        )
-        .get(sessionId)
+      const existing = prepareCached<[string], SessionTaintRow>(
+        db,
+        `SELECT session_id, private_data_read, untrusted_external_ingested,
+                sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                tainted_at_tx, updated_at
+         FROM session_taint
+         WHERE session_id = ?`
+      ).get(sessionId)
 
       const now = options.now ?? this.#now()
       const txId =
@@ -826,7 +878,8 @@ class AuthorizationLedger {
       const taintedAtTx = existing?.tainted_at_tx ?? 0
       const nextUpdatedAt = existing ? Math.max(existing.updated_at, now) : now
 
-      db.prepare(
+      const persisted = prepareCached<[string, number, number, number], SessionTaintRow>(
+        db,
         `INSERT INTO session_taint (
            session_id, private_data_read, untrusted_external_ingested,
            sensitivity_tier, tainted_turn_id, declassified_at_tx,
@@ -838,18 +891,11 @@ class AuthorizationLedger {
            sensitivity_tier = 'none',
            tainted_turn_id = NULL,
            declassified_at_tx = excluded.declassified_at_tx,
-           updated_at = excluded.updated_at`
-      ).run(sessionId, nextDeclassifiedAtTx, taintedAtTx, nextUpdatedAt)
-
-      const persisted = db
-        .prepare<[string], SessionTaintRow>(
-          `SELECT session_id, private_data_read, untrusted_external_ingested,
-                  sensitivity_tier, tainted_turn_id, declassified_at_tx,
-                  tainted_at_tx, updated_at
-           FROM session_taint
-           WHERE session_id = ?`
-        )
-        .get(sessionId)
+           updated_at = excluded.updated_at
+         RETURNING session_id, private_data_read, untrusted_external_ingested,
+                   sensitivity_tier, tainted_turn_id, declassified_at_tx,
+                   tainted_at_tx, updated_at`
+      ).get(sessionId, nextDeclassifiedAtTx, taintedAtTx, nextUpdatedAt)
       if (!persisted) {
         return {
           sessionId,

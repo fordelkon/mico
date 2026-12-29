@@ -1,5 +1,9 @@
-import type { SessionDatabase } from '@main/data/sessions/database'
+import { canonicalJson, canonicalJsonFromUnknown } from '@main/data/canonical-json'
 import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
+import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
+import type { ChatProviderMessage } from '@mico/ai-providers'
+import { toProviderReplayContext } from '@mico/coding-agent'
 import {
   type ChatMessage,
   type ExecutionProfileSnapshot,
@@ -8,16 +12,14 @@ import {
   type TurnFailure
 } from '@mico/protocol/schemas'
 import { FOLLOW_UP_PREFIX } from '@shared/ipc/schemas/follow-ups'
-import { canonicalJson } from '@main/data/canonical-json'
-import * as z from 'zod'
+import type { SessionFollowUps } from './follow-ups'
+import { DEFAULT_BRANCH_ID, goalRequestId } from './goal-runner/types'
 import { digest } from './journal/event-integrity'
 import type { RunRow, SessionEventLog } from './journal/event-log'
 import { getSessionReplay } from './journal/replay'
 import type { SessionSteering } from './journal/steering'
 import type { SessionToolJournal } from './journal/tool-journal'
 import { type VisibleMessage, visibleMessage } from './journal/transcript'
-import type { SessionFollowUps } from './follow-ups'
-import { DEFAULT_BRANCH_ID, goalRequestId } from './goal-runner/types'
 
 const DEFAULT_RUN_LEASE_TTL_MS = 24 * 60 * 60_000
 
@@ -49,7 +51,11 @@ type AcceptedRun = {
   replay?: ReturnType<typeof getSessionReplay>
 }
 
-const RunJsonSchema = z.json()
+type PrevalidatedStartReplay = {
+  readonly latestCheckpointId: string | null
+  readonly priorMessages: readonly ChatProviderMessage[]
+  readonly checkpointCoverage: number
+}
 
 type RunStartPayload = {
   attempt: number
@@ -61,7 +67,7 @@ type RunStartPayload = {
 type RunSerializable = VisibleMessage | ExecutionProfileSnapshot | TurnFailure | RunStartPayload
 
 function serializeCanonical(value: RunSerializable): string {
-  return canonicalJson(RunJsonSchema.parse(JSON.parse(JSON.stringify(value))))
+  return canonicalJsonFromUnknown(value)
 }
 
 const interruptedFailure: TurnFailure = {
@@ -95,22 +101,24 @@ class SessionRuns {
   }
 
   get(id: string): RunRow {
-    const row = this.dependencies.database.connection
-      .prepare<[string], RunRow>('SELECT * FROM runs WHERE id = ?')
-      .get(id)
+    const row = prepareCached<[string], RunRow>(
+      this.dependencies.database.connection,
+      'SELECT * FROM runs WHERE id = ?'
+    ).get(id)
     if (!row) throw new Error('Run does not exist.')
     return row
   }
 
   assertIdle(sessionId: string, message = 'Session already has an active run.'): void {
-    const active = this.dependencies.database.connection
-      .prepare("SELECT id FROM runs WHERE session_id = ? AND status = 'running'")
-      .get(sessionId)
+    const active = prepareCached<[string]>(
+      this.dependencies.database.connection,
+      "SELECT id FROM runs WHERE session_id = ? AND status = 'running'"
+    ).get(sessionId)
     if (active) throw new Error(message)
   }
 
   /** Start and retry run inside the session admission transaction. */
-  start(input: StartTurnInput): AcceptedRun {
+  start(input: StartTurnInput, prevalidated?: PrevalidatedStartReplay): AcceptedRun {
     const { sessionId, requestId, userMessage, profile } = input
     const existing = this.eventLog.findRunByRequestId(sessionId, requestId)
     if (existing) {
@@ -127,7 +135,9 @@ class SessionRuns {
     const turnOrdinal = this.nextTurnOrdinal(sessionId)
     if (requestId.startsWith(FOLLOW_UP_PREFIX))
       this.followUps.consume(sessionId, requestId, userMessage)
-    const checkpointEventId = this.eventLog.checkpoints.latestId(sessionId)
+    const checkpointEventId = prevalidated
+      ? prevalidated.latestCheckpointId
+      : this.eventLog.checkpoints.latestId(sessionId)
     const branchId = this.eventLog.getActiveBranchId(sessionId)
     const visible = visibleMessage(userMessage)
     const userMessageJson = serializeCanonical(visible)
@@ -142,9 +152,11 @@ class SessionRuns {
     const userBlob = this.eventLog.blobs.putText(userMessageJson, {
       encoding: 'json',
       txId: turnTxId,
-      now
+      now,
+      precomputedDigest: userMessageDigest
     })
-    db.prepare(
+    prepareCached<[string, string, string, number, string | null, string, string, number, number]>(
+      db,
       `INSERT INTO turns (
          id, session_id, branch_id, ordinal, checkpoint_event_id,
          user_message_blob_digest, user_message_digest,
@@ -161,6 +173,13 @@ class SessionRuns {
       turnTxId,
       now
     )
+    const prevalidatedReplay = prevalidated
+      ? {
+          messages: [...prevalidated.priorMessages, toProviderReplayContext(visible)],
+          checkpointCoverage: prevalidated.checkpointCoverage,
+          turnContextEnd: prevalidated.priorMessages.length + 1
+        }
+      : undefined
     return this.insertRun(
       {
         id: runId,
@@ -175,7 +194,8 @@ class SessionRuns {
         requestId,
         profile,
         userMessageBlobDigest: userBlob.digest,
-        userMessageDigest
+        userMessageDigest,
+        prevalidatedReplay
       }
     )
   }
@@ -189,11 +209,10 @@ class SessionRuns {
       if (retryRunId) {
         const expectedSourceId =
           existing.retry_source_run_id ??
-          this.dependencies.database.connection
-            .prepare<[string, number], { id: string }>(
-              'SELECT id FROM runs WHERE turn_id = ? AND attempt = ?'
-            )
-            .get(existing.turn_id, existing.attempt - 1)?.id
+          prepareCached<[string, number], { id: string }>(
+            this.dependencies.database.connection,
+            'SELECT id FROM runs WHERE turn_id = ? AND attempt = ?'
+          ).get(existing.turn_id, existing.attempt - 1)?.id
         if (!expectedSourceId || expectedSourceId !== retryRunId)
           throw new Error('Request ID was already used with a different retry source.')
       }
@@ -204,11 +223,10 @@ class SessionRuns {
     this.assertRetryReplay(failed, userMessage)
     const runId = this.dependencies.createId()
     const now = this.dependencies.now()
-    const previous = this.dependencies.database.connection
-      .prepare<[string], { attempt: number }>(
-        'SELECT COALESCE(MAX(attempt), 0) AS attempt FROM runs WHERE turn_id = ?'
-      )
-      .get(failed.turn_id)
+    const previous = prepareCached<[string], { attempt: number }>(
+      this.dependencies.database.connection,
+      'SELECT COALESCE(MAX(attempt), 0) AS attempt FROM runs WHERE turn_id = ?'
+    ).get(failed.turn_id)
     if (!previous) throw new Error('Run does not exist.')
     const profile = this.eventLog.getExecutionProfile(failed.id)
     const branchId = failed.branch_id ?? this.eventLog.getActiveBranchId(sessionId)
@@ -229,10 +247,11 @@ class SessionRuns {
   private insertRun(
     run: RunRow,
     now: number,
-    request: { requestId: string; profile: ExecutionProfileSnapshot } & (
-      | { userMessageBlobDigest: string; userMessageDigest: string }
-      | { retryRunId: string }
-    )
+    request: {
+      requestId: string
+      profile: ExecutionProfileSnapshot
+      prevalidatedReplay?: ReturnType<typeof getSessionReplay>
+    } & ({ userMessageBlobDigest: string; userMessageDigest: string } | { retryRunId: string })
   ): AcceptedRun {
     const leases = this.leases
     // No active run exists (assertIdle already ran), so clear any stale run lease before acquiring.
@@ -252,7 +271,24 @@ class SessionRuns {
     const profileDigest = digest(profileJson)
     const retrySourceRunId = 'retryRunId' in request ? request.retryRunId : null
     const db = this.dependencies.database.connection
-    db.prepare(
+    prepareCached<
+      [
+        string,
+        string,
+        string,
+        string,
+        number,
+        string,
+        string | null,
+        number,
+        string,
+        string,
+        string,
+        string,
+        number
+      ]
+    >(
+      db,
       `INSERT INTO runs (
          id, session_id, branch_id, turn_id, attempt, request_id, retry_source_run_id,
          status, lease_epoch, provider_id, model_id, profile_json, profile_digest,
@@ -296,7 +332,7 @@ class SessionRuns {
       actor: this.dependencies.ownerId,
       createdAt: now
     })
-    db.prepare('UPDATE runs SET started_seq = ? WHERE id = ?').run(
+    prepareCached<[number, string]>(db, 'UPDATE runs SET started_seq = ? WHERE id = ?').run(
       startedNode.sessionSequence,
       run.id
     )
@@ -328,7 +364,9 @@ class SessionRuns {
     this.touchSession(run.session_id)
     // Validate the pinned history before commit. A broken replay must roll back
     // the attempt and any consumed follow-up, never strand an active run.
-    const replay = getSessionReplay(this.dependencies.database, this.eventLog, this.journal, run)
+    const replay =
+      request.prevalidatedReplay ??
+      getSessionReplay(this.dependencies.database, this.eventLog, this.journal, run)
     return { started: this.toStartedRun(run), replay }
   }
 
@@ -359,9 +397,11 @@ class SessionRuns {
         const messageBlob = this.eventLog.blobs.putText(messageJson, {
           encoding: 'json',
           txId,
-          now
+          now,
+          precomputedDigest: messageDigest
         })
-        db.prepare(
+        prepareCached<[string, string, 'snapshot' | 'finalized', string]>(
+          db,
           `UPDATE runs
            SET final_message_blob_digest = ?, final_message_digest = ?, final_message_kind = ?
            WHERE id = ?`
@@ -467,17 +507,16 @@ class SessionRuns {
     terminalSeq: number,
     failure?: TurnFailure
   ): void {
-    this.dependencies.database.connection
-      .prepare(
-        'UPDATE runs SET status = ?, finished_at = ?, failure_json = ?, terminal_seq = ? WHERE id = ?'
-      )
-      .run(
-        status,
-        this.dependencies.now(),
-        failure ? serializeCanonical(failure) : null,
-        terminalSeq,
-        runId
-      )
+    prepareCached<[string, number, string | null, number, string]>(
+      this.dependencies.database.connection,
+      'UPDATE runs SET status = ?, finished_at = ?, failure_json = ?, terminal_seq = ? WHERE id = ?'
+    ).run(
+      status,
+      this.dependencies.now(),
+      failure ? serializeCanonical(failure) : null,
+      terminalSeq,
+      runId
+    )
   }
 
   getRetryProfile(sessionId: string, retryRunId?: string): ExecutionProfileSnapshot {
@@ -486,13 +525,12 @@ class SessionRuns {
 
   private belongsToGoal(run: RunRow): boolean {
     // A crash can leave the attempt without a run ID until goal recovery links it.
-    const attempts = this.dependencies.database.connection
-      .prepare<[string, string, string], { id: string; run_id: string | null }>(
-        `SELECT a.id, a.run_id FROM goals g JOIN goal_attempts a ON a.goal_id = g.id
-         WHERE g.session_id = ? AND g.branch_id = ?
-           AND (a.run_id = ? OR (a.run_id IS NULL AND a.status = 'running'))`
-      )
-      .all(run.session_id, run.branch_id ?? DEFAULT_BRANCH_ID, run.id)
+    const attempts = prepareCached<[string, string, string], { id: string; run_id: string | null }>(
+      this.dependencies.database.connection,
+      `SELECT a.id, a.run_id FROM goals g JOIN goal_attempts a ON a.goal_id = g.id
+       WHERE g.session_id = ? AND g.branch_id = ?
+         AND (a.run_id = ? OR (a.run_id IS NULL AND a.status = 'running'))`
+    ).all(run.session_id, run.branch_id ?? DEFAULT_BRANCH_ID, run.id)
     return attempts.some(
       (attempt) => attempt.run_id === run.id || goalRequestId(attempt.id) === run.request_id
     )
@@ -560,21 +598,21 @@ class SessionRuns {
   }
 
   private nextTurnOrdinal(sessionId: string): number {
-    const row = this.dependencies.database.connection
-      .prepare<[string], { ordinal: number }>(
-        'SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM turns WHERE session_id = ?'
-      )
-      .get(sessionId)
+    const row = prepareCached<[string], { ordinal: number }>(
+      this.dependencies.database.connection,
+      'SELECT COALESCE(MAX(ordinal), 0) AS ordinal FROM turns WHERE session_id = ?'
+    ).get(sessionId)
     return (row?.ordinal ?? 0) + 1
   }
 
   private touchSession(id: string): void {
     const now = this.dependencies.now()
-    this.dependencies.database.connection
-      .prepare('UPDATE sessions SET updated_at = ?, last_activity_at = ? WHERE id = ?')
-      .run(now, now, id)
+    prepareCached<[number, number, string]>(
+      this.dependencies.database.connection,
+      'UPDATE sessions SET updated_at = ?, last_activity_at = ? WHERE id = ?'
+    ).run(now, now, id)
   }
 }
 
-export type { RetryTurnInput, RunOutcome, StartedRun, StartTurnInput }
+export type { PrevalidatedStartReplay, RetryTurnInput, RunOutcome, StartedRun, StartTurnInput }
 export { SessionRuns }

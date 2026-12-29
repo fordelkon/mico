@@ -891,4 +891,161 @@ describe('SubagentRunsRepo', () => {
       isolationMode: 'worktree'
     })
   })
+
+  it('user persists forked worker history when sibling runs share fork context, then blobs deduplicate and cascade cleanly on session deletion', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
+    const { repo, eventLog } = createRepoFixture(database)
+
+    const sharedForkPrefix = [
+      {
+        role: 'user' as const,
+        parts: [{ type: 'text' as const, text: 'Parent conversation context '.repeat(120) }]
+      },
+      {
+        role: 'assistant' as const,
+        parts: [{ type: 'text' as const, text: 'Architectural survey '.repeat(120) }]
+      }
+    ]
+    const sharedForkTools: SubagentWorkerHistorySnapshot['forkTools'] = [
+      {
+        name: 'Read',
+        description: 'Read workspace file '.repeat(40),
+        inputSchema: { type: 'object', properties: { file_path: { type: 'string' } } }
+      },
+      {
+        name: 'Grep',
+        description: 'Search workspace '.repeat(40),
+        inputSchema: { type: 'object', properties: { pattern: { type: 'string' } } }
+      }
+    ]
+
+    const firstHistory = buildHistorySnapshot({
+      runId: 'srun-fork-1',
+      workerId: 'worker-fork-1',
+      effectiveContextMode: 'fork',
+      forkPrefix: sharedForkPrefix,
+      forkTools: sharedForkTools,
+      forkSessionId: 'session-1',
+      forkInputBudgetTokens: 32_000
+    })
+    const secondHistory = buildHistorySnapshot({
+      runId: 'srun-fork-2',
+      workerId: 'worker-fork-2',
+      effectiveContextMode: 'fork',
+      forkPrefix: [...sharedForkPrefix],
+      forkTools: [...sharedForkTools],
+      forkSessionId: 'session-1',
+      forkInputBudgetTokens: 32_000
+    })
+
+    repo.createRun(
+      buildRunRecord({ runId: 'srun-fork-1', workerId: 'worker-fork-1', contextMode: 'fork' }),
+      firstHistory
+    )
+    repo.createRun(
+      buildRunRecord({ runId: 'srun-fork-2', workerId: 'worker-fork-2', contextMode: 'fork' }),
+      secondHistory
+    )
+
+    // Progress updates and settlement append worker messages without duplicating forkPrefix/forkTools blobs.
+    const progressedMessages = [
+      ...firstHistory.messages,
+      { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Step 2 progress' }] }
+    ]
+    repo.updateRunProgress('srun-fork-1', {
+      state: 'running',
+      updatedAt: 2_000,
+      history: { ...firstHistory, messages: progressedMessages, updatedAt: 2_000 }
+    })
+    const settledMessages = [
+      ...progressedMessages,
+      { role: 'assistant' as const, parts: [{ type: 'text' as const, text: 'Final report' }] }
+    ]
+    repo.settleRun('srun-fork-1', {
+      state: 'completed',
+      effectiveContextMode: 'fork',
+      budget: {
+        stepsUsed: 2,
+        maxSteps: 8,
+        toolCallsUsed: 1,
+        maxToolCalls: 24,
+        inputTokensUsed: 4_000,
+        maxInputTokens: 48_000,
+        elapsedMs: 500,
+        timeoutMs: 120_000
+      },
+      usage: {
+        inputTokens: 4_000,
+        cachedInputTokens: 3_500,
+        cacheWriteTokens: 0,
+        outputTokens: 300,
+        reasoningTokens: 0,
+        totalTokens: 4_300,
+        stepsWithUsage: 2
+      },
+      summary: 'Completed forked analysis',
+      finishedAt: 3_000,
+      updatedAt: 3_000,
+      history: { ...firstHistory, messages: settledMessages, updatedAt: 3_000 }
+    })
+
+    // Stored envelope is compact v2 split-CAS (no inline forkPrefix/forkTools duplication).
+    const rawEnvelopeRow = database.connection
+      .prepare<[string], { history_blob_digest: string }>(
+        'SELECT history_blob_digest FROM subagent_runs WHERE id = ?'
+      )
+      .get('srun-fork-1')
+    const rawEnvelopeJson = eventLog.blobs.getText(rawEnvelopeRow!.history_blob_digest)!
+    expect(JSON.parse(rawEnvelopeJson)).toMatchObject({
+      historyFormatVersion: 2,
+      forkPrefixBlobDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      forkToolsBlobDigest: expect.stringMatching(/^[a-f0-9]{64}$/)
+    })
+
+    // Internal fork handles are never exposed via ArtifactHandleStore.
+    const forkPins = database.connection
+      .prepare<[], { handle: string }>(
+        "SELECT handle FROM artifact_handles WHERE session_id = 'session-1' AND kind = 'subagent_fork_context'"
+      )
+      .all()
+    expect(forkPins).toHaveLength(2)
+    for (const pin of forkPins) {
+      expect(eventLog.artifacts.has('session-1', pin.handle)).toBe(false)
+      expect(eventLog.artifacts.get('session-1', pin.handle)).toBeUndefined()
+    }
+
+    // Both sibling runs hydrate full forkPrefix, forkTools, and messages identically.
+    expect(repo.loadWorkerHistory('srun-fork-1')).toEqual({
+      ...firstHistory,
+      messages: settledMessages,
+      updatedAt: 3_000
+    })
+    expect(repo.loadWorkerHistory('srun-fork-2')).toEqual(secondHistory)
+
+    // Legacy v1 inline history blobs continue to hydrate cleanly.
+    const legacyV1Blob = eventLog.blobs.putJson({
+      runId: 'srun-fork-2',
+      workerId: 'worker-fork-2',
+      role: 'explorer',
+      effectiveContextMode: 'fork',
+      forkPrefix: [{ role: 'user', parts: [{ type: 'text', text: 'Legacy inline fork' }] }],
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Legacy task' }] }],
+      updatedAt: 1_500
+    })
+    database.connection
+      .prepare('UPDATE subagent_runs SET history_blob_digest = ? WHERE id = ?')
+      .run(legacyV1Blob.digest, 'srun-fork-2')
+    expect(repo.loadWorkerHistory('srun-fork-2')).toMatchObject({
+      forkPrefix: [{ role: 'user', parts: [{ type: 'text', text: 'Legacy inline fork' }] }],
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Legacy task' }] }]
+    })
+
+    // Cascading session deletion releases every envelope AND shared forkPrefix/forkTools pin cleanly.
+    database.connection.prepare("DELETE FROM sessions WHERE id = 'session-1'").run()
+    eventLog.blobs.pruneUnreferenced()
+    expect(database.connection.prepare('SELECT COUNT(*) AS count FROM blobs').get()).toEqual({
+      count: 0
+    })
+  })
 })

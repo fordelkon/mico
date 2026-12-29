@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3'
 
+import { prepareCached } from './sqlite-database'
+
 type MvccTxInput = {
   sessionId?: string | null
   actor: string
@@ -69,17 +71,19 @@ function toLeaseRecord(row: LeaseRow): SessionLeaseRecord {
  */
 function beginTx(db: Database.Database, input: MvccTxInput): number {
   const createdAt = input.now ?? Date.now()
-  const result = db
-    .prepare('INSERT INTO mvcc_tx (session_id, actor, op, created_at) VALUES (?, ?, ?, ?)')
-    .run(input.sessionId ?? null, input.actor, input.op, createdAt)
+  const result = prepareCached<[string | null, string, string, number]>(
+    db,
+    'INSERT INTO mvcc_tx (session_id, actor, op, created_at) VALUES (?, ?, ?, ?)'
+  ).run(input.sessionId ?? null, input.actor, input.op, createdAt)
   return Number(result.lastInsertRowid)
 }
 
 /** Returns the current MVCC watermark (`MAX(tx_id)`), or `0` when no transactions exist. */
 function currentTx(db: Database.Database): number {
-  const row = db
-    .prepare<[], { tx_id: number }>('SELECT COALESCE(MAX(tx_id), 0) AS tx_id FROM mvcc_tx')
-    .get()
+  const row = prepareCached<[], { tx_id: number }>(
+    db,
+    'SELECT COALESCE(MAX(tx_id), 0) AS tx_id FROM mvcc_tx'
+  ).get()
   return row ? row.tx_id : 0
 }
 
@@ -122,11 +126,10 @@ class SessionLeaseManager {
   acquire(input: AcquireSessionLeaseInput): SessionLeaseRecord | null {
     const ttlMs = Math.max(1, Math.trunc(input.ttlMs))
     const runAcquire = this.db.transaction((): SessionLeaseRecord | null => {
-      const existing = this.db
-        .prepare<[string, SessionLeaseKind], LeaseRow>(
-          'SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at FROM session_leases WHERE session_id = ? AND lease_kind = ?'
-        )
-        .get(input.sessionId, input.leaseKind)
+      const existing = prepareCached<[string, SessionLeaseKind], LeaseRow>(
+        this.db,
+        'SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at FROM session_leases WHERE session_id = ? AND lease_kind = ?'
+      ).get(input.sessionId, input.leaseKind)
       if (existing && existing.expires_at > input.now) return null
 
       const leaseEpoch = beginTx(this.db, {
@@ -136,17 +139,16 @@ class SessionLeaseManager {
         now: input.now
       })
       const expiresAt = input.now + ttlMs
-      this.db
-        .prepare(
-          `INSERT INTO session_leases (session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at)
-           VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(session_id, lease_kind) DO UPDATE SET
-             owner_id = excluded.owner_id,
-             lease_epoch = excluded.lease_epoch,
-             acquired_at = excluded.acquired_at,
-             expires_at = excluded.expires_at`
-        )
-        .run(input.sessionId, input.leaseKind, input.ownerId, leaseEpoch, input.now, expiresAt)
+      prepareCached<[string, SessionLeaseKind, string, number, number, number]>(
+        this.db,
+        `INSERT INTO session_leases (session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(session_id, lease_kind) DO UPDATE SET
+           owner_id = excluded.owner_id,
+           lease_epoch = excluded.lease_epoch,
+           acquired_at = excluded.acquired_at,
+           expires_at = excluded.expires_at`
+      ).run(input.sessionId, input.leaseKind, input.ownerId, leaseEpoch, input.now, expiresAt)
 
       return {
         sessionId: input.sessionId,
@@ -178,19 +180,17 @@ class SessionLeaseManager {
   renew(input: RenewSessionLeaseInput): SessionLeaseRecord | null {
     const ttlMs = Math.max(1, Math.trunc(input.ttlMs))
     const expiresAt = input.now + ttlMs
-    const result = this.db
-      .prepare(
-        `UPDATE session_leases
-         SET expires_at = ?
-         WHERE session_id = ? AND lease_kind = ? AND owner_id = ? AND lease_epoch = ?`
-      )
-      .run(expiresAt, input.sessionId, input.leaseKind, input.ownerId, input.leaseEpoch)
+    const result = prepareCached<[number, string, SessionLeaseKind, string, number]>(
+      this.db,
+      `UPDATE session_leases
+       SET expires_at = ?
+       WHERE session_id = ? AND lease_kind = ? AND owner_id = ? AND lease_epoch = ?`
+    ).run(expiresAt, input.sessionId, input.leaseKind, input.ownerId, input.leaseEpoch)
     if (!result.changes) return null
-    const row = this.db
-      .prepare<[string, SessionLeaseKind], LeaseRow>(
-        'SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at FROM session_leases WHERE session_id = ? AND lease_kind = ?'
-      )
-      .get(input.sessionId, input.leaseKind)
+    const row = prepareCached<[string, SessionLeaseKind], LeaseRow>(
+      this.db,
+      'SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at FROM session_leases WHERE session_id = ? AND lease_kind = ?'
+    ).get(input.sessionId, input.leaseKind)
     return row ? toLeaseRecord(row) : null
   }
 
@@ -209,9 +209,10 @@ class SessionLeaseManager {
       conditions.push('lease_epoch = ?')
       params.push(input.leaseEpoch)
     }
-    const result = this.db
-      .prepare(`DELETE FROM session_leases WHERE ${conditions.join(' AND ')}`)
-      .run(...params)
+    const result = prepareCached<Array<string | number>>(
+      this.db,
+      `DELETE FROM session_leases WHERE ${conditions.join(' AND ')}`
+    ).run(...params)
     return result.changes > 0
   }
 
@@ -220,13 +221,12 @@ class SessionLeaseManager {
     leaseKind: SessionLeaseKind,
     now: number
   ): SessionLeaseRecord | null {
-    const row = this.db
-      .prepare<[string, SessionLeaseKind, number], LeaseRow>(
-        `SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at
-         FROM session_leases
-         WHERE session_id = ? AND lease_kind = ? AND expires_at > ?`
-      )
-      .get(sessionId, leaseKind, now)
+    const row = prepareCached<[string, SessionLeaseKind, number], LeaseRow>(
+      this.db,
+      `SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at
+       FROM session_leases
+       WHERE session_id = ? AND lease_kind = ? AND expires_at > ?`
+    ).get(sessionId, leaseKind, now)
     return row ? toLeaseRecord(row) : null
   }
 
@@ -244,13 +244,12 @@ class SessionLeaseManager {
     leaseEpoch: number,
     now?: number
   ): SessionLeaseRecord {
-    const row = this.db
-      .prepare<[string, SessionLeaseKind], LeaseRow>(
-        `SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at
-         FROM session_leases
-         WHERE session_id = ? AND lease_kind = ?`
-      )
-      .get(sessionId, leaseKind)
+    const row = prepareCached<[string, SessionLeaseKind], LeaseRow>(
+      this.db,
+      `SELECT session_id, lease_kind, owner_id, lease_epoch, acquired_at, expires_at
+       FROM session_leases
+       WHERE session_id = ? AND lease_kind = ?`
+    ).get(sessionId, leaseKind)
     if (!row) {
       throw new Error(`Session lease "${leaseKind}" is no longer held for session "${sessionId}".`)
     }
@@ -267,7 +266,10 @@ class SessionLeaseManager {
 
   /** Deletes all expired lease rows and returns the number removed. */
   purgeExpired(now: number): number {
-    const result = this.db.prepare('DELETE FROM session_leases WHERE expires_at <= ?').run(now)
+    const result = prepareCached<[number]>(
+      this.db,
+      'DELETE FROM session_leases WHERE expires_at <= ?'
+    ).run(now)
     return result.changes
   }
 }

@@ -55,7 +55,7 @@ function formatSyntheticUntrackedDiff(
 
 async function isFileUntracked(realRoot: string, relativePath: string): Promise<boolean> {
   const statusStdout = await execGit(
-    ['status', '--porcelain=v1', '-z', '-uall', '--', relativePath],
+    ['status', '--porcelain=v1', '-z', '--', relativePath],
     realRoot
   )
   return statusStdout.split('\0').some((record) => record.startsWith('?? '))

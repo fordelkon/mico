@@ -52,9 +52,12 @@ export interface WorkspaceSkillManagerDeps {
   catalogStore: CatalogStore | undefined
 }
 
+const MAX_CACHED_SKILL_SYNC_PROJECTS = 64
+
 export class WorkspaceSkillManager {
   private pendingImport?: PendingSkillImport
   private readonly deps: WorkspaceSkillManagerDeps
+  private readonly lastSyncedFingerprints = new Map<string, string>()
 
   constructor(deps: WorkspaceSkillManagerDeps) {
     this.deps = deps
@@ -303,6 +306,7 @@ export class WorkspaceSkillManager {
     }
 
     clearSkillSnapshotCache()
+    this.lastSyncedFingerprints.delete(request.projectId)
     return {
       skillId,
       trustGrade: validation.trustGrade,
@@ -348,6 +352,7 @@ export class WorkspaceSkillManager {
     // An empty folder is safe to remove. Never delete sibling scripts or references.
     await rmdir(canonicalDir).catch(() => undefined)
     clearSkillSnapshotCache()
+    this.lastSyncedFingerprints.clear()
   }
 
   async resolveSkillOpenPath(
@@ -443,10 +448,20 @@ export class WorkspaceSkillManager {
     snapshot: Awaited<ReturnType<typeof createSkillSnapshot>>
   ): void {
     if (!this.deps.catalogStore) return
-    this.deps.catalogStore.syncSkills(
-      projectId,
-      snapshot.skills.map(toStoredSkillEntry),
-      this.deps.now()
-    )
+    const entries = snapshot.skills.map(toStoredSkillEntry)
+    const fingerprint = entries
+      .map(
+        (entry) =>
+          `${entry.skillId}\0${entry.contentHash}\0${entry.mtimeMs}\0${entry.size}\0${entry.trustGrade}\0${entry.userInvocable ? 1 : 0}\0${entry.disableModelInvocation ? 1 : 0}`
+      )
+      .join('\n')
+    if (this.lastSyncedFingerprints.get(projectId) === fingerprint) return
+    this.deps.catalogStore.syncSkills(projectId, entries, this.deps.now())
+    this.lastSyncedFingerprints.delete(projectId)
+    if (this.lastSyncedFingerprints.size >= MAX_CACHED_SKILL_SYNC_PROJECTS) {
+      const oldest = this.lastSyncedFingerprints.keys().next().value
+      if (oldest !== undefined) this.lastSyncedFingerprints.delete(oldest)
+    }
+    this.lastSyncedFingerprints.set(projectId, fingerprint)
   }
 }

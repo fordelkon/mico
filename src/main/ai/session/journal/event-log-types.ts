@@ -1,4 +1,4 @@
-import { canonicalJson } from '@main/data/canonical-json'
+import { canonicalJsonFromUnknown } from '@main/data/canonical-json'
 import type { CasJsonValue } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type { ProviderUserMessage } from '@mico/coding-agent'
@@ -177,7 +177,7 @@ type TaskProgressLedgerRow = {
 }
 
 function serializeJson(value: CasJsonValue): string {
-  return canonicalJson(z.json().parse(JSON.parse(JSON.stringify(value))))
+  return canonicalJsonFromUnknown(value)
 }
 
 function parseTurnContext(messages: ProviderUserMessage[]): ContextPayload {

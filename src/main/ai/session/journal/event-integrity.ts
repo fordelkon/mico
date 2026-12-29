@@ -1,11 +1,8 @@
 import { createHash } from 'node:crypto'
 
-import { canonicalJson } from '@main/data/canonical-json'
-import type { CasBlobStore } from '@main/data/cas-blob-store'
+import { canonicalJson, canonicalJsonFromUnknown } from '@main/data/canonical-json'
+import type { CasBlobStore, CasJsonValue as JsonValue } from '@main/data/cas-blob-store'
 import type { ProviderUsage } from '@mico/ai-providers'
-import * as z from 'zod'
-
-const IntegrityJsonSchema = z.json()
 
 function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex')
@@ -26,11 +23,8 @@ function readVerifiedBlob(
   blobDigest: string,
   expectedDigest?: string
 ): string {
-  const text = blobs.getText(blobDigest)
+  const text = blobs.getVerifiedText(blobDigest, expectedDigest)
   if (text === undefined) throw new Error('Stored payload blob does not exist.')
-  const actual = digest(text)
-  if (actual !== blobDigest || (expectedDigest !== undefined && actual !== expectedDigest))
-    throw new Error('Runtime event payload digest does not match its stored value.')
   return text
 }
 
@@ -90,15 +84,15 @@ function buildModelStepDigestPayload(input: {
   assistantJson: string
   usage: ProviderUsage | undefined
 }): string {
-  const assistant = IntegrityJsonSchema.parse(JSON.parse(input.assistantJson))
+  const assistant: JsonValue = JSON.parse(input.assistantJson)
   const normalizedUsage = normalizeUsage(input.usage)
   if (normalizedUsage === undefined) {
-    return canonicalJson({ index: input.stepIndex, assistant })
+    return canonicalJsonFromUnknown({ index: input.stepIndex, assistant })
   }
-  return canonicalJson({
+  return canonicalJsonFromUnknown({
     index: input.stepIndex,
     assistant,
-    usage: IntegrityJsonSchema.parse(JSON.parse(JSON.stringify(normalizedUsage)))
+    usage: normalizedUsage
   })
 }
 
@@ -107,11 +101,11 @@ function buildAgentStepDigestPayload(input: {
   assistantJson: string
   continuationPrompt: string | null
 }): string {
-  const assistant = IntegrityJsonSchema.parse(JSON.parse(input.assistantJson))
+  const assistant: JsonValue = JSON.parse(input.assistantJson)
   if (input.continuationPrompt === null) {
-    return canonicalJson({ index: input.stepIndex, assistant })
+    return canonicalJsonFromUnknown({ index: input.stepIndex, assistant })
   }
-  return canonicalJson({
+  return canonicalJsonFromUnknown({
     index: input.stepIndex,
     assistant,
     continuationPrompt: input.continuationPrompt
@@ -127,16 +121,15 @@ function buildToolLedgerDigestPayload(input: {
   resultHandle: string | null
   traceMetaJson: string | null
 }): string {
-  return canonicalJson({
+  const traceMeta: JsonValue = input.traceMetaJson ? JSON.parse(input.traceMetaJson) : null
+  return canonicalJsonFromUnknown({
     stepIndex: input.stepIndex,
     toolCallId: input.toolCallId,
     toolName: input.toolName,
     isError: input.isError,
     resultBlobDigest: input.resultBlobDigest,
     resultHandle: input.resultHandle,
-    traceMeta: input.traceMetaJson
-      ? IntegrityJsonSchema.parse(JSON.parse(input.traceMetaJson))
-      : null
+    traceMeta
   })
 }
 
@@ -145,12 +138,14 @@ function buildToolTraceDigestPayload(input: {
   traceMetaJson: string
   presentationRefJson: string | null
 }): string {
-  return canonicalJson({
+  const traceMeta: JsonValue = JSON.parse(input.traceMetaJson)
+  const presentationRef: JsonValue = input.presentationRefJson
+    ? JSON.parse(input.presentationRefJson)
+    : null
+  return canonicalJsonFromUnknown({
     stepIndex: input.stepIndex,
-    traceMeta: IntegrityJsonSchema.parse(JSON.parse(input.traceMetaJson)),
-    presentationRef: input.presentationRefJson
-      ? IntegrityJsonSchema.parse(JSON.parse(input.presentationRefJson))
-      : null
+    traceMeta,
+    presentationRef
   })
 }
 

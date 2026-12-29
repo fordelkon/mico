@@ -1,6 +1,9 @@
-import type { CasJsonValue } from '@main/data/cas-blob-store'
+import { createHash } from 'node:crypto'
+
+import { canonicalJsonFromUnknown } from '@main/data/canonical-json'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
 import type {
   ApprovalMode,
@@ -37,7 +40,6 @@ import {
 import * as z from 'zod'
 import { readVerifiedBlob } from '../journal/event-integrity'
 import type { SessionEventLog } from '../journal/event-log'
-import { serializeJson } from '../journal/event-log-types'
 
 const EVENT_PAYLOAD_INLINE_MAX_BYTES = 8 * 1024
 
@@ -57,6 +59,25 @@ const SubagentWorkerHistorySnapshotSchema = z.strictObject({
   effectiveContextMode: SubagentContextModeSchema,
   forkPrefix: z.array(z.custom<ChatProviderMessage>()),
   forkTools: z.array(z.custom<ChatProviderTool>()).optional(),
+  forkSessionId: z.string().optional(),
+  forkInputBudgetTokens: z.number().int().nonnegative().optional(),
+  ownedPaths: z.array(z.string()).optional(),
+  verifyCommand: z.string().optional(),
+  messages: z.array(z.custom<ChatProviderMessage>()),
+  updatedAt: z.number().int().nonnegative()
+})
+
+const SubagentWorkerHistoryEnvelopeV2Schema = z.strictObject({
+  historyFormatVersion: z.literal(2),
+  runId: z.string().min(1),
+  workerId: z.string().min(1),
+  role: z.string().min(1),
+  outputFormat: SubagentOutputFormatSchema.optional(),
+  effectiveContextMode: SubagentContextModeSchema,
+  forkPrefix: z.array(z.custom<ChatProviderMessage>()).optional(),
+  forkPrefixBlobDigest: z.string().min(1).optional(),
+  forkTools: z.array(z.custom<ChatProviderTool>()).optional(),
+  forkToolsBlobDigest: z.string().min(1).optional(),
   forkSessionId: z.string().optional(),
   forkInputBudgetTokens: z.number().int().nonnegative().optional(),
   ownedPaths: z.array(z.string()).optional(),
@@ -271,8 +292,36 @@ type SerializableSubagentValue =
   | SubagentWorktreeDiffStat
   | readonly string[]
 
-function toCasJson(value: SerializableSubagentValue): CasJsonValue {
-  return z.json().parse(JSON.parse(JSON.stringify(value)))
+function sha256Text(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex')
+}
+
+function serializeSubagentCanonical(value: SerializableSubagentValue): string {
+  return canonicalJsonFromUnknown(value)
+}
+
+type MemoizedForkSlice<T> = {
+  readonly elements: readonly T[]
+  readonly json: string
+  readonly digest: string
+}
+
+const forkPrefixMemoByRef = new WeakMap<
+  readonly ChatProviderMessage[],
+  MemoizedForkSlice<ChatProviderMessage>
+>()
+const forkToolsMemoByRef = new WeakMap<
+  readonly ChatProviderTool[],
+  MemoizedForkSlice<ChatProviderTool>
+>()
+
+function shallowElementsMatch<T>(left: readonly T[], right: readonly T[]): boolean {
+  if (left === right) return true
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false
+  }
+  return true
 }
 
 type ParsedModelKey = {
@@ -317,13 +366,15 @@ function serializeWorktreeColumns(
     headCommitSha: worktree.headCommit ?? null,
     mergePolicy: worktree.mergePolicy,
     ownedPathsJson:
-      worktree.ownedPaths !== undefined ? serializeJson(toCasJson(worktree.ownedPaths)) : null,
+      worktree.ownedPaths !== undefined ? serializeSubagentCanonical(worktree.ownedPaths) : null,
     touchedFilesJson:
-      worktree.diffStat !== undefined ? serializeJson(toCasJson(worktree.diffStat.paths)) : null,
+      worktree.diffStat !== undefined ? serializeSubagentCanonical(worktree.diffStat.paths) : null,
     diffStatJson:
-      worktree.diffStat !== undefined ? serializeJson(toCasJson(worktree.diffStat)) : null,
+      worktree.diffStat !== undefined ? serializeSubagentCanonical(worktree.diffStat) : null,
     conflictFilesJson:
-      worktree.conflictFiles !== undefined ? serializeJson(toCasJson(worktree.conflictFiles)) : null
+      worktree.conflictFiles !== undefined
+        ? serializeSubagentCanonical(worktree.conflictFiles)
+        : null
   }
 }
 
@@ -443,13 +494,186 @@ function extractStepIndex(payload: JsonObject | undefined): number | null {
   return parsed.success ? parsed.data : null
 }
 
+const MAX_MEMOIZED_FORK_RUNS = 256
+
 /**
  * Owns durable MVCC + CAS persistence for `subagent_runs`, `subagent_events`,
  * and `subagent_steering`, matching `SubagentRunStorePort` for full-history
  * worker resumption, worktree merge/discard auditing, and crash recovery.
  */
 class SubagentRunsRepo {
+  private readonly forkSlicesByRunId = new Map<
+    string,
+    {
+      prefix?: MemoizedForkSlice<ChatProviderMessage>
+      tools?: MemoizedForkSlice<ChatProviderTool>
+    }
+  >()
+
   constructor(private readonly deps: SubagentRunsRepoDependencies) {}
+
+  private ensureSessionPinnedForkBlob(
+    sessionId: string,
+    json: string,
+    digest: string,
+    txId: number,
+    now: number
+  ): string {
+    const db = this.deps.database.connection
+    const handle = `subagent-fork:${digest.slice(0, 32)}`
+    const existingPin = prepareCached<[string, string], { blob_digest: string }>(
+      db,
+      'SELECT blob_digest FROM artifact_handles WHERE session_id = ? AND handle = ?'
+    ).get(sessionId, handle)
+    if (existingPin) return existingPin.blob_digest
+
+    const blob = this.deps.eventLog.blobs.putText(json, {
+      encoding: 'json',
+      txId,
+      now,
+      precomputedDigest: digest
+    })
+    // Register session-scoped ownership without an `artifact_run_links` row so
+    // `ArtifactHandleStore` queries never expose internal fork handles while
+    // `DELETE FROM sessions` cascades `artifact_handles_ad` to decrement `blobs.ref_count`.
+    prepareCached<[string, string, string, number, number, number, number]>(
+      db,
+      `INSERT INTO artifact_handles (
+         session_id, handle, run_id, tool_call_id, tool_name, kind,
+         blob_digest, l0_preview, byte_length, utf16_length,
+         pinned_checkpoint_id, created_tx, created_at
+       ) VALUES (?, ?, NULL, NULL, NULL, 'subagent_fork_context', ?, '', ?, ?, NULL, ?, ?)`
+    ).run(sessionId, handle, blob.digest, blob.rawBytes, blob.utf16Length, txId, now)
+    return blob.digest
+  }
+
+  private resolveMemoizedForkPrefix(
+    runId: string,
+    forkPrefix: readonly ChatProviderMessage[]
+  ): MemoizedForkSlice<ChatProviderMessage> {
+    const byRef = forkPrefixMemoByRef.get(forkPrefix)
+    if (byRef) return byRef
+    const byRun = this.forkSlicesByRunId.get(runId)?.prefix
+    if (byRun && shallowElementsMatch(byRun.elements, forkPrefix)) {
+      forkPrefixMemoByRef.set(forkPrefix, byRun)
+      return byRun
+    }
+    const json = canonicalJsonFromUnknown(forkPrefix)
+    const slice: MemoizedForkSlice<ChatProviderMessage> = {
+      elements: forkPrefix,
+      json,
+      digest: sha256Text(json)
+    }
+    forkPrefixMemoByRef.set(forkPrefix, slice)
+    const current = this.forkSlicesByRunId.get(runId) ?? {}
+    if (
+      !this.forkSlicesByRunId.has(runId) &&
+      this.forkSlicesByRunId.size >= MAX_MEMOIZED_FORK_RUNS
+    ) {
+      const oldest = this.forkSlicesByRunId.keys().next().value
+      if (oldest !== undefined) this.forkSlicesByRunId.delete(oldest)
+    }
+    this.forkSlicesByRunId.set(runId, { ...current, prefix: slice })
+    return slice
+  }
+
+  private resolveMemoizedForkTools(
+    runId: string,
+    forkTools: readonly ChatProviderTool[]
+  ): MemoizedForkSlice<ChatProviderTool> {
+    const byRef = forkToolsMemoByRef.get(forkTools)
+    if (byRef) return byRef
+    const byRun = this.forkSlicesByRunId.get(runId)?.tools
+    if (byRun && shallowElementsMatch(byRun.elements, forkTools)) {
+      forkToolsMemoByRef.set(forkTools, byRun)
+      return byRun
+    }
+    const json = canonicalJsonFromUnknown(forkTools)
+    const slice: MemoizedForkSlice<ChatProviderTool> = {
+      elements: forkTools,
+      json,
+      digest: sha256Text(json)
+    }
+    forkToolsMemoByRef.set(forkTools, slice)
+    const current = this.forkSlicesByRunId.get(runId) ?? {}
+    if (
+      !this.forkSlicesByRunId.has(runId) &&
+      this.forkSlicesByRunId.size >= MAX_MEMOIZED_FORK_RUNS
+    ) {
+      const oldest = this.forkSlicesByRunId.keys().next().value
+      if (oldest !== undefined) this.forkSlicesByRunId.delete(oldest)
+    }
+    this.forkSlicesByRunId.set(runId, { ...current, tools: slice })
+    return slice
+  }
+
+  private storeWorkerHistory(
+    sessionId: string,
+    history: SubagentWorkerHistorySnapshot,
+    txId: number,
+    now: number
+  ): string {
+    const hasForkPrefix = history.forkPrefix.length > 0
+    const hasForkTools = history.forkTools !== undefined && history.forkTools.length > 0
+    if (!hasForkPrefix && !hasForkTools) {
+      const json = canonicalJsonFromUnknown(history)
+      return this.deps.eventLog.blobs.putText(json, { encoding: 'json', txId, now }).digest
+    }
+
+    let forkPrefixBlobDigest: string | undefined
+    if (hasForkPrefix) {
+      const slice = this.resolveMemoizedForkPrefix(history.runId, history.forkPrefix)
+      forkPrefixBlobDigest = this.ensureSessionPinnedForkBlob(
+        sessionId,
+        slice.json,
+        slice.digest,
+        txId,
+        now
+      )
+    }
+
+    let forkToolsBlobDigest: string | undefined
+    if (hasForkTools && history.forkTools !== undefined) {
+      const slice = this.resolveMemoizedForkTools(history.runId, history.forkTools)
+      forkToolsBlobDigest = this.ensureSessionPinnedForkBlob(
+        sessionId,
+        slice.json,
+        slice.digest,
+        txId,
+        now
+      )
+    }
+
+    const envelope: z.infer<typeof SubagentWorkerHistoryEnvelopeV2Schema> = {
+      historyFormatVersion: 2,
+      runId: history.runId,
+      workerId: history.workerId,
+      role: history.role,
+      effectiveContextMode: history.effectiveContextMode,
+      messages: [...history.messages],
+      updatedAt: history.updatedAt
+    }
+    if (history.outputFormat !== undefined) envelope.outputFormat = history.outputFormat
+    if (forkPrefixBlobDigest !== undefined) {
+      envelope.forkPrefixBlobDigest = forkPrefixBlobDigest
+    } else {
+      envelope.forkPrefix = []
+    }
+    if (forkToolsBlobDigest !== undefined) {
+      envelope.forkToolsBlobDigest = forkToolsBlobDigest
+    } else if (history.forkTools !== undefined) {
+      envelope.forkTools = []
+    }
+    if (history.forkSessionId !== undefined) envelope.forkSessionId = history.forkSessionId
+    if (history.forkInputBudgetTokens !== undefined) {
+      envelope.forkInputBudgetTokens = history.forkInputBudgetTokens
+    }
+    if (history.ownedPaths !== undefined) envelope.ownedPaths = [...history.ownedPaths]
+    if (history.verifyCommand !== undefined) envelope.verifyCommand = history.verifyCommand
+
+    const envelopeJson = canonicalJsonFromUnknown(envelope)
+    return this.deps.eventLog.blobs.putText(envelopeJson, { encoding: 'json', txId, now }).digest
+  }
 
   bindBackgroundNotices(
     noticeFor: NonNullable<SubagentRunsRepoDependencies['noticeFor']>
@@ -458,26 +682,34 @@ class SubagentRunsRepo {
   }
 
   pendingNotices(parentRunId: string, policyKey: string): readonly { key: string; text: string }[] {
-    return this.deps.database.connection
-      .prepare<[string, string], { key: string; text: string }>(
-        `SELECT n.settlement_key AS key, n.notice AS text
-           FROM runs AS p
-           JOIN sessions AS s ON s.id = p.session_id AND s.active_branch_id = p.branch_id
-           JOIN subagent_runs AS w ON w.session_id = p.session_id AND w.branch_id = p.branch_id
-           JOIN runs AS origin ON origin.id = w.parent_run_id
-             AND origin.session_id = p.session_id AND origin.branch_id = p.branch_id
-             AND origin.profile_digest = p.profile_digest
-           JOIN subagent_notices AS n ON n.subagent_run_id = w.id
-          WHERE p.id = ? AND p.status = 'running' AND n.policy_key = ?
-            AND n.delivered_by IS NULL AND n.notice IS NOT NULL
-          ORDER BY n.created_tx LIMIT 8`
-      )
-      .all(parentRunId, policyKey)
+    const db = this.deps.database.connection
+    const anyPending = prepareCached<[string], { present: number }>(
+      db,
+      `SELECT 1 AS present FROM subagent_notices
+        WHERE policy_key = ? AND delivered_by IS NULL AND notice IS NOT NULL
+        LIMIT 1`
+    ).get(policyKey)
+    if (!anyPending) return []
+    return prepareCached<[string, string], { key: string; text: string }>(
+      db,
+      `SELECT n.settlement_key AS key, n.notice AS text
+         FROM runs AS p
+         JOIN sessions AS s ON s.id = p.session_id AND s.active_branch_id = p.branch_id
+         JOIN subagent_runs AS w ON w.session_id = p.session_id AND w.branch_id = p.branch_id
+         JOIN runs AS origin ON origin.id = w.parent_run_id
+           AND origin.session_id = p.session_id AND origin.branch_id = p.branch_id
+           AND origin.profile_digest = p.profile_digest
+         JOIN subagent_notices AS n ON n.subagent_run_id = w.id
+        WHERE p.id = ? AND p.status = 'running' AND n.policy_key = ?
+          AND n.delivered_by IS NULL AND n.notice IS NOT NULL
+        ORDER BY n.created_tx LIMIT 8`
+    ).all(parentRunId, policyKey)
   }
 
   /** Called inside the same transaction that records the parent model step or explicit wait. */
   acknowledgeNotices(parentRunId: string, policyKey: string, keys: Iterable<string>): void {
-    const mark = this.deps.database.connection.prepare(
+    const mark = prepareCached<[string, string, string, string]>(
+      this.deps.database.connection,
       `UPDATE subagent_notices SET delivered_by = ?, notice = NULL
         WHERE policy_key = ? AND settlement_key = ? AND delivered_by IS NULL
           AND EXISTS (
@@ -509,7 +741,9 @@ class SubagentRunsRepo {
       let parentSubagentRunId: string | null = null
       if (run.parentRunId !== undefined) {
         const isParentSubagent = Boolean(
-          db.prepare('SELECT 1 FROM subagent_runs WHERE id = ?').get(run.parentRunId)
+          prepareCached<[string]>(db, 'SELECT 1 FROM subagent_runs WHERE id = ?').get(
+            run.parentRunId
+          )
         )
         if (isParentSubagent) {
           parentSubagentRunId = run.parentRunId
@@ -520,13 +754,14 @@ class SubagentRunsRepo {
 
       const historyBlobDigest =
         initialHistory !== undefined
-          ? this.deps.eventLog.blobs.putJson(toCasJson(initialHistory), { txId, now }).digest
+          ? this.storeWorkerHistory(run.sessionId, initialHistory, txId, now)
           : null
 
       const { providerId, modelId } = splitModelKey(run.modelKey)
       const worktree = serializeWorktreeColumns(run.worktree)
 
-      db.prepare(
+      prepareCached(
+        db,
         `INSERT INTO subagent_runs (
            id, session_id, branch_id, parent_run_id, parent_subagent_run_id, parent_tool_call_id,
            worker_id, role, role_name, task_node_id, task, premises_json, state, delegation_depth,
@@ -570,7 +805,7 @@ class SubagentRunsRepo {
         run.title ?? null,
         run.taskNodeId ?? null,
         run.task,
-        run.premises !== undefined ? serializeJson(toCasJson(run.premises)) : null,
+        run.premises !== undefined ? serializeSubagentCanonical(run.premises) : null,
         run.state,
         run.delegationDepth,
         run.contextMode,
@@ -599,7 +834,9 @@ class SubagentRunsRepo {
         run.usage.stepsWithUsage,
         run.summary ?? null,
         run.artifactHandle ?? null,
-        run.structuredOutput !== undefined ? serializeJson(toCasJson(run.structuredOutput)) : null,
+        run.structuredOutput !== undefined
+          ? serializeSubagentCanonical(run.structuredOutput)
+          : null,
         run.error ?? null,
         worktree.worktreeState,
         worktree.worktreePath,
@@ -622,11 +859,10 @@ class SubagentRunsRepo {
         run.finishedAt ?? null
       )
 
-      db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
-        txId,
-        now,
-        run.sessionId
-      )
+      prepareCached<[number, number, string]>(
+        db,
+        'UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?'
+      ).run(txId, now, run.sessionId)
 
       this.deps.eventLog.recordAudit({
         txId,
@@ -655,9 +891,10 @@ class SubagentRunsRepo {
   updateRunProgress(runId: string, update: SubagentRunProgressUpdate): SubagentRunRecord | null {
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
-      const existing = db
-        .prepare<[string], SubagentRunRow>('SELECT * FROM subagent_runs WHERE id = ?')
-        .get(runId)
+      const existing = prepareCached<[string], SubagentRunRow>(
+        db,
+        'SELECT * FROM subagent_runs WHERE id = ?'
+      ).get(runId)
       if (!existing) return null
 
       const now = update.updatedAt
@@ -671,11 +908,11 @@ class SubagentRunsRepo {
       let nextHistoryDigest = existing.history_blob_digest
       let nextVerifyCommand = existing.verify_command
       if (update.history !== undefined) {
-        const stored = this.deps.eventLog.blobs.putJson(toCasJson(update.history), { txId, now })
-        if (existing.history_blob_digest === stored.digest) {
-          this.deps.eventLog.blobs.release(stored.digest)
+        const storedDigest = this.storeWorkerHistory(existing.session_id, update.history, txId, now)
+        if (existing.history_blob_digest === storedDigest) {
+          this.deps.eventLog.blobs.release(storedDigest)
         }
-        nextHistoryDigest = stored.digest
+        nextHistoryDigest = storedDigest
         if (update.history.verifyCommand !== undefined) {
           nextVerifyCommand = update.history.verifyCommand
         }
@@ -705,7 +942,8 @@ class SubagentRunsRepo {
               conflictFilesJson: existing.conflict_files_json
             }
 
-      db.prepare(
+      const updated = prepareCached<unknown[], SubagentRunRow>(
+        db,
         `UPDATE subagent_runs
          SET state = ?,
              approval_mode = ?,
@@ -748,8 +986,9 @@ class SubagentRunsRepo {
              finished_at = ?,
              updated_tx = ?,
              updated_at = ?
-         WHERE id = ?`
-      ).run(
+         WHERE id = ?
+         RETURNING *`
+      ).get(
         update.state ?? existing.state,
         attenuateApprovalMode(existing.approval_mode, update.approvalMode),
         attenuateSandboxMode(existing.sandbox_mode, update.sandboxMode),
@@ -794,9 +1033,6 @@ class SubagentRunsRepo {
         runId
       )
 
-      const updated = db
-        .prepare<[string], SubagentRunRow>('SELECT * FROM subagent_runs WHERE id = ?')
-        .get(runId)
       return updated ? toSubagentRunRecord(updated) : null
     })
   }
@@ -804,9 +1040,10 @@ class SubagentRunsRepo {
   settleRun(runId: string, settlement: SubagentRunSettlement): SubagentRunRecord | null {
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
-      const existing = db
-        .prepare<[string], SubagentRunRow>('SELECT * FROM subagent_runs WHERE id = ?')
-        .get(runId)
+      const existing = prepareCached<[string], SubagentRunRow>(
+        db,
+        'SELECT * FROM subagent_runs WHERE id = ?'
+      ).get(runId)
       if (!existing) return null
 
       const now = settlement.updatedAt
@@ -817,13 +1054,16 @@ class SubagentRunsRepo {
         now
       })
 
-      const historyBlob = this.deps.eventLog.blobs.putJson(toCasJson(settlement.history), {
+      const historyDigest = this.storeWorkerHistory(
+        existing.session_id,
+        settlement.history,
         txId,
         now
-      })
-      if (existing.history_blob_digest === historyBlob.digest) {
-        this.deps.eventLog.blobs.release(historyBlob.digest)
+      )
+      if (existing.history_blob_digest === historyDigest) {
+        this.deps.eventLog.blobs.release(historyDigest)
       }
+      this.forkSlicesByRunId.delete(runId)
 
       const nextWorktree =
         settlement.worktree !== undefined
@@ -841,7 +1081,8 @@ class SubagentRunsRepo {
               conflictFilesJson: existing.conflict_files_json
             }
 
-      db.prepare(
+      const updated = prepareCached<unknown[], SubagentRunRow>(
+        db,
         `UPDATE subagent_runs
          SET state = ?,
              effective_context_mode = ?,
@@ -881,8 +1122,9 @@ class SubagentRunsRepo {
              updated_tx = ?,
              updated_at = ?,
              finished_at = ?
-         WHERE id = ?`
-      ).run(
+         WHERE id = ?
+         RETURNING *`
+      ).get(
         settlement.state,
         settlement.effectiveContextMode ?? existing.effective_context_mode,
         settlement.forkFallbackReason ?? existing.fork_fallback_reason,
@@ -912,11 +1154,11 @@ class SubagentRunsRepo {
         settlement.history.verifyCommand ?? existing.verify_command,
         nextWorktree.diffStatJson,
         nextWorktree.conflictFilesJson,
-        historyBlob.digest,
+        historyDigest,
         settlement.summary !== undefined ? settlement.summary : existing.summary_preview,
         settlement.artifactHandle ?? null,
         settlement.structuredOutput !== undefined
-          ? serializeJson(toCasJson(settlement.structuredOutput))
+          ? serializeSubagentCanonical(settlement.structuredOutput)
           : null,
         settlement.error ?? null,
         txId,
@@ -925,11 +1167,10 @@ class SubagentRunsRepo {
         runId
       )
 
-      db.prepare('UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?').run(
-        txId,
-        now,
-        existing.session_id
-      )
+      prepareCached<[number, number, string]>(
+        db,
+        'UPDATE sessions SET head_tx_id = ?, updated_at = ? WHERE id = ?'
+      ).run(txId, now, existing.session_id)
 
       this.deps.eventLog.recordAudit({
         txId,
@@ -953,14 +1194,12 @@ class SubagentRunsRepo {
         now
       })
 
-      const updated = db
-        .prepare<[string], SubagentRunRow>('SELECT * FROM subagent_runs WHERE id = ?')
-        .get(runId)
       if (!updated) return null
       const run = toSubagentRunRecord(updated)
       const notice = this.deps.noticeFor?.(run)
       if (notice && updated.parent_run_id && updated.parent_subagent_run_id === null) {
-        db.prepare(
+        prepareCached<[string, string, string, string, number]>(
+          db,
           `INSERT INTO subagent_notices
             (settlement_key, subagent_run_id, policy_key, notice, created_tx)
             VALUES (?, ?, ?, ?, ?) ON CONFLICT(settlement_key) DO NOTHING`
@@ -1076,23 +1315,25 @@ class SubagentRunsRepo {
   appendEvent(event: SubagentEventRecord): void {
     this.deps.database.transaction(() => {
       const db = this.deps.database.connection
-      const duplicate = db.prepare('SELECT 1 FROM subagent_events WHERE id = ?').get(event.id)
+      const duplicate = prepareCached<[string]>(
+        db,
+        'SELECT 1 FROM subagent_events WHERE id = ?'
+      ).get(event.id)
       if (duplicate) return
 
-      const seqRow = db
-        .prepare<[string], { last_event_seq: number }>(
-          `UPDATE subagent_runs
-           SET last_event_seq = last_event_seq + 1
-           WHERE id = ?
-           RETURNING last_event_seq`
-        )
-        .get(event.runId)
+      const seqRow = prepareCached<[string], { last_event_seq: number }>(
+        db,
+        `UPDATE subagent_runs
+         SET last_event_seq = last_event_seq + 1
+         WHERE id = ?
+         RETURNING last_event_seq`
+      ).get(event.runId)
       if (!seqRow) return
 
       let payloadJson: string | null = null
       let payloadBlobDigest: string | null = null
       if (event.payload !== undefined) {
-        const serialized = serializeJson(toCasJson(event.payload))
+        const serialized = serializeSubagentCanonical(event.payload)
         if (Buffer.byteLength(serialized, 'utf8') > EVENT_PAYLOAD_INLINE_MAX_BYTES) {
           payloadBlobDigest = this.deps.eventLog.blobs.putText(serialized, {
             encoding: 'json',
@@ -1103,7 +1344,27 @@ class SubagentRunsRepo {
         }
       }
 
-      db.prepare(
+      prepareCached<
+        [
+          string,
+          string,
+          string,
+          number,
+          SubagentEventKind,
+          SubagentRunState | null,
+          string,
+          SubagentRoleId,
+          number | null,
+          string | null,
+          string | null,
+          string | null,
+          string | null,
+          string | null,
+          string | null,
+          number
+        ]
+      >(
+        db,
         `INSERT INTO subagent_events (
            id, subagent_run_id, session_id, seq, kind, state, worker_id, role,
            step_index, tool_call_id, tool_name, approval_id, summary,
@@ -1212,9 +1473,10 @@ class SubagentRunsRepo {
   }
 
   getRun(runId: string): SubagentRunRecord | null {
-    const row = this.deps.database.connection
-      .prepare<[string], SubagentRunRow>('SELECT * FROM subagent_runs WHERE id = ?')
-      .get(runId)
+    const row = prepareCached<[string], SubagentRunRow>(
+      this.deps.database.connection,
+      'SELECT * FROM subagent_runs WHERE id = ?'
+    ).get(runId)
     return row ? toSubagentRunRecord(row) : null
   }
 
@@ -1237,13 +1499,12 @@ class SubagentRunsRepo {
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
-    const rows = this.deps.database.connection
-      .prepare<Array<string | number>, SubagentRunRow>(
-        `SELECT * FROM subagent_runs
-         ${whereClause}
-         ORDER BY created_at ASC, id ASC`
-      )
-      .all(...params)
+    const rows = prepareCached<Array<string | number>, SubagentRunRow>(
+      this.deps.database.connection,
+      `SELECT * FROM subagent_runs
+       ${whereClause}
+       ORDER BY created_at ASC, id ASC`
+    ).all(...params)
     return rows.map(toSubagentRunRecord)
   }
 
@@ -1267,19 +1528,18 @@ class SubagentRunsRepo {
       params.push(Math.floor(options.limit))
     }
 
-    const rows = this.deps.database.connection
-      .prepare<Array<string | number>, SubagentEventRow>(
-        `SELECT e.id, e.subagent_run_id, e.session_id, e.seq, e.kind, e.state,
-                e.worker_id, e.role, r.worker_id AS run_worker_id, r.role AS run_role,
-                e.step_index, e.tool_call_id, e.tool_name, e.approval_id,
-                e.summary, e.payload_json, e.payload_blob_digest, e.created_at
-         FROM subagent_events AS e
-         JOIN subagent_runs AS r ON r.id = e.subagent_run_id
-         WHERE ${conditions.join(' AND ')}
-         ORDER BY e.seq ASC
-         ${limitClause}`
-      )
-      .all(...params)
+    const rows = prepareCached<Array<string | number>, SubagentEventRow>(
+      this.deps.database.connection,
+      `SELECT e.id, e.subagent_run_id, e.session_id, e.seq, e.kind, e.state,
+              e.worker_id, e.role, r.worker_id AS run_worker_id, r.role AS run_role,
+              e.step_index, e.tool_call_id, e.tool_name, e.approval_id,
+              e.summary, e.payload_json, e.payload_blob_digest, e.created_at
+       FROM subagent_events AS e
+       JOIN subagent_runs AS r ON r.id = e.subagent_run_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY e.seq ASC
+       ${limitClause}`
+    ).all(...params)
 
     const blobs = this.deps.eventLog.blobs
     return rows.map((row): SubagentEventRecord => {
@@ -1309,15 +1569,48 @@ class SubagentRunsRepo {
   }
 
   loadWorkerHistory(runId: string): SubagentWorkerHistorySnapshot | null {
-    const row = this.deps.database.connection
-      .prepare<[string], { history_blob_digest: string | null }>(
-        'SELECT history_blob_digest FROM subagent_runs WHERE id = ?'
-      )
-      .get(runId)
+    const row = prepareCached<[string], { history_blob_digest: string | null }>(
+      this.deps.database.connection,
+      'SELECT history_blob_digest FROM subagent_runs WHERE id = ?'
+    ).get(runId)
     if (!row || row.history_blob_digest === null) return null
 
-    const verified = readVerifiedBlob(this.deps.eventLog.blobs, row.history_blob_digest)
-    return SubagentWorkerHistorySnapshotSchema.parse(JSON.parse(verified))
+    const blobs = this.deps.eventLog.blobs
+    const verified = readVerifiedBlob(blobs, row.history_blob_digest)
+    const rawParsed: JsonValue = JSON.parse(verified)
+    const parsedV2 = SubagentWorkerHistoryEnvelopeV2Schema.safeParse(rawParsed)
+    if (parsedV2.success) {
+      const env = parsedV2.data
+      // SAFETY: forkPrefixBlobDigest stores canonical JSON of ChatProviderMessage[] written by storeWorkerHistory.
+      const forkPrefix =
+        env.forkPrefixBlobDigest !== undefined
+          ? (JSON.parse(readVerifiedBlob(blobs, env.forkPrefixBlobDigest)) as ChatProviderMessage[])
+          : (env.forkPrefix ?? [])
+      // SAFETY: forkToolsBlobDigest stores canonical JSON of ChatProviderTool[] written by storeWorkerHistory.
+      const forkTools =
+        env.forkToolsBlobDigest !== undefined
+          ? (JSON.parse(readVerifiedBlob(blobs, env.forkToolsBlobDigest)) as ChatProviderTool[])
+          : env.forkTools
+      const hydrated: z.infer<typeof SubagentWorkerHistorySnapshotSchema> = {
+        runId: env.runId,
+        workerId: env.workerId,
+        role: env.role,
+        effectiveContextMode: env.effectiveContextMode,
+        forkPrefix,
+        messages: env.messages,
+        updatedAt: env.updatedAt
+      }
+      if (env.outputFormat !== undefined) hydrated.outputFormat = env.outputFormat
+      if (forkTools !== undefined) hydrated.forkTools = [...forkTools]
+      if (env.forkSessionId !== undefined) hydrated.forkSessionId = env.forkSessionId
+      if (env.forkInputBudgetTokens !== undefined) {
+        hydrated.forkInputBudgetTokens = env.forkInputBudgetTokens
+      }
+      if (env.ownedPaths !== undefined) hydrated.ownedPaths = [...env.ownedPaths]
+      if (env.verifyCommand !== undefined) hydrated.verifyCommand = env.verifyCommand
+      return SubagentWorkerHistorySnapshotSchema.parse(hydrated)
+    }
+    return SubagentWorkerHistorySnapshotSchema.parse(rawParsed)
   }
 
   recoverInterrupted(sessionId?: string, now?: number): readonly SubagentRunRecord[] {

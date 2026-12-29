@@ -1,5 +1,6 @@
 import type { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { replayToolResults } from '@mico/coding-agent'
 import {
@@ -26,15 +27,14 @@ function verifyTurnSettlementDigests(
   blobs: CasBlobStore,
   turnId: string
 ): void {
-  const rows = database.connection
-    .prepare<[string], ToolLedgerRow>(
-      `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
-              result_blob_digest, result_handle, trace_meta_json,
-              reconciliation_evidence_json, payload_digest, started_seq, started_at
-       FROM tool_ledger
-       WHERE turn_id = ? AND state = 'settled'`
-    )
-    .all(turnId)
+  const rows = prepareCached<[string], ToolLedgerRow>(
+    database.connection,
+    `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
+            result_blob_digest, result_handle, trace_meta_json,
+            reconciliation_evidence_json, payload_digest, started_seq, started_at
+     FROM tool_ledger
+     WHERE turn_id = ? AND state = 'settled'`
+  ).all(turnId)
   for (const row of rows) {
     if (!row.payload_digest)
       throw new Error('Runtime event payload digest does not match its stored value.')
@@ -84,33 +84,31 @@ function replayToolJournalRun(
 ): ChatProviderMessage[] {
   const db = database.connection
   const blobs = log.blobs
-  const stepRows = db
-    .prepare<[string], ModelStepRow>(
-      `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
-              input_tokens, output_tokens, reasoning_tokens,
-              cached_input_tokens, cache_write_tokens, total_tokens,
-              continuation_prompt, payload_digest
-       FROM model_steps
-       WHERE run_id = ?
-       ORDER BY session_sequence ASC`
-    )
-    .all(runId)
+  const stepRows = prepareCached<[string], ModelStepRow>(
+    db,
+    `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
+            input_tokens, output_tokens, reasoning_tokens,
+            cached_input_tokens, cache_write_tokens, total_tokens,
+            continuation_prompt, payload_digest
+     FROM model_steps
+     WHERE run_id = ?
+     ORDER BY session_sequence ASC`
+  ).all(runId)
 
   const hasAccepted = stepRows.some((row) => row.source_kind === 'model_step')
   if (!hasAccepted) {
     return log.getRunReplaySteps(runId)
   }
 
-  const ledgerRows = db
-    .prepare<[string], ToolLedgerRow>(
-      `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
-              result_blob_digest, result_handle, trace_meta_json,
-              reconciliation_evidence_json, payload_digest, started_seq, started_at
-       FROM tool_ledger
-       WHERE run_id = ?
-       ORDER BY step_index ASC, call_ordinal ASC`
-    )
-    .all(runId)
+  const ledgerRows = prepareCached<[string], ToolLedgerRow>(
+    db,
+    `SELECT step_index, tool_call_id, call_ordinal, tool_name, state, is_error,
+            result_blob_digest, result_handle, trace_meta_json,
+            reconciliation_evidence_json, payload_digest, started_seq, started_at
+     FROM tool_ledger
+     WHERE run_id = ?
+     ORDER BY step_index ASC, call_ordinal ASC`
+  ).all(runId)
 
   const settledByKey = new Map<string, ChatProviderToolResultPart>()
   const startedKeys = new Set<string>()
@@ -202,14 +200,13 @@ function replayToolJournalRun(
     }
   }
 
-  const steeringRows = db
-    .prepare<[string], AppliedSteeringRow>(
-      `SELECT session_id, id, request_id, text, applied_seq, payload_digest
-       FROM turn_steering
-       WHERE run_id = ? AND status = 'applied' AND applied_seq IS NOT NULL
-       ORDER BY applied_seq ASC`
-    )
-    .all(runId)
+  const steeringRows = prepareCached<[string], AppliedSteeringRow>(
+    db,
+    `SELECT session_id, id, request_id, text, applied_seq, payload_digest
+     FROM turn_steering
+     WHERE run_id = ? AND status = 'applied' AND applied_seq IS NOT NULL
+     ORDER BY applied_seq ASC`
+  ).all(runId)
 
   const timeline: TimelineEntry[] = []
   for (const row of stepRows) {

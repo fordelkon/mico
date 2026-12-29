@@ -66,6 +66,7 @@ type PreparedStepContextProjection = {
   readonly providerId: string
   readonly userPromptPreview: string
   readonly manifestJson: string
+  readonly manifestDigest: string
   readonly referencedBlobs: ReadonlyMap<string, PreparedReferencedBlob>
   readonly estimatedInputTokens: number
   readonly budgetTokens: number | null
@@ -99,6 +100,33 @@ type RecordStepContextProjectionOptions = {
 type TruncatedPreviewText = {
   readonly text: string
   readonly truncated: boolean
+}
+
+type SerializedProjectionTools = {
+  readonly json: string
+  readonly digest: string
+}
+
+const memoizedToolsByRef = new WeakMap<
+  readonly ContextProjectionTool[],
+  SerializedProjectionTools
+>()
+let lastSerializedTools: SerializedProjectionTools | undefined
+
+function serializeProjectionTools(
+  tools: readonly ContextProjectionTool[]
+): SerializedProjectionTools {
+  const byRef = memoizedToolsByRef.get(tools)
+  if (byRef) return byRef
+  const json = JSON.stringify(tools)
+  const digest =
+    lastSerializedTools && lastSerializedTools.json === json
+      ? lastSerializedTools.digest
+      : sha256Text(json)
+  const entry: SerializedProjectionTools = { json, digest }
+  memoizedToolsByRef.set(tools, entry)
+  lastSerializedTools = entry
+  return entry
 }
 
 function sha256Text(text: string): string {
@@ -170,10 +198,10 @@ function prepareStepContextProjection(
 
   let toolsBlobDigest: string | undefined
   if (snapshot.tools.length > 0) {
-    const toolsJson = JSON.stringify(snapshot.tools)
-    toolsBlobDigest = sha256Text(toolsJson)
+    const serializedTools = serializeProjectionTools(snapshot.tools)
+    toolsBlobDigest = serializedTools.digest
     if (!referencedBlobs.has(toolsBlobDigest)) {
-      referencedBlobs.set(toolsBlobDigest, { text: toolsJson, encoding: 'json' })
+      referencedBlobs.set(toolsBlobDigest, { text: serializedTools.json, encoding: 'json' })
     }
   }
 
@@ -211,6 +239,7 @@ function prepareStepContextProjection(
       ? snapshot.pipeline.calibrationFactor
       : null
 
+  const manifestJson = JSON.stringify(manifest)
   return {
     runId: context.runId,
     stepIndex,
@@ -218,7 +247,8 @@ function prepareStepContextProjection(
     modelId,
     providerId,
     userPromptPreview: snapshot.userPromptPreview,
-    manifestJson: JSON.stringify(manifest),
+    manifestJson,
+    manifestDigest: sha256Text(manifestJson),
     referencedBlobs,
     estimatedInputTokens: snapshot.measurement.estimatedInputTokens,
     budgetTokens: snapshot.measurement.applicationInputBudgetTokens ?? null,

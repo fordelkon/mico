@@ -1,6 +1,7 @@
 import type { CasBlobStore } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
 import type { ContextProjectionSnapshot } from '@mico/protocol/schemas'
 import type { RunRow } from '../journal/event-log'
 import {
@@ -42,26 +43,63 @@ function recordStepContextProjection(
     op: 'record_step_context_projection',
     now
   })
-  const existing = db
-    .prepare<[string, number], { projection_blob_digest: string }>(
-      'SELECT projection_blob_digest FROM model_step_projections WHERE run_id = ? AND step_index = ?'
-    )
-    .get(run.id, stepIndex)
+  const existing = prepareCached<[string, number], { projection_blob_digest: string }>(
+    db,
+    'SELECT projection_blob_digest FROM model_step_projections WHERE run_id = ? AND step_index = ?'
+  ).get(run.id, stepIndex)
 
   let deletedOldRefs = 0
   if (existing) {
-    deletedOldRefs = db
-      .prepare('DELETE FROM projection_blob_refs WHERE run_id = ? AND step_index = ?')
-      .run(run.id, stepIndex).changes
+    deletedOldRefs = prepareCached<[string, number]>(
+      db,
+      'DELETE FROM projection_blob_refs WHERE run_id = ? AND step_index = ?'
+    ).run(run.id, stepIndex).changes
   }
 
   const manifestBlob = blobs.putText(prepared.manifestJson, {
     encoding: 'json',
     txId,
-    now
+    now,
+    precomputedDigest: prepared.manifestDigest
   })
 
-  db.prepare(
+  prepareCached<
+    [
+      string,
+      number,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      number,
+      number | null,
+      number | null,
+      number | null,
+      string | null,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      number | null,
+      0 | 1,
+      string | null,
+      string | null,
+      string | null,
+      number | null,
+      0 | 1,
+      0 | 1,
+      0 | 1,
+      number,
+      number
+    ]
+  >(
+    db,
     `INSERT INTO model_step_projections (
        run_id, step_index, session_id, turn_id, projection_blob_digest,
        model_id, provider_id, user_prompt_preview,
@@ -144,14 +182,16 @@ function recordStepContextProjection(
   }
 
   if (prepared.referencedBlobs.size > 0) {
-    const insertRef = db.prepare(
+    const insertRef = prepareCached<[string, number, string]>(
+      db,
       'INSERT INTO projection_blob_refs (run_id, step_index, blob_digest) VALUES (?, ?, ?)'
     )
-    for (const entry of prepared.referencedBlobs.values()) {
+    for (const [blobDigest, entry] of prepared.referencedBlobs.entries()) {
       const refBlob = blobs.putText(entry.text, {
         encoding: entry.encoding,
         txId,
-        now
+        now,
+        precomputedDigest: blobDigest
       })
       insertRef.run(run.id, stepIndex, refBlob.digest)
     }
@@ -161,26 +201,24 @@ function recordStepContextProjection(
     1,
     Math.floor(options.maxRetainedSteps ?? MAX_STORED_PROJECTION_STEPS)
   )
-  const countRow = db
-    .prepare<[string], { count: number }>(
-      'SELECT COUNT(*) AS count FROM model_step_projections WHERE session_id = ?'
-    )
-    .get(run.session_id)
+  const countRow = prepareCached<[string], { count: number }>(
+    db,
+    'SELECT COUNT(*) AS count FROM model_step_projections WHERE session_id = ?'
+  ).get(run.session_id)
   let prunedSteps = 0
   if (countRow && countRow.count > maxRetained) {
-    prunedSteps = db
-      .prepare(
-        `DELETE FROM model_step_projections
-         WHERE session_id = ?
-           AND rowid NOT IN (
-             SELECT rowid
-             FROM model_step_projections
-             WHERE session_id = ?
-             ORDER BY created_at DESC, created_tx DESC, step_index DESC
-             LIMIT ?
-           )`
-      )
-      .run(run.session_id, run.session_id, maxRetained).changes
+    prunedSteps = prepareCached<[string, string, number]>(
+      db,
+      `DELETE FROM model_step_projections
+       WHERE session_id = ?
+         AND rowid NOT IN (
+           SELECT rowid
+           FROM model_step_projections
+           WHERE session_id = ?
+           ORDER BY created_at DESC, created_tx DESC, step_index DESC
+           LIMIT ?
+         )`
+    ).run(run.session_id, run.session_id, maxRetained).changes
   }
 
   if (
