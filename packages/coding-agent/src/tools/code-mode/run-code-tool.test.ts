@@ -175,6 +175,111 @@ describe('RunCode unified Code Mode tool', () => {
     expect(result.trace.details).toMatchObject({ mutatedWorkspace: false })
   })
 
+  it('user resumes an assignment when using Code Mode, then the bridge preserves identity and rejects stale instructions', async () => {
+    const cwd = await createTemporaryWorkspace('mico-code-agent-resume-')
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('First'), fauxResponse('Second'), fauxResponse('Rechecked')]
+    })
+    const registry = createWorkspaceTools(cwd, {
+      codeMode: { loadout: 'code-only' },
+      subagents: { provider, managedDelegation: true, coordination: true }
+    })
+    const result = await registry.execute(
+      {
+        toolCallId: 'resume',
+        toolName: 'RunCode',
+        input: {
+          code: `
+            const spawn = await describe('agents.spawn')
+            const fields = Object.keys(spawn.inputSchema.properties.agents.items.properties)
+            const { runs } = await agents.spawn({ agents: [
+              { key: 'source', task: 'Inspect the contract.' },
+              { key: 'tests', shareFrom: ['source'], task: 'Check coverage.' }
+            ] })
+            const { runId, assignmentId, key } = runs[1]
+            const next = await agents.send({
+              runId, assignmentId, intent: 'resume', message: 'Check the regression.', wait: true
+            })
+            const waited = await agents.wait({ runIds: [runId] })
+            const listed = (await agents.list()).find(run => run.runId === runId)
+            try {
+              await agents.send({ runId, assignmentId, intent: 'resume', message: 'Stale work.' })
+            } catch (error) {
+              return { key, assignmentId, fields, next, waited: waited.completed[0].assignmentId,
+                listed: listed.assignmentId, error: String(error) }
+            }
+          `
+        }
+      },
+      new AbortController().signal
+    )
+    expect(result.result.isError).toBe(false)
+    const { key, assignmentId, fields, next, waited, listed, error } = JSON.parse(
+      result.result.output
+    )
+    expect(fields).toEqual(expect.arrayContaining(['key', 'shareFrom']))
+    expect(key).toBe('tests')
+    expect(assignmentId).toEqual(expect.any(String))
+    expect(next).toMatchObject({
+      assignmentId: expect.any(String),
+      delivery: 'resumed',
+      summary: 'Rechecked'
+    })
+    expect(next.assignmentId).not.toBe(assignmentId)
+    expect(waited).toBe(next.assignmentId)
+    expect(listed).toBe(next.assignmentId)
+    expect(error).toMatch(/assignment has changed/i)
+    expect(provider.getState().callCount).toBe(3)
+  })
+
+  it.each([
+    { policy: 'legacy', coordination: false },
+    { policy: 'restricted', coordination: true },
+    { policy: 'foreground', coordination: true, foregroundOnly: true },
+    { policy: 'reviewed', coordination: true, onAfterDelegate: () => undefined }
+  ])(
+    'user inspects agent tools when running a $policy session, then every SDK view hides live coordination',
+    async ({ policy, ...limits }) => {
+      const cwd = await createTemporaryWorkspace('mico-code-agent-discovery-')
+      const restricted = policy === 'restricted'
+      const registry = createWorkspaceTools(cwd, {
+        codeMode: { loadout: 'code-only' },
+        excludeTools: restricted ? ['SendAgent'] : [],
+        subagents: { coordinator: createAgentPort(), managedDelegation: true, ...limits }
+      })
+      const result = await registry.execute(
+        {
+          toolCallId: 'discovery',
+          toolName: 'RunCode',
+          input: {
+            code: `
+            const disabled = /shareFrom|followUp|"inform"|MessageParent/
+            const methods = await describe('agents')
+            return {
+              spawn: methods.methods.some(({ name }) => name === 'agents.spawn'),
+              send: methods.methods.some(({ name }) => name === 'agents.send'),
+              full: disabled.test(await api()),
+              namespace: disabled.test(await api('agents')),
+              details: disabled.test(JSON.stringify(await describe(['agents.spawn', 'agents.send']))),
+              search: disabled.test(JSON.stringify(await searchTools('', { namespace: 'agents' })))
+            }
+          `
+          }
+        },
+        new AbortController().signal
+      )
+      expect(result.result.isError).toBe(false)
+      expect(JSON.parse(result.result.output)).toEqual({
+        spawn: true,
+        send: !restricted,
+        full: false,
+        namespace: false,
+        details: false,
+        search: false
+      })
+    }
+  )
+
   it.each(['array', 'quoted array'])(
     'user mixes workers when batching with %s, then the run is marked as mutating',
     async (encoding) => {

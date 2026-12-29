@@ -280,8 +280,7 @@ available for its referenced resources within this request.
 If relevant, report diagnostics with their source and remediation. Repair owning files only
 within the user's authorized scope. Start a new turn to refresh discovery.`
 
-const SUBAGENT_POLICY = `Keep small lookups, single-file fixes, and blocking critical-path steps local. Proactively delegate independent investigations, audits, or verification across disjoint modules in one batch when parallel execution saves time or context; respect requests to work alone.
-Give each worker a distinct scope and acceptance check, avoid duplicate work, verify evidence before accepting results, and finish only when requested outcomes are verified.`
+const SUBAGENT_POLICY = `Keep small lookups, single-file fixes, and blocking critical-path steps local. Proactively delegate independent investigations, audits, or verification across disjoint modules in one batch when parallel execution saves time or context. Respect requests to work alone.`
 
 type BuildCodeModePolicyOptions = {
   readonly hasMcp?: boolean

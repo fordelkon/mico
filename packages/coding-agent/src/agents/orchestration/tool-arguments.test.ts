@@ -9,13 +9,15 @@ import { InMemorySubagentRunStore } from './memory-store'
 
 afterEach(removeTemporaryPaths)
 
-async function createRegistry(managedDelegation = false) {
+async function createRegistry(managedDelegation = false, coordination = false) {
   const cwd = await createTemporaryWorkspace('mico-agent-arguments-')
   const store = new InMemorySubagentRunStore()
   const provider = createFauxChatProvider({
     responses: [fauxResponse('First report'), fauxResponse('Second report')]
   })
-  const registry = createWorkspaceTools(cwd, { subagents: { provider, store, managedDelegation } })
+  const registry = createWorkspaceTools(cwd, {
+    subagents: { provider, store, managedDelegation, coordination }
+  })
   const { signal } = new AbortController()
   function call(toolName: string, input: JsonObject) {
     return registry.execute({ toolName, input, toolCallId: toolName }, signal)
@@ -182,6 +184,41 @@ describe('Subagent tool arguments', () => {
     expect(spawn?.inputSchema).toMatchObject({
       properties: { agents: { type: 'array' }, background: { type: 'boolean' } }
     })
+    expect(JSON.stringify(spawn?.inputSchema)).not.toContain('"shareFrom"')
+    const send = registry.definitions.find((tool) => tool.name === 'SendAgent')
+    expect(JSON.stringify(send?.inputSchema)).not.toMatch(/"(intent|assignmentId|followUp)"/)
+  })
+
+  it('user subscribes when model arguments are quoted, then the right assignments are identified', async () => {
+    const { call, registry, store } = await createRegistry(true, true)
+    const spawn = registry.definitions.find((tool) => tool.name === 'SpawnAgent')
+    expect(JSON.stringify(spawn?.inputSchema)).toContain('"shareFrom"')
+    const send = registry.definitions.find((tool) => tool.name === 'SendAgent')
+    expect(send?.inputSchema).toMatchObject({
+      properties: {
+        assignmentId: { type: 'string' },
+        intent: { enum: ['inform', 'steer', 'ask', 'reply', 'resume'] },
+        followUp: { type: 'boolean' }
+      }
+    })
+    const launched = await call('SpawnAgent', {
+      agents: JSON.stringify([
+        { task: 'Inspect the contract', key: 'api', shareFrom: null },
+        { task: 'Review clients', key: 'clients', shareFrom: '["api"]' }
+      ])
+    })
+    const runs = store.listRuns()
+    expect(runs).toHaveLength(2)
+    const entries = runs.map(({ runId, assignmentId }) => ({ runId, assignmentId }))
+    expect(entries[0].assignmentId).not.toBe(entries[1].assignmentId)
+    expect(launched.trace.details).toMatchObject({
+      runs: [
+        { key: 'api', ...entries[0] },
+        { key: 'clients', ...entries[1] }
+      ]
+    })
+    const waited = await call('WaitAgents', { runIds: runs.map(({ runId }) => runId) })
+    expect(waited.trace.details).toMatchObject({ completed: entries })
   })
 
   it('user delegates when write paths are quoted, then approval covers the real scope', async () => {
@@ -214,9 +251,9 @@ describe('Subagent tool arguments', () => {
   })
 
   it('user follows up when controls contain quoted values, then both calls return reports', async () => {
-    const { store, call } = await createRegistry()
+    const { store, call } = await createRegistry(false, true)
     await call('SpawnAgent', { task: 'Inspect' })
-    const [{ runId }] = store.listRuns()
+    const [{ runId, assignmentId }] = store.listRuns()
     const waited = await call('WaitAgents', {
       runIds: JSON.stringify([runId]),
       mode: null,
@@ -226,11 +263,19 @@ describe('Subagent tool arguments', () => {
     const resumed = await call('SendAgent', {
       runId,
       message: 'Review',
+      intent: 'resume',
+      assignmentId: assignmentId ?? null,
+      followUp: 'false',
       replyTo: null,
       wait: 'true',
       timeoutMs: '5000'
     })
-    expect(resumed.trace.details).toMatchObject({ runId, summary: 'Second report' })
+    expect(resumed.trace.details).toMatchObject({
+      runId,
+      assignmentId: expect.any(String),
+      summary: 'Second report'
+    })
+    expect(store.getRun(runId)?.assignmentId).not.toBe(assignmentId)
   })
 
   it.each<[string, JsonObject, string]>([

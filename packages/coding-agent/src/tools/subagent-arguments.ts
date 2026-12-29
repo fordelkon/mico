@@ -21,6 +21,7 @@ function prepareFields(raw: JsonObject, fields: readonly string[]): JsonObject {
       case 'agents':
       case 'ownedPaths':
       case 'premises':
+      case 'shareFrom':
       case 'runIds': {
         const parsed = parseStructuredJson(text.data)
         if (Array.isArray(parsed)) result[key] = parsed
@@ -32,6 +33,7 @@ function prepareFields(raw: JsonObject, fields: readonly string[]): JsonObject {
         break
       case 'background':
       case 'detached':
+      case 'followUp':
       case 'wait':
         if (text.data === 'true' || text.data === 'false') result[key] = text.data === 'true'
         break
@@ -41,6 +43,8 @@ function prepareFields(raw: JsonObject, fields: readonly string[]): JsonObject {
 }
 
 const spawnOptions = [
+  'key',
+  'shareFrom',
   'role',
   'title',
   'taskNodeId',
@@ -91,7 +95,7 @@ function prepareWaitArguments(raw: JsonObject): JsonObject {
 }
 
 function prepareSendArguments(raw: JsonObject): JsonObject {
-  return prepareFields(raw, ['replyTo', 'wait', 'timeoutMs'])
+  return prepareFields(raw, ['assignmentId', 'intent', 'followUp', 'replyTo', 'wait', 'timeoutMs'])
 }
 
 function prepareStopArguments(raw: JsonObject): JsonObject {

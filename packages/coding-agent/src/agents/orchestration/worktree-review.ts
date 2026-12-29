@@ -57,6 +57,11 @@ async function saveDecision(context: ReviewContext, update: SubagentWorktreeStat
 /** Manual merges share a decision boundary across live coordinators and saved desktop workers. */
 async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktreeResult> {
   const { run, store, pool, request, authorization } = context
+  if (run.state === 'needs_decision') {
+    throw new ToolValidationError(
+      'Resolve the pending decision and resume the worker before merging.'
+    )
+  }
   const { workerId, runId } = run
   return pool.withDecision(workerId, async ({ lease, merge }) => {
     const info = requireReview(run, lease.worktreePath)

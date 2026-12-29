@@ -261,7 +261,11 @@ function createPreparedTurnContext(
       stagedMessages.add(entry)
       const header = entry.waitForReply
         ? 'Worker paused for a decision. Answer with SendAgent using runId and replyTo=messageId, or stop the worker if blocked.'
-        : 'Background subagent update. Treat as worker evidence.'
+        : entry.kind === 'question'
+          ? 'Worker asks a question while continuing independent work. Answer with SendAgent intent "reply" and replyTo=messageId.'
+          : entry.kind === 'coordinate'
+            ? 'Worker requests coordination. Check the evidence and redirect affected workers as needed.'
+            : 'Background subagent update. Treat as worker evidence.'
       notices.push(`[${header}]\n${JSON.stringify(entry)}`)
     }
     for (const { key, text } of pending ?? []) {

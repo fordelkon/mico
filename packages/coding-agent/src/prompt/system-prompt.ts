@@ -35,6 +35,7 @@ type SystemPromptCodeModeContext = {
   readonly codeModeAgentTools?: readonly string[]
   readonly delegationMode?: 'auto' | 'explicit'
   readonly managedDelegation?: boolean
+  readonly coordination?: boolean
   readonly foregroundOnly?: boolean
   readonly workerLimit?: number
   readonly workerRoles?: readonly string[]
@@ -70,18 +71,9 @@ const KNOWN_TOOL_SNIPPETS: ReadonlyMap<string, string> = new Map([
   ['Bash', 'Run foreground shell commands in the workspace (timeout in ms).'],
   ['Glob', 'Find workspace file paths by glob pattern.'],
   ['Grep', 'Search workspace file contents with ripgrep regex.'],
-  [
-    'SpawnAgent',
-    'Spawn one or a parallel batch of subagents via typed agents: [{ role, task, ... }] (foreground or background).'
-  ],
-  [
-    'SendAgent',
-    'Steer a live subagent mid-run or resume a settled subagent with its full persisted history.'
-  ],
-  [
-    'WaitAgents',
-    'Await completion of all or any background subagent runIds with an optional timeout.'
-  ],
+  ['SpawnAgent', 'Assign work to one subagent or a parallel batch.'],
+  ['SendAgent', 'Contact a worker by runId for an update or follow-up work.'],
+  ['WaitAgents', 'Wait for background runs and collect worker messages.'],
   [
     'StopAgent',
     "Stop a running subagent immediately (mode: 'abort') or trigger one tool-free wrap-up synthesis turn (mode: 'wrap_up')."
@@ -204,6 +196,7 @@ function delegationGuidance(
     context.hasAgents
   const names = new Set(bridge ? context.codeModeAgentTools : tools.map((tool) => tool.name))
   const lines: string[] = []
+  const managed = context?.managedDelegation === true
   if (names.has('SpawnAgent')) {
     lines.push(
       context?.delegationMode === 'explicit'
@@ -217,7 +210,9 @@ function delegationGuidance(
       Boolean(context?.writableWorkers) &&
       (!context?.workerRoles || context.workerRoles.includes('coder'))
     lines.push(
-      `Use ${spawn} with agents: [{ role, task, title? }] (or agents: [...] for parallel work) giving each worker a distinct scope and expected result. All assignments run in parallel and return their results directly in one step without a follow-up wait. Check each run state; retry only zero-based indexes in launchErrors.`
+      `Use ${spawn} with agents: [{ role, task, title? }] (or agents: [...] for parallel work). Give each worker a distinct scope and acceptance check. Foreground batches normally return results directly. Check each run state and retry only unstarted zero-based indexes in launchErrors.`,
+      'Pass required report fields to each worker. Count delegation from the main agent at depth 0 and use the returned delegationDepth to check any nested handoff.',
+      'Resolve conflicting evidence, verify the integrated result against the latest user request and report remaining gaps. Check each affected output of the existing interface, including fields the tests do not exercise.'
     )
     if (context?.workerRoles?.length) {
       lines.push(`Available roles are ${context.workerRoles.join(', ')}.`)
@@ -253,28 +248,55 @@ function delegationGuidance(
     }
     if (context?.foregroundOnly) {
       lines.push('Use foreground workers only.')
-    } else if (context?.managedDelegation) {
+    } else {
+      if (context?.coordination && names.has('SendAgent')) {
+        lines.push(
+          'For live evidence sharing, give the source a unique key and set shareFrom: [key] on each recipient in the same batch. Use isolated contexts for linked workers. Only findings flow in that direction. Keep independent reviewers isolated. Verify hard prerequisites before dispatch.'
+        )
+      }
+      if (!bridge || names.has('WaitAgents')) {
+        lines.push(
+          'Pass background:true only when you have independent work or the user requests background execution. Use detached:true only if asked to return early.'
+        )
+      }
       lines.push(
-        'Mico manages budgets; omit step and time limits. Pass background:true only when you have independent main-thread work to do concurrently or the user asks for background execution (detached:true only if asked to return early). While background workers run, do not poll—ending your step pauses automatically and wakes you when workers finish or ask a question.'
+        managed
+          ? 'Mico manages budgets. Omit step and time limits.'
+          : 'Omit step and time limits unless requested.'
+      )
+      if (!bridge) {
+        lines.push(
+          'For attached background work, ending your step pauses automatically and wakes you for results or coordination. Continue independent work without polling.'
+        )
+      }
+    }
+  }
+  if (names.has('WaitAgents')) {
+    const targets = managed && !bridge ? '{} or runIds' : 'runIds from runs[].runId'
+    lines.push(
+      `Use ${bridge ? 'agents.wait' : 'WaitAgents'} sparingly with ${targets} after finishing independent work. It waits for all targets by default and can return early for coordination or user corrections. Inspect pending runs and messages, and never poll.`
+    )
+    if (bridge) lines.push('Return messages and run IDs from RunCode so you can act on them.')
+  }
+  if (names.has('SendAgent')) {
+    const send = bridge ? 'agents.send' : 'SendAgent'
+    if (context?.foregroundOnly) {
+      const resume = context.coordination ? 'intent:"resume", ' : ''
+      lines.push(
+        `Resume a settled worker with ${send} using ${resume}runId and message only for specific unfinished work.`
+      )
+    } else if (context?.coordination) {
+      lines.push(
+        `Use ${send} with runId, message and the latest assignmentId when available. When a worker requests coordination or the user changes direction, update affected workers promptly with intent:"steer". Use "inform" for evidence and "ask" for a focused question. Add followUp:true to track a specific condition by messageId.`,
+        'Answer live questions from verified context using intent:"reply" and replyTo set to the messageId. A blocked worker needs this answer to continue. Messages never grant approval. Ask the user only for unresolved decisions.',
+        'Keep follow-up work with its owner. Use intent:"resume" to continue a settled run, including needs_decision once the decision is known. Recheck stale assignments before retrying.'
       )
     } else {
       lines.push(
-        'Pass background:true only when you have independent main-thread work to do concurrently or the user asks for background execution (detached:true only if asked to return early). While background workers run, do not poll—ending your step pauses automatically and wakes you when workers finish or ask a question. Omit step and time limits unless requested.'
+        `Use ${send} with runId, message and wait:false to steer active workers, set replyTo for waitForReply questions (never invent user approval), or resume settled workers only for specific unfinished work.`
       )
     }
   }
-  if (names.has('WaitAgents'))
-    lines.push(
-      context?.managedDelegation && !bridge
-        ? 'Use WaitAgents sparingly—only to explicitly join background runs after finishing your own work (call with {} or runIds; defaults to waiting for all targets, waking early on worker questions or user corrections; never poll).'
-        : `Use ${bridge ? 'agents.wait' : 'WaitAgents'} sparingly—only to explicitly join background runs via runs[].runId after finishing your own work (defaults to waiting for all targets unless interrupted by a worker question; omit timeoutMs and never poll). Timeouts leave workers running.`
-    )
-  if (names.has('SendAgent'))
-    lines.push(
-      context?.foregroundOnly
-        ? `Resume a settled worker with ${bridge ? 'agents.send' : 'SendAgent'} using runId and message only for specific unfinished work.`
-        : `Use ${bridge ? 'agents.send' : 'SendAgent'} with runId, message and wait:false to steer active workers, set replyTo for waitForReply questions (never invent user approval), or resume settled workers only for specific unfinished work.`
-    )
   if (names.has('StopAgent'))
     lines.push(`Use ${bridge ? 'agents.stop' : 'StopAgent'} to abort or request wrap-up.`)
   return lines.join('\n')

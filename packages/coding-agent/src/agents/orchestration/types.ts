@@ -39,6 +39,7 @@ import type { WorktreePool, WorktreeWorkerBashOperationsOptions } from '../isola
 const DEFAULT_MAX_DELEGATION_DEPTH = 2
 const DEFAULT_MAX_ACTIVE_WORKERS = DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS
 const DEFAULT_MAX_OUTPUT_TOKENS = 32_000
+const MAX_PEER_FINDINGS = 8
 const DEFAULT_FORK_STAGGER_MS = 1_500
 const DEFAULT_SOFT_WARNING_RATIO = 0.8
 const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.85
@@ -196,6 +197,20 @@ interface SubagentRunOutcome {
   readonly compactionsPerformed: number
 }
 
+interface WorkerFinding {
+  readonly messageId: string
+  readonly fromRunId: string
+  readonly fromKey: string
+  readonly message: string
+  readonly references?: readonly string[]
+}
+
+interface WorkerCoordinationHandle {
+  takeFindings(): readonly WorkerFinding[]
+  included(ids: readonly string[]): void
+  needsDecision(): boolean
+}
+
 interface SteeringMessageItem {
   readonly id: string
   readonly message: string
@@ -289,6 +304,10 @@ interface SubagentCoordinatorOptions {
   readonly foregroundOnly?: boolean
   /** The host controls the schedule and limits for interactive model assignments. */
   readonly managedDelegation?: boolean
+  /** Enable typed dialogue, assignment-scoped delivery and opt-in evidence sharing. */
+  readonly coordination?: boolean
+  /** Maximum wall time for a blocking decision before checkpointing. Zero disables this timer. */
+  readonly decisionTimeoutMs?: number
   readonly callerCanDelegate?: SubagentDelegationCapability
   readonly projectInstructions?: string
   readonly cacheRetention?: CacheRetention
@@ -380,6 +399,7 @@ function emptySubagentUsage(): SubagentUsage {
 function isSettledSubagentState(state: SubagentRunState): boolean {
   return (
     state === 'completed' ||
+    state === 'needs_decision' ||
     state === 'partial_budget' ||
     state === 'waiting_merge' ||
     state === 'failed' ||
@@ -418,6 +438,8 @@ function mergeTaintSummary(base: IfcTaintFlags, delta: Partial<IfcTaintFlags>): 
 }
 
 export type {
+  WorkerCoordinationHandle,
+  WorkerFinding,
   ActiveWorkerSemaphore,
   ChildRegistryBuildRequest,
   DelayFn,
@@ -456,6 +478,7 @@ export {
   HANDLE_PATTERN,
   isActiveSubagentState,
   isSettledSubagentState,
+  MAX_PEER_FINDINGS,
   mergeTaintSummary,
   toSubagentUsage
 }

@@ -1,12 +1,11 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import type { CodeModeLoadout } from '@mico/protocol'
+import { type CodeModeLoadout, SUBAGENT_MESSAGE_KINDS } from '@mico/protocol'
 import {
-  ManagedSendAgentInputSchema,
-  ManagedSpawnAgentSpecSchema,
+  getSendAgentDeclarationSchema,
+  getSpawnAgentSpecDeclarationSchema,
   ManagedWaitAgentsInputSchema,
   McpCallResultSchema,
-  SendAgentInputSchema,
-  SpawnAgentSpecSchema,
+  type SpawnAgentDeclarationOptions,
   StopAgentInputSchema,
   WaitAgentsInputSchema
 } from '@mico/protocol/schemas'
@@ -86,9 +85,24 @@ const RESERVED_TS_KEYWORDS = new Set([
 
 const AGENT_OPS: readonly CodeModeAgentOp[] = ['spawn', 'send', 'wait', 'stop', 'list']
 
+type AgentSdkOptions = Pick<
+  SpawnAgentDeclarationOptions,
+  'managedDelegation' | 'foregroundOnly' | 'coordination'
+>
+
+function agentOptionsKey(options: AgentSdkOptions): string {
+  return [
+    options.managedDelegation === true,
+    options.foregroundOnly === true,
+    options.coordination !== false
+  ].join(':')
+}
+
+type AgentDeclaration = { types?: string[]; signature: string }
+
 const agentInputTsCache = new WeakMap<z.ZodType, string>()
 const agentInputSchemaCache = new WeakMap<z.ZodType, JsonObject>()
-const agentDeclarationCache = new Map<string, string>()
+const agentDeclarationCache = new Map<string, AgentDeclaration>()
 const agentDescriptorCache = new Map<string, CodeModeToolDescriptor>()
 
 function agentInput(schema: z.ZodType): string {
@@ -101,43 +115,70 @@ function agentInput(schema: z.ZodType): string {
 
 // The protocol owns task fields. The bridge adds the legacy background alias and
 // represents the single-task/batch refinement that JSON Schema cannot express here.
-function spawnDeclaration(managed: boolean) {
-  const taskSchema = managed ? ManagedSpawnAgentSpecSchema : SpawnAgentSpecSchema
+function spawnDeclaration(options: AgentSdkOptions): AgentDeclaration {
+  const taskSchema = getSpawnAgentSpecDeclarationSchema(options)
   const permissions = '"sandboxMode" | "approvalMode"'
-  const shared = managed ? permissions : permissions + ' | "maxSteps" | "timeoutMs"'
-  const modes = managed
-    ? 'background?: boolean; '
-    : 'background?: boolean; runInBackground?: boolean; '
-  return [
-    `  type SpawnTask = ${agentInput(taskSchema)};`,
-    `  type SpawnBatch = Pick<SpawnTask, ${shared}> & { agents: SpawnTask[]; task?: never };`,
-    `  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch) & { ${modes}detached?: boolean };`,
-    '  function spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>;'
-  ].join('\n')
+  const shared = options.managedDelegation
+    ? permissions
+    : permissions + ' | "maxSteps" | "timeoutMs"'
+  const alias = options.managedDelegation ? '' : 'runInBackground?: boolean; '
+  const modes = options.foregroundOnly
+    ? ''
+    : ` & { background?: boolean; ${alias}detached?: boolean }`
+  const key = options.coordination !== false && !options.foregroundOnly ? 'key?: string; ' : ''
+  return {
+    types: [
+      `  type SpawnTask = ${agentInput(taskSchema)};`,
+      `  type SpawnBatch = Pick<SpawnTask, ${shared}> & { agents: SpawnTask[]; task?: never };`,
+      `  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch)${modes};`
+    ],
+    signature: `spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; ${assignmentField(options)}${key}workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>`
+  }
 }
 
-function agentDeclaration(op: CodeModeAgentOp, managed: boolean): string {
-  const cacheKey = `${op}:${managed ? '1' : '0'}`
+function assignmentField(options: AgentSdkOptions): string {
+  return options.coordination === false ? '' : 'assignmentId?: string; '
+}
+
+function agentDeclaration(op: CodeModeAgentOp, options: AgentSdkOptions): AgentDeclaration {
+  const cacheKey = `${op}:${agentOptionsKey(options)}`
   const cached = agentDeclarationCache.get(cacheKey)
   if (cached !== undefined) return cached
+  const assignment = assignmentField(options)
   const declarations = {
     get spawn() {
-      return spawnDeclaration(managed)
+      return spawnDeclaration(options)
     },
     get send() {
-      return `  function send(input: ${agentInput(managed ? ManagedSendAgentInputSchema : SendAgentInputSchema)}): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>;`
+      const id =
+        options.coordination !== false && !options.foregroundOnly ? 'messageId?: string; ' : ''
+      return {
+        signature: `send(input: ${agentInput(getSendAgentDeclarationSchema(options))}): Promise<{ runId: string; ${assignment}${id}workerId: string; role: string; state: string; delivery: string; summary?: string; error?: string }>`
+      }
     },
     get wait() {
-      return [
-        '  type WaitResult = { runId: string; workerId: string; role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };',
-        `  function wait(input: ${agentInput(managed ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; messages?: Array<{ runId: string; message: string; messageId?: string; waitForReply?: boolean }>; interrupted?: boolean; timedOut: boolean }>;`
-      ].join('\n')
+      const input = options.managedDelegation ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema
+      const fields =
+        options.coordination === false
+          ? ''
+          : `kind?: ${SUBAGENT_MESSAGE_KINDS.map((kind) => JSON.stringify(kind)).join(' | ')}; replyTo?: string; references?: string[]; `
+      return {
+        types: [
+          `  type WaitResult = { runId: string; ${assignment}workerId: string; role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };`,
+          `  type WorkerMessage = { runId: string; ${assignment}message: string; messageId?: string; ${fields}waitForReply?: boolean };`
+        ],
+        signature: `wait(input: ${agentInput(input)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; messages?: WorkerMessage[]; interrupted?: boolean; timedOut: boolean }>`
+      }
     },
     get stop() {
-      return `  function stop(input: ${agentInput(StopAgentInputSchema)} & { mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>;`
+      return {
+        signature: `stop(input: ${agentInput(StopAgentInputSchema)} & { mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>`
+      }
     },
-    list: '  function list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>;'
-  } satisfies Record<CodeModeAgentOp, string>
+    list: {
+      signature: `list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; ${assignment}workerId: string; role: string; state: string }>>`
+    }
+  } satisfies Record<CodeModeAgentOp, AgentDeclaration>
   const computed = declarations[op]
   agentDeclarationCache.set(cacheKey, computed)
   return computed
@@ -273,12 +314,16 @@ function toJsonInputSchema(schema: z.ZodType): JsonObject {
   return validated
 }
 
-function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeToolDescriptor {
-  const cacheKey = `${op}:${managed ? '1' : '0'}`
+function buildAgentDescriptor(
+  op: CodeModeAgentOp,
+  options: AgentSdkOptions
+): CodeModeToolDescriptor {
+  const cacheKey = `${op}:${agentOptionsKey(options)}`
   const cached = agentDescriptorCache.get(cacheKey)
   if (cached !== undefined) return cached
 
   let computed: CodeModeToolDescriptor
+  const live = options.coordination !== false && !options.foregroundOnly
   if (op === 'list') {
     computed = {
       name: 'agents.list',
@@ -300,6 +345,7 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
           type: 'object',
           properties: {
             runId: { type: 'string' },
+            ...(options.coordination !== false && { assignmentId: { type: 'string' } }),
             workerId: { type: 'string' },
             role: { type: 'string' },
             state: { type: 'string' }
@@ -313,18 +359,24 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
       name: 'agents.spawn',
       namespace: 'agents',
       method: 'spawn',
-      description: 'Spawn one subagent or a parallel batch via agents: [...].',
+      description: live
+        ? 'Spawn a batch. Set shareFrom on each recipient to receive findings from named keys in the same batch.'
+        : 'Spawn one subagent or a parallel batch via agents: [...].',
       readOnly: false,
-      inputSchema: toJsonInputSchema(managed ? ManagedSpawnAgentSpecSchema : SpawnAgentSpecSchema)
+      inputSchema: toJsonInputSchema(getSpawnAgentSpecDeclarationSchema(options))
     }
   } else if (op === 'send') {
     computed = {
       name: 'agents.send',
       namespace: 'agents',
       method: 'send',
-      description: 'Send a steering message, reply, or resume prompt to a subagent run.',
+      description: options.foregroundOnly
+        ? 'Resume a settled worker with its persisted history.'
+        : live
+          ? 'Inform, steer or ask a live worker. Use followUp with ask to track its response. Reply with replyTo set to the question messageId. Resume settled work explicitly.'
+          : 'Send a steering message, reply, or resume prompt to a subagent run.',
       readOnly: false,
-      inputSchema: toJsonInputSchema(managed ? ManagedSendAgentInputSchema : SendAgentInputSchema)
+      inputSchema: toJsonInputSchema(getSendAgentDeclarationSchema(options))
     }
   } else if (op === 'wait') {
     computed = {
@@ -333,7 +385,9 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
       method: 'wait',
       description: 'Wait for background subagent runs to settle or deliver messages.',
       readOnly: true,
-      inputSchema: toJsonInputSchema(managed ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema)
+      inputSchema: toJsonInputSchema(
+        options.managedDelegation ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema
+      )
     }
   } else {
     computed = {
@@ -353,11 +407,12 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
  * Builds synthetic discovery descriptors for built-in Code Mode namespaces (`store.*`, `agents.*`)
  * so `searchTools()`, `describe()`, and `api(...)` return exact typed declarations for them.
  */
-function buildSyntheticSdkDescriptors(options: {
-  readonly includeStore?: boolean
-  readonly includeAgents?: boolean | readonly CodeModeAgentOp[]
-  readonly managedDelegation?: boolean
-}): CodeModeToolDescriptor[] {
+function buildSyntheticSdkDescriptors(
+  options: AgentSdkOptions & {
+    readonly includeStore?: boolean
+    readonly includeAgents?: boolean | readonly CodeModeAgentOp[]
+  }
+): CodeModeToolDescriptor[] {
   const synthetic: CodeModeToolDescriptor[] = []
   if (options.includeStore) {
     for (const op of STORE_OPS) {
@@ -365,16 +420,14 @@ function buildSyntheticSdkDescriptors(options: {
     }
   }
   const agentOps = options.includeAgents === true ? AGENT_OPS : options.includeAgents || []
-  const managed = options.managedDelegation === true
   for (const op of agentOps) {
-    synthetic.push(buildAgentDescriptor(op, managed))
+    synthetic.push(buildAgentDescriptor(op, options))
   }
   return synthetic
 }
 
-type GenerateCodeModeSdkOptions = {
+type GenerateCodeModeSdkOptions = AgentSdkOptions & {
   readonly includeAgents?: boolean | readonly CodeModeAgentOp[]
-  readonly managedDelegation?: boolean
   readonly includeStore?: boolean
   readonly includeDiscovery?: boolean
   readonly maxDepth?: number
@@ -694,26 +747,19 @@ function formatCompactSchemaType(schema: JsonObject, maxChars: number): string {
   return `${full.slice(0, Math.max(12, maxChars - 1))}…`
 }
 
-function renderCompactAgentSignature(op: CodeModeAgentOp, managed: boolean): string {
-  if (op === 'list') {
-    return 'agents.list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>'
-  }
+function renderCompactAgentSignature(op: CodeModeAgentOp, options: AgentSdkOptions): string {
   if (op === 'spawn') {
-    return 'agents.spawn(input: { role?: string; task?: string; agents?: SpawnTask[]; background?: boolean; detached?: boolean }): Promise<{ runs: Array<{ runId: string; workerId: string; role: string; state: string; summary?: string }>; launchErrors?: Array<{ index: number; error: string }> }>'
+    const modes = options.foregroundOnly ? '' : '; background?: boolean; detached?: boolean'
+    const tasks =
+      options.coordination !== false && !options.foregroundOnly
+        ? 'Array<{ role?: string; task: string; key?: string; shareFrom?: string[] }>'
+        : 'SpawnTask[]'
+    return `agents.spawn(input: { role?: string; task?: string; agents?: ${tasks}${modes} }): Promise<{ runs: Array<{ runId: string; ${assignmentField(options)}workerId: string; role: string; state: string; summary?: string }>; launchErrors?: Array<{ index: number; error: string }> }>`
   }
-  if (op === 'send') {
-    return 'agents.send(input: { runId: string; message: string; replyTo?: string; wait?: boolean }): Promise<{ runId: string; workerId: string; state: string; delivery: string; summary?: string; error?: string }>'
-  }
-  if (op === 'wait') {
-    return managed
-      ? 'agents.wait(input: { runIds?: string[]; mode?: "all" | "any" }): Promise<{ completed: WaitResult[]; pending: WaitResult[]; timedOut: boolean }>'
-      : 'agents.wait(input: { runIds: string[]; mode?: "all" | "any"; timeoutMs?: number }): Promise<{ completed: WaitResult[]; pending: WaitResult[]; timedOut: boolean }>'
-  }
-  return 'agents.stop(input: { runId: string; mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>'
+  return `agents.${agentDeclaration(op, options).signature}`
 }
 
-type RenderCompactSignatureOptions = {
-  readonly managedDelegation?: boolean
+type RenderCompactSignatureOptions = AgentSdkOptions & {
   readonly maxInputChars?: number
   readonly maxOutputChars?: number
 }
@@ -727,7 +773,7 @@ function renderCompactToolSignature(
     return STORE_COMPACT_SIGNATURES[descriptor.method]
   }
   if (descriptor.namespace === 'agents' && isAgentOp(descriptor.method)) {
-    return renderCompactAgentSignature(descriptor.method, options.managedDelegation === true)
+    return renderCompactAgentSignature(descriptor.method, options)
   }
   const path = codeModeToolPath(descriptor)
   const optionalMark = hasRequiredInputProperties(descriptor.inputSchema) ? '' : '?'
@@ -746,10 +792,16 @@ function renderStoreNamespace(ops: readonly CodeModeStoreOp[]): string {
   return ['declare namespace store {', ...ops.map((op) => STORE_DECLARATIONS[op]), '}'].join('\n')
 }
 
-function renderAgentNamespace(ops: readonly CodeModeAgentOp[], managedDelegation: boolean): string {
+function renderAgentNamespace(
+  ops: readonly CodeModeAgentOp[],
+  options: AgentSdkOptions = {}
+): string {
   return [
     'declare namespace agents {',
-    ...ops.map((op) => agentDeclaration(op, managedDelegation)),
+    ...ops.flatMap((op) => {
+      const { types = [], signature } = agentDeclaration(op, options)
+      return [...types, `  function ${signature};`]
+    }),
     '}'
   ].join('\n')
 }
@@ -765,7 +817,7 @@ function renderSingleToolDeclaration(
     return `declare namespace store {\n${doc.join('\n')}\n${STORE_DECLARATIONS[descriptor.method]}\n}`
   }
   if (descriptor.namespace === 'agents' && isAgentOp(descriptor.method)) {
-    return renderAgentNamespace([descriptor.method], options?.managedDelegation === true)
+    return renderAgentNamespace([descriptor.method], options)
   }
   const { tools, mcpServers } = buildBindings([descriptor], options)
   return descriptor.mcp ? renderMcpServers(mcpServers) : renderTools(tools)
@@ -777,7 +829,6 @@ function renderFilteredSdkDeclarations(
   options?: GenerateCodeModeSdkOptions
 ): string {
   const sections: string[] = []
-  const managedDelegation = options?.managedDelegation === true
   const regularDescriptors = descriptors.filter(
     (item) => item.namespace !== 'store' && item.namespace !== 'agents'
   )
@@ -794,7 +845,7 @@ function renderFilteredSdkDeclarations(
       if (!storeOps.includes(descriptor.method)) storeOps.push(descriptor.method)
     }
   }
-  if (agentOps.length > 0) sections.push(renderAgentNamespace(agentOps, managedDelegation))
+  if (agentOps.length > 0) sections.push(renderAgentNamespace(agentOps, options))
   if (storeOps.length > 0) sections.push(renderStoreNamespace(storeOps))
 
   return sections.join('\n\n')
@@ -914,7 +965,7 @@ function generateCodeModeSdk(
   return {
     manifest,
     get dts() {
-      declarations ??= renderSdkDeclarations(manifest, options.managedDelegation ?? false)
+      declarations ??= renderSdkDeclarations(manifest, options)
       return declarations
     }
   }
@@ -922,7 +973,7 @@ function generateCodeModeSdk(
 
 function renderSdkDeclarations(
   manifest: CodeModeSdkBindingManifest,
-  managedDelegation: boolean
+  options: AgentSdkOptions
 ): string {
   const sections: string[] = [
     'type JsonPrimitive = string | number | boolean | null;',
@@ -932,7 +983,7 @@ function renderSdkDeclarations(
   sections.push(renderTools(manifest.tools), renderMcpServers(manifest.mcpServers))
 
   if (manifest.agents.length > 0) {
-    sections.push(renderAgentNamespace(manifest.agents, managedDelegation))
+    sections.push(renderAgentNamespace(manifest.agents, options))
   }
 
   if (manifest.store.length > 0) {
@@ -980,6 +1031,8 @@ function renderMcpCatalogPage(
 }
 
 export {
+  type AgentSdkOptions,
+  agentOptionsKey,
   bindCodeModeDescriptors,
   buildSyntheticSdkDescriptors,
   CallMcpToolOutputSchema,

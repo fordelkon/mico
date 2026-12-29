@@ -134,6 +134,46 @@ describe('SharedCodeModeSdkCatalog and PreparedBm25Index', () => {
     expect(propertyReads).toHaveLength(readsAfterFirst)
   })
 
+  it('user changes collaboration settings when the registry is reused, then agent declarations match each mode', () => {
+    const base = {
+      includeAgents: ['spawn', 'send', 'wait', 'list'],
+      managedDelegation: true
+    } as const
+    const catalog = resolvePreparedCodeModeCatalog(BASE_DESCRIPTORS, {
+      ...base,
+      coordination: true
+    })
+    const legacy = resolvePreparedCodeModeCatalog(BASE_DESCRIPTORS, {
+      ...base,
+      coordination: false
+    })
+    const foreground = resolvePreparedCodeModeCatalog(BASE_DESCRIPTORS, {
+      ...base,
+      includeAgents: ['spawn', 'send', 'list'],
+      coordination: true,
+      foregroundOnly: true
+    })
+    expect(legacy).not.toBe(catalog)
+    expect(legacy.sdk.dts).not.toMatch(/assignmentId|followUp|shareFrom/)
+    expect(foreground.sdk.dts).toContain('intent?: "resume"')
+    expect(foreground.sdk.dts).not.toMatch(/background|detached|followUp|shareFrom|replyTo/)
+    expect(catalog.sdk.dts).toContain('shareFrom?:')
+    expect(catalog.sdk.dts).toContain('assignmentId?: string')
+    expect(catalog.sdk.dts).toContain('followUp?: boolean')
+    expect(catalog.sdk.dts).toContain('messages?: WorkerMessage[]')
+    expect(catalog.sdk.dts).toContain('references?:')
+    expect(catalog.sdk.dts).toContain('"coordinate"')
+    expect(catalog.sdk.dts).toContain('"blocked"')
+    const [spawn, send, wait] = catalog.syntheticDescriptors.filter(
+      (item) => item.namespace === 'agents'
+    )
+    expect(catalog.getCompactSignature(spawn)).toContain('shareFrom')
+    expect(catalog.getCompactSignature(send)).toContain('"reply"')
+    expect(catalog.getCompactSignature(send)).toContain('messageId')
+    expect(catalog.getCompactSignature(wait)).toContain('messages?')
+    expect(catalog.getCompactSignature(wait)).not.toContain('timeoutMs')
+  })
+
   it('user searches a prepared BM25 index when scripts repeat, then rankings and TS stripping match baselines', () => {
     const docs = [
       {

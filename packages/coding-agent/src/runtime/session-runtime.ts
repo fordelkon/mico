@@ -260,6 +260,9 @@ function formatBackgroundSubagentNotice(run: SubagentRunRecord): string {
   const lines: string[] = [
     `[Background subagent settled: ${run.role} (${run.runId}) -> ${run.state}]`
   ]
+  if (run.assignmentId) lines.push(`Assignment ID: ${run.assignmentId}`)
+  if (run.state === 'needs_decision')
+    lines.push('Awaiting a decision. Resume explicitly once the decision is known.')
   if (run.title) lines.push(`Title: ${run.title}`)
   if (run.summary) lines.push(`Summary: ${run.summary.slice(0, 1_500)}`)
   if (run.error) lines.push(`Error: ${run.error.slice(0, 500)}`)

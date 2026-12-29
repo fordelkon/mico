@@ -49,6 +49,7 @@ type SubagentControlRequest =
       readonly action: 'steer'
       readonly sessionId: string
       readonly runId: string
+      readonly assignmentId?: string
       readonly message: string
       readonly replyTo?: string
       readonly wait?: boolean
@@ -58,6 +59,7 @@ type SubagentControlRequest =
       readonly action: 'resume'
       readonly sessionId: string
       readonly runId: string
+      readonly assignmentId?: string
       readonly message: string
       readonly wait?: boolean
       readonly timeoutMs?: number
@@ -270,24 +272,22 @@ class CodingAgent {
   async controlSubagent(request: SubagentControlRequest): Promise<SubagentControlResult> {
     const coordinator = this.requireSubagentCoordinator(request.sessionId)
     switch (request.action) {
-      case 'steer': {
-        const result = await coordinator.send({
-          runId: request.runId,
-          message: request.message,
-          replyTo: request.replyTo,
-          wait: request.wait ?? false,
-          timeoutMs: request.timeoutMs
-        })
-        return { action: 'steer', result }
-      }
+      case 'steer':
       case 'resume': {
-        const result = await coordinator.send({
-          runId: request.runId,
-          message: request.message,
-          wait: request.wait,
-          timeoutMs: request.timeoutMs
-        })
-        return { action: 'resume', result }
+        const replyTo = request.action === 'steer' ? request.replyTo : undefined
+        const result = await coordinator.send(
+          {
+            runId: request.runId,
+            assignmentId: request.assignmentId,
+            intent: replyTo === undefined ? request.action : 'reply',
+            message: request.message,
+            replyTo,
+            wait: request.wait,
+            timeoutMs: request.timeoutMs
+          },
+          { source: 'user' }
+        )
+        return { action: request.action, result }
       }
       case 'wrap_up': {
         const result = await coordinator.stop({

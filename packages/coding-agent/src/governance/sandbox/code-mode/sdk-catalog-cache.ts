@@ -9,6 +9,8 @@ import {
   type PreparedBm25Index
 } from '../../../search/hybrid-bm25'
 import {
+  type AgentSdkOptions,
+  agentOptionsKey,
   bindCodeModeDescriptors,
   buildSyntheticSdkDescriptors,
   type CodeModePromptSummary,
@@ -35,14 +37,14 @@ const projectedWorkerManifestCache = new WeakMap<
 >()
 const preValidatedWorkerManifests = new WeakSet<CodeModeWorkerManifest>()
 
-interface PreparedCodeModeCatalogOptions {
+interface PreparedCodeModeCatalogOptions extends AgentSdkOptions {
   readonly includeAgents?: boolean | readonly CodeModeAgentOp[]
-  readonly managedDelegation?: boolean
   readonly includeStore?: boolean
   readonly includeDiscovery?: boolean
 }
 
 interface PreparedCodeModeCatalog {
+  readonly agentOptions: AgentSdkOptions
   readonly revision: number
   readonly catalogKey: string
   readonly descriptors: readonly CodeModeToolDescriptor[]
@@ -96,11 +98,10 @@ function computeCatalogCacheKey(
   const agentOps = normalizeAgentOpsList(options.includeAgents)
   const includeStore = options.includeStore !== false
   const includeDiscovery = options.includeDiscovery !== false
-  const managedDelegation = options.managedDelegation === true
 
   const hash = createHash('sha256')
   hash.update(
-    `v1|store:${includeStore ? '1' : '0'}|disc:${includeDiscovery ? '1' : '0'}|managed:${managedDelegation ? '1' : '0'}|agents:${agentOps.join(',')}\n`
+    `v1|store:${includeStore ? '1' : '0'}|disc:${includeDiscovery ? '1' : '0'}|policy:${agentOptionsKey(options)}|agents:${agentOps.join(',')}\n`
   )
   for (const desc of rawDescriptors) {
     if (desc.hidden === true || desc.name === 'RunCode') continue
@@ -193,11 +194,15 @@ function resolvePreparedCodeModeCatalog(
   const agentOps = normalizeAgentOpsList(options.includeAgents)
   const includeStore = options.includeStore !== false
   const includeDiscovery = options.includeDiscovery !== false
-  const managedDelegation = options.managedDelegation === true
+  const agentOptions: AgentSdkOptions = Object.freeze({
+    managedDelegation: options.managedDelegation === true,
+    foregroundOnly: options.foregroundOnly === true,
+    coordination: options.coordination !== false
+  })
 
   const sdkOptions: GenerateCodeModeSdkOptions = {
     includeAgents: agentOps,
-    managedDelegation,
+    ...agentOptions,
     includeStore,
     includeDiscovery
   }
@@ -214,12 +219,15 @@ function resolvePreparedCodeModeCatalog(
     })
   preValidatedWorkerManifests.add(workerManifest)
 
+  // Discovery should show the host's batch contract, including the permissions
+  // and sharing fields available inside agents[]. The SDK also accepts a single task.
+  const spawn = boundDescriptors.find((tool) => tool.name === 'SpawnAgent' && !tool.mcp)
   const syntheticDescriptors = Object.freeze(
-    buildSyntheticSdkDescriptors({
-      includeStore,
-      includeAgents: agentOps,
-      managedDelegation
-    })
+    buildSyntheticSdkDescriptors(sdkOptions).map((descriptor) =>
+      spawn && descriptor.name === 'agents.spawn'
+        ? { ...descriptor, inputSchema: spawn.inputSchema }
+        : descriptor
+    )
   )
   const discoveryCatalog: readonly CodeModeToolDescriptor[] = Object.freeze([
     ...boundDescriptors,
@@ -231,6 +239,7 @@ function resolvePreparedCodeModeCatalog(
   const compactSignatureCache = new WeakMap<CodeModeToolDescriptor, Map<string, string>>()
 
   const prepared: PreparedCodeModeCatalog = {
+    agentOptions,
     revision,
     catalogKey,
     descriptors: boundDescriptors,
@@ -249,7 +258,7 @@ function resolvePreparedCodeModeCatalog(
         loadout,
         includeStore,
         includeAgents: agentOps,
-        managedDelegation
+        managedDelegation: agentOptions.managedDelegation
       })
       promptSummaries.set(loadout, rendered)
       return rendered
@@ -258,8 +267,8 @@ function resolvePreparedCodeModeCatalog(
       descriptor: CodeModeToolDescriptor,
       sigOptions?: RenderCompactSignatureOptions
     ): string {
-      const effectiveManaged = sigOptions?.managedDelegation ?? managedDelegation
-      const key = `${effectiveManaged ? '1' : '0'}:${sigOptions?.maxInputChars ?? 280}:${sigOptions?.maxOutputChars ?? 160}`
+      const effective = { ...agentOptions, ...sigOptions }
+      const key = `${agentOptionsKey(effective)}:${effective.maxInputChars ?? 280}:${effective.maxOutputChars ?? 160}`
       let perDesc = compactSignatureCache.get(descriptor)
       if (!perDesc) {
         perDesc = new Map<string, string>()
@@ -267,10 +276,7 @@ function resolvePreparedCodeModeCatalog(
       }
       const cachedSig = perDesc.get(key)
       if (cachedSig !== undefined) return cachedSig
-      const computed = renderCompactToolSignature(descriptor, {
-        ...sigOptions,
-        managedDelegation: effectiveManaged
-      })
+      const computed = renderCompactToolSignature(descriptor, effective)
       perDesc.set(key, computed)
       return computed
     }

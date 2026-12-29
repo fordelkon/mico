@@ -13,6 +13,7 @@ import { ToolRegistry } from '../../tools/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { WorktreePool } from '../isolation/worktree-pool'
 import { SubagentCoordinator } from './coordinator'
+import { InMemorySubagentRunStore } from './memory-store'
 
 afterEach(removeTemporaryPaths)
 
@@ -22,6 +23,149 @@ async function registry() {
 }
 
 describe('Subagent settlement', () => {
+  it('user leaves a decision open when the wait expires, then the checkpoint releases its worker slot', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('MessageParent', { kind: 'blocked', message: 'Which release?' })
+        ]),
+        fauxResponse('The version is still unknown.'),
+        fauxResponse('Independent review complete.')
+      ]
+    })
+    const coordinator = new SubagentCoordinator({
+      parentRegistry: await registry(),
+      parentOrchestrationTools: ['SpawnAgent', 'SendAgent', 'WaitAgents'],
+      sessionId: 'decision-deadline',
+      coordination: true,
+      managedDelegation: true,
+      maxActiveWorkers: 1,
+      decisionTimeoutMs: 10,
+      provider
+    })
+    const close = coordinator.openParentTurn(
+      () => true,
+      () => false
+    )
+    try {
+      const [worker] = (await coordinator.spawn({ task: 'Inspect', background: true })).runs
+      const { completed } = await coordinator.wait({ runIds: [worker.runId], timeoutMs: 2000 })
+      expect(completed).toMatchObject([
+        { state: 'needs_decision', summary: 'The version is still unknown.' }
+      ])
+      expect(provider.getState().requests[1].toolChoice).toBe('none')
+      expect(coordinator.activeWorkerCount).toBe(0)
+      await expect(coordinator.spawn({ task: 'Review' })).resolves.toMatchObject({
+        runs: [{ state: 'completed' }]
+      })
+    } finally {
+      close()
+      await coordinator.drain()
+    }
+  })
+
+  it('user answers immediately when a question appears, then the answer reaches the worker once', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('MessageParent', { kind: 'blocked', message: 'Which release?' })
+        ]),
+        fauxResponse('Reviewed.')
+      ]
+    })
+    let answer: Promise<SubagentSendResult> | undefined
+    const coordinator = new SubagentCoordinator({
+      parentRegistry: await registry(),
+      parentOrchestrationTools: ['SpawnAgent', 'SendAgent', 'WaitAgents'],
+      sessionId: 'immediate-answer',
+      coordination: true,
+      managedDelegation: true,
+      provider,
+      eventSink: {
+        emit(event) {
+          if (event.type !== 'event' || event.event.payload?.kind !== 'blocked') return
+          answer = coordinator.send(
+            {
+              runId: event.event.runId,
+              intent: 'reply',
+              replyTo: event.event.id,
+              message: 'Release 3.'
+            },
+            { source: 'user' }
+          )
+        }
+      }
+    })
+    const close = coordinator.openParentTurn(
+      () => true,
+      () => false
+    )
+    try {
+      const [worker] = (
+        await coordinator.spawn({ task: 'Inspect', background: true }, { receiveMessages: true })
+      ).runs
+      await coordinator.waitForWorkerActivity(new AbortController().signal)
+      await expect(answer).resolves.toMatchObject({ delivery: 'steered' })
+      await coordinator.wait({ runIds: [worker.runId] })
+      expect(
+        JSON.stringify(provider.getState().requests.at(-1)?.messages).split('Release 3.')
+      ).toHaveLength(2)
+    } finally {
+      close()
+      await coordinator.drain()
+    }
+  })
+
+  it('user resumes an old worker when a competing request is under review, then the winning instruction survives', async () => {
+    const store = new InMemorySubagentRunStore()
+    const parentRegistry = await registry()
+    const sessionId = 'legacy-assignment'
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('First.'), fauxResponse('Second.')]
+    })
+    const options = { parentRegistry, sessionId, provider, runStore: store }
+    const original = new SubagentCoordinator(options)
+    const [legacy] = (await original.spawn({ task: 'Review' })).runs
+    const review = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    let queuedHistory = ''
+    const coordinator = new SubagentCoordinator({
+      ...options,
+      coordination: true,
+      onBeforeDelegate: async ({ task }) => {
+        if (task === 'Old request') {
+          review.resolve()
+          await release.promise
+        }
+      },
+      eventSink: {
+        emit(event) {
+          if (event.type === 'run_snapshot' && event.run.state === 'queued') {
+            queuedHistory = JSON.stringify(store.loadWorkerHistory(legacy.runId)?.messages)
+          }
+        }
+      }
+    })
+    const target = { runId: legacy.runId, intent: 'resume' as const, wait: true }
+    const pending = coordinator.send({ ...target, message: 'Old request' })
+    try {
+      await review.promise
+      const resumed = await coordinator.send({ ...target, message: 'Confirmed decision' })
+      expect(resumed.assignmentId).toBeTruthy()
+      expect(queuedHistory).toContain('Confirmed decision')
+      release.resolve()
+      await expect(pending).rejects.toThrow(/changed during review/)
+      expect(store.getRun(legacy.runId)).toMatchObject({
+        assignmentId: resumed.assignmentId,
+        summary: 'Second.'
+      })
+      expect(provider.getState().callCount).toBe(2)
+    } finally {
+      release.resolve()
+      await coordinator.drain()
+    }
+  })
+
   it.each([
     { maxSteps: 1, message: 'Include evidence', calls: 2, summary: 'With evidence' },
     { maxSteps: 4, message: 'Include evidence', calls: 2, summary: 'With evidence' },

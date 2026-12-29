@@ -249,9 +249,10 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       runnerOutcome.state !== 'aborted' &&
       runnerOutcome.state !== 'failed'
     ) {
-      const redactedCommand = input.verifyCommand
-        ? redactSecrets(input.verifyCommand).text.slice(0, 512)
-        : undefined
+      const redactedCommand =
+        runnerOutcome.state === 'completed' && mergeMode === 'auto' && input.verifyCommand
+          ? redactSecrets(input.verifyCommand).text.slice(0, 512)
+          : undefined
       const verifyPayload: JsonObject = { phase: 'verifying_merge' }
       if (redactedCommand) verifyPayload.command = redactedCommand
       emitWorktreeEvent(
@@ -280,7 +281,9 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
     let patchRolledBack: boolean | undefined
 
     const interrupted =
-      runnerOutcome.state === 'partial_budget' || runnerOutcome.state === 'timeout'
+      runnerOutcome.state === 'partial_budget' ||
+      runnerOutcome.state === 'timeout' ||
+      runnerOutcome.state === 'needs_decision'
     let recoverable = false
     if (interrupted && diff.files.length > 0 && !input.signal.aborted) {
       // A shell command can write outside its assigned paths. Check the entire patch before

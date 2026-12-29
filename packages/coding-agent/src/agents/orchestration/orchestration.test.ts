@@ -917,10 +917,12 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       canDelegate: { maxDepth: 3 }
     }
     const advertisedTools: string[] = []
+    const assignments: string[] = []
 
     const provider = makeProvider(async (request) => {
       const prompt = JSON.stringify(request.messages)
       if (prompt.includes('LEVEL_1') && !prompt.includes('tool-result')) {
+        assignments.push(prompt)
         advertisedTools.push(...(request.tools ?? []).map((tool) => tool.name))
         return streamParts(
           toolCallChunk('tc-spawn-l2', 'SpawnAgent', { role: 'delegator', task: 'LEVEL_2' }),
@@ -928,6 +930,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
         )
       }
       if (prompt.includes('LEVEL_2') && !prompt.includes('tool-result')) {
+        assignments.push(prompt)
         return streamParts(
           toolCallChunk('tc-spawn-l3', 'SpawnAgent', { role: 'delegator', task: 'LEVEL_3' }),
           finishPart('tool-calls')
@@ -953,6 +956,10 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const res = await coordinator.spawn({ role: 'delegator', task: 'LEVEL_1' })
     expect(res.runs[0].state).toBe('completed')
     expect(advertisedTools).toEqual(['Read', 'SpawnAgent', 'WaitAgents'])
+    expect(assignments[0]).toContain('You are at delegation depth 1')
+    expect(assignments[0]).toContain('children start at depth 2')
+    expect(assignments[1]).toContain('You are at delegation depth 2')
+    expect(assignments[1]).toContain('Further delegation is unavailable')
 
     const allRuns = runStore.listRuns({ sessionId: 'sess-depth' })
     expect(allRuns.map((r) => r.delegationDepth)).toEqual([1, 2])

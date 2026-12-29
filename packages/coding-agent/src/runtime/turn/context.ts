@@ -346,6 +346,10 @@ async function captureTurnContext(
     codeModeAgentTools,
     delegationMode: toolOptions.subagents?.delegationMode,
     managedDelegation: toolOptions.subagents?.managedDelegation,
+    coordination:
+      toolOptions.subagents?.coordination === true &&
+      !toolOptions.subagents.onAfterDelegate &&
+      (toolOptions.subagents.currentDepth ?? 0) === 0,
     foregroundOnly: toolOptions.subagents?.foregroundOnly,
     workerLimit: toolOptions.subagents?.turnLimits?.maxTasks,
     parentReadOnly: toolOptions.sandboxMode === 'read-only' || toolOptions.approvalMode === 'plan',

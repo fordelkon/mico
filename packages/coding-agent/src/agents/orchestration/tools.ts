@@ -1,7 +1,7 @@
 import type { JsonObject } from '@mico/ai-providers'
 import {
   buildSpawnAgentDeclarationSchema,
-  ForegroundSendAgentDeclarationSchema,
+  getSendAgentDeclarationSchema,
   ManagedSendAgentInputSchema,
   ManagedWaitAgentsInputSchema,
   SendAgentInputSchema,
@@ -44,6 +44,7 @@ const StopAgentToolInputSchema = StopAgentInputSchema.extend({
 type SubagentToolDeclarationOptions = {
   readonly writableWorkers?: boolean
   readonly includePremises?: boolean
+  readonly coordination?: boolean
 }
 
 function serializeWorktreeStatus(
@@ -66,6 +67,8 @@ function serializeSpawnEntry(entry: SubagentSpawnEntryResult): JsonObject {
     status: entry.status,
     delegationDepth: entry.delegationDepth
   }
+  if (entry.assignmentId !== undefined) out.assignmentId = entry.assignmentId
+  if (entry.key !== undefined) out.key = entry.key
   if (entry.taskNodeId !== undefined) out.taskNodeId = entry.taskNodeId
   if (entry.promotedToBackground !== undefined) {
     out.promotedToBackground = entry.promotedToBackground
@@ -117,6 +120,8 @@ function serializeSendResult(result: SubagentSendResult): JsonObject {
     delivery: result.delivery,
     state: result.state
   }
+  if (result.assignmentId !== undefined) out.assignmentId = result.assignmentId
+  if (result.messageId !== undefined) out.messageId = result.messageId
   if (result.summary !== undefined) out.summary = result.summary
   if (result.artifactHandle !== undefined) out.artifactHandle = result.artifactHandle
   if (result.structuredOutput !== undefined) out.structuredOutput = result.structuredOutput
@@ -133,7 +138,8 @@ function subagentSettlementKey(run: SubagentWaitResult['completed'][number]): st
     run.runId,
     run.state,
     run.finishedAt ?? run.updatedAt,
-    run.budget.stepsUsed
+    run.budget.stepsUsed,
+    ...(run.assignmentId === undefined ? [] : [run.assignmentId])
   ])
 }
 
@@ -147,6 +153,7 @@ function serializeWaitResult(result: SubagentWaitResult): JsonObject {
       delegationDepth: run.delegationDepth,
       stepsUsed: run.budget.stepsUsed
     }
+    if (run.assignmentId !== undefined) entry.assignmentId = run.assignmentId
     if (run.taskNodeId !== undefined) entry.taskNodeId = run.taskNodeId
     if (run.summary !== undefined) entry.summary = run.summary
     if (run.artifactHandle !== undefined) entry.artifactHandle = run.artifactHandle
@@ -181,7 +188,8 @@ function createSpawnAgentTool(
   orchestrator: AgentOrchestrationPort,
   foregroundOnly = false,
   managedDelegation = false,
-  writableWorkers = !foregroundOnly
+  writableWorkers = !foregroundOnly,
+  coordination = true
 ) {
   const descriptionParts = [
     foregroundOnly
@@ -190,6 +198,11 @@ function createSpawnAgentTool(
         ? 'Run one or a parallel batch of subagents via agents: [{ role, task, ... }]. Runs all assignments concurrently in foreground by default and returns their results directly (no follow-up WaitAgents needed). Set background:true only when you have independent concurrent work or the user asks for background execution; background runs wake you automatically on completion or questions. Retry only unstarted indices in launchErrors.'
         : 'Run one or a parallel batch of subagents via agents: [{ role, task, ... }]. Runs all assignments concurrently in foreground by default and returns their results directly (no follow-up WaitAgents needed). Set background:true only when you have independent concurrent work or the user asks for background execution; track pending runs via runs[].runId. Retry only unstarted indices in launchErrors.'
   ]
+  if (coordination && !foregroundOnly) {
+    descriptionParts.push(
+      'To share findings, give the source a unique key and list it in shareFrom on each recipient. All workers start together. Keys apply only to this batch.'
+    )
+  }
   if (writableWorkers) {
     descriptionParts.push(
       'Writable coder workers edit the shared local workspace directly by default (no merge step). For concurrent writers, pass disjoint ownedPaths to guard scopes or set isolationMode: "worktree" (with mergePolicy: "manual" or verifyCommand) for isolated worktrees (even in non-git workspaces, applying .worktreeinclude while excluding .env, auto-merging or rolling back on verifyCommand failure).'
@@ -237,13 +250,16 @@ function createSpawnAgentTool(
 function createSendAgentTool(
   orchestrator: AgentOrchestrationPort,
   managed = false,
-  foregroundOnly = false
+  foregroundOnly = false,
+  coordination = true
 ) {
   return defineAgentTool({
     name: 'SendAgent',
     description: foregroundOnly
       ? 'Resume a settled subagent by runId with its persisted history.'
-      : 'Steer a live subagent or resume a settled one by runId (set replyTo for worker questions, wait:false to continue without blocking). Ready-for-merge worktrees stay isolated until reviewed.',
+      : coordination
+        ? 'Use runId and the latest assignmentId. Choose intent by purpose. For live workers, inform shares evidence, steer redirects work, ask requests an answer (followUp:true for a condition), and reply answers a question using its messageId as replyTo. Use resume to start a new assignment on a settled worker, including needs_decision once resolved. Set wait:false to keep working. Ready-for-merge worktrees stay isolated until reviewed.'
+        : 'Steer a live subagent or resume a settled one by runId (set replyTo for worker questions, wait:false to continue without blocking). Ready-for-merge worktrees stay isolated until reviewed.',
     promptSnippet: foregroundOnly
       ? 'Resume a settled subagent with persisted history.'
       : 'Steer a live subagent or resume a settled subagent with persisted history.',
@@ -258,6 +274,7 @@ function createSendAgentTool(
     async execute(input, context) {
       context.signal.throwIfAborted()
       const result = await orchestrator.send(input, {
+        source: 'parent',
         receiveMessages: !foregroundOnly,
         parentToolCallId: context.toolCallId,
         signal: context.signal
@@ -271,12 +288,25 @@ function createSendAgentTool(
   })
 }
 
-function createWaitAgentsTool(orchestrator: AgentOrchestrationPort, managed = false) {
+function createWaitAgentsTool(
+  orchestrator: AgentOrchestrationPort,
+  managed = false,
+  coordination = true
+) {
+  const description = [
+    managed
+      ? 'Join background workers with {} or runIds after your own work. Ending your step also waits automatically. User steering can interrupt a wait.'
+      : 'Join background runs[].runId after your own work. Omit timeoutMs. Timeouts leave workers running.',
+    'Defaults to mode:"all". Never poll. Questions can wake you early.'
+  ]
+  if (coordination) {
+    description.push(
+      'Match updates by assignmentId and replyTo. Read notes and findings as evidence. A coordinate message requests a plan change. A question allows work to continue, while blocked waits for a reply. Resume a needs_decision worker once the decision is known.'
+    )
+  }
   return defineAgentTool({
     name: 'WaitAgents',
-    description: managed
-      ? 'Join active background subagents only after finishing your own work (call with {} or runIds; defaults to mode:"all", waking early on worker questions or user steering; never poll). Ending your step without calling this also waits automatically.'
-      : 'Join background runs[].runId only after finishing your own work (defaults to mode:"all", waking early on worker questions; omit timeoutMs and never poll). Timeouts leave workers running.',
+    description: description.join(' '),
     promptSnippet: 'Join active background subagents (defaults to all; wakes on questions).',
     inputSchema: managed ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema,
     prepareArguments(raw) {
@@ -341,8 +371,15 @@ function createSubagentTools(
 ): RegisteredAgentTool[] {
   const writableWorkers = options.writableWorkers ?? !foregroundOnly
   const includePremises = options.includePremises ?? false
+  const coordination = options.coordination !== false
   const spawn = registerTool(
-    createSpawnAgentTool(orchestrator, foregroundOnly, managedDelegation, writableWorkers)
+    createSpawnAgentTool(
+      orchestrator,
+      foregroundOnly,
+      managedDelegation,
+      writableWorkers,
+      coordination
+    )
   )
   // Advertise a capability-pruned provider schema without root-vs-agents duplication.
   // Runtime validation still uses SpawnAgentInputSchema after argument normalization,
@@ -354,22 +391,27 @@ function createSubagentTools(
         foregroundOnly,
         managedDelegation,
         writableWorkers,
-        includePremises
+        includePremises,
+        coordination
       })
     )
   }
-  const send = registerTool(createSendAgentTool(orchestrator, managedDelegation, foregroundOnly))
-  if (foregroundOnly) {
+  const send = registerTool(
+    createSendAgentTool(orchestrator, managedDelegation, foregroundOnly, coordination)
+  )
+  if (foregroundOnly || !coordination) {
     send.definition = {
       ...send.definition,
-      inputSchema: toProviderInputSchema(ForegroundSendAgentDeclarationSchema)
+      inputSchema: toProviderInputSchema(
+        getSendAgentDeclarationSchema({ foregroundOnly, managedDelegation, coordination })
+      )
     }
-    return [spawn, send]
   }
+  if (foregroundOnly) return [spawn, send]
   return [
     spawn,
     send,
-    registerTool(createWaitAgentsTool(orchestrator, managedDelegation)),
+    registerTool(createWaitAgentsTool(orchestrator, managedDelegation, coordination)),
     registerTool(createStopAgentTool(orchestrator))
   ]
 }

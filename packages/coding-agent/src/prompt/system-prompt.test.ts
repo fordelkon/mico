@@ -587,11 +587,13 @@ describe('buildSystemPrompt', () => {
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
-      codeMode: { foregroundOnly: true, writableWorkers: false }
+      codeMode: { foregroundOnly: true, writableWorkers: false, coordination: true }
     })
     expect(foreground).toContain('Resume a settled worker with SendAgent')
-    expect(foreground).not.toContain('wait:false')
-    expect(foreground).not.toContain('waitForReply')
+    expect(foreground).toContain('intent:"resume"')
+    expect(foreground).not.toMatch(
+      /wait:false|waitForReply|followUp|shareFrom|replyTo|background:true/
+    )
 
     const withSummary = buildSystemPrompt({
       preset: 'standard',
@@ -617,12 +619,11 @@ describe('buildSystemPrompt', () => {
       ],
       codeMode: { managedDelegation: true }
     })
-    expect(managedPrompt).toContain(
-      'All assignments run in parallel and return their results directly in one step'
-    )
+    expect(managedPrompt).toContain('Foreground batches normally return results directly')
     expect(managedPrompt).toContain('Pass background:true only when you have independent')
     expect(managedPrompt).toContain('ending your step pauses automatically and wakes you')
     expect(managedPrompt).toContain('Use WaitAgents sparingly')
+    expect(managedPrompt).not.toMatch(/shareFrom|followUp|assignmentId|needs_decision/)
 
     const noWaitPrompt = buildSystemPrompt({
       preset: 'standard',
@@ -633,6 +634,44 @@ describe('buildSystemPrompt', () => {
     expect(noWaitPrompt).not.toContain('Use foreground workers only.')
     expect(noWaitPrompt).toContain('ending your step pauses automatically and wakes you')
   })
+
+  it.each(['direct', 'code-only'] as const)(
+    'user coordinates workers when using %s tools, then the prompt scopes sharing and distinguishes answers from steering',
+    (mode) => {
+      const operations = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent']
+      const bridge = mode === 'code-only'
+      const prompt = buildSystemPrompt({
+        tools: (bridge ? ['RunCode'] : operations).map((name) => ({ name })),
+        codeMode: {
+          managedDelegation: true,
+          coordination: true,
+          delegationMode: 'explicit',
+          ...(bridge && { loadout: 'code-only', hasAgents: true, codeModeAgentTools: operations })
+        }
+      })
+      expect(prompt).toContain('only when the user explicitly requests')
+      expect(prompt).toContain('shareFrom: [key]')
+      expect(prompt).toContain('Keep independent reviewers isolated')
+      expect(prompt).toContain('verify the integrated result')
+      expect(prompt).toContain('assignmentId')
+      expect(prompt).toContain('followUp:true')
+      expect(prompt).toContain('intent:"reply" and replyTo')
+      expect(prompt).toContain('intent:"steer"')
+      expect(prompt).toContain('intent:"resume"')
+      expect(prompt).toContain('needs_decision')
+      expect(prompt).toContain('never poll')
+      expect(prompt).toContain(bridge ? 'agents.send' : 'SendAgent')
+      expect(prompt).toContain(
+        bridge ? 'agents.wait sparingly with runIds' : 'WaitAgents sparingly with {}'
+      )
+      expect(prompt).toContain(
+        bridge ? 'Return messages and run IDs from RunCode' : 'pauses automatically'
+      )
+      expect(prompt).not.toMatch(
+        bridge ? /WaitAgents|SendAgent|pauses automatically/ : /agents\.wait|agents\.send/
+      )
+    }
+  )
 
   it('user enables TaskGraph with SpawnAgent when building prompts, then layered DAG guidance appears', () => {
     const withTaskGraph = buildSystemPrompt({

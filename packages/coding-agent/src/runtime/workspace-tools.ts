@@ -410,9 +410,10 @@ function createWorkspaceTools(
   const depthAllowed = canDelegateAtDepth(currentDepth, maxDelegationDepth, callerCanDelegate)
 
   const existingNames = new Set(baseTools.map((tool) => tool.definition.name))
+  const allowSubagentTool = (name: string) =>
+    !existingNames.has(name) && (!allowedSet || allowedSet.has(name)) && !excludedSet?.has(name)
   const anySubagentToolAllowed = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'].some(
-    (name) =>
-      !existingNames.has(name) && (!allowedSet || allowedSet.has(name)) && !excludedSet?.has(name)
+    allowSubagentTool
   )
 
   const subagentsActive = Boolean(
@@ -459,6 +460,11 @@ function createWorkspaceTools(
 
   const allWorkspaceTools: RegisteredAgentTool[] = [...baseTools]
   const parentOrchestrationTools: string[] = []
+  const coordination =
+    subagents.coordination === true &&
+    !subagents.onAfterDelegate &&
+    currentDepth === 0 &&
+    allowSubagentTool('SendAgent')
   if (orchestratorPort !== undefined) {
     const parentCanMutate = baseTools.some((tool) =>
       hasMutatingSubagentTool([tool.definition.name])
@@ -468,6 +474,7 @@ function createWorkspaceTools(
       subagents.foregroundOnly,
       subagents.managedDelegation,
       {
+        coordination,
         writableWorkers:
           parentCanMutate &&
           hasWritableSubagentProfile(
@@ -475,13 +482,7 @@ function createWorkspaceTools(
             effectiveSandboxPosture?.mode ?? options.sandboxMode
           )
       }
-    ).filter((tool) => {
-      const name = tool.definition.name
-      if (existingNames.has(name)) return false
-      if (allowedSet && !allowedSet.has(name)) return false
-      if (excludedSet?.has(name)) return false
-      return true
-    })
+    ).filter((tool) => allowSubagentTool(tool.definition.name))
     allWorkspaceTools.push(...subagentTools)
     parentOrchestrationTools.push(...subagentTools.map((tool) => tool.definition.name))
   }
@@ -537,6 +538,8 @@ function createWorkspaceTools(
         includeStore: true,
         includeAgents: codeModeAgentOps,
         managedDelegation: subagents.managedDelegation,
+        foregroundOnly: subagents.foregroundOnly,
+        coordination,
         includeDiscovery: true
       })
       options.onCodeModePromptSummary(preparedCatalog.getPromptSummary(effectiveLoadout))
@@ -586,6 +589,8 @@ function createWorkspaceTools(
         store: options.codeMode?.store ?? createInMemoryCodeModeStore(),
         agents: orchestratorPort,
         managedDelegation: subagents.managedDelegation,
+        foregroundOnly: subagents.foregroundOnly,
+        coordination,
         hasMcpTools: mcpDescriptors.length > 0,
         sandboxPosture: effectiveSandboxPosture,
         telemetry: options.telemetry,

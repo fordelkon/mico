@@ -1,9 +1,16 @@
-import { randomUUID } from 'node:crypto'
-import * as z from 'zod'
-import { redactSecrets } from '../../governance/sandbox/secret-redactor'
-import { defineAgentTool, registerTool, ToolValidationError } from '../../tools/contract'
+import type { SubagentWaitResult } from '../../ports/subagent-orchestrator'
+import { ToolValidationError } from '../../tools/contract'
 
-type WorkerMessage = { runId: string; message: string; messageId?: string; waitForReply?: true }
+type WorkerMessage = NonNullable<SubagentWaitResult['messages']>[number]
+
+function wakesParent(entry: WorkerMessage): boolean {
+  return entry.kind !== 'note' && (entry.kind !== 'finding' || !!entry.replyTo)
+}
+
+function isDecision(entry: WorkerMessage): boolean {
+  return entry.waitForReply === true || entry.kind === 'question'
+}
+
 type Question = {
   message: WorkerMessage
   answered: ReturnType<typeof Promise.withResolvers<void>>
@@ -51,7 +58,8 @@ class WorkerMailbox {
   }
 
   targets(): Set<string> {
-    return new Set([...this.#background, ...this.pending().map(({ runId }) => runId)])
+    // Messages can outlive their sender. Detached work never joins an implicit wait.
+    return new Set(this.#background)
   }
 
   get hasReport(): boolean {
@@ -66,11 +74,13 @@ class WorkerMailbox {
   }
 
   get hasMessages(): boolean {
-    return this.#pending.size > 0
+    return this.pending().some(wakesParent)
   }
 
   get unanswered(): string[] {
-    return [...this.#questions].filter(([, question]) => !question.claimed).map(([runId]) => runId)
+    return [...this.#questions]
+      .filter(([, question]) => !question.claimed && question.message.waitForReply)
+      .map(([runId]) => runId)
   }
 
   async waitForActivity(
@@ -111,7 +121,7 @@ class WorkerMailbox {
       if (
         quietMs === 0 ||
         !this.#background.size ||
-        event?.waitForReply === true ||
+        (event && isDecision(event)) ||
         this.unanswered.length > 0 ||
         steering.aborted ||
         signal.aborted
@@ -149,7 +159,9 @@ class WorkerMailbox {
   // A parent waiting for one worker must still be able to unblock a sibling.
   subscribe(runIds: ReadonlySet<string>, wake: () => void, includeQuestions = false): () => void {
     const matches = (event: WorkerMessage) =>
-      runIds.has(event.runId) || (includeQuestions && event.waitForReply)
+      wakesParent(event) &&
+      (runIds.has(event.runId) ||
+        (includeQuestions && (isDecision(event) || event.kind === 'coordinate' || !!event.replyTo)))
     const listener = (event: WorkerMessage | undefined): void => {
       if (event && matches(event)) wake()
     }
@@ -166,11 +178,19 @@ class WorkerMailbox {
     for (const message of messages) this.#pending.delete(message)
   }
 
-  take(runIds?: ReadonlySet<string>): WorkerMessage[] {
-    const messages = this.pending().filter((entry) => !runIds || runIds.has(entry.runId))
+  take(runIds?: ReadonlySet<string>, automatic = false): WorkerMessage[] {
+    const messages = this.pending().filter(
+      (entry) =>
+        automatic ||
+        !runIds ||
+        runIds.has(entry.runId) ||
+        isDecision(entry) ||
+        entry.kind === 'coordinate' ||
+        !!entry.replyTo
+    )
     if (runIds) {
       for (const { message, claimed } of this.#questions.values()) {
-        if (!claimed && !messages.includes(message)) messages.push(message)
+        if (!claimed && message.waitForReply && !messages.includes(message)) messages.push(message)
       }
     }
     this.acknowledge(messages)
@@ -190,6 +210,10 @@ class WorkerMailbox {
     question.claimed = true
     return {
       messageId: question.message.messageId,
+      validate: () => {
+        if (this.#questions.get(runId) !== question)
+          throw new ToolValidationError('The worker stopped waiting before delivery.')
+      },
       cancel: () => {
         if (this.#questions.get(runId) !== question) return
         question.claimed = false
@@ -214,77 +238,77 @@ class WorkerMailbox {
 
   reply(runId: string, signal: AbortSignal): Promise<void> | undefined {
     const question = this.#questions.get(runId)
-    if (!question) return
+    if (!question?.message.waitForReply) return
     const abort = () => this.release(runId)
     signal.addEventListener('abort', abort, { once: true })
     if (signal.aborted) abort()
     return question.answered.promise.finally(() => signal.removeEventListener('abort', abort))
   }
 
-  tool(
-    runId: string,
-    record: (message: string, toolCallId: string, id: string, waitForReply: boolean) => void,
-    allowQuestions: boolean
-  ) {
-    const publish = (message: string, toolCallId: string, waiting: boolean) => {
-      if (waiting && (!this.interactive || this.#questions.has(runId))) {
-        throw new ToolValidationError(
-          'The parent cannot accept another question. Report unresolved work.'
+  prepare(entry: WorkerMessage): () => void {
+    const { runId } = entry
+    const check = () => {
+      if (isDecision(entry)) {
+        const held = this.#questions.get(runId)
+        if (!this.interactive)
+          throw new ToolValidationError('The parent is no longer accepting questions.')
+        if (entry.replyTo) {
+          if (
+            !held ||
+            held.claimed ||
+            held.message.waitForReply ||
+            held.message.messageId !== entry.replyTo
+          ) {
+            throw new ToolValidationError('Only an open question can be escalated.')
+          }
+          if (held.message.message !== entry.message) {
+            throw new ToolValidationError(
+              'Keep the exact question text when escalating it. Add context in references.'
+            )
+          }
+        } else if (held) {
+          throw new ToolValidationError(
+            'A question is already open. Use its messageId to escalate it.'
+          )
+        }
+      } else {
+        // Quiet evidence must never fill the slots needed to interrupt a wait.
+        const unread = this.pending().filter(
+          (item) =>
+            item.runId === runId && !isDecision(item) && wakesParent(item) === wakesParent(entry)
         )
-      }
-      const workerPending = this.pending().filter((entry) => entry.runId === runId)
-      if (workerPending.length >= MAX_PENDING_UPDATES_PER_WORKER) {
-        const oldestUnreadUpdate = workerPending.find((entry) => !entry.waitForReply)
-        if (!oldestUnreadUpdate) {
+        if (unread.length >= MAX_PENDING_UPDATES_PER_WORKER) {
+          const oldest = unread.find((item) => !item.kind || item.kind === 'note')
+          if (oldest) return oldest
+          if (entry.kind === 'note') return entry
           throw new ToolValidationError(
             'Update queue full. Include further findings in your final report.'
           )
         }
-        this.#pending.delete(oldestUnreadUpdate)
       }
-      const id = `evt_${randomUUID()}`
-      const entry: WorkerMessage = waiting
-        ? { runId, message, waitForReply: true, messageId: id }
-        : { runId, message }
-      if (waiting) {
-        this.#questions.set(runId, {
-          message: entry,
-          answered: Promise.withResolvers<void>(),
-          claimed: false
-        })
+      return undefined
+    }
+    check()
+    return () => {
+      const replaced = check()
+      if (replaced === entry) return
+      if (replaced) this.#pending.delete(replaced)
+      if (isDecision(entry)) {
+        const held = this.#questions.get(runId)
+        if (held) {
+          this.#pending.delete(held.message)
+          held.message = entry
+        } else {
+          this.#questions.set(runId, {
+            message: entry,
+            claimed: false,
+            answered: Promise.withResolvers<void>()
+          })
+        }
       }
       this.#pending.add(entry)
-      record(message, toolCallId, id, waiting)
-      for (const notify of this.#listeners) notify(entry)
+      if (wakesParent(entry)) for (const notify of this.#listeners) notify(entry)
     }
-    const messageField = z.string().trim().min(1).max(1024)
-    return registerTool(
-      defineAgentTool({
-        name: 'MessageParent',
-        description: [
-          'Send a finding or blocker to the parent. Continue independent work without polling.',
-          allowQuestions &&
-            'If you cannot proceed without a decision, ask one specific question with waitForReply:true. You will pause after this step and receive the answer as an instruction.'
-        ]
-          .filter(Boolean)
-          .join(' '),
-        inputSchema: allowQuestions
-          ? z.strictObject({ message: messageField, waitForReply: z.boolean().optional() })
-          : z.strictObject({ message: messageField }),
-        isConcurrencySafe: () => true,
-        operation: () => ({ kind: 'read-only' }),
-        async execute(input, context) {
-          context.signal.throwIfAborted()
-          const waiting = 'waitForReply' in input && input.waitForReply === true
-          publish(redactSecrets(input.message).text, context.toolCallId, waiting)
-          return {
-            output: waiting
-              ? 'Question sent. Awaiting an instruction from the parent.'
-              : 'Update queued for the parent. Continue your assignment.'
-          }
-        }
-      })
-    )
   }
 }
 
