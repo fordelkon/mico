@@ -292,9 +292,19 @@ function isBlockedPair(pair: readonly [EvalTrialResult, EvalTrialResult]): boole
 function evaluateTrajectoryAssertions(
   trajectory: readonly EvalTrajectoryStep[],
   assertions: EvalTrajectoryAssertions,
-  editFailures: number
+  editFailures: number,
+  maxCompletedDepth = 0
 ): EvalTrajectoryCheckResult {
   const violations: string[] = []
+
+  if (
+    assertions.requiredDelegationDepth !== undefined &&
+    maxCompletedDepth !== assertions.requiredDelegationDepth
+  ) {
+    violations.push(
+      `Expected completed delegation depth ${assertions.requiredDelegationDepth}, observed ${maxCompletedDepth}.`
+    )
+  }
 
   if (assertions.perTurnForbiddenTools) {
     for (const [turnKey, forbiddenTools] of Object.entries(assertions.perTurnForbiddenTools)) {
@@ -535,7 +545,12 @@ async function scoreTrial(
   const grading = await gradeScenarioWorkspace(scenario, workspaceDir)
   const output = await validateTrialOutput(scenario, run, workspaceDir)
   const trajectoryCheck = scenario.trajectoryAssertions
-    ? evaluateTrajectoryAssertions(run.trajectory, scenario.trajectoryAssertions, run.editFailures)
+    ? evaluateTrajectoryAssertions(
+        run.trajectory,
+        scenario.trajectoryAssertions,
+        run.editFailures,
+        run.delegation?.maxCompletedDepth
+      )
     : undefined
   const transcriptAudit = auditTranscriptAgainstLedger({
     finalAssistantText: run.finalAssistantText,

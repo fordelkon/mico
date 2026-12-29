@@ -332,7 +332,13 @@ function trialSessionOptions(
     extensions: baseExtensions.length > 0 ? baseExtensions : undefined,
     telemetry
   }
-  const delegation = { runs: 0, peakActive: 0 }
+  const delegation = {
+    runs: 0,
+    peakActive: 0,
+    ...(scenario.trajectoryAssertions?.requiredDelegationDepth !== undefined && {
+      maxCompletedDepth: 0
+    })
+  }
   const collaboration = scenario.collaboration && createCollaborationTracker(scenario.collaboration)
   const coordination = subagentConfig?.coordination ? createCoordinationTracker() : undefined
   if (subagentConfig !== undefined) {
@@ -351,6 +357,16 @@ function trialSessionOptions(
           else active.delete(runId)
           delegation.runs = runs.size
           delegation.peakActive = Math.max(delegation.peakActive, active.size)
+          if (
+            delegation.maxCompletedDepth !== undefined &&
+            state === 'completed' &&
+            event.run.summary?.trim()
+          ) {
+            delegation.maxCompletedDepth = Math.max(
+              delegation.maxCompletedDepth,
+              event.run.delegationDepth
+            )
+          }
         }
       },
       ...(worktreePool !== undefined && {

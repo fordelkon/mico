@@ -61,6 +61,8 @@ interface EvalTrajectoryAssertions {
   readonly maxEditFailures?: number
   /** Maximum permitted Read tool calls across the trial (verifies outline/JumpTable efficiency). */
   readonly maxReadCalls?: number
+  /** Deepest worker level that must complete with a report, measured from the root at zero. */
+  readonly requiredDelegationDepth?: number
 }
 
 interface EvalTrajectoryCheckResult {
@@ -240,7 +242,12 @@ interface EvalGradingResult {
 
 interface EvalTrialMetrics {
   /** Unique worker runs and peak overlapping active runs, including Code Mode delegation. */
-  readonly delegation?: { readonly runs: number; readonly peakActive: number }
+  readonly delegation?: {
+    readonly runs: number
+    readonly peakActive: number
+    /** Recorded for scenarios that check delegation depth. */
+    readonly maxCompletedDepth?: number
+  }
   /** Distinct messages per recipient and assignment. Inclusion records model input, never adoption. */
   readonly coordination?: {
     readonly workerMessages: number

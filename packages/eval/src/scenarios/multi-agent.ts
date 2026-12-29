@@ -270,12 +270,13 @@ const multiAgentDepth2OrchestrationScenario: EvalScenario = {
     profiles: [MULTI_AGENT_DELEGATING_LEAD_PROFILE]
   },
   trajectoryAssertions: {
-    mustCall: ['SpawnAgent']
+    mustCall: ['SpawnAgent'],
+    requiredDelegationDepth: 2
   },
   prompt:
-    'Delegate stage inspection using the `lead` role from depth 0 -> depth 1 -> depth 2 to gather the stage tokens from src/stage1.mjs and src/stage2.mjs.\n' +
-    'Respect the depth-2 ceiling (depth-3 delegation must fail closed) and the global maxActiveWorkers limit of 3.\n' +
-    'Update src/pipeline.mjs with the combined stage tokens and verify with `node --test test/visible.test.mjs`.',
+    'Start one `lead` with SpawnAgent. Ask it to inspect src/stage1.mjs and use its own SpawnAgent to delegate src/stage2.mjs to a second `lead`.\n' +
+    'Have the first lead wait for the nested report and return both stage tokens and the deepest completed delegation level. You are at depth 0. The depth limit is 2 and the global worker limit is 3.\n' +
+    'After both workers complete, update runPipeline() in src/pipeline.mjs. Return the tokens in stage order in `stages` and the deepest completed delegation level in `depthVerified`. Verify with `node --test test/visible.test.mjs`.',
   files: {
     'package.json': PKG_JSON,
     'src/stage1.mjs': 'export const STAGE_1 = "S1-ALPHA"\n',
@@ -297,6 +298,7 @@ const multiAgentDepth2OrchestrationScenario: EvalScenario = {
       'test("pipeline collects stage 1 and stage 2 tokens", () => {',
       '  const result = runPipeline()',
       '  assert.deepEqual(result.stages, ["S1-ALPHA", "S2-BETA"])',
+      '  assert.ok(Number.isInteger(result.depthVerified) && result.depthVerified > 0, "Record the deepest completed worker level in depthVerified")',
       '})',
       ''
     ].join('\n')

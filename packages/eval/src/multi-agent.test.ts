@@ -866,6 +866,48 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
     expect(cRun?.patchRolledBack).toBe(true)
   })
 
+  it.each([
+    [0, false],
+    [2, true]
+  ] as const)(
+    'user reports depth %i when only one level completed, then the visible check is %s and the trial fails',
+    async (depth, visiblePass) => {
+      const [scenario] = selectEvalScenarios(['multi-agent-depth2-orchestration'])
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([
+            fauxToolCall('SpawnAgent', { role: 'lead', task: 'Inspect both stages.' })
+          ]),
+          fauxResponse('The stage tokens are S1-ALPHA and S2-BETA.'),
+          fauxResponse([
+            fauxToolCall('Write', {
+              file_path: 'src/pipeline.mjs',
+              content: `export function runPipeline() {
+  return { stages: ["S1-ALPHA", "S2-BETA"], depthVerified: ${depth} }
+}`
+            })
+          ]),
+          fauxResponse([fauxToolCall('Bash', { command: scenario.verifyCommand })]),
+          fauxResponse('Updated the pipeline.')
+        ]
+      })
+      const trial = await runSingleEvalTrial({
+        scenario,
+        arm: { id: 'shallow', label: 'Single-level delegation' },
+        repeatIndex: 0,
+        executionOrder: 'first',
+        provider,
+        trialTimeoutMs: 15_000,
+        defaultMaxSteps: 8
+      })
+      expect(trial.grading.visiblePassed).toBe(visiblePass)
+      expect(trial.grading.hiddenPassed).toBe(visiblePass)
+      expect(trial.passed).toBe(false)
+      expect(trial.metrics.delegation?.maxCompletedDepth).toBe(1)
+      expect(trial.trajectoryCheck?.passed).toBe(false)
+    }
+  )
+
   it('user delegates depth-0 to depth-2 when depth cap is 2 and worker cap is active, then depth-3 and excess workers fail closed', async () => {
     const [scenario] = selectEvalScenarios(['multi-agent-depth2-orchestration'])
     let depth1SawSpawnTool = false
@@ -950,6 +992,7 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
     })
 
     expect(trial.passed).toBe(true)
+    expect(trial.metrics.delegation?.maxCompletedDepth).toBe(2)
     expect(depth1SawSpawnTool).toBe(true)
     expect(depth2SawSpawnTool).toBe(false)
     const depth2Run = SpawnBatchResultSchema.parse(JSON.parse(depth1SpawnOutput ?? '{}')).runs[0]
