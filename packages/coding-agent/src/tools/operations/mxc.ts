@@ -48,13 +48,17 @@ function supportsRequest(request?: ContainerRequest): boolean {
   return result.tier === 'base-container' && result.probes.baseContainerSupportsDenyPaths === true
 }
 
+let cachedMxcAvailable: boolean | undefined
+
 function isMxcAvailable(): boolean {
   if (process.platform !== 'win32') return false
+  if (cachedMxcAvailable !== undefined) return cachedMxcAvailable
   try {
-    return supportsRequest()
+    cachedMxcAvailable = supportsRequest()
   } catch {
-    return false
+    cachedMxcAvailable = false
   }
+  return cachedMxcAvailable
 }
 
 export interface MxcExecutionPolicy {

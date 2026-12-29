@@ -12,7 +12,12 @@ import { createLocalBashOperations } from './bash'
 import { LINUX_BWRAP_EXEC, buildBwrapArgs, buildBwrapInvocation } from './bwrap'
 import { resolveMxcGitFilesystemPlan } from './mxc'
 import { isPathCoveredByDeniedTargets, resolveWorkspaceGitTargets } from './sandbox'
-import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
+import {
+  MACOS_SANDBOX_EXEC,
+  buildSeatbeltProfile,
+  clearSeatbeltProfileCache,
+  isSeatbeltAvailable
+} from './seatbelt'
 import type { BashExecOptions, ShellConfig } from './types'
 
 const TEST_SHELL: ShellConfig = { executable: '/bin/sh', arguments: ['-c'] }
@@ -279,6 +284,33 @@ describe('OS sandbox scoped .git write support', () => {
       expect(wtProfile).toContain(`(literal ${JSON.stringify(join(wtDir, '.git'))})`)
       expect(wtProfile).toContain(`(subpath ${JSON.stringify(`${mainGit}/hooks`)})`)
       expect(wtProfile).toContain(`(literal ${JSON.stringify(`${mainGit}/config`)})`)
+
+      // SBPL profile cache returns identical output on warm hits and invalidates across proxy port changes.
+      const warmHit = buildSeatbeltProfile(wtDir, {
+        denyHostCredentialReads: false,
+        gitWriteAccess: 'metadata'
+      })
+      expect(warmHit).toBe(wtProfile)
+      const withProxyA = buildSeatbeltProfile(wtDir, {
+        denyHostCredentialReads: false,
+        networkPolicy: 'allowlist-proxy',
+        egressProxy: { httpPort: 43111 }
+      })
+      const withProxyB = buildSeatbeltProfile(wtDir, {
+        denyHostCredentialReads: false,
+        networkPolicy: 'allowlist-proxy',
+        egressProxy: { httpPort: 43112 }
+      })
+      expect(withProxyA).toContain('localhost:43111')
+      expect(withProxyB).toContain('localhost:43112')
+      expect(withProxyB).not.toContain('localhost:43111')
+      clearSeatbeltProfileCache()
+      expect(
+        buildSeatbeltProfile(wtDir, {
+          denyHostCredentialReads: false,
+          gitWriteAccess: 'metadata'
+        })
+      ).toBe(wtProfile)
     })
   })
 

@@ -14,7 +14,11 @@
  */
 
 export { extractSymbolSourceBlock } from './block-extractor'
-export { extractExportOutline, extractSymbolOutline } from './dispatch'
+export {
+  extractExportOutline,
+  extractSymbolOutline,
+  extractSymbolOutlineFromLines
+} from './dispatch'
 export {
   ALL_OUTLINE_EXTENSIONS,
   isOutlineExtension,

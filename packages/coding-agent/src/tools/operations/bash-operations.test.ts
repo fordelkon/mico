@@ -14,6 +14,7 @@ import {
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createLocalBashOperations, resolveActiveBashSandbox, resolveSandboxPosture } from './bash'
 import { isMxcAvailable } from './mxc'
+import { scrubbedParentEnv } from './process'
 import {
   BWRAP_EGRESS_SOCKET_ENV_VAR,
   BWRAP_EGRESS_SOCKET_PATH,
@@ -693,4 +694,45 @@ describe('local bash sandbox operations', () => {
       expect(roOut.join('').trim()).toBe('ok')
     }
   )
+
+  it('user runs consecutive proxied commands when Seatbelt is active, then one proxy is reused', async () => {
+    const cwd = await createTemporaryWorkspace('mico-bash-proxy-reuse-')
+    const captured: Array<{ command: string; args: readonly string[]; options: SpawnOptions }> = []
+    const ops = createLocalBashOperations({
+      sandbox: 'seatbelt',
+      networkPolicy: 'allowlist-proxy',
+      allowlistDomains: ['registry.npmjs.org'],
+      spawnProcess: createImmediateOkSpawner(captured)
+    })
+    const execOpts = {
+      timeoutMs: 5_000,
+      signal: new AbortController().signal,
+      onStdout: () => {},
+      onStderr: () => {}
+    }
+
+    await ops.exec('echo first', cwd, execOpts)
+    await ops.exec('echo second', cwd, execOpts)
+
+    expect(captured).toHaveLength(2)
+    expect(captured[0]?.options.env?.HTTP_PROXY).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/)
+    expect(captured[1]?.options.env?.HTTP_PROXY).toBe(captured[0]?.options.env?.HTTP_PROXY)
+    expect(captured[1]?.options.env?.ALL_PROXY).toBe(captured[0]?.options.env?.ALL_PROXY)
+    // Compiled Seatbelt profile is served identically from the SBPL cache across both calls.
+    expect(captured[1]?.args[1]).toBe(captured[0]?.args[1])
+
+    const scrubbed = scrubbedParentEnv({
+      PATH: '/usr/bin:/bin',
+      BASH_ENV: '/tmp/evil.sh',
+      ENV: '/tmp/shinit.sh',
+      LD_PRELOAD: '/tmp/preload.so',
+      DYLD_INSERT_LIBRARIES: '/tmp/inject.dylib',
+      DYLD_FRAMEWORK_PATH: '/tmp/fw'
+    })
+    expect(scrubbed.BASH_ENV).toBeUndefined()
+    expect(scrubbed.ENV).toBeUndefined()
+    expect(scrubbed.LD_PRELOAD).toBeUndefined()
+    expect(scrubbed.DYLD_INSERT_LIBRARIES).toBeUndefined()
+    expect(scrubbed.DYLD_FRAMEWORK_PATH).toBeUndefined()
+  })
 })

@@ -363,4 +363,30 @@ describe('workspace search tools', () => {
     expect(rootGlob.result.output).not.toContain('secrets/token.txt')
     expect(rootGlob.result.output).not.toContain('providers.db')
   })
+
+  it('user searches workspace when denied paths exist, then restricted files are excluded', async () => {
+    const cwd = await createTemporaryWorkspace('mico-search-ext-denied-')
+    const externalVault = await createTemporaryWorkspace('mico-search-vault-')
+    await writeFile(join(externalVault, 'cred.txt'), 'VAULT_MARKER\n')
+    await writeFile(join(cwd, 'clean.ts'), 'export const tag = "VAULT_MARKER"\n')
+    await mkdir(join(cwd, 'private'), { recursive: true })
+    await writeFile(join(cwd, 'private', 'key.pem'), 'VAULT_MARKER_PRIVATE\n')
+
+    const deniedReadPaths = [externalVault, join(cwd, 'private')]
+    const globTool = createGlobTool({ deniedReadPaths })
+    const grepTool = createGrepTool({ deniedReadPaths })
+    const context = { cwd, toolCallId: 'search-precompiled', signal: new AbortController().signal }
+
+    const globRes = await globTool.execute({ pattern: '**/*' }, context)
+    expect(globRes.output).toContain('clean.ts')
+    expect(globRes.output).not.toContain('private/key.pem')
+    expect(globRes.output).not.toContain('cred.txt')
+
+    const grepRes = await grepTool.execute(
+      { pattern: 'VAULT_MARKER', output_mode: 'content' },
+      context
+    )
+    expect(grepRes.output).toContain('clean.ts')
+    expect(grepRes.output).not.toContain('VAULT_MARKER_PRIVATE')
+  })
 })

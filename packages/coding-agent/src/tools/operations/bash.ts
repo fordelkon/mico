@@ -2,7 +2,12 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { createEgressProxy, type EgressProxy } from '../../governance/sandbox/egress-proxy'
+import {
+  createEgressProxy,
+  type EgressProxy,
+  type EgressProxyLease,
+  type TcpEgressProxy
+} from '../../governance/sandbox/egress-proxy'
 import {
   DEFAULT_DEV_ALLOWLIST_DOMAINS,
   workspaceBashBlockReason,
@@ -56,6 +61,7 @@ type HardenedLocalBashOperationsOptions = LocalBashOperationsOptions & {
 }
 
 const DEFAULT_POST_EXIT_PIPE_IDLE_MS = 100
+const REUSABLE_EGRESS_PROXY_IDLE_CLOSE_MS = 60_000
 
 /**
  * Pi treats shell selection as an operating-system concern, not a model concern.
@@ -197,6 +203,83 @@ function createLocalBashOperations(
         )
     }
   }
+  let sharedTcpProxyPromise: Promise<TcpEgressProxy> | undefined
+  let sharedTcpProxy: TcpEgressProxy | undefined
+  let activeSharedProxyLeases = 0
+  let sharedProxyIdleTimer: ReturnType<typeof setTimeout> | undefined
+
+  const clearSharedProxyIdleTimer = (): void => {
+    if (sharedProxyIdleTimer !== undefined) {
+      clearTimeout(sharedProxyIdleTimer)
+      sharedProxyIdleTimer = undefined
+    }
+  }
+
+  const scheduleSharedProxyIdleClose = (proxy: TcpEgressProxy): void => {
+    clearSharedProxyIdleTimer()
+    sharedProxyIdleTimer = setTimeout(() => {
+      sharedProxyIdleTimer = undefined
+      if (activeSharedProxyLeases === 0 && sharedTcpProxy === proxy) {
+        sharedTcpProxy = undefined
+        sharedTcpProxyPromise = undefined
+        void proxy.close()
+      }
+    }, REUSABLE_EGRESS_PROXY_IDLE_CLOSE_MS)
+    sharedProxyIdleTimer.unref()
+  }
+
+  const acquireSharedSeatbeltProxy = async (): Promise<{
+    readonly endpoint: EgressProxyEndpoint
+    release(): Promise<void>
+  }> => {
+    clearSharedProxyIdleTimer()
+    activeSharedProxyLeases += 1
+    let proxy: TcpEgressProxy
+    try {
+      if (sharedTcpProxyPromise === undefined) {
+        const createdPromise = createEgressProxy({
+          transport: 'tcp',
+          allowlistDomains: posture.allowlistDomains,
+          onDecision: options.onEgressDecision
+        })
+        sharedTcpProxyPromise = createdPromise
+        proxy = await createdPromise
+        sharedTcpProxy = proxy
+      } else {
+        proxy = await sharedTcpProxyPromise
+      }
+    } catch (error) {
+      activeSharedProxyLeases = Math.max(0, activeSharedProxyLeases - 1)
+      if (sharedTcpProxy === undefined) {
+        sharedTcpProxyPromise = undefined
+      }
+      throw error
+    }
+
+    proxy.updatePolicy({
+      allowlistDomains: posture.allowlistDomains,
+      onDecision: options.onEgressDecision
+    })
+    const lease: EgressProxyLease = proxy.acquireLease({
+      onDecision: options.onEgressDecision
+    })
+
+    let released = false
+    return {
+      endpoint: { httpPort: proxy.httpPort, socksPort: proxy.socksPort },
+      async release(): Promise<void> {
+        if (released) return
+        released = true
+        await lease.release()
+        activeSharedProxyLeases = Math.max(0, activeSharedProxyLeases - 1)
+        if (activeSharedProxyLeases === 0 && sharedTcpProxy === proxy) {
+          proxy.unref()
+          scheduleSharedProxyIdleClose(proxy)
+        }
+      }
+    }
+  }
+
   return {
     async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr, gitWriteAccess }) {
       if (signal.aborted) throw new Error('Command aborted')
@@ -209,22 +292,19 @@ function createLocalBashOperations(
       const canonicalCwd = canonicalizePath(cwd)
 
       let ephemeralProxy: EgressProxy | undefined
+      let sharedProxyHandle:
+        | { readonly endpoint: EgressProxyEndpoint; release(): Promise<void> }
+        | undefined
       let egressProxyBinding: EgressProxyEndpoint | undefined = options.egressProxy
 
       if (effectiveNetworkPolicy === 'allowlist-proxy' && egressProxyBinding === undefined) {
-        const allowlistDomains = posture.allowlistDomains
         if (activeSandbox === 'seatbelt') {
-          const proxy = await createEgressProxy({
-            transport: 'tcp',
-            allowlistDomains,
-            onDecision: options.onEgressDecision
-          })
-          ephemeralProxy = proxy
-          egressProxyBinding = { httpPort: proxy.httpPort, socksPort: proxy.socksPort }
+          sharedProxyHandle = await acquireSharedSeatbeltProxy()
+          egressProxyBinding = sharedProxyHandle.endpoint
         } else if (activeSandbox === 'bwrap') {
           const proxy = await createEgressProxy({
             transport: 'unix',
-            allowlistDomains,
+            allowlistDomains: posture.allowlistDomains,
             onDecision: options.onEgressDecision
           })
           ephemeralProxy = proxy
@@ -233,6 +313,7 @@ function createLocalBashOperations(
       }
 
       if (signal.aborted) {
+        await sharedProxyHandle?.release()
         await ephemeralProxy?.close()
         throw new Error('Command aborted')
       }
@@ -254,16 +335,32 @@ function createLocalBashOperations(
       let bwrapCleanup: (() => void) | undefined
 
       try {
-        if (process.platform === 'darwin') {
-          const denied = [...(options.deniedReadPaths ?? [])]
-          if (activeSandbox === 'seatbelt' && options.denyHostCredentialReads !== false) {
-            denied.push(...resolveDefaultDeniedHostReadPaths())
+        let resolvedSandboxDeniedTargets: readonly string[] | undefined
+        if (activeSandbox === 'seatbelt' || activeSandbox === 'bwrap') {
+          const configuredDenied: string[] = []
+          if (options.denyHostCredentialReads !== false) {
+            configuredDenied.push(...resolveDefaultDeniedHostReadPaths())
           }
+          if (options.deniedReadPaths?.length) {
+            configuredDenied.push(...options.deniedReadPaths)
+          }
+          resolvedSandboxDeniedTargets = resolveDeniedReadTargets(
+            configuredDenied,
+            cwd,
+            canonicalCwd
+          )
+        }
+
+        if (process.platform === 'darwin') {
+          const macDeniedTargets =
+            resolvedSandboxDeniedTargets ??
+            resolveDeniedReadTargets(options.deniedReadPaths, cwd, canonicalCwd)
           env.PATH = await macToolPath(
             baseEnv,
             canonicalCwd,
             options.macToolBins,
-            resolveDeniedReadTargets(denied, canonicalCwd)
+            macDeniedTargets,
+            true
           )
           if (signal.aborted) throw new Error('Command aborted')
         }
@@ -282,7 +379,9 @@ function createLocalBashOperations(
               networkPolicy: effectiveNetworkPolicy,
               egressProxy: egressProxyBinding,
               denyHostCredentialReads: options.denyHostCredentialReads,
-              gitWriteAccess: effectiveGitWriteAccess
+              gitWriteAccess: effectiveGitWriteAccess,
+              preCanonicalCwd: canonicalCwd,
+              preResolvedDeniedReadTargets: resolvedSandboxDeniedTargets
             }),
             shell.executable,
             ...shell.arguments,
@@ -301,7 +400,9 @@ function createLocalBashOperations(
             egressProxy: egressProxyBinding,
             denyHostCredentialReads: options.denyHostCredentialReads,
             maskMissingProtectedFiles: options.maskMissingProtectedFiles,
-            gitWriteAccess: effectiveGitWriteAccess
+            gitWriteAccess: effectiveGitWriteAccess,
+            preCanonicalCwd: canonicalCwd,
+            preResolvedDeniedReadTargets: resolvedSandboxDeniedTargets
           })
           spawnArgs = invocation.args
           bwrapCleanup = invocation.cleanup
@@ -332,6 +433,7 @@ function createLocalBashOperations(
         })
       } finally {
         bwrapCleanup?.()
+        await sharedProxyHandle?.release()
         await ephemeralProxy?.close()
       }
     }

@@ -447,4 +447,49 @@ describe('secret redactor', () => {
     expect(result.text).toBe(doubleEncoded)
     expect(hasEncodedSecretMaterial(doubleEncoded)).toBe(false)
   })
+
+  it('user redacts adjacent tokens and CRLF secrets when prefiltering runs, then spans match', () => {
+    // Known secrets still redact when no built-in secret prefix/keyword appears in the output.
+    const knownOnly = redactSecrets('result=[opaque_binding_val_7749]', ['opaque_binding_val_7749'])
+    expect(knownOnly).toEqual({
+      text: `result=[${REDACTED_SECRET_PLACEHOLDER}]`,
+      redactedCount: 1
+    })
+
+    // Adjacent Bearer + Anthropic token separated by ':' redacts both spans cleanly via COMBINED_TOKEN_RE.
+    const adjacent = `hdr=Bearer ${'a'.repeat(18)}:sk-ant-api03-abcdef`
+    expect(redactSecrets(adjacent)).toEqual({
+      text: `hdr=${REDACTED_SECRET_PLACEHOLDER}:${REDACTED_SECRET_PLACEHOLDER}`,
+      redactedCount: 2
+    })
+
+    // CRLF multi-line assignments + metadata key containing a nested credential URI.
+    const crlfPayload = [
+      'status: healthy',
+      `STRIPE_SECRET_LIVE = "${'Z9x8W7v6U5t4S3r2Q1'}"`,
+      'api_key_url=https://svc:Sup3rS3cr3tPass!@vault.example.com/v1',
+      `aws=${'ASIA'}${'9'.repeat(16)}`
+    ].join('\r\n')
+    const crlfResult = redactSecrets(crlfPayload)
+    expect(crlfResult.redactedCount).toBe(3)
+    expect(crlfResult.text).toBe(
+      [
+        'status: healthy',
+        `STRIPE_SECRET_LIVE = "${REDACTED_SECRET_PLACEHOLDER}"`,
+        `api_key_url=https://svc:${REDACTED_SECRET_PLACEHOLDER}@vault.example.com/v1`,
+        `aws=${REDACTED_SECRET_PLACEHOLDER}`
+      ].join('\r\n')
+    )
+
+    // Lazy safety view materializes accurate back-mapped spans when first transform occurs after a long ASCII prefix.
+    const longPrefix = 'normal build log line without escapes\n'.repeat(64)
+    const lateEncoded = `${longPrefix}token=sk%2Dproj%2D1234567890abcdef1234\nsuffix=ok`
+    const lateView = buildDecodedSafetyView(lateEncoded)
+    expect(lateView.hasDecodedTransforms).toBe(true)
+    expect(lateView.spanStarts?.length).toBe(lateView.text.length)
+    expect(redactSecrets(lateEncoded)).toEqual({
+      text: `${longPrefix}token=${REDACTED_SECRET_PLACEHOLDER}\nsuffix=ok`,
+      redactedCount: 1
+    })
+  })
 })

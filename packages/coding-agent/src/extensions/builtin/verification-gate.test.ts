@@ -1593,4 +1593,29 @@ describe('verification-gate', () => {
       await testHarness.cleanup()
     }
   })
+
+  it('user runs read-only Bash when sandboxMode is read-only, then gate skips rescans', async () => {
+    const testHarness = await createTestAgentSession({
+      files: CALC_FILES,
+      extensions: [
+        createVerificationGateExtension({
+          sandboxMode: 'read-only',
+          maxUnverifiedNudges: 2
+        })
+      ],
+      responses: [
+        fauxResponse([fauxToolCall('Bash', { command: 'ls -la && git status || true' }, 'ro-1')]),
+        fauxResponse([fauxToolCall('Read', { file_path: 'src/calc.mjs' }, 'r-1')]),
+        fauxResponse('Read-only inspection complete.')
+      ]
+    })
+
+    try {
+      const result = await testHarness.prompt('Inspect workspace status.')
+      expect(result.text).toBe('Read-only inspection complete.')
+      expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(0)
+    } finally {
+      await testHarness.cleanup()
+    }
+  })
 })

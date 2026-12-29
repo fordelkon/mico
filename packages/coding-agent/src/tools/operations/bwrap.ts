@@ -63,6 +63,10 @@ type HardenedBwrapArgsOptions = BwrapArgsOptions & {
    * Defaults to 256.
    */
   maxProtectedPaths?: number
+  /** Pre-canonicalized workspace cwd supplied by `bash.ts` to skip duplicate `realpathSync`. */
+  preCanonicalCwd?: string
+  /** Pre-resolved denied-read target paths supplied by `bash.ts` to skip duplicate resolution. */
+  preResolvedDeniedReadTargets?: readonly string[]
 }
 
 type BwrapInvocation = {
@@ -84,7 +88,31 @@ type DeniedMountEntry = {
   target: string
 }
 
+type PreExistingFileIdentity = {
+  readonly dev: bigint
+  readonly ino: bigint
+}
+
+type ProtectedScanDirectoryStamp = {
+  readonly dir: string
+  readonly stamp: string
+}
+
+type CachedProtectedScan = {
+  readonly entries: readonly CollectedProtectedPath[]
+  readonly dirStamps: readonly ProtectedScanDirectoryStamp[]
+  readonly expiresAt: number
+}
+
+const MAX_PROTECTED_SCAN_CACHE_ENTRIES = 32
+const PROTECTED_SCAN_CACHE_TTL_MS = 30_000
+const protectedScanCache = new Map<string, CachedProtectedScan>()
+
 let cachedBwrapAvailable: boolean | undefined
+
+function clearBwrapProtectedPathsCache(): void {
+  protectedScanCache.clear()
+}
 
 /**
  * Checks whether Linux bubblewrap (`bwrap`) can create a hardened read-only root sandbox.
@@ -215,13 +243,53 @@ function collectStrictAncestorsWithinCwd(canonicalCwd: string, targetPath: strin
   return collectStrictAncestorsWithinRoot(canonicalCwd, targetPath)
 }
 
+function captureDirectoryStamp(dir: string): string {
+  try {
+    const info = statSync(dir, { bigint: true })
+    if (!info.isDirectory()) return 'NOT_DIR'
+    return `${info.dev}:${info.ino}:${info.ctimeNs}:${info.mtimeNs}`
+  } catch {
+    return 'MISSING'
+  }
+}
+
+function isProtectedScanCacheValid(cached: CachedProtectedScan): boolean {
+  for (const entry of cached.dirStamps) {
+    if (captureDirectoryStamp(entry.dir) !== entry.stamp) {
+      return false
+    }
+  }
+  for (const item of cached.entries) {
+    try {
+      if (lstatSync(item.path).isDirectory() !== item.isDirectory) {
+        return false
+      }
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
 /**
  * Performs a bounded breadth-first scan of `canonicalCwd` (depth <= 4, node cap <= 2000,
  * skipping `.git` and `node_modules`) to discover existing nested Tier-0 protected directories
  * and files including `.env.*` (excluding safe templates), `.yarnrc.*`, and `.cargo/config.toml`.
  */
 function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtectedPath[] {
+  const cached = protectedScanCache.get(canonicalCwd)
+  if (
+    cached !== undefined &&
+    cached.expiresAt > performance.now() &&
+    isProtectedScanCacheValid(cached)
+  ) {
+    protectedScanCache.delete(canonicalCwd)
+    protectedScanCache.set(canonicalCwd, cached)
+    return [...cached.entries]
+  }
+
   const found = new Map<string, CollectedProtectedPath>()
+  const visitedDirs = new Set<string>([canonicalCwd])
 
   const recordExisting = (target: string, isTopLevel: boolean): void => {
     if (found.has(target)) return
@@ -239,6 +307,9 @@ function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtected
 
   // Seed direct top-level Tier-0 protected sequences (e.g. `.cargo/config.toml`).
   for (const sequence of PROTECTED_SEGMENT_SEQUENCES) {
+    if (sequence.length > 1) {
+      visitedDirs.add(join(canonicalCwd, ...sequence.slice(0, -1)))
+    }
     const target = join(canonicalCwd, ...sequence)
     if (existsSync(target)) recordExisting(target, true)
   }
@@ -253,6 +324,7 @@ function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtected
   while (queue.length > 0 && visitedNodes < MAX_NESTED_SCAN_NODES) {
     const current = queue.shift()
     if (!current) break
+    visitedDirs.add(current.dir)
 
     let entries
     try {
@@ -283,6 +355,7 @@ function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtected
           continue
         }
         if (normalized === '.cargo') {
+          visitedDirs.add(entryPath)
           const cargoConfig = join(entryPath, 'config.toml')
           if (existsSync(cargoConfig)) recordExisting(cargoConfig, current.depth === 0)
         }
@@ -298,7 +371,37 @@ function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtected
     }
   }
 
-  return [...found.values()].sort((a, b) => compareTopDown(a.path, b.path))
+  const sortedEntries = [...found.values()].sort((a, b) => compareTopDown(a.path, b.path))
+  const dirStamps: ProtectedScanDirectoryStamp[] = [...visitedDirs].map((dir) => ({
+    dir,
+    stamp: captureDirectoryStamp(dir)
+  }))
+  protectedScanCache.delete(canonicalCwd)
+  if (protectedScanCache.size >= MAX_PROTECTED_SCAN_CACHE_ENTRIES) {
+    const oldest = protectedScanCache.keys().next()
+    if (!oldest.done) protectedScanCache.delete(oldest.value)
+  }
+  protectedScanCache.set(canonicalCwd, {
+    entries: sortedEntries,
+    dirStamps,
+    expiresAt: performance.now() + PROTECTED_SCAN_CACHE_TTL_MS
+  })
+
+  return [...sortedEntries]
+}
+
+function inspectPreExistingFileIdentity(
+  targetPath: string
+): PreExistingFileIdentity | 'other' | null {
+  try {
+    const info = lstatSync(targetPath, { bigint: true })
+    if (info.isFile() && !info.isSymbolicLink()) {
+      return { dev: info.dev, ino: info.ino }
+    }
+    return 'other'
+  } catch {
+    return null
+  }
 }
 
 function buildBwrapInvocation(
@@ -308,7 +411,7 @@ function buildBwrapInvocation(
   deniedReadPaths?: readonly string[],
   options?: HardenedBwrapArgsOptions
 ): BwrapInvocation {
-  const canonicalCwd = canonicalizePath(cwd)
+  const canonicalCwd = options?.preCanonicalCwd ?? canonicalizePath(cwd)
   const isReadOnly = options?.sandboxMode === 'read-only'
   const effectiveNetworkPolicy = resolveEffectiveNetworkPolicy(options)
   const isolateNetwork =
@@ -370,24 +473,30 @@ function buildBwrapInvocation(
   const protectedSet = new Set<string>()
   const protectedDirSet = new Set<string>()
   const stubTargets: string[] = []
+  const preExistingIdentities = new Map<string, PreExistingFileIdentity>()
   const deniedMounts: DeniedMountEntry[] = []
   const deniedTargetSet = new Set<string>()
   const deniedDirSet = new Set<string>()
 
   // 1. Reserve denied-read mounts (host credentials + explicit deniedReadPaths) and their
   //    in-workspace ancestor pins first so deep repos can never starve credential isolation.
-  const configuredDeniedReadPaths: string[] = []
-  if (options?.denyHostCredentialReads !== false) {
-    configuredDeniedReadPaths.push(...resolveDefaultDeniedHostReadPaths())
+  let resolvedDeniedReadTargets: readonly string[]
+  if (options?.preResolvedDeniedReadTargets !== undefined) {
+    resolvedDeniedReadTargets = options.preResolvedDeniedReadTargets
+  } else {
+    const configuredDeniedReadPaths: string[] = []
+    if (options?.denyHostCredentialReads !== false) {
+      configuredDeniedReadPaths.push(...resolveDefaultDeniedHostReadPaths())
+    }
+    if (deniedReadPaths?.length) {
+      configuredDeniedReadPaths.push(...deniedReadPaths)
+    }
+    resolvedDeniedReadTargets = resolveDeniedReadTargets(
+      configuredDeniedReadPaths,
+      canonicalCwd,
+      canonicalCwd
+    )
   }
-  if (deniedReadPaths?.length) {
-    configuredDeniedReadPaths.push(...deniedReadPaths)
-  }
-
-  const resolvedDeniedReadTargets = resolveDeniedReadTargets(
-    configuredDeniedReadPaths,
-    canonicalCwd
-  )
   for (const deniedTarget of resolvedDeniedReadTargets) {
     if (deniedTargetSet.has(deniedTarget)) continue
     try {
@@ -427,7 +536,10 @@ function buildBwrapInvocation(
     const effectiveGitWriteAccess: GitWriteScope = options?.gitWriteAccess ?? 'none'
     const gitTargets =
       effectiveGitWriteAccess === 'metadata' || effectiveGitWriteAccess === 'config'
-        ? resolveWorkspaceGitTargets(canonicalCwd, resolvedDeniedReadTargets)
+        ? resolveWorkspaceGitTargets(canonicalCwd, resolvedDeniedReadTargets, {
+            preCanonicalizedCwd: true,
+            preCanonicalizedDenied: true
+          })
         : undefined
     const unlockWorkspaceDotGitDir = gitTargets?.kind === 'directory'
 
@@ -506,11 +618,14 @@ function buildBwrapInvocation(
 
     const addGitMissingStub = (rootDir: string, targetPath: string): void => {
       if (options?.maskMissingProtectedFiles === false) return
-      if (
-        protectedSet.has(targetPath) ||
-        deniedTargetSet.has(targetPath) ||
-        pathExistsOrSymlink(targetPath)
-      ) {
+      if (protectedSet.has(targetPath) || deniedTargetSet.has(targetPath)) {
+        return
+      }
+      const existingIdentity = inspectPreExistingFileIdentity(targetPath)
+      if (existingIdentity !== null) {
+        if (existingIdentity !== 'other') {
+          preExistingIdentities.set(targetPath, existingIdentity)
+        }
         return
       }
       if (!existsSync(dirname(targetPath))) return
@@ -658,11 +773,14 @@ function buildBwrapInvocation(
     if (options?.maskMissingProtectedFiles !== false) {
       for (const relativeFile of PROTECTED_FILES) {
         const protectedPath = join(canonicalCwd, relativeFile)
-        if (
-          protectedSet.has(protectedPath) ||
-          deniedTargetSet.has(protectedPath) ||
-          pathExistsOrSymlink(protectedPath)
-        ) {
+        const existingIdentity = inspectPreExistingFileIdentity(protectedPath)
+        if (existingIdentity !== null) {
+          if (existingIdentity !== 'other') {
+            preExistingIdentities.set(protectedPath, existingIdentity)
+          }
+          continue
+        }
+        if (protectedSet.has(protectedPath) || deniedTargetSet.has(protectedPath)) {
           continue
         }
         const entryBytes = measureArgvBytes(['--ro-bind', '/dev/null', protectedPath])
@@ -728,17 +846,24 @@ function buildBwrapInvocation(
   const env =
     effectiveNetworkPolicy === 'allowlist-proxy' ? buildBwrapEgressEnv(options?.egressProxy) : {}
 
+  const pendingStubs = new Set<string>(stubTargets)
   const cleanup = (): void => {
-    for (const stubPath of stubTargets) {
+    for (const stubPath of pendingStubs) {
       try {
-        const info = lstatSync(stubPath)
-        if (info.isFile() && !info.isSymbolicLink() && info.size === 0) {
-          unlinkSync(stubPath)
+        const info = lstatSync(stubPath, { bigint: true })
+        if (!info.isFile() || info.isSymbolicLink() || info.size !== 0n) {
+          continue
         }
+        const prior = preExistingIdentities.get(stubPath)
+        if (prior !== undefined && prior.dev === info.dev && prior.ino === info.ino) {
+          continue
+        }
+        unlinkSync(stubPath)
       } catch {
         // Stub was never materialized on disk or already removed.
       }
     }
+    pendingStubs.clear()
   }
 
   return { args, env, cleanup }
@@ -760,6 +885,7 @@ export {
   buildBwrapInvocation,
   BWRAP_EGRESS_SOCKET_ENV_VAR,
   BWRAP_EGRESS_SOCKET_PATH,
+  clearBwrapProtectedPathsCache,
   DEFAULT_MAX_BWRAP_ARGV_BYTES,
   DEFAULT_MAX_BWRAP_PROTECTED_PATHS,
   isBwrapAvailable,

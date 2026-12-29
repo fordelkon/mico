@@ -1,8 +1,12 @@
 import {
+  ASSIGNMENT_KEYWORD_GLOBAL_RE,
   ASSIGNMENT_PATTERNS,
+  BASIC_AUTH_CANDIDATE_RE,
   BASIC_AUTH_HEADER_RE,
   BASIC_AUTH_STANDALONE_RE,
+  COMBINED_TOKEN_RE,
   CONNECTION_URI_CREDENTIAL_RE,
+  FAST_SECRET_CANDIDATE_RE,
   isHighEntropySecretValue,
   isLikelyBasicAuthToken,
   isNonSecretMetadataKey,
@@ -14,8 +18,7 @@ import {
   PUTTY_BASE64_LINE_RE,
   PUTTY_HEADER_RE,
   PUTTY_PREAMBLE_TO_PRIVATE_RE,
-  PUTTY_PRIVATE_MAC_RE,
-  TOKEN_PATTERNS
+  PUTTY_PRIVATE_MAC_RE
 } from './secret-patterns'
 import {
   buildDecodedSafetyView,
@@ -63,147 +66,186 @@ function collectSecretSpansInView(
     }
   }
 
+  if (!FAST_SECRET_CANDIDATE_RE.test(viewText)) {
+    return
+  }
+
   // 1. PEM & PGP private keys (full blocks and truncated headers with base64 lines).
-  PEM_BEGIN_RE.lastIndex = 0
-  let beginMatch = PEM_BEGIN_RE.exec(viewText)
-  while (beginMatch !== null) {
-    const beginStart = beginMatch.index
-    const beginEnd = beginStart + beginMatch[0].length
-    const expectedEnd = `-----END ${beginMatch[1]}-----`
-    const endIndex = viewText.indexOf(expectedEnd, beginEnd)
-    const nextBeginIndex = viewText.indexOf('-----BEGIN ', beginEnd)
-    if (endIndex !== -1 && (nextBeginIndex === -1 || endIndex < nextBeginIndex)) {
-      const endEnd = endIndex + expectedEnd.length
-      pushMapped(beginStart, endEnd)
-      PEM_BEGIN_RE.lastIndex = endEnd
-    } else {
-      PEM_TRUNCATED_BODY_RE.lastIndex = beginEnd
-      const bodyMatch = PEM_TRUNCATED_BODY_RE.exec(viewText)
-      const truncatedEnd = bodyMatch ? beginEnd + bodyMatch[0].length : beginEnd
-      pushMapped(beginStart, truncatedEnd)
-      PEM_BEGIN_RE.lastIndex = truncatedEnd
+  if (viewText.includes('-----BEGIN ')) {
+    PEM_BEGIN_RE.lastIndex = 0
+    let beginMatch = PEM_BEGIN_RE.exec(viewText)
+    while (beginMatch !== null) {
+      const beginStart = beginMatch.index
+      const beginEnd = beginStart + beginMatch[0].length
+      const expectedEnd = `-----END ${beginMatch[1]}-----`
+      const endIndex = viewText.indexOf(expectedEnd, beginEnd)
+      const nextBeginIndex = viewText.indexOf('-----BEGIN ', beginEnd)
+      if (endIndex !== -1 && (nextBeginIndex === -1 || endIndex < nextBeginIndex)) {
+        const endEnd = endIndex + expectedEnd.length
+        pushMapped(beginStart, endEnd)
+        PEM_BEGIN_RE.lastIndex = endEnd
+      } else {
+        PEM_TRUNCATED_BODY_RE.lastIndex = beginEnd
+        const bodyMatch = PEM_TRUNCATED_BODY_RE.exec(viewText)
+        const truncatedEnd = bodyMatch ? beginEnd + bodyMatch[0].length : beginEnd
+        pushMapped(beginStart, truncatedEnd)
+        PEM_BEGIN_RE.lastIndex = truncatedEnd
+      }
+      beginMatch = PEM_BEGIN_RE.exec(viewText)
     }
-    beginMatch = PEM_BEGIN_RE.exec(viewText)
   }
 
   // 2. PuTTY private keys (PPK v2/v3 Private-Lines and Private-MAC/Hash).
-  PUTTY_HEADER_RE.lastIndex = 0
-  let puttyMatch = PUTTY_HEADER_RE.exec(viewText)
-  while (puttyMatch !== null) {
-    const headerEnd = puttyMatch.index + puttyMatch[0].length
-    PUTTY_PREAMBLE_TO_PRIVATE_RE.lastIndex = headerEnd
-    const privateHeaderMatch = PUTTY_PREAMBLE_TO_PRIVATE_RE.exec(viewText)
-    if (privateHeaderMatch !== null) {
-      const expectedLines = Number.parseInt(privateHeaderMatch[1], 10)
-      let cursor = headerEnd + privateHeaderMatch[0].length
-      let privateStart = -1
-      let linesMatched = 0
-      while (linesMatched < expectedLines) {
-        PUTTY_BASE64_LINE_RE.lastIndex = cursor
-        const lineMatch = PUTTY_BASE64_LINE_RE.exec(viewText)
-        if (lineMatch === null || !isPuttyPrivateBase64Line(lineMatch[1])) break
-        if (privateStart === -1) {
-          const lineBreakLen =
-            viewText.startsWith('\\n', cursor) || viewText.startsWith('\r\n', cursor) ? 2 : 1
-          privateStart = cursor + lineBreakLen
+  if (viewText.includes('PuTTY-User-Key-File-')) {
+    PUTTY_HEADER_RE.lastIndex = 0
+    let puttyMatch = PUTTY_HEADER_RE.exec(viewText)
+    while (puttyMatch !== null) {
+      const headerEnd = puttyMatch.index + puttyMatch[0].length
+      PUTTY_PREAMBLE_TO_PRIVATE_RE.lastIndex = headerEnd
+      const privateHeaderMatch = PUTTY_PREAMBLE_TO_PRIVATE_RE.exec(viewText)
+      if (privateHeaderMatch !== null) {
+        const expectedLines = Number.parseInt(privateHeaderMatch[1], 10)
+        let cursor = headerEnd + privateHeaderMatch[0].length
+        let privateStart = -1
+        let linesMatched = 0
+        while (linesMatched < expectedLines) {
+          PUTTY_BASE64_LINE_RE.lastIndex = cursor
+          const lineMatch = PUTTY_BASE64_LINE_RE.exec(viewText)
+          if (lineMatch === null || !isPuttyPrivateBase64Line(lineMatch[1])) break
+          if (privateStart === -1) {
+            const lineBreakLen =
+              viewText.startsWith('\\n', cursor) || viewText.startsWith('\r\n', cursor) ? 2 : 1
+            privateStart = cursor + lineBreakLen
+          }
+          cursor += lineMatch[0].length
+          linesMatched += 1
         }
-        cursor += lineMatch[0].length
-        linesMatched += 1
-      }
-      if (privateStart !== -1) {
-        PUTTY_PRIVATE_MAC_RE.lastIndex = cursor
-        const macMatch = PUTTY_PRIVATE_MAC_RE.exec(viewText)
-        if (macMatch !== null) {
-          cursor += macMatch[0].length
+        if (privateStart !== -1) {
+          PUTTY_PRIVATE_MAC_RE.lastIndex = cursor
+          const macMatch = PUTTY_PRIVATE_MAC_RE.exec(viewText)
+          if (macMatch !== null) {
+            cursor += macMatch[0].length
+          }
+          pushMapped(privateStart, cursor)
+          PUTTY_HEADER_RE.lastIndex = cursor
         }
-        pushMapped(privateStart, cursor)
-        PUTTY_HEADER_RE.lastIndex = cursor
       }
+      puttyMatch = PUTTY_HEADER_RE.exec(viewText)
     }
-    puttyMatch = PUTTY_HEADER_RE.exec(viewText)
   }
 
-  // 3. Prefix tokens, raw JWTs, & Bearer headers.
-  for (const pattern of TOKEN_PATTERNS) {
-    pattern.lastIndex = 0
-    let match = pattern.exec(viewText)
-    while (match !== null) {
-      pushMapped(match.index, match.index + match[0].length)
-      match = pattern.exec(viewText)
-    }
+  // 3. Prefix tokens, raw JWTs, & Bearer headers (single combined DFA/Irregexp pass).
+  COMBINED_TOKEN_RE.lastIndex = 0
+  let tokenMatch = COMBINED_TOKEN_RE.exec(viewText)
+  while (tokenMatch !== null) {
+    pushMapped(tokenMatch.index, tokenMatch.index + tokenMatch[0].length)
+    tokenMatch = COMBINED_TOKEN_RE.exec(viewText)
   }
 
   // 4. HTTP Basic Auth (header-contextual and validated standalone credentials).
-  BASIC_AUTH_HEADER_RE.lastIndex = 0
-  let basicHeaderMatch = BASIC_AUTH_HEADER_RE.exec(viewText)
-  while (basicHeaderMatch !== null) {
-    const basicSegment = basicHeaderMatch[1]
-    if (basicSegment) {
-      const segStart = basicHeaderMatch.index + basicHeaderMatch[0].length - basicSegment.length
-      pushMapped(segStart, segStart + basicSegment.length)
+  if (BASIC_AUTH_CANDIDATE_RE.test(viewText)) {
+    BASIC_AUTH_HEADER_RE.lastIndex = 0
+    let basicHeaderMatch = BASIC_AUTH_HEADER_RE.exec(viewText)
+    while (basicHeaderMatch !== null) {
+      const basicSegment = basicHeaderMatch[1]
+      if (basicSegment) {
+        const segStart = basicHeaderMatch.index + basicHeaderMatch[0].length - basicSegment.length
+        pushMapped(segStart, segStart + basicSegment.length)
+      }
+      basicHeaderMatch = BASIC_AUTH_HEADER_RE.exec(viewText)
     }
-    basicHeaderMatch = BASIC_AUTH_HEADER_RE.exec(viewText)
-  }
 
-  BASIC_AUTH_STANDALONE_RE.lastIndex = 0
-  let basicMatch = BASIC_AUTH_STANDALONE_RE.exec(viewText)
-  while (basicMatch !== null) {
-    const token = basicMatch[1]
-    if (token && isLikelyBasicAuthToken(token)) {
-      pushMapped(basicMatch.index, basicMatch.index + basicMatch[0].length)
+    if (viewText.includes('Basic')) {
+      BASIC_AUTH_STANDALONE_RE.lastIndex = 0
+      let basicMatch = BASIC_AUTH_STANDALONE_RE.exec(viewText)
+      while (basicMatch !== null) {
+        const token = basicMatch[1]
+        if (token && isLikelyBasicAuthToken(token)) {
+          pushMapped(basicMatch.index, basicMatch.index + basicMatch[0].length)
+        }
+        basicMatch = BASIC_AUTH_STANDALONE_RE.exec(viewText)
+      }
     }
-    basicMatch = BASIC_AUTH_STANDALONE_RE.exec(viewText)
   }
 
   // 5. Connection URI credentials (scheme://user:password@host and scheme://:password@host).
-  CONNECTION_URI_CREDENTIAL_RE.lastIndex = 0
-  let uriMatch = CONNECTION_URI_CREDENTIAL_RE.exec(viewText)
-  while (uriMatch !== null) {
-    const password = uriMatch[2]
-    if (password && !PLACEHOLDER_VALUE_RE.test(password)) {
-      const passwordStart = uriMatch.index + uriMatch[0].length - password.length - 1
-      pushMapped(passwordStart, passwordStart + password.length)
+  if (viewText.includes('://') && viewText.includes('@')) {
+    CONNECTION_URI_CREDENTIAL_RE.lastIndex = 0
+    let uriMatch = CONNECTION_URI_CREDENTIAL_RE.exec(viewText)
+    while (uriMatch !== null) {
+      const password = uriMatch[2]
+      if (password && !PLACEHOLDER_VALUE_RE.test(password)) {
+        const passwordStart = uriMatch.index + uriMatch[0].length - password.length - 1
+        pushMapped(passwordStart, passwordStart + password.length)
+      }
+      uriMatch = CONNECTION_URI_CREDENTIAL_RE.exec(viewText)
     }
-    uriMatch = CONNECTION_URI_CREDENTIAL_RE.exec(viewText)
   }
 
   // 6. .netrc credentials (machine ... password ...).
-  for (const pattern of NETRC_PATTERNS) {
-    pattern.lastIndex = 0
-    let match = pattern.exec(viewText)
-    while (match !== null) {
-      const quotedPassword = match[2]
-      const barePassword = match[3]
-      const password = quotedPassword ?? barePassword
-      if (password && !PLACEHOLDER_VALUE_RE.test(password)) {
-        const trailingQuoteLen = quotedPassword !== undefined ? 1 : 0
-        const passwordStart = match.index + match[0].length - password.length - trailingQuoteLen
-        pushMapped(passwordStart, passwordStart + password.length)
+  if (viewText.includes('machine') && viewText.includes('password')) {
+    for (const pattern of NETRC_PATTERNS) {
+      pattern.lastIndex = 0
+      let match = pattern.exec(viewText)
+      while (match !== null) {
+        const quotedPassword = match[2]
+        const barePassword = match[3]
+        const password = quotedPassword ?? barePassword
+        if (password && !PLACEHOLDER_VALUE_RE.test(password)) {
+          const trailingQuoteLen = quotedPassword !== undefined ? 1 : 0
+          const passwordStart = match.index + match[0].length - password.length - trailingQuoteLen
+          pushMapped(passwordStart, passwordStart + password.length)
+        }
+        match = pattern.exec(viewText)
       }
-      match = pattern.exec(viewText)
     }
   }
 
-  // 7. Word-boundary guarded high-entropy key/value assignments.
-  for (const pattern of ASSIGNMENT_PATTERNS) {
-    pattern.lastIndex = 0
-    let match = pattern.exec(viewText)
-    while (match !== null) {
-      const keyName = match[1]
-      if (keyName && isNonSecretMetadataKey(keyName)) {
-        // Resume after the key so secrets nested inside a metadata value (e.g. URL query) are scanned.
-        pattern.lastIndex = match.index + keyName.length
-        match = pattern.exec(viewText)
-        continue
+  // 7. Word-boundary guarded high-entropy key/value assignments (line-windowed by keyword hit).
+  if (viewText.includes('=') || viewText.includes(':')) {
+    ASSIGNMENT_KEYWORD_GLOBAL_RE.lastIndex = 0
+    let keywordMatch = ASSIGNMENT_KEYWORD_GLOBAL_RE.exec(viewText)
+    while (keywordMatch !== null) {
+      const hitIndex = keywordMatch.index
+      const prevNewline = hitIndex > 0 ? viewText.lastIndexOf('\n', hitIndex - 1) : -1
+      const lineStart = prevNewline + 1
+      const nextNewline = viewText.indexOf('\n', hitIndex)
+      const rawLineEnd = nextNewline === -1 ? viewText.length : nextNewline
+      const lineEnd =
+        rawLineEnd > lineStart && viewText.charCodeAt(rawLineEnd - 1) === 0x0d
+          ? rawLineEnd - 1
+          : rawLineEnd
+      const line = viewText.slice(lineStart, lineEnd)
+
+      if (line.includes('=') || line.includes(':')) {
+        for (const pattern of ASSIGNMENT_PATTERNS) {
+          pattern.lastIndex = 0
+          let match = pattern.exec(line)
+          while (match !== null) {
+            const keyName = match[1]
+            if (keyName && isNonSecretMetadataKey(keyName)) {
+              // Resume after the key so secrets nested inside a metadata value (e.g. URL query) are scanned.
+              pattern.lastIndex = match.index + keyName.length
+              match = pattern.exec(line)
+              continue
+            }
+            const quotedValue = match[3]
+            const bareValue = match[4]
+            const secretValue = quotedValue ?? bareValue
+            if (secretValue && isHighEntropySecretValue(secretValue)) {
+              const valueStart = lineStart + match.index + match[0].lastIndexOf(secretValue)
+              pushMapped(valueStart, valueStart + secretValue.length)
+            }
+            match = pattern.exec(line)
+          }
+        }
       }
-      const quotedValue = match[3]
-      const bareValue = match[4]
-      const secretValue = quotedValue ?? bareValue
-      if (secretValue && isHighEntropySecretValue(secretValue)) {
-        const valueStart = match.index + match[0].lastIndexOf(secretValue)
-        pushMapped(valueStart, valueStart + secretValue.length)
+
+      if (nextNewline === -1 || nextNewline + 1 >= viewText.length) {
+        break
       }
-      match = pattern.exec(viewText)
+      ASSIGNMENT_KEYWORD_GLOBAL_RE.lastIndex = nextNewline + 1
+      keywordMatch = ASSIGNMENT_KEYWORD_GLOBAL_RE.exec(viewText)
     }
   }
 }

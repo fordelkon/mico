@@ -30,28 +30,78 @@ function countLines(text: string): number {
 
 /**
  * Returns the longest UTF-8 prefix of `text` whose byte length is <= `maxBytes`
- * without splitting a multi-byte UTF-8 sequence or UTF-16 surrogate pair.
+ * without splitting a multi-byte UTF-8 sequence or UTF-16 surrogate pair,
+ * scanning only up to `maxBytes` without allocating a full-string `Buffer`.
  */
 function sliceUtf8Start(text: string, maxBytes: number): string {
   if (maxBytes <= 0 || text.length === 0) return ''
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= maxBytes) return text
-  let end = maxBytes
-  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
-  return bytes.subarray(0, end).toString('utf8')
+  if (text.length * 3 <= maxBytes) return text
+  let index = 0
+  let usedBytes = 0
+  while (index < text.length) {
+    const code = text.charCodeAt(index)
+    let charBytes: number
+    let charUnits = 1
+    if (code < 0x80) {
+      charBytes = 1
+    } else if (code < 0x800) {
+      charBytes = 2
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        charBytes = 4
+        charUnits = 2
+      } else {
+        charBytes = 3
+      }
+    } else {
+      charBytes = 3
+    }
+    if (usedBytes + charBytes > maxBytes) {
+      return text.slice(0, index)
+    }
+    usedBytes += charBytes
+    index += charUnits
+  }
+  return text
 }
 
 /**
  * Returns the longest UTF-8 suffix of `text` whose byte length is <= `maxBytes`
- * without splitting a multi-byte UTF-8 sequence or UTF-16 surrogate pair.
+ * without splitting a multi-byte UTF-8 sequence or UTF-16 surrogate pair,
+ * scanning backward up to `maxBytes` without allocating a full-string `Buffer`.
  */
 function sliceUtf8End(text: string, maxBytes: number): string {
   if (maxBytes <= 0 || text.length === 0) return ''
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= maxBytes) return text
-  let start = bytes.length - maxBytes
-  while (start < bytes.length && (bytes[start] & 0xc0) === 0x80) start++
-  return bytes.subarray(start).toString('utf8')
+  if (text.length * 3 <= maxBytes) return text
+  let index = text.length
+  let usedBytes = 0
+  while (index > 0) {
+    const code = text.charCodeAt(index - 1)
+    let charBytes: number
+    let charUnits = 1
+    if (code < 0x80) {
+      charBytes = 1
+    } else if (code < 0x800) {
+      charBytes = 2
+    } else if (code >= 0xdc00 && code <= 0xdfff && index - 2 >= 0) {
+      const prev = text.charCodeAt(index - 2)
+      if (prev >= 0xd800 && prev <= 0xdbff) {
+        charBytes = 4
+        charUnits = 2
+      } else {
+        charBytes = 3
+      }
+    } else {
+      charBytes = 3
+    }
+    if (usedBytes + charBytes > maxBytes) {
+      return text.slice(index)
+    }
+    usedBytes += charBytes
+    index -= charUnits
+  }
+  return text
 }
 
 function truncateHead(text: string, limits: TruncateLimits = {}): TruncationResult {

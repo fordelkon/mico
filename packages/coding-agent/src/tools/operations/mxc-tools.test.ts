@@ -2,7 +2,7 @@ import { mkdir, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
-import { resolveMxcTools } from './mxc-tools'
+import { clearMxcToolsCache, resolveMxcTools } from './mxc-tools'
 
 afterEach(removeTemporaryPaths)
 
@@ -245,5 +245,34 @@ describe('MXC tool discovery', () => {
     expect(blocked.paths).not.toContain(node)
     expect(blocked.readonlyPaths).not.toContain(python)
     expect(blocked.readonlyPaths).not.toContain(go)
+  })
+
+  it('user resolves MXC tools when binaries change, then warm cache refreshes cleanly', async () => {
+    clearMxcToolsCache()
+    const root = await realpath(await createTemporaryWorkspace('mico-mxc-cache-'))
+    const home = join(root, 'home')
+    const go = join(root, 'go')
+    await install(go, 'bin/go.exe')
+    const host = {
+      execPath: join(root, 'Mico.exe'),
+      env: { USERPROFILE: home, GOROOT: go, PATH: join(go, 'bin') }
+    }
+
+    const first = await resolveMxcTools([], host)
+    expect(first.paths).toContain(join(go, 'bin'))
+    // Mutating returned Sets/env must never corrupt cached entries.
+    first.paths.clear()
+    first.readonlyPaths.clear()
+    first.env.GOROOT = 'mutated'
+
+    const second = await resolveMxcTools([], host)
+    expect(second.paths).toContain(join(go, 'bin'))
+    expect(second.readonlyPaths).toContain(go)
+    expect(second.env.GOROOT).toBe(go)
+
+    // Removing the binary invalidates the watched stamp immediately.
+    await unlink(join(go, 'bin/go.exe'))
+    const afterRemove = await resolveMxcTools([], host)
+    expect(afterRemove.paths).not.toContain(join(go, 'bin'))
   })
 })

@@ -8,6 +8,43 @@ const PUTTY_PREAMBLE_TO_PRIVATE_RE =
 const PUTTY_BASE64_LINE_RE = /(?:\r?\n|\\n)[ \t]*([A-Za-z0-9+/=]{4,})(?=[ \t]*(?:\r?\n|\\n|$))/y
 const PUTTY_PRIVATE_MAC_RE = /(?:\r?\n|\\n)[ \t]*Private-(?:MAC|Hash):[ \t]*[0-9a-fA-F]{16,128}/y
 
+const TOKEN_ALTERNATION_BRANCHES = [
+  '[Bb][Ee][Aa][Rr][Ee][Rr][ \\t]+[A-Za-z0-9._~+/=-]{16,}',
+  'eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}',
+  'AIza[0-9A-Za-z_-]{35}',
+  'sk-ant-[A-Za-z0-9_-]{6,}',
+  'sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{12,}',
+  '(?:sk|rk)_live_[A-Za-z0-9]{12,}',
+  'whsec_[A-Za-z0-9]{16,}',
+  'gh[pousr]_[A-Za-z0-9]{12,}',
+  'github_pat_[A-Za-z0-9_]{12,}',
+  'glpat-[A-Za-z0-9_-]{20,}',
+  'hf_[A-Za-z0-9]{20,}',
+  'gsk_[A-Za-z0-9]{20,}',
+  'xai-[A-Za-z0-9]{20,}',
+  'SG\\.[A-Za-z0-9_-]{16,}\\.[A-Za-z0-9_-]{16,}',
+  '(?:AKIA|ASIA)[0-9A-Z]{16}',
+  'npm_[A-Za-z0-9]{12,}',
+  'pypi-[A-Za-z0-9_-]{12,}',
+  'xox[baprs]-[A-Za-z0-9-]{10,}'
+] as const
+
+const COMBINED_TOKEN_RE = new RegExp(
+  `(?<![A-Za-z0-9_-])(?:${TOKEN_ALTERNATION_BRANCHES.join('|')})(?![A-Za-z0-9_-])`,
+  'g'
+)
+
+/**
+ * Single-pass literal/prefix candidate prefilter covering 100% of built-in secret families
+ * (PEM, PuTTY, all 18 token prefixes, HTTP Basic Auth, URI credentials, .netrc, and
+ * key/secret/token/pass/credential assignments).
+ */
+const FAST_SECRET_CANDIDATE_RE =
+  /-----BEGIN |PuTTY-User-Key-File-|bearer[ \t]|eyJ|AIza|sk-|sk_live_|rk_live_|whsec_|gh[pousr]_|github_pat_|glpat-|hf_|gsk_|xai-|SG\.|AKIA|ASIA|npm_|pypi-|xox[baprs]-|basic[ \t]|:\/\/|key|secret|token|pass|credential/i
+
+const BASIC_AUTH_CANDIDATE_RE = /basic[ \t]/i
+const ASSIGNMENT_KEYWORD_GLOBAL_RE = /key|secret|token|pass|credential/gi
+
 const TOKEN_PATTERNS: readonly RegExp[] = [
   /(?<![A-Za-z0-9_-])[Bb][Ee][Aa][Rr][Ee][Rr][ \t]+[A-Za-z0-9._~+/=-]{16,}(?![A-Za-z0-9_-])/g,
   /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g,
@@ -220,10 +257,14 @@ function isLikelyBasicAuthToken(token: string): boolean {
 }
 
 export {
+  ASSIGNMENT_KEYWORD_GLOBAL_RE,
   ASSIGNMENT_PATTERNS,
+  BASIC_AUTH_CANDIDATE_RE,
   BASIC_AUTH_HEADER_RE,
   BASIC_AUTH_STANDALONE_RE,
+  COMBINED_TOKEN_RE,
   CONNECTION_URI_CREDENTIAL_RE,
+  FAST_SECRET_CANDIDATE_RE,
   isHighEntropySecretValue,
   isLikelyBasicAuthToken,
   isNonSecretMetadataKey,

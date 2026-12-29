@@ -10,16 +10,19 @@ import {
   PROTECTED_SUBPATHS,
   SAFE_ENV_TEMPLATE_SUFFIXES,
   canonicalizePath,
+  filterWorkspaceGitTargetsByDenied,
   isValidTcpPort,
   resolveDefaultDeniedHostReadPaths,
   resolveDeniedReadTargets,
   resolveEffectiveNetworkPolicy,
-  resolveWorkspaceGitTargets
+  resolveWorkspaceGitTargets,
+  type WorkspaceGitTargets
 } from './sandbox'
 import type { EgressProxyEndpoint, GitWriteScope, SeatbeltProfileOptions } from './types'
 
 const MACOS_SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const MAX_REGEX_GROUP_SIZE = 10
+const MAX_SEATBELT_PROFILE_CACHE_ENTRIES = 64
 
 type HardenedSeatbeltProfileOptions = SeatbeltProfileOptions & {
   /**
@@ -28,9 +31,16 @@ type HardenedSeatbeltProfileOptions = SeatbeltProfileOptions & {
    * `~/.config/gh`, `~/.docker/config.json`). Set to false to disable.
    */
   denyHostCredentialReads?: boolean
+  /** Pre-canonicalized workspace cwd supplied by `bash.ts` to skip duplicate `realpathSync`. */
+  preCanonicalCwd?: string
+  /** Pre-resolved denied-read target paths supplied by `bash.ts` to skip duplicate resolution. */
+  preResolvedDeniedReadTargets?: readonly string[]
 }
 
 let cachedSeatbeltAvailable: boolean | undefined
+let cachedTmpdirPair: { raw: string; canonical: string } | undefined
+let cachedHomedirPair: { raw: string; canonical: string } | undefined
+const seatbeltProfileCache = new Map<string, string>()
 
 /**
  * Checks whether macOS Seatbelt (`sandbox-exec`) can initialize in the current process.
@@ -122,42 +132,159 @@ function collectAllowedProxyPorts(egressProxy?: EgressProxyEndpoint): number[] {
   return [...ports]
 }
 
+const STATIC_PROTECTED_SUBPATHS = [
+  ...PROTECTED_SUBPATHS,
+  ...PROTECTED_SKILL_ROOTS.filter(
+    (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
+  )
+].map((sub) => escapeSbplString(sub))
+
+const STATIC_PROTECTED_FILES = PROTECTED_FILES.map((file) => escapeSbplString(file))
+
+const STATIC_DIR_REGEX_GROUPS = chunkItems(
+  PROTECTED_SUBPATHS.map((sub) => escapeSbplString(toCaseInsensitivePosixRegex(sub))),
+  MAX_REGEX_GROUP_SIZE
+).map((group) => group.join('|'))
+
+const STATIC_ROOT_ONLY_SKILL_ALTERNATION = PROTECTED_SKILL_ROOTS.filter(
+  (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
+)
+  .map((root) => escapeSbplString(root.split('/').map(toCaseInsensitivePosixRegex).join('/')))
+  .join('|')
+
+const STATIC_FILE_REGEX_GROUPS = chunkItems(
+  [
+    ...PROTECTED_FILES.map((file) => escapeSbplString(toCaseInsensitivePosixRegex(file))),
+    `${escapeSbplString(toCaseInsensitivePosixRegex('.env.'))}[^/]+`,
+    `${escapeSbplString(toCaseInsensitivePosixRegex('.yarnrc.'))}[^/]+`,
+    ...PROTECTED_SEGMENT_SEQUENCES.map((sequence) =>
+      escapeSbplString(sequence.map(toCaseInsensitivePosixRegex).join('/'))
+    )
+  ],
+  MAX_REGEX_GROUP_SIZE
+).map((group) => group.join('|'))
+
+const STATIC_CI_ENV_DOT = escapeSbplString(toCaseInsensitivePosixRegex('.env.'))
+const STATIC_SAFE_ENV_SUFFIX_ALTERNATION = SAFE_ENV_TEMPLATE_SUFFIXES.map((suffix) =>
+  escapeSbplString(toCaseInsensitivePosixRegex(suffix))
+).join('|')
+
+const STATIC_CI_GIT = escapeSbplString(toCaseInsensitivePosixRegex('.git'))
+const STATIC_CI_HOOKS = escapeSbplString(toCaseInsensitivePosixRegex('hooks'))
+const STATIC_CI_MODULES = escapeSbplString(toCaseInsensitivePosixRegex('modules'))
+const STATIC_CI_CONFIG = escapeSbplString(toCaseInsensitivePosixRegex('config'))
+const STATIC_CI_CONFIG_LOCK = escapeSbplString(toCaseInsensitivePosixRegex('config.lock'))
+const STATIC_CI_CONFIG_WORKTREE = escapeSbplString(toCaseInsensitivePosixRegex('config.worktree'))
+const STATIC_CI_CONFIG_WORKTREE_LOCK = escapeSbplString(
+  toCaseInsensitivePosixRegex('config.worktree.lock')
+)
+const STATIC_CI_INFO = escapeSbplString(toCaseInsensitivePosixRegex('info'))
+const STATIC_CI_ATTRIBUTES = escapeSbplString(toCaseInsensitivePosixRegex('attributes'))
+
+function getCanonicalTmpdir(): string {
+  const raw = tmpdir()
+  if (cachedTmpdirPair?.raw === raw) return cachedTmpdirPair.canonical
+  const canonical = canonicalizePath(raw)
+  cachedTmpdirPair = { raw, canonical }
+  return canonical
+}
+
+function getCanonicalHomedir(): string {
+  const raw = homedir()
+  if (cachedHomedirPair?.raw === raw) return cachedHomedirPair.canonical
+  const canonical = canonicalizePath(raw)
+  cachedHomedirPair = { raw, canonical }
+  return canonical
+}
+
+function serializeGitTargetsForCache(targets: WorkspaceGitTargets): string {
+  switch (targets.kind) {
+    case 'unavailable':
+      return 'unavailable'
+    case 'missing':
+      return `missing:${targets.dotGitPath}`
+    case 'directory':
+    case 'worktree':
+      return `${targets.kind}:${targets.dotGitPath}:${targets.gitDir}:${targets.commonGitDir}`
+  }
+}
+
+function clearSeatbeltProfileCache(): void {
+  seatbeltProfileCache.clear()
+}
+
 function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptions = {}): string {
-  const canonicalCwd = canonicalizePath(cwd)
-  const escapedCwd = escapeSbplString(canonicalCwd)
-  const regexCwd = escapeSbplString(escapePosixRegex(canonicalCwd))
+  const canonicalCwd = options.preCanonicalCwd ?? canonicalizePath(cwd)
+  const canonicalTmp = getCanonicalTmpdir()
+  const canonicalHome = getCanonicalHomedir()
   const isReadOnly = options.sandboxMode === 'read-only'
 
+  let deniedReadTargets: readonly string[]
+  if (options.preResolvedDeniedReadTargets !== undefined) {
+    deniedReadTargets = options.preResolvedDeniedReadTargets
+  } else {
+    const configuredDeniedReadPaths: string[] = []
+    if (options.denyHostCredentialReads !== false) {
+      configuredDeniedReadPaths.push(...resolveDefaultDeniedHostReadPaths())
+    }
+    if (options.deniedReadPaths?.length) {
+      configuredDeniedReadPaths.push(...options.deniedReadPaths)
+    }
+    deniedReadTargets = resolveDeniedReadTargets(
+      configuredDeniedReadPaths,
+      canonicalCwd,
+      canonicalCwd
+    )
+  }
+
+  const effectiveGitWriteAccess: GitWriteScope = isReadOnly
+    ? 'none'
+    : (options.gitWriteAccess ?? 'none')
+  const effectiveNetworkPolicy = resolveEffectiveNetworkPolicy(options)
+  const allowedProxyPorts =
+    effectiveNetworkPolicy === 'allowlist-proxy'
+      ? collectAllowedProxyPorts(options.egressProxy)
+      : []
+
+  // For linked worktrees (even when the main repo lives under `/tmp` or `/var/folders`),
+  // explicitly write-lock resolved git admin dirs by default; only scoped `gitWriteAccess`
+  // may later re-allow them (and only when not covered by `deniedReadTargets`).
+  const rawGitTargets = resolveWorkspaceGitTargets(canonicalCwd, undefined, {
+    preCanonicalizedCwd: true
+  })
+
+  const cacheKey = JSON.stringify([
+    canonicalCwd,
+    canonicalTmp,
+    canonicalHome,
+    isReadOnly,
+    effectiveGitWriteAccess,
+    effectiveNetworkPolicy,
+    allowedProxyPorts,
+    serializeGitTargetsForCache(rawGitTargets),
+    deniedReadTargets
+  ])
+  const cachedProfile = seatbeltProfileCache.get(cacheKey)
+  if (cachedProfile !== undefined) {
+    seatbeltProfileCache.delete(cacheKey)
+    seatbeltProfileCache.set(cacheKey, cachedProfile)
+    return cachedProfile
+  }
+
+  const escapedCwd = escapeSbplString(canonicalCwd)
+  const regexCwd = escapeSbplString(escapePosixRegex(canonicalCwd))
   const writableTempRoots = new Set<string>([
     '/tmp',
     '/private/tmp',
     '/var/folders',
     '/private/var/folders',
-    canonicalizePath(tmpdir())
+    canonicalTmp
   ])
   const allowTempLines = [...writableTempRoots].map(
     (dir) => `  (subpath "${escapeSbplString(dir)}")`
   )
 
   const sections = ['(version 1)', '(allow default)', '(deny file-write*)']
-
-  const configuredDeniedReadPaths: string[] = []
-  if (options.denyHostCredentialReads !== false) {
-    configuredDeniedReadPaths.push(...resolveDefaultDeniedHostReadPaths())
-  }
-  if (options.deniedReadPaths?.length) {
-    configuredDeniedReadPaths.push(...options.deniedReadPaths)
-  }
-
-  const canonicalHome = canonicalizePath(homedir())
-  const deniedReadTargets = resolveDeniedReadTargets(configuredDeniedReadPaths, canonicalCwd)
-  const effectiveGitWriteAccess: GitWriteScope = isReadOnly
-    ? 'none'
-    : (options.gitWriteAccess ?? 'none')
-  // For linked worktrees (even when the main repo lives under `/tmp` or `/var/folders`),
-  // explicitly write-lock resolved git admin dirs by default; only scoped `gitWriteAccess`
-  // may later re-allow them (and only when not covered by `deniedReadTargets`).
-  const rawGitTargets = resolveWorkspaceGitTargets(canonicalCwd)
   const defaultWorktreeDenySubpaths =
     rawGitTargets.kind === 'worktree'
       ? [...new Set([rawGitTargets.gitDir, rawGitTargets.commonGitDir])].map(
@@ -181,51 +308,23 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
       ')'
     )
   } else {
-    const denySubpaths = [
-      ...PROTECTED_SUBPATHS,
-      ...PROTECTED_SKILL_ROOTS.filter(
-        (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
-      )
-    ].map((sub) => `  (subpath "${escapedCwd}/${escapeSbplString(sub)}")`)
-
-    const denyLiterals = PROTECTED_FILES.map(
-      (file) => `  (literal "${escapedCwd}/${escapeSbplString(file)}")`
+    const denySubpaths = STATIC_PROTECTED_SUBPATHS.map(
+      (escapedSub) => `  (subpath "${escapedCwd}/${escapedSub}")`
     )
-
-    const dirPatterns = PROTECTED_SUBPATHS.map((sub) =>
-      escapeSbplString(toCaseInsensitivePosixRegex(sub))
+    const denyLiterals = STATIC_PROTECTED_FILES.map(
+      (escapedFile) => `  (literal "${escapedCwd}/${escapedFile}")`
     )
-    const dirRegexRules = chunkItems(dirPatterns, MAX_REGEX_GROUP_SIZE).map(
-      (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})(/.*)?$")`
+    const dirRegexRules = STATIC_DIR_REGEX_GROUPS.map(
+      (groupAlternation) => `  (regex "^${regexCwd}/(.*/)?(${groupAlternation})(/.*)?$")`
     )
-
-    const rootOnlySkillPatterns = PROTECTED_SKILL_ROOTS.filter(
-      (root) => !PROTECTED_SUBPATHS.some((sub) => root === sub || root.startsWith(`${sub}/`))
-    ).map((root) => escapeSbplString(root.split('/').map(toCaseInsensitivePosixRegex).join('/')))
     const skillRegexRules =
-      rootOnlySkillPatterns.length > 0
-        ? [`  (regex "^${regexCwd}/(${rootOnlySkillPatterns.join('|')})(/.*)?$")`]
+      STATIC_ROOT_ONLY_SKILL_ALTERNATION.length > 0
+        ? [`  (regex "^${regexCwd}/(${STATIC_ROOT_ONLY_SKILL_ALTERNATION})(/.*)?$")`]
         : []
-
-    const sequencePatterns = PROTECTED_SEGMENT_SEQUENCES.map((sequence) =>
-      escapeSbplString(sequence.map(toCaseInsensitivePosixRegex).join('/'))
+    const fileRegexRules = STATIC_FILE_REGEX_GROUPS.map(
+      (groupAlternation) => `  (regex "^${regexCwd}/(.*/)?(${groupAlternation})$")`
     )
-    const filePatterns = [
-      ...PROTECTED_FILES.map((file) => escapeSbplString(toCaseInsensitivePosixRegex(file))),
-      `${escapeSbplString(toCaseInsensitivePosixRegex('.env.'))}[^/]+`,
-      `${escapeSbplString(toCaseInsensitivePosixRegex('.yarnrc.'))}[^/]+`,
-      ...sequencePatterns
-    ]
-    const fileRegexRules = chunkItems(filePatterns, MAX_REGEX_GROUP_SIZE).map(
-      (group) => `  (regex "^${regexCwd}/(.*/)?(${group.join('|')})$")`
-    )
-
-    const safeEnvSuffixAlternation = SAFE_ENV_TEMPLATE_SUFFIXES.map((suffix) =>
-      escapeSbplString(toCaseInsensitivePosixRegex(suffix))
-    ).join('|')
-    const safeEnvTemplateRule = `  (regex "^${regexCwd}/(.*/)?${escapeSbplString(
-      toCaseInsensitivePosixRegex('.env.')
-    )}(${safeEnvSuffixAlternation})$")`
+    const safeEnvTemplateRule = `  (regex "^${regexCwd}/(.*/)?${STATIC_CI_ENV_DOT}(${STATIC_SAFE_ENV_SUFFIX_ALTERNATION})$")`
 
     // Seatbelt uses last-match-wins precedence:
     // 1. Allow workspace root + temp dirs.
@@ -256,10 +355,12 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
     )
 
     if (effectiveGitWriteAccess === 'metadata' || effectiveGitWriteAccess === 'config') {
-      const gitTargets = resolveWorkspaceGitTargets(canonicalCwd, deniedReadTargets)
-      const ciGit = escapeSbplString(toCaseInsensitivePosixRegex('.git'))
-      const ciHooks = escapeSbplString(toCaseInsensitivePosixRegex('hooks'))
-      const ciModules = escapeSbplString(toCaseInsensitivePosixRegex('modules'))
+      const gitTargets = filterWorkspaceGitTargetsByDenied(
+        rawGitTargets,
+        deniedReadTargets,
+        true,
+        true
+      )
 
       if (gitTargets.kind === 'missing' && effectiveGitWriteAccess === 'config') {
         const escapedDotGit = escapeSbplString(gitTargets.dotGitPath)
@@ -270,16 +371,16 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
           ')',
           '(deny file-write*',
           `  (subpath "${escapedDotGit}/hooks")`,
-          `  (regex "^${regexDotGit}/${ciHooks}(/.*)?$")`,
-          `  (regex "^${regexDotGit}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`,
+          `  (regex "^${regexDotGit}/${STATIC_CI_HOOKS}(/.*)?$")`,
+          `  (regex "^${regexDotGit}/${STATIC_CI_MODULES}/(.*/)?${STATIC_CI_HOOKS}(/.*)?$")`,
           ')',
           '(deny file-write-unlink',
           `  (literal "${escapedDotGit}")`,
-          `  (regex "^${regexCwd}/${ciGit}$")`,
+          `  (regex "^${regexCwd}/${STATIC_CI_GIT}$")`,
           `  (literal "${escapedDotGit}/hooks")`,
           `  (subpath "${escapedDotGit}/hooks")`,
-          `  (regex "^${regexDotGit}/${ciHooks}(/.*)?$")`,
-          `  (regex "^${regexDotGit}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`,
+          `  (regex "^${regexDotGit}/${STATIC_CI_HOOKS}(/.*)?$")`,
+          `  (regex "^${regexDotGit}/${STATIC_CI_MODULES}/(.*/)?${STATIC_CI_HOOKS}(/.*)?$")`,
           ')'
         )
       } else if (gitTargets.kind === 'directory' || gitTargets.kind === 'worktree') {
@@ -294,24 +395,15 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
         const denyGitWriteLines: string[] = []
         const denyGitUnlinkLines: string[] = [
           `  (literal "${escapedDotGit}")`,
-          `  (regex "^${regexCwd}/${ciGit}$")`
+          `  (regex "^${regexCwd}/${STATIC_CI_GIT}$")`
         ]
 
         if (gitTargets.kind === 'worktree') {
           denyGitWriteLines.push(
             `  (literal "${escapedDotGit}")`,
-            `  (regex "^${regexCwd}/${ciGit}$")`
+            `  (regex "^${regexCwd}/${STATIC_CI_GIT}$")`
           )
         }
-
-        const ciConfig = escapeSbplString(toCaseInsensitivePosixRegex('config'))
-        const ciConfigLock = escapeSbplString(toCaseInsensitivePosixRegex('config.lock'))
-        const ciConfigWorktree = escapeSbplString(toCaseInsensitivePosixRegex('config.worktree'))
-        const ciConfigWorktreeLock = escapeSbplString(
-          toCaseInsensitivePosixRegex('config.worktree.lock')
-        )
-        const ciInfo = escapeSbplString(toCaseInsensitivePosixRegex('info'))
-        const ciAttributes = escapeSbplString(toCaseInsensitivePosixRegex('attributes'))
 
         for (const root of writableGitRoots) {
           const escapedRoot = escapeSbplString(root)
@@ -322,14 +414,14 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
 
           denyGitWriteLines.push(
             `  (subpath "${escapedRoot}/hooks")`,
-            `  (regex "^${regexRoot}/${ciHooks}(/.*)?$")`,
-            `  (regex "^${regexRoot}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`
+            `  (regex "^${regexRoot}/${STATIC_CI_HOOKS}(/.*)?$")`,
+            `  (regex "^${regexRoot}/${STATIC_CI_MODULES}/(.*/)?${STATIC_CI_HOOKS}(/.*)?$")`
           )
           denyGitUnlinkLines.push(
             `  (literal "${escapedRoot}/hooks")`,
             `  (subpath "${escapedRoot}/hooks")`,
-            `  (regex "^${regexRoot}/${ciHooks}(/.*)?$")`,
-            `  (regex "^${regexRoot}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`
+            `  (regex "^${regexRoot}/${STATIC_CI_HOOKS}(/.*)?$")`,
+            `  (regex "^${regexRoot}/${STATIC_CI_MODULES}/(.*/)?${STATIC_CI_HOOKS}(/.*)?$")`
           )
 
           if (effectiveGitWriteAccess === 'metadata') {
@@ -339,16 +431,16 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
               `  (literal "${escapedRoot}/config.worktree")`,
               `  (literal "${escapedRoot}/config.worktree.lock")`,
               `  (literal "${escapedRoot}/info/attributes")`,
-              `  (regex "^${regexRoot}/(${ciConfig}|${ciConfigLock}|${ciConfigWorktree}|${ciConfigWorktreeLock}|${ciInfo}/${ciAttributes})$")`,
-              `  (regex "^${regexRoot}/${ciModules}/(.*/)?(${ciConfig}|${ciConfigLock}|${ciConfigWorktree}|${ciConfigWorktreeLock}|${ciInfo}/${ciAttributes})$")`
+              `  (regex "^${regexRoot}/(${STATIC_CI_CONFIG}|${STATIC_CI_CONFIG_LOCK}|${STATIC_CI_CONFIG_WORKTREE}|${STATIC_CI_CONFIG_WORKTREE_LOCK}|${STATIC_CI_INFO}/${STATIC_CI_ATTRIBUTES})$")`,
+              `  (regex "^${regexRoot}/${STATIC_CI_MODULES}/(.*/)?(${STATIC_CI_CONFIG}|${STATIC_CI_CONFIG_LOCK}|${STATIC_CI_CONFIG_WORKTREE}|${STATIC_CI_CONFIG_WORKTREE_LOCK}|${STATIC_CI_INFO}/${STATIC_CI_ATTRIBUTES})$")`
             )
             denyGitUnlinkLines.push(
               `  (literal "${escapedRoot}/config")`,
               `  (literal "${escapedRoot}/config.worktree")`,
               `  (literal "${escapedRoot}/info")`,
               `  (literal "${escapedRoot}/info/attributes")`,
-              `  (regex "^${regexRoot}/(${ciConfig}|${ciConfigWorktree}|${ciInfo}|${ciInfo}/${ciAttributes})$")`,
-              `  (regex "^${regexRoot}/${ciModules}/(.*/)?(${ciConfig}|${ciConfigWorktree}|${ciInfo}|${ciInfo}/${ciAttributes})$")`
+              `  (regex "^${regexRoot}/(${STATIC_CI_CONFIG}|${STATIC_CI_CONFIG_WORKTREE}|${STATIC_CI_INFO}|${STATIC_CI_INFO}/${STATIC_CI_ATTRIBUTES})$")`,
+              `  (regex "^${regexRoot}/${STATIC_CI_MODULES}/(.*/)?(${STATIC_CI_CONFIG}|${STATIC_CI_CONFIG_WORKTREE}|${STATIC_CI_INFO}|${STATIC_CI_INFO}/${STATIC_CI_ATTRIBUTES})$")`
             )
           }
         }
@@ -409,21 +501,27 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
     sections.push('(deny file-write-unlink', ...moveBlockRuleLines, ')')
   }
 
-  const effectiveNetworkPolicy = resolveEffectiveNetworkPolicy(options)
   if (effectiveNetworkPolicy === 'deny') {
     sections.push('(deny network*)')
   } else if (effectiveNetworkPolicy === 'allowlist-proxy') {
     sections.push('(deny network*)')
-    for (const port of collectAllowedProxyPorts(options.egressProxy)) {
+    for (const port of allowedProxyPorts) {
       sections.push(`(allow network-outbound (remote ip "localhost:${port}"))`)
     }
   }
 
-  return sections.join('\n')
+  const profile = sections.join('\n')
+  if (seatbeltProfileCache.size >= MAX_SEATBELT_PROFILE_CACHE_ENTRIES) {
+    const oldest = seatbeltProfileCache.keys().next()
+    if (!oldest.done) seatbeltProfileCache.delete(oldest.value)
+  }
+  seatbeltProfileCache.set(cacheKey, profile)
+  return profile
 }
 
 export {
   buildSeatbeltProfile,
+  clearSeatbeltProfileCache,
   isSeatbeltAvailable,
   MACOS_SANDBOX_EXEC,
   resolveDefaultDeniedHostReadPaths,

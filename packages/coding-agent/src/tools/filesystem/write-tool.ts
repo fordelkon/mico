@@ -33,7 +33,10 @@ const WriteInputSchema = z.strictObject({
     ),
   content: z
     .string()
-    .refine((value) => new TextEncoder().encode(value).byteLength <= MAX_WRITE_BYTES)
+    .refine(
+      (value) =>
+        value.length * 3 <= MAX_WRITE_BYTES || Buffer.byteLength(value, 'utf8') <= MAX_WRITE_BYTES
+    )
     .describe('Complete UTF-8 file content. An empty string creates or clears an empty file.'),
   expected_hash: z
     .string()

@@ -4,7 +4,7 @@ import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
 import {
-  extractSymbolOutline,
+  extractSymbolOutlineFromLines,
   isOutlineExtension,
   type SymbolOutlineEntry
 } from '../../workspace/outline'
@@ -21,6 +21,7 @@ import {
   type ReadOperations,
   type ReadWindowResult
 } from '../operations'
+import { getLocalReadFullBaseline } from '../operations/filesystem'
 import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import type { FileContentTracker } from './file-content-tracker'
 
@@ -119,6 +120,11 @@ async function recordReadBaseline(
 ): Promise<void> {
   if (!tracker || signal.aborted) return
   if (isLocalOperations) {
+    const cachedFullBaseline = getLocalReadFullBaseline(window)
+    if (cachedFullBaseline !== undefined) {
+      tracker.record(canonicalPath, cachedFullBaseline)
+      return
+    }
     try {
       await revalidate()
       const fileStat = await stat(canonicalPath)
@@ -191,7 +197,8 @@ function tryBuildAutoOutlineView(
     window.hasMore || windowBytes > AUTO_OUTLINE_MIN_BYTES || totalLines > AUTO_OUTLINE_MIN_LINES
   if (!exceedsSizeThreshold) return null
 
-  const extracted = extractSymbolOutline(window.text, ext, {
+  const lines = window.text.split(/\r?\n/)
+  const extracted = extractSymbolOutlineFromLines(window.text, lines, ext, {
     maxSymbols: AUTO_OUTLINE_MAX_SYMBOLS + 1,
     includeUnexported: true
   })
@@ -202,7 +209,6 @@ function tryBuildAutoOutlineView(
     ? extracted.slice(0, AUTO_OUTLINE_MAX_SYMBOLS)
     : extracted
 
-  const lines = window.text.split(/\r?\n/)
   const headerLines = selectVerbatimHeaderLines(lines)
 
   const lineSummary = window.hasMore ? `${totalLines}+ lines` : `${totalLines} lines`

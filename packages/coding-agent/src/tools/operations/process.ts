@@ -12,27 +12,43 @@ const SANDBOX_DENIAL_RE =
 
 const SENSITIVE_ENV_NAME_RE = /KEY|PASSWORD|SECRET|TOKEN|AUTH|CREDENTIAL|COOKIE|PRIVATE/i
 const CLOUD_OR_CI_ENV_PREFIX_RE = /^(?:AWS|AZURE|GCP|GITHUB|GH)_/i
+const DYLD_ENV_PREFIX_RE = /^DYLD_/i
 const SCRUBBED_EXACT_ENV_NAMES = new Set([
   'GOOGLE_APPLICATION_CREDENTIALS',
   'NPM_TOKEN',
-  'ELECTRON_RUN_AS_NODE'
+  'ELECTRON_RUN_AS_NODE',
+  'BASH_ENV',
+  'ENV',
+  'LD_PRELOAD'
 ])
+const MAX_CACHED_ENV_KEYS = 512
+const scrubbedEnvKeyDecisionCache = new Map<string, boolean>()
+
+function isScrubbedEnvKey(key: string): boolean {
+  const cached = scrubbedEnvKeyDecisionCache.get(key)
+  if (cached !== undefined) return cached
+  const scrubbed =
+    SENSITIVE_ENV_NAME_RE.test(key) ||
+    CLOUD_OR_CI_ENV_PREFIX_RE.test(key) ||
+    DYLD_ENV_PREFIX_RE.test(key) ||
+    SCRUBBED_EXACT_ENV_NAMES.has(key.toUpperCase())
+  if (scrubbedEnvKeyDecisionCache.size >= MAX_CACHED_ENV_KEYS) {
+    const oldest = scrubbedEnvKeyDecisionCache.keys().next()
+    if (!oldest.done) scrubbedEnvKeyDecisionCache.delete(oldest.value)
+  }
+  scrubbedEnvKeyDecisionCache.set(key, scrubbed)
+  return scrubbed
+}
 
 /**
- * Strips credentials, tokens, cloud/CI environment variables, and Electron runtime overrides
- * before spawning child processes, while injecting clean non-interactive defaults.
+ * Strips credentials, tokens, cloud/CI environment variables, dynamic-linker preloads,
+ * ambient non-interactive shell startup hooks, and Electron runtime overrides before
+ * spawning child processes, while injecting clean non-interactive defaults.
  */
 function scrubbedParentEnv(sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const sanitized: NodeJS.ProcessEnv = {}
   for (const [key, value] of Object.entries(sourceEnv)) {
-    if (value === undefined) continue
-    if (
-      SENSITIVE_ENV_NAME_RE.test(key) ||
-      CLOUD_OR_CI_ENV_PREFIX_RE.test(key) ||
-      SCRUBBED_EXACT_ENV_NAMES.has(key.toUpperCase())
-    ) {
-      continue
-    }
+    if (value === undefined || isScrubbedEnvKey(key)) continue
     sanitized[key] = value
   }
   sanitized.NO_COLOR = '1'

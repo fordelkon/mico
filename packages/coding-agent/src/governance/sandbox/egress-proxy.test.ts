@@ -593,4 +593,108 @@ describe('host egress allowlist proxy', () => {
       ])
     }
   )
+
+  it('user leases proxy connections when DNS caching is active, then release closes tunnels', async () => {
+    const httpEcho = await startHttpEchoServer()
+    activeClosers.push(httpEcho.close)
+    const tcpEcho = await startTcpEchoServer()
+    activeClosers.push(tcpEcho.close)
+
+    let dnsLookups = 0
+    let httpUpstreamConnections = 0
+    const proxy = await createEgressProxy({
+      transport: 'tcp',
+      allowlistDomains: ['api.example.com', 'ssrf.example.com', 'missing.example.com'],
+      dnsCacheTtlMs: 15_000,
+      resolveHost: async (hostname) => {
+        dnsLookups += 1
+        if (hostname === 'ssrf.example.com') {
+          return [{ address: '169.254.169.254', family: 4 }]
+        }
+        if (hostname === 'missing.example.com') {
+          throw new Error('ENOTFOUND')
+        }
+        return [{ address: '93.184.216.34', family: 4 }]
+      },
+      connectTarget: (target) => {
+        if (target.port === 443) {
+          return netConnect(tcpEcho.port, '127.0.0.1')
+        }
+        httpUpstreamConnections += 1
+        return netConnect(httpEcho.port, '127.0.0.1')
+      }
+    })
+    activeClosers.push(() => proxy.close())
+
+    // 1. Two sequential HTTP forward requests reuse both the SSRF-checked DNS cache AND keep-alive upstream socket.
+    const firstHttp = await sendRawSocketExchange(
+      () => netConnect(proxy.httpPort, '127.0.0.1'),
+      'GET http://api.example.com/one HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n'
+    )
+    const secondHttp = await sendRawSocketExchange(
+      () => netConnect(proxy.httpPort, '127.0.0.1'),
+      'GET http://api.example.com/two HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n'
+    )
+    expect(firstHttp.statusLine).toBe('HTTP/1.1 200 OK')
+    expect(secondHttp.statusLine).toBe('HTTP/1.1 200 OK')
+    expect(dnsLookups).toBe(1)
+    expect(httpUpstreamConnections).toBe(1)
+
+    // 2. Negative DNS errors are cached briefly without dialing, while SSRF IPs are always blocked and never cached as positive hits.
+    const firstMissing = await sendRawSocketExchange(
+      () => netConnect(proxy.httpPort, '127.0.0.1'),
+      'GET http://missing.example.com/ HTTP/1.1\r\nHost: missing.example.com\r\nConnection: close\r\n\r\n'
+    )
+    const secondMissing = await sendRawSocketExchange(
+      () => netConnect(proxy.httpPort, '127.0.0.1'),
+      'GET http://missing.example.com/ HTTP/1.1\r\nHost: missing.example.com\r\nConnection: close\r\n\r\n'
+    )
+    expect(firstMissing.statusLine).toBe('HTTP/1.1 502 Bad Gateway')
+    expect(secondMissing.statusLine).toBe('HTTP/1.1 502 Bad Gateway')
+    expect(dnsLookups).toBe(2)
+
+    const ssrfAttempt = await sendRawSocketExchange(
+      () => netConnect(proxy.httpPort, '127.0.0.1'),
+      'GET http://ssrf.example.com/ HTTP/1.1\r\nHost: ssrf.example.com\r\nConnection: close\r\n\r\n'
+    )
+    expect(ssrfAttempt.statusLine).toBe('HTTP/1.1 403 Forbidden')
+
+    // 3. `updatePolicy` dynamically updates allowlisted domains; `acquireLease` tracks and destroys active command sockets on `release()`.
+    const leaseDecisions: EgressProxyDecision[] = []
+    proxy.updatePolicy({ allowlistDomains: ['leased.example.com'] })
+    const deniedOldDomain = await sendRawSocketExchange(
+      () => netConnect(proxy.httpPort, '127.0.0.1'),
+      'GET http://api.example.com/after-update HTTP/1.1\r\nHost: api.example.com\r\nConnection: close\r\n\r\n'
+    )
+    expect(deniedOldDomain.statusLine).toBe('HTTP/1.1 403 Forbidden')
+
+    const lease = proxy.acquireLease({
+      onDecision: (decision) => leaseDecisions.push(decision)
+    })
+    const tunnelReady = Promise.withResolvers<Socket>()
+    const tunnelClosed = Promise.withResolvers<void>()
+    const tunnelSocket = netConnect(proxy.httpPort, '127.0.0.1')
+    tunnelSocket.once('close', () => tunnelClosed.resolve())
+    tunnelSocket.once('connect', () => {
+      tunnelSocket.write(
+        'CONNECT leased.example.com:443 HTTP/1.1\r\nHost: leased.example.com:443\r\n\r\n'
+      )
+    })
+    let tunnelBanner = ''
+    tunnelSocket.on('data', (chunk: Buffer) => {
+      tunnelBanner += chunk.toString('utf8')
+      if (tunnelBanner.includes('200 Connection Established')) {
+        tunnelReady.resolve(tunnelSocket)
+      }
+    })
+
+    await tunnelReady.promise
+    expect(leaseDecisions).toContainEqual(
+      expect.objectContaining({ host: 'leased.example.com', allowed: true })
+    )
+
+    await lease.release()
+    await tunnelClosed.promise
+    expect(tunnelSocket.destroyed).toBe(true)
+  })
 })

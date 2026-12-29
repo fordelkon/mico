@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises'
 import { chmod, mkdtemp, rm, unlink } from 'node:fs/promises'
 import {
+  Agent as HttpAgent,
   createServer as createHttpServer,
   request as httpRequest,
   type IncomingHttpHeaders,
@@ -14,6 +15,7 @@ import {
   createServer as createNetServer,
   isIP,
   type AddressInfo,
+  type NetConnectOpts,
   type Server as NetServer,
   type Socket
 } from 'node:net'
@@ -64,6 +66,25 @@ type EgressProxyCommonOptions = {
   readonly connectTimeoutMs?: number
   /** Idle socket timeout (ms) for active connections. Defaults to 60_000. */
   readonly idleTimeoutMs?: number
+  /**
+   * Positive TTL (ms) for the bounded SSRF-checked DNS cache (`maxEntries: 256`; negative failure
+   * TTL is `Math.min(2_000, dnsCacheTtlMs)`). Defaults to `15_000` when using the default system
+   * DNS resolver, or `0` when a custom `resolveHost` callback is injected without an explicit TTL.
+   */
+  readonly dnsCacheTtlMs?: number
+}
+
+type EgressProxyPolicyUpdate = {
+  readonly allowlistDomains: readonly string[]
+  readonly onDecision?: (decision: EgressProxyDecision) => void
+}
+
+type EgressProxyLeaseOptions = {
+  readonly onDecision?: (decision: EgressProxyDecision) => void
+}
+
+type EgressProxyLease = {
+  release(): Promise<void>
 }
 
 type TcpEgressProxyOptions = EgressProxyCommonOptions & {
@@ -92,12 +113,20 @@ type TcpEgressProxy = {
   readonly httpPort: number
   readonly socksPort: number
   readonly proxyEnv: EgressProxyEnv
+  updatePolicy(policy: EgressProxyPolicyUpdate): void
+  acquireLease(options?: EgressProxyLeaseOptions): EgressProxyLease
+  ref(): void
+  unref(): void
   close(): Promise<void>
 }
 
 type UnixEgressProxy = {
   readonly transport: 'unix'
   readonly socketPath: string
+  updatePolicy(policy: EgressProxyPolicyUpdate): void
+  acquireLease(options?: EgressProxyLeaseOptions): EgressProxyLease
+  ref(): void
+  unref(): void
   close(): Promise<void>
 }
 
@@ -105,6 +134,11 @@ type EgressProxy = TcpEgressProxy | UnixEgressProxy
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000
+const DEFAULT_POSITIVE_DNS_CACHE_TTL_MS = 15_000
+const DEFAULT_NEGATIVE_DNS_CACHE_TTL_MS = 2_000
+const MAX_DNS_CACHE_ENTRIES = 256
+const MAX_FORWARD_AGENT_SOCKETS = 32
+const MAX_FORWARD_AGENT_FREE_SOCKETS = 16
 const MAX_SOCKS5_HANDSHAKE_BYTES = 1_024
 const MAX_HOSTNAME_LENGTH = 253
 const DNS_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
@@ -551,11 +585,81 @@ function closeServer(server: NetServer | HttpServer): Promise<void> {
   })
 }
 
+type DnsCacheEntry =
+  | {
+      readonly kind: 'positive'
+      readonly addresses: readonly EgressResolvedAddress[]
+      readonly expiresAt: number
+    }
+  | {
+      readonly kind: 'negative'
+      readonly errorMessage: string
+      readonly empty: boolean
+      readonly expiresAt: number
+    }
+
+type ActiveLeaseState = {
+  readonly onDecision?: (decision: EgressProxyDecision) => void
+  readonly sockets: Set<Socket>
+  readonly abortCallbacks: Set<() => void>
+}
+
+function formatForwardTargetKey(
+  resolvedAddress: string,
+  port: number,
+  family: 4 | 6 | undefined
+): string {
+  return `${resolvedAddress}:${port}:${family ?? 0}`
+}
+
+class EgressForwardHttpAgent extends HttpAgent {
+  readonly #connectTarget: EgressSocketConnector
+  readonly #trackPoolSocket: (socket: Socket) => void
+  readonly #targetHostByKey: Map<string, string>
+
+  constructor(
+    connectTargetFn: EgressSocketConnector,
+    trackPoolSocketFn: (socket: Socket) => void,
+    targetHostByKey: Map<string, string>,
+    timeoutMs: number
+  ) {
+    super({
+      keepAlive: true,
+      maxSockets: MAX_FORWARD_AGENT_SOCKETS,
+      maxFreeSockets: MAX_FORWARD_AGENT_FREE_SOCKETS,
+      timeout: timeoutMs
+    })
+    this.#connectTarget = connectTargetFn
+    this.#trackPoolSocket = trackPoolSocketFn
+    this.#targetHostByKey = targetHostByKey
+  }
+
+  override createConnection(options: NetConnectOpts): Socket {
+    const resolvedAddress =
+      'host' in options && options.host !== undefined ? String(options.host) : '127.0.0.1'
+    const port = 'port' in options ? Number(options.port) : 80
+    const rawFamily = 'family' in options ? options.family : undefined
+    const family = rawFamily === 4 || rawFamily === 6 ? rawFamily : undefined
+    const host =
+      this.#targetHostByKey.get(formatForwardTargetKey(resolvedAddress, port, family)) ??
+      resolvedAddress
+    const socket = this.#connectTarget({
+      host,
+      resolvedAddress,
+      family,
+      port
+    })
+    this.#trackPoolSocket(socket)
+    return socket
+  }
+}
+
 async function createEgressProxy(options: TcpEgressProxyOptions): Promise<TcpEgressProxy>
 async function createEgressProxy(options: UnixEgressProxyOptions): Promise<UnixEgressProxy>
 async function createEgressProxy(options: EgressProxyOptions): Promise<EgressProxy>
 async function createEgressProxy(options: EgressProxyOptions): Promise<EgressProxy> {
-  const compiledAllowlist = compileAllowlist(options.allowlistDomains)
+  let compiledAllowlist = compileAllowlist(options.allowlistDomains)
+  let baseOnDecision = options.onDecision
   const resolveHost: EgressHostResolver =
     options.resolveHost ?? ((hostname) => lookup(hostname, { all: true, verbatim: true }))
   const connectTarget: EgressSocketConnector =
@@ -568,17 +672,166 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
       }))
   const connectTimeoutMs = options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
-  const trackedSockets = new Set<Socket>()
+  const positiveDnsTtlMs =
+    options.dnsCacheTtlMs !== undefined
+      ? Math.max(0, Math.floor(options.dnsCacheTtlMs))
+      : options.resolveHost === undefined
+        ? DEFAULT_POSITIVE_DNS_CACHE_TTL_MS
+        : 0
+  const negativeDnsTtlMs = Math.min(DEFAULT_NEGATIVE_DNS_CACHE_TTL_MS, positiveDnsTtlMs)
 
-  const trackSocket = (socket: Socket): void => {
+  const dnsCache = new Map<string, DnsCacheEntry>()
+  const inflightDnsLookups = new Map<string, Promise<readonly EgressResolvedAddress[]>>()
+  const trackedSockets = new Set<Socket>()
+  const activeLeases = new Set<ActiveLeaseState>()
+  const socketLeaseOwners = new Map<Socket, Set<ActiveLeaseState>>()
+  const targetHostByKey = new Map<string, string>()
+
+  const trackPoolOnlySocket = (socket: Socket): void => {
     trackedSockets.add(socket)
     socket.once('close', () => {
       trackedSockets.delete(socket)
     })
   }
 
+  const trackSocket = (socket: Socket): void => {
+    trackedSockets.add(socket)
+    if (activeLeases.size > 0) {
+      const owners = new Set<ActiveLeaseState>(activeLeases)
+      socketLeaseOwners.set(socket, owners)
+      for (const lease of owners) {
+        lease.sockets.add(socket)
+      }
+    }
+    socket.once('close', () => {
+      trackedSockets.delete(socket)
+      const owners = socketLeaseOwners.get(socket)
+      if (owners !== undefined) {
+        socketLeaseOwners.delete(socket)
+        for (const lease of owners) {
+          lease.sockets.delete(socket)
+        }
+      }
+    })
+  }
+
+  const registerLeaseAbort = (abortFn: () => void): (() => void) => {
+    if (activeLeases.size === 0) return () => {}
+    const owners = [...activeLeases]
+    for (const lease of owners) {
+      lease.abortCallbacks.add(abortFn)
+    }
+    return () => {
+      for (const lease of owners) {
+        lease.abortCallbacks.delete(abortFn)
+      }
+    }
+  }
+
+  const forwardAgent = new EgressForwardHttpAgent(
+    connectTarget,
+    trackPoolOnlySocket,
+    targetHostByKey,
+    idleTimeoutMs
+  )
+
   const recordDecision = (decision: EgressProxyDecision): void => {
-    options.onDecision?.(decision)
+    const callbacks = new Set<(item: EgressProxyDecision) => void>()
+    let hasLeaseCallback = false
+    for (const lease of activeLeases) {
+      if (lease.onDecision !== undefined) {
+        callbacks.add(lease.onDecision)
+        hasLeaseCallback = true
+      }
+    }
+    if (!hasLeaseCallback && baseOnDecision !== undefined) {
+      callbacks.add(baseOnDecision)
+    }
+    for (const callback of callbacks) {
+      callback(decision)
+    }
+  }
+
+  const cacheDnsEntry = (hostname: string, entry: DnsCacheEntry): void => {
+    dnsCache.delete(hostname)
+    if (dnsCache.size >= MAX_DNS_CACHE_ENTRIES) {
+      const oldest = dnsCache.keys().next()
+      if (!oldest.done) dnsCache.delete(oldest.value)
+    }
+    dnsCache.set(hostname, entry)
+  }
+
+  const resolveHostCached = async (
+    normalizedHost: string
+  ): Promise<readonly EgressResolvedAddress[]> => {
+    if (positiveDnsTtlMs <= 0) {
+      return resolveWithTimeout(resolveHost, normalizedHost, connectTimeoutMs)
+    }
+
+    const now = performance.now()
+    const cached = dnsCache.get(normalizedHost)
+    if (cached !== undefined) {
+      if (cached.expiresAt <= now) {
+        dnsCache.delete(normalizedHost)
+      } else {
+        dnsCache.delete(normalizedHost)
+        dnsCache.set(normalizedHost, cached)
+        if (cached.kind === 'negative') {
+          if (cached.empty) return []
+          throw new Error(cached.errorMessage)
+        }
+        return cached.addresses
+      }
+    }
+
+    const existingInflight = inflightDnsLookups.get(normalizedHost)
+    if (existingInflight !== undefined) {
+      return existingInflight
+    }
+
+    const lookupPromise = (async (): Promise<readonly EgressResolvedAddress[]> => {
+      try {
+        const resolved = await resolveWithTimeout(resolveHost, normalizedHost, connectTimeoutMs)
+        if (resolved.length === 0) {
+          if (negativeDnsTtlMs > 0) {
+            cacheDnsEntry(normalizedHost, {
+              kind: 'negative',
+              errorMessage: '',
+              empty: true,
+              expiresAt: performance.now() + negativeDnsTtlMs
+            })
+          }
+          return []
+        }
+        const hasBlockedAddress = resolved.some(
+          (entry) => classifyBlockedIpAddress(entry.address) !== null
+        )
+        if (!hasBlockedAddress) {
+          cacheDnsEntry(normalizedHost, {
+            kind: 'positive',
+            addresses: [...resolved],
+            expiresAt: performance.now() + positiveDnsTtlMs
+          })
+        }
+        return resolved
+      } catch (error) {
+        if (negativeDnsTtlMs > 0) {
+          const message = error instanceof Error ? error.message : String(error)
+          cacheDnsEntry(normalizedHost, {
+            kind: 'negative',
+            errorMessage: message,
+            empty: false,
+            expiresAt: performance.now() + negativeDnsTtlMs
+          })
+        }
+        throw error
+      } finally {
+        inflightDnsLookups.delete(normalizedHost)
+      }
+    })()
+
+    inflightDnsLookups.set(normalizedHost, lookupPromise)
+    return lookupPromise
   }
 
   const evaluateTarget = async (
@@ -604,7 +857,7 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
 
     let resolved: readonly EgressResolvedAddress[]
     try {
-      resolved = await resolveWithTimeout(resolveHost, normalizedHost, connectTimeoutMs)
+      resolved = await resolveHostCached(normalizedHost)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       const reason = `Host-side DNS resolution failed for "${normalizedHost}": ${message}`
@@ -618,9 +871,11 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
       return { allowed: false, reason, kind: 'dns' }
     }
 
+    // Always enforce SSRF classification on every resolved IP, including positive cache hits.
     for (const entry of resolved) {
       const blockedReason = classifyBlockedIpAddress(entry.address)
       if (blockedReason !== null) {
+        dnsCache.delete(normalizedHost)
         const reason = `SSRF guard blocked "${normalizedHost}" (${entry.address}: ${blockedReason})`
         recordDecision({ host: normalizedHost, port, protocol, allowed: false, reason })
         return { allowed: false, reason, kind: 'policy' }
@@ -698,36 +953,60 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
 
     const hostHeader = parsedUrl.port ? `${verdict.target.host}:${port}` : verdict.target.host
     const forwardPath = `${parsedUrl.pathname}${parsedUrl.search}`
+    const targetKey = formatForwardTargetKey(
+      verdict.target.resolvedAddress,
+      verdict.target.port,
+      verdict.target.family
+    )
+    if (targetHostByKey.size >= MAX_DNS_CACHE_ENTRIES && !targetHostByKey.has(targetKey)) {
+      const oldestKey = targetHostByKey.keys().next()
+      if (!oldestKey.done) targetHostByKey.delete(oldestKey.value)
+    }
+    targetHostByKey.set(targetKey, verdict.target.host)
+
+    let unregisterLeaseAbort: (() => void) | undefined
     const upstreamReq = httpRequest(
       {
-        host: verdict.target.host,
+        agent: forwardAgent,
+        host: verdict.target.resolvedAddress,
         port: verdict.target.port,
+        family: verdict.target.family,
+        setHost: false,
         method: req.method ?? 'GET',
         path: forwardPath,
-        headers: sanitizeForwardHeaders(req.headers, hostHeader),
-        createConnection: () => {
-          const socket = connectTarget(verdict.target)
-          trackSocket(socket)
-          return socket
-        }
+        headers: sanitizeForwardHeaders(req.headers, hostHeader)
       },
       (upstreamRes) => {
         if (res.destroyed) {
+          unregisterLeaseAbort?.()
           upstreamRes.destroy()
           return
         }
         res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers)
         upstreamRes.pipe(res)
+        upstreamRes.once('end', () => {
+          unregisterLeaseAbort?.()
+        })
+        upstreamRes.once('close', () => {
+          unregisterLeaseAbort?.()
+        })
         upstreamRes.on('error', () => {
+          unregisterLeaseAbort?.()
           if (!res.destroyed) res.destroy()
         })
       }
     )
 
+    unregisterLeaseAbort = registerLeaseAbort(() => {
+      upstreamReq.destroy()
+      if (!res.destroyed) res.destroy()
+    })
+
     upstreamReq.setTimeout(connectTimeoutMs, () => {
       upstreamReq.destroy(new Error('Upstream HTTP request timed out'))
     })
     upstreamReq.on('error', () => {
+      unregisterLeaseAbort?.()
       if (!res.headersSent && !res.destroyed) {
         res.writeHead(502, { connection: 'close' })
         res.end('Bad Gateway')
@@ -736,9 +1015,11 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
       }
     })
     req.on('error', () => {
+      unregisterLeaseAbort?.()
       upstreamReq.destroy()
     })
     res.on('close', () => {
+      unregisterLeaseAbort?.()
       if (!res.writableEnded) upstreamReq.destroy()
     })
 
@@ -1075,6 +1356,62 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
     }
   })
 
+  const updatePolicy = (policy: EgressProxyPolicyUpdate): void => {
+    compiledAllowlist = compileAllowlist(policy.allowlistDomains)
+    if ('onDecision' in policy) {
+      baseOnDecision = policy.onDecision
+    }
+  }
+
+  const createLeaseManager = (
+    refServers: () => void,
+    unrefServers: () => void
+  ): ((leaseOptions?: EgressProxyLeaseOptions) => EgressProxyLease) => {
+    return (leaseOptions?: EgressProxyLeaseOptions): EgressProxyLease => {
+      const leaseState: ActiveLeaseState = {
+        onDecision: leaseOptions?.onDecision,
+        sockets: new Set<Socket>(),
+        abortCallbacks: new Set<() => void>()
+      }
+      if (activeLeases.size === 0) {
+        refServers()
+      }
+      activeLeases.add(leaseState)
+
+      let released = false
+      return {
+        async release(): Promise<void> {
+          if (released) return
+          released = true
+          activeLeases.delete(leaseState)
+
+          for (const abortFn of leaseState.abortCallbacks) {
+            abortFn()
+          }
+          leaseState.abortCallbacks.clear()
+
+          for (const socket of leaseState.sockets) {
+            const owners = socketLeaseOwners.get(socket)
+            if (owners !== undefined) {
+              owners.delete(leaseState)
+              if (owners.size === 0) {
+                socketLeaseOwners.delete(socket)
+                if (!socket.destroyed) socket.destroy()
+              }
+            } else if (!socket.destroyed) {
+              socket.destroy()
+            }
+          }
+          leaseState.sockets.clear()
+
+          if (activeLeases.size === 0) {
+            unrefServers()
+          }
+        }
+      }
+    }
+  }
+
   if (options.transport === 'unix') {
     const tempDir = await mkdtemp(join(tmpdir(), 'mico-egress-'))
     const socketPath = join(tempDir, 'egress.sock')
@@ -1083,21 +1420,38 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
       await listenOnUnixSocket(httpServer, socketPath)
       await chmod(socketPath, 0o600)
     } catch (error) {
+      forwardAgent.destroy()
       await closeServer(httpServer).catch(() => {})
       await rm(tempDir, { recursive: true, force: true }).catch(() => {})
       throw error
     }
 
+    const ref = (): void => {
+      httpServer.ref()
+    }
+    const unref = (): void => {
+      httpServer.unref()
+    }
+    const acquireLease = createLeaseManager(ref, unref)
+
     let closePromise: Promise<void> | undefined
     return {
       transport: 'unix',
       socketPath,
+      updatePolicy,
+      acquireLease,
+      ref,
+      unref,
       close(): Promise<void> {
         closePromise ??= (async () => {
+          forwardAgent.destroy()
           for (const socket of trackedSockets) {
             socket.destroy()
           }
           trackedSockets.clear()
+          socketLeaseOwners.clear()
+          activeLeases.clear()
+          dnsCache.clear()
           await closeServer(httpServer)
           await unlink(socketPath).catch(() => {})
           await rm(tempDir, { recursive: true, force: true }).catch(() => {})
@@ -1116,6 +1470,7 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
       listenOnTcpLoopback(socksServer)
     ])
   } catch (error) {
+    forwardAgent.destroy()
     await Promise.all([
       closeServer(httpServer).catch(() => {}),
       closeServer(socksServer).catch(() => {})
@@ -1123,18 +1478,36 @@ async function createEgressProxy(options: EgressProxyOptions): Promise<EgressPro
     throw error
   }
 
+  const ref = (): void => {
+    httpServer.ref()
+    socksServer.ref()
+  }
+  const unref = (): void => {
+    httpServer.unref()
+    socksServer.unref()
+  }
+  const acquireLease = createLeaseManager(ref, unref)
+
   let closePromise: Promise<void> | undefined
   return {
     transport: 'tcp',
     httpPort,
     socksPort,
     proxyEnv: buildTcpProxyEnv(httpPort, socksPort),
+    updatePolicy,
+    acquireLease,
+    ref,
+    unref,
     close(): Promise<void> {
       closePromise ??= (async () => {
+        forwardAgent.destroy()
         for (const socket of trackedSockets) {
           socket.destroy()
         }
         trackedSockets.clear()
+        socketLeaseOwners.clear()
+        activeLeases.clear()
+        dnsCache.clear()
         await Promise.all([closeServer(httpServer), closeServer(socksServer)])
       })()
       return closePromise
@@ -1154,7 +1527,10 @@ export {
   type EgressProxyCommonOptions,
   type EgressProxyDecision,
   type EgressProxyEnv,
+  type EgressProxyLease,
+  type EgressProxyLeaseOptions,
   type EgressProxyOptions,
+  type EgressProxyPolicyUpdate,
   type EgressProxyProtocol,
   type EgressResolvedAddress,
   type EgressSocketConnector,

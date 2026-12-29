@@ -255,29 +255,169 @@ function isContainedWithinPath(basePath: string, candidatePath: string): boolean
   )
 }
 
+function addRelativeDeniedExcludeGlobs(
+  baseDir: string,
+  targetPath: string,
+  globs: Set<string>
+): void {
+  const rel = relative(baseDir, targetPath)
+  if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return
+  const posixRel = rel.split(sep).join('/')
+  globs.add(`!${posixRel}`)
+  globs.add(`!${posixRel}/**`)
+}
+
+type ResolvedDenialEntry = {
+  readonly rawPaths: readonly string[]
+  readonly normalizedPaths: readonly string[]
+}
+
+async function resolveDenialEntries(
+  lexicalWorkspace: string,
+  canonicalWorkspace: string,
+  deniedReadPaths: readonly string[]
+): Promise<{ rawPaths: string[]; normalizedPaths: string[] }> {
+  const rawSet = new Set<string>()
+  const normalizedSet = new Set<string>()
+
+  const perEntry = await Promise.all(
+    deniedReadPaths.map(async (rawEntry): Promise<ResolvedDenialEntry | null> => {
+      const trimmed = rawEntry.trim()
+      if (!trimmed) return null
+      const expanded = expandHomeDirectory(trimmed)
+      const lexicalCandidates = isAbsolute(expanded)
+        ? [resolve(expanded)]
+        : lexicalWorkspace === canonicalWorkspace
+          ? [resolve(lexicalWorkspace, expanded)]
+          : [resolve(lexicalWorkspace, expanded), resolve(canonicalWorkspace, expanded)]
+
+      const entryRaw: string[] = []
+      const entryNormalized: string[] = []
+      await Promise.all(
+        lexicalCandidates.map(async (candidate) => {
+          entryRaw.push(candidate)
+          entryNormalized.push(normalizePathForDeniedComparison(candidate))
+          try {
+            const realCandidate = await realpath(candidate)
+            entryRaw.push(realCandidate)
+            entryNormalized.push(normalizePathForDeniedComparison(realCandidate))
+          } catch {
+            // Keep lexical entry even when the denied target does not exist yet.
+          }
+        })
+      )
+      return { rawPaths: entryRaw, normalizedPaths: entryNormalized }
+    })
+  )
+
+  for (const item of perEntry) {
+    if (item === null) continue
+    for (const rawPath of item.rawPaths) rawSet.add(rawPath)
+    for (const normPath of item.normalizedPaths) normalizedSet.add(normPath)
+  }
+
+  return {
+    rawPaths: [...rawSet],
+    normalizedPaths: [...normalizedSet]
+  }
+}
+
 async function resolveDeniedCandidates(
   lexicalWorkspace: string,
   canonicalWorkspace: string,
   deniedReadPaths: readonly string[]
 ): Promise<string[]> {
-  const normalized = new Set<string>()
-  for (const rawEntry of deniedReadPaths) {
-    const trimmed = rawEntry.trim()
-    if (!trimmed) continue
-    const expanded = expandHomeDirectory(trimmed)
-    const lexicalCandidates = isAbsolute(expanded)
-      ? [resolve(expanded)]
-      : [resolve(lexicalWorkspace, expanded), resolve(canonicalWorkspace, expanded)]
-    for (const candidate of lexicalCandidates) {
-      normalized.add(normalizePathForDeniedComparison(candidate))
-      try {
-        normalized.add(normalizePathForDeniedComparison(await realpath(candidate)))
-      } catch {
-        // Keep lexical entry even when the denied target does not exist yet.
+  const { normalizedPaths } = await resolveDenialEntries(
+    lexicalWorkspace,
+    canonicalWorkspace,
+    deniedReadPaths
+  )
+  return normalizedPaths
+}
+
+type WorkspaceReadDenialMatcher = {
+  readonly hasDenials: boolean
+  readonly hasInWorkspaceDenials: boolean
+  buildExcludeGlobs(searchRoot: string): string[]
+  isDeniedTarget(target: Pick<WorkspacePath, 'path' | 'canonical'>): boolean
+}
+
+const EMPTY_WORKSPACE_READ_DENIAL_MATCHER: WorkspaceReadDenialMatcher = {
+  hasDenials: false,
+  hasInWorkspaceDenials: false,
+  buildExcludeGlobs: () => [],
+  isDeniedTarget: () => false
+}
+
+/**
+ * Pre-resolves `cwd` and `deniedReadPaths` once per `Glob` / `Grep` call so post-filtering
+ * `M` search hits runs in $O(M \times D)$ in-memory string comparisons with zero repeated
+ * `realpath(cwd)` or `realpath(denied)` syscalls.
+ */
+async function compileWorkspaceReadDenialMatcher(
+  cwd: string,
+  deniedReadPaths: readonly string[] | undefined
+): Promise<WorkspaceReadDenialMatcher> {
+  if (!deniedReadPaths?.length) return EMPTY_WORKSPACE_READ_DENIAL_MATCHER
+
+  const lexicalWorkspace = resolve(cwd)
+  let canonicalWorkspace = lexicalWorkspace
+  try {
+    canonicalWorkspace = await realpath(lexicalWorkspace)
+  } catch {
+    // Fall back to lexical workspace if cwd cannot be canonicalized.
+  }
+
+  const { rawPaths, normalizedPaths } = await resolveDenialEntries(
+    lexicalWorkspace,
+    canonicalWorkspace,
+    deniedReadPaths
+  )
+  if (normalizedPaths.length === 0) return EMPTY_WORKSPACE_READ_DENIAL_MATCHER
+
+  const normalizedRoots = [
+    ...new Set([
+      normalizePathForDeniedComparison(lexicalWorkspace),
+      normalizePathForDeniedComparison(canonicalWorkspace)
+    ])
+  ]
+  const hasInWorkspaceDenials = normalizedPaths.some((denied) =>
+    normalizedRoots.some(
+      (root) => isContainedWithinPath(root, denied) || isContainedWithinPath(denied, root)
+    )
+  )
+
+  return {
+    hasDenials: true,
+    hasInWorkspaceDenials,
+    buildExcludeGlobs(searchRoot: string): string[] {
+      const globs = new Set<string>()
+      for (const candidate of rawPaths) {
+        addRelativeDeniedExcludeGlobs(lexicalWorkspace, candidate, globs)
+        if (canonicalWorkspace !== lexicalWorkspace) {
+          addRelativeDeniedExcludeGlobs(canonicalWorkspace, candidate, globs)
+        }
+        addRelativeDeniedExcludeGlobs(searchRoot, candidate, globs)
       }
+      return [...globs]
+    },
+    isDeniedTarget(target: Pick<WorkspacePath, 'path' | 'canonical'>): boolean {
+      const normLexical = normalizePathForDeniedComparison(target.path)
+      const normCanonical =
+        target.canonical === target.path
+          ? normLexical
+          : normalizePathForDeniedComparison(target.canonical)
+      for (const denied of normalizedPaths) {
+        if (
+          isContainedWithinPath(denied, normLexical) ||
+          (normCanonical !== normLexical && isContainedWithinPath(denied, normCanonical))
+        ) {
+          return true
+        }
+      }
+      return false
     }
   }
-  return [...normalized]
 }
 
 /** Prepare one set of denials for a workspace snapshot and its relocated contents. */
@@ -517,6 +657,7 @@ export {
   TIER0_PROTECTED_SEGMENT_SEQUENCES,
   TIER1_MANIFEST_DIRECTORY_NAMES,
   TIER1_MANIFEST_FILE_NAMES,
+  compileWorkspaceReadDenialMatcher,
   getPathProtectionTier,
   isPathDeniedForRead,
   isProtectedWorkspaceFileName,
@@ -527,5 +668,6 @@ export {
   resolveWorkspacePath,
   type PathProtectionTier,
   type ResolveWorkspacePathOptions,
-  type WorkspacePath
+  type WorkspacePath,
+  type WorkspaceReadDenialMatcher
 }

@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
+import { createEditTool } from './edit-tool'
 import { FileContentTracker, computeContentHash } from './file-content-tracker'
 import { createReadTool } from './read-tool'
 
@@ -159,5 +160,27 @@ describe('Read tool 15-format auto-outline', () => {
     expect(result.output).not.toContain('contentHash')
     const canonical = await realpath(filePath)
     expect(tracker.get(canonical)?.sha256).toBe(computeContentHash(content))
+  })
+
+  it('user reads a BOM file when tracking content, then Edit succeeds without CAS conflict', async () => {
+    const context = await createContext()
+    const tracker = new FileContentTracker()
+    const readTool = createReadTool({ contentTracker: tracker })
+    const editTool = createEditTool({ contentTracker: tracker })
+
+    const bomSource = '\uFEFFexport const count = 1\n'
+    const bomPath = join(context.cwd, 'bom.ts')
+    await writeFile(bomPath, bomSource, 'utf8')
+
+    const readRes = await readTool.execute({ file_path: 'bom.ts' }, context)
+    expect(readRes.output).toBe('export const count = 1\n')
+    const canonicalBom = await realpath(bomPath)
+    expect(tracker.get(canonicalBom)?.sha256).toBe(computeContentHash(bomSource))
+
+    const editRes = await editTool.execute(
+      { file_path: 'bom.ts', old_string: 'count = 1', new_string: 'count = 2' },
+      context
+    )
+    expect(editRes.output).toContain('Successfully replaced 1 occurrence(s) in bom.ts.')
   })
 })

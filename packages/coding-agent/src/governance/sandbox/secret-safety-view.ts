@@ -139,38 +139,68 @@ function tryDecodeJsonUnicodeEscape(text: string, index: number): DecodedUnit | 
  * NFKD normalization + invisible/combining mark stripping) with compact typed-array
  * source-span back-mapping.
  */
+interface MaterializedViewBuffers {
+  readonly chunks: string[]
+  spanStarts: Int32Array
+  spanEnds: Int32Array
+  spanLength: number
+  passthroughRunStart: number
+}
+
+interface MaterializedViewHolder {
+  buffers: MaterializedViewBuffers | null
+}
+
 function buildDecodedSafetyView(text: string): DecodedSafetyView {
   if (!needsDecodedSafetyView(text)) {
     return { text, spanStarts: null, spanEnds: null, hasDecodedTransforms: false }
   }
 
-  const chunks: string[] = []
-  let spanStarts = new Int32Array(Math.max(text.length, 16))
-  let spanEnds = new Int32Array(spanStarts.length)
-  let spanLength = 0
-  let transformed = false
-  let passthroughRunStart = -1
+  const holder: MaterializedViewHolder = { buffers: null }
   let index = 0
 
-  const appendSpan = (start: number, end: number): void => {
-    if (spanLength >= spanStarts.length) {
-      const nextCapacity = spanStarts.length * 2
-      const nextStarts = new Int32Array(nextCapacity)
-      const nextEnds = new Int32Array(nextCapacity)
-      nextStarts.set(spanStarts)
-      nextEnds.set(spanEnds)
-      spanStarts = nextStarts
-      spanEnds = nextEnds
+  const ensureMaterialized = (firstTransformIndex: number): MaterializedViewBuffers => {
+    if (holder.buffers !== null) {
+      flushPassthroughRun(holder.buffers, firstTransformIndex)
+      return holder.buffers
     }
-    spanStarts[spanLength] = start
-    spanEnds[spanLength] = end
-    spanLength += 1
+    const capacity = Math.max(text.length, 16)
+    const starts = new Int32Array(capacity)
+    const ends = new Int32Array(capacity)
+    for (let cursor = 0; cursor < firstTransformIndex; cursor += 1) {
+      starts[cursor] = cursor
+      ends[cursor] = cursor + 1
+    }
+    const created: MaterializedViewBuffers = {
+      chunks: firstTransformIndex > 0 ? [text.slice(0, firstTransformIndex)] : [],
+      spanStarts: starts,
+      spanEnds: ends,
+      spanLength: firstTransformIndex,
+      passthroughRunStart: -1
+    }
+    holder.buffers = created
+    return created
   }
 
-  const flushPassthroughRun = (runEnd: number): void => {
-    if (passthroughRunStart !== -1) {
-      chunks.push(text.slice(passthroughRunStart, runEnd))
-      passthroughRunStart = -1
+  const appendSpan = (buf: MaterializedViewBuffers, start: number, end: number): void => {
+    if (buf.spanLength >= buf.spanStarts.length) {
+      const nextCapacity = buf.spanStarts.length * 2
+      const nextStarts = new Int32Array(nextCapacity)
+      const nextEnds = new Int32Array(nextCapacity)
+      nextStarts.set(buf.spanStarts)
+      nextEnds.set(buf.spanEnds)
+      buf.spanStarts = nextStarts
+      buf.spanEnds = nextEnds
+    }
+    buf.spanStarts[buf.spanLength] = start
+    buf.spanEnds[buf.spanLength] = end
+    buf.spanLength += 1
+  }
+
+  const flushPassthroughRun = (buf: MaterializedViewBuffers, runEnd: number): void => {
+    if (buf.passthroughRunStart !== -1) {
+      buf.chunks.push(text.slice(buf.passthroughRunStart, runEnd))
+      buf.passthroughRunStart = -1
     }
   }
 
@@ -179,42 +209,53 @@ function buildDecodedSafetyView(text: string): DecodedSafetyView {
     start: number,
     end: number,
     fromDecode: boolean
-  ): void => {
-    if (fromDecode) transformed = true
-    if (rawUnit.length === 1 && rawUnit.charCodeAt(0) < 0x80) {
-      chunks.push(rawUnit)
-      appendSpan(start, end)
-      return
+  ): boolean => {
+    if (fromDecode && rawUnit.length === 1 && rawUnit.charCodeAt(0) < 0x80) {
+      const buf = ensureMaterialized(start)
+      buf.chunks.push(rawUnit)
+      appendSpan(buf, start, end)
+      return true
     }
+
     const normalized = rawUnit.normalize('NFKD')
-    if (normalized !== rawUnit) transformed = true
+    let hasIgnored = false
+    for (let i = 0; i < normalized.length; i += 1) {
+      if (isIgnoredSafetyViewCodeUnit(normalized.charCodeAt(i))) {
+        hasIgnored = true
+        break
+      }
+    }
+
+    if (!fromDecode && normalized === rawUnit && !hasIgnored) {
+      return false
+    }
+
+    const buf = ensureMaterialized(start)
     let clean = ''
     for (let i = 0; i < normalized.length; i += 1) {
       const code = normalized.charCodeAt(i)
       if (isIgnoredSafetyViewCodeUnit(code)) {
-        transformed = true
         continue
       }
       clean += normalized[i]
-      appendSpan(start, end)
+      appendSpan(buf, start, end)
     }
     if (clean.length > 0) {
-      chunks.push(clean)
+      buf.chunks.push(clean)
     }
+    return true
   }
 
   while (index < text.length) {
     const code = text.charCodeAt(index)
     if (isIgnoredSafetyViewCodeUnit(code)) {
-      flushPassthroughRun(index)
-      transformed = true
+      ensureMaterialized(index)
       index += 1
       continue
     }
     if (code === 0x25) {
       const decoded = tryDecodePercentUnit(text, index)
       if (decoded) {
-        flushPassthroughRun(index)
         appendNormalized(decoded.value, index, decoded.nextIndex, true)
         index = decoded.nextIndex
         continue
@@ -223,7 +264,6 @@ function buildDecodedSafetyView(text: string): DecodedSafetyView {
     if (code === 0x5c) {
       const decoded = tryDecodeJsonUnicodeEscape(text, index)
       if (decoded) {
-        flushPassthroughRun(index)
         appendNormalized(decoded.value, index, decoded.nextIndex, true)
         index = decoded.nextIndex
         continue
@@ -234,34 +274,37 @@ function buildDecodedSafetyView(text: string): DecodedSafetyView {
       if (code === 0xd835 && index + 1 < text.length) {
         const low = text.charCodeAt(index + 1)
         if (low >= 0xdc00 && low <= 0xdfff) {
-          flushPassthroughRun(index)
-          appendNormalized(text.slice(index, index + 2), index, index + 2, false)
-          index += 2
-          continue
+          if (appendNormalized(text.slice(index, index + 2), index, index + 2, false)) {
+            index += 2
+            continue
+          }
         }
       }
       if (isNfkdObfuscationBmpCodeUnit(code)) {
-        flushPassthroughRun(index)
-        appendNormalized(text[index], index, index + 1, false)
-        index += 1
-        continue
+        if (appendNormalized(text[index], index, index + 1, false)) {
+          index += 1
+          continue
+        }
       }
     }
-    if (passthroughRunStart === -1) passthroughRunStart = index
-    appendSpan(index, index + 1)
+    if (holder.buffers !== null) {
+      if (holder.buffers.passthroughRunStart === -1) holder.buffers.passthroughRunStart = index
+      appendSpan(holder.buffers, index, index + 1)
+    }
     index += 1
   }
 
-  flushPassthroughRun(text.length)
-
-  if (!transformed) {
+  const finalBuffers = holder.buffers
+  if (finalBuffers === null) {
     return { text, spanStarts: null, spanEnds: null, hasDecodedTransforms: false }
   }
 
+  flushPassthroughRun(finalBuffers, text.length)
+
   return {
-    text: chunks.length === 1 ? chunks[0] : chunks.join(''),
-    spanStarts: spanStarts.subarray(0, spanLength),
-    spanEnds: spanEnds.subarray(0, spanLength),
+    text: finalBuffers.chunks.length === 1 ? finalBuffers.chunks[0] : finalBuffers.chunks.join(''),
+    spanStarts: finalBuffers.spanStarts.subarray(0, finalBuffers.spanLength),
+    spanEnds: finalBuffers.spanEnds.subarray(0, finalBuffers.spanLength),
     hasDecodedTransforms: true
   }
 }

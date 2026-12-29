@@ -24,11 +24,12 @@ import {
 } from './types'
 
 /**
- * Extracts top-level symbols or structural sections with exact 1-based `startLine`
- * and brace/indent/tag-estimated `endLine` across all 15 supported file formats.
+ * Extracts top-level symbols or structural sections from pre-split `lines` so callers
+ * that also inspect header lines avoid splitting large files twice.
  */
-export function extractSymbolOutline(
+export function extractSymbolOutlineFromLines(
   content: string,
+  lines: readonly string[],
   ext: string,
   options: ExtractSymbolOutlineOptions = {}
 ): SymbolOutlineEntry[] {
@@ -39,8 +40,6 @@ export function extractSymbolOutline(
   const includeUnexported = options.includeUnexported ?? true
   const maxSymbols = options.maxSymbols
   if (maxSymbols !== undefined && maxSymbols <= 0) return []
-
-  const lines = content.split(/\r?\n/)
 
   if (normalizedExt === '.py') {
     return extractPythonOutline(lines, maxSymbols, includeUnexported)
@@ -87,6 +86,22 @@ export function extractSymbolOutline(
     return extractShellOutline(lines, maxSymbols, includeUnexported)
   }
   return extractJsTsOutline(content, lines, maxSymbols, includeUnexported)
+}
+
+/**
+ * Extracts top-level symbols or structural sections with exact 1-based `startLine`
+ * and brace/indent/tag-estimated `endLine` across all 15 supported file formats.
+ */
+export function extractSymbolOutline(
+  content: string,
+  ext: string,
+  options: ExtractSymbolOutlineOptions = {}
+): SymbolOutlineEntry[] {
+  if (!content) return []
+  const normalizedExt = ext.toLowerCase()
+  if (!ALL_OUTLINE_EXTENSIONS.has(normalizedExt)) return []
+  if (options.maxSymbols !== undefined && options.maxSymbols <= 0) return []
+  return extractSymbolOutlineFromLines(content, content.split(/\r?\n/), normalizedExt, options)
 }
 
 /**

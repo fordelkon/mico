@@ -126,11 +126,12 @@ function canonicalizePath(targetPath: string): string {
 
 function resolveDeniedReadTargets(
   deniedReadPaths: readonly string[] | undefined,
-  cwd?: string
+  cwd?: string,
+  preCanonicalCwd?: string
 ): string[] {
   if (!deniedReadPaths?.length) return []
   const targets = new Set<string>()
-  const canonicalCwd = cwd ? canonicalizePath(cwd) : undefined
+  const canonicalCwd = preCanonicalCwd ?? (cwd ? canonicalizePath(cwd) : undefined)
   for (const rawPath of deniedReadPaths) {
     const trimmed = rawPath.trim()
     if (!trimmed) continue
@@ -142,14 +143,18 @@ function resolveDeniedReadTargets(
           : trimmed
     const lexicalCandidates =
       cwd && !isAbsolute(expanded)
-        ? [resolve(cwd, expanded), ...(canonicalCwd ? [resolve(canonicalCwd, expanded)] : [])]
+        ? [
+            resolve(cwd, expanded),
+            ...(canonicalCwd && canonicalCwd !== cwd ? [resolve(canonicalCwd, expanded)] : [])
+          ]
         : [resolve(expanded)]
     for (const lexical of lexicalCandidates) {
       targets.add(lexical)
       try {
         targets.add(realpathSync.native(lexical))
       } catch {
-        // Keep lexical path even when the target does not exist yet.
+        // Keep lexical path and canonicalized existing ancestor when the leaf does not exist yet.
+        targets.add(canonicalizeNearestAncestor(lexical))
       }
     }
   }
@@ -213,11 +218,15 @@ function pathContains(parent: string, child: string): boolean {
  */
 function isPathCoveredByDeniedTargets(
   targetPath: string,
-  deniedReadTargets?: readonly string[]
+  deniedReadTargets?: readonly string[],
+  preCanonicalizedDenied = false,
+  preCanonicalizedTarget = false
 ): boolean {
   if (!deniedReadTargets?.length) return false
   const resolvedTarget = resolve(targetPath)
-  const canonicalTarget = canonicalizeNearestAncestor(resolvedTarget)
+  const canonicalTarget = preCanonicalizedTarget
+    ? resolvedTarget
+    : canonicalizeNearestAncestor(resolvedTarget)
   const targetVariants =
     canonicalTarget === resolvedTarget ? [resolvedTarget] : [resolvedTarget, canonicalTarget]
 
@@ -225,22 +234,68 @@ function isPathCoveredByDeniedTargets(
     const trimmed = rawDenied.trim()
     if (!trimmed) continue
     const resolvedDenied = resolve(trimmed)
-    const canonicalDenied = canonicalizeNearestAncestor(resolvedDenied)
-    const deniedVariants =
-      canonicalDenied === resolvedDenied ? [resolvedDenied] : [resolvedDenied, canonicalDenied]
-
     for (const targetVariant of targetVariants) {
-      for (const deniedVariant of deniedVariants) {
-        if (
-          pathContains(deniedVariant, targetVariant) ||
-          pathContains(targetVariant, deniedVariant)
-        ) {
-          return true
-        }
+      if (
+        pathContains(resolvedDenied, targetVariant) ||
+        pathContains(targetVariant, resolvedDenied)
+      ) {
+        return true
+      }
+    }
+    if (preCanonicalizedDenied) continue
+    const canonicalDenied = canonicalizeNearestAncestor(resolvedDenied)
+    if (canonicalDenied === resolvedDenied) continue
+    for (const targetVariant of targetVariants) {
+      if (
+        pathContains(canonicalDenied, targetVariant) ||
+        pathContains(targetVariant, canonicalDenied)
+      ) {
+        return true
       }
     }
   }
   return false
+}
+
+function filterWorkspaceGitTargetsByDenied(
+  targets: WorkspaceGitTargets,
+  deniedReadTargets?: readonly string[],
+  preCanonicalizedDenied = false,
+  preCanonicalizedTargets = false
+): WorkspaceGitTargets {
+  if (!deniedReadTargets?.length || targets.kind === 'unavailable') return targets
+  if (
+    isPathCoveredByDeniedTargets(
+      targets.dotGitPath,
+      deniedReadTargets,
+      preCanonicalizedDenied,
+      preCanonicalizedTargets
+    )
+  ) {
+    return { kind: 'unavailable' }
+  }
+  if (targets.kind === 'directory' || targets.kind === 'worktree') {
+    if (
+      (targets.gitDir !== targets.dotGitPath &&
+        isPathCoveredByDeniedTargets(
+          targets.gitDir,
+          deniedReadTargets,
+          preCanonicalizedDenied,
+          preCanonicalizedTargets
+        )) ||
+      (targets.commonGitDir !== targets.gitDir &&
+        targets.commonGitDir !== targets.dotGitPath &&
+        isPathCoveredByDeniedTargets(
+          targets.commonGitDir,
+          deniedReadTargets,
+          preCanonicalizedDenied,
+          preCanonicalizedTargets
+        ))
+    ) {
+      return { kind: 'unavailable' }
+    }
+  }
+  return targets
 }
 
 function resolveRealNonSymlinkDirectory(targetPath: string): string | undefined {
@@ -255,6 +310,11 @@ function resolveRealNonSymlinkDirectory(targetPath: string): string | undefined 
   }
 }
 
+type ResolveWorkspaceGitTargetsOptions = {
+  readonly preCanonicalizedCwd?: boolean
+  readonly preCanonicalizedDenied?: boolean
+}
+
 /**
  * Synchronously resolves the workspace root's Git admin targets (`dotGitPath`, `gitDir`,
  * and `commonGitDir`) fail-closed:
@@ -266,9 +326,11 @@ function resolveRealNonSymlinkDirectory(targetPath: string): string | undefined 
  */
 function resolveWorkspaceGitTargets(
   canonicalCwd: string,
-  deniedReadTargets?: readonly string[]
+  deniedReadTargets?: readonly string[],
+  options?: ResolveWorkspaceGitTargetsOptions
 ): WorkspaceGitTargets {
-  const resolvedCwd = canonicalizePath(canonicalCwd)
+  const resolvedCwd = options?.preCanonicalizedCwd ? canonicalCwd : canonicalizePath(canonicalCwd)
+  const preCanonicalizedDenied = options?.preCanonicalizedDenied === true
   try {
     if (!statSync(resolvedCwd).isDirectory()) return { kind: 'unavailable' }
   } catch {
@@ -281,7 +343,7 @@ function resolveWorkspaceGitTargets(
     info = lstatSync(dotGitPath)
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      if (isPathCoveredByDeniedTargets(dotGitPath, deniedReadTargets)) {
+      if (isPathCoveredByDeniedTargets(dotGitPath, deniedReadTargets, preCanonicalizedDenied)) {
         return { kind: 'unavailable' }
       }
       return { kind: 'missing', dotGitPath }
@@ -293,7 +355,7 @@ function resolveWorkspaceGitTargets(
 
   if (info.isDirectory()) {
     if (canonicalizePath(dotGitPath) !== dotGitPath) return { kind: 'unavailable' }
-    if (isPathCoveredByDeniedTargets(dotGitPath, deniedReadTargets)) {
+    if (isPathCoveredByDeniedTargets(dotGitPath, deniedReadTargets, preCanonicalizedDenied)) {
       return { kind: 'unavailable' }
     }
     return {
@@ -307,7 +369,7 @@ function resolveWorkspaceGitTargets(
   if (!info.isFile()) return { kind: 'unavailable' }
   if (info.size > MAX_GIT_POINTER_FILE_BYTES) return { kind: 'unavailable' }
   if (canonicalizePath(dotGitPath) !== dotGitPath) return { kind: 'unavailable' }
-  if (isPathCoveredByDeniedTargets(dotGitPath, deniedReadTargets)) {
+  if (isPathCoveredByDeniedTargets(dotGitPath, deniedReadTargets, preCanonicalizedDenied)) {
     return { kind: 'unavailable' }
   }
 
@@ -327,8 +389,8 @@ function resolveWorkspaceGitTargets(
   const gitDir = resolveRealNonSymlinkDirectory(resolvedGitDir)
   if (!gitDir) return { kind: 'unavailable' }
   if (
-    isPathCoveredByDeniedTargets(resolvedGitDir, deniedReadTargets) ||
-    isPathCoveredByDeniedTargets(gitDir, deniedReadTargets)
+    isPathCoveredByDeniedTargets(resolvedGitDir, deniedReadTargets, preCanonicalizedDenied) ||
+    isPathCoveredByDeniedTargets(gitDir, deniedReadTargets, preCanonicalizedDenied)
   ) {
     return { kind: 'unavailable' }
   }
@@ -365,7 +427,7 @@ function resolveWorkspaceGitTargets(
   }
 
   if (!commonGitDir) return { kind: 'unavailable' }
-  if (isPathCoveredByDeniedTargets(commonGitDir, deniedReadTargets)) {
+  if (isPathCoveredByDeniedTargets(commonGitDir, deniedReadTargets, preCanonicalizedDenied)) {
     return { kind: 'unavailable' }
   }
 
@@ -386,6 +448,7 @@ export {
   TIER0_PROTECTED_DIRECTORIES,
   TIER0_PROTECTED_FILES,
   canonicalizePath,
+  filterWorkspaceGitTargetsByDenied,
   isPathCoveredByDeniedTargets,
   isTier0ProtectedFileName,
   isValidTcpPort,
@@ -393,5 +456,6 @@ export {
   resolveDeniedReadTargets,
   resolveEffectiveNetworkPolicy,
   resolveWorkspaceGitTargets,
+  type ResolveWorkspaceGitTargetsOptions,
   type WorkspaceGitTargets
 }

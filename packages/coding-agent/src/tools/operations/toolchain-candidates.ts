@@ -3,8 +3,12 @@ import { readdir, stat } from 'node:fs/promises'
 // Cache directory names only. Every caller must still validate the current
 // workspace, policy, links and binaries before using a candidate.
 const MAX_DIRECTORIES = 128
-const MAX_AGE_MS = 5_000
+const MAX_AGE_MS = 60_000
 const snapshots = new Map<string, { stamp: string; expires: number; names: readonly string[] }>()
+
+export function clearToolCandidatesCache(): void {
+  snapshots.clear()
+}
 
 export async function toolCandidates(
   directory: string,

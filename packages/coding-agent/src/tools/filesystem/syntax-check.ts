@@ -1,7 +1,9 @@
 import { execFile, spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import { delimiter, extname, isAbsolute, join, resolve as resolvePath } from 'node:path'
+import * as vmModule from 'node:vm'
 import { Script } from 'node:vm'
 import { parseAllDocuments } from 'yaml'
 import { scrubbedParentEnv } from '../operations/process'
@@ -16,6 +18,117 @@ const SHELL_EXTENSIONS = new Set(['.sh', '.bash'])
 const PYTHON_AST_CHECK_SCRIPT = 'import ast, sys; ast.parse(sys.stdin.read(), filename=sys.argv[1])'
 const ESM_SCRIPT_PARSE_ERROR_RE =
   /Cannot use import statement outside a module|Unexpected token ['"]export['"]|Cannot use ['"]import\.meta['"] outside a module|await is only valid in async functions/i
+const ILLEGAL_RETURN_ERROR_RE = /Illegal return statement/i
+const MODULE_OR_RETURN_HINT_RE = /\b(?:import|export|await|return|with)\b|<!--|-->/
+const ESM_GRAMMAR_HINT_RE = /\b(?:import|export|await)\b|<!--|-->/
+
+let cachedBashChecker: { key: string; executable: string | undefined } | undefined
+
+function stripHashbangPreservingLines(source: string): string {
+  if (!source.startsWith('#!')) return source
+  const newlineIdx = source.indexOf('\n')
+  return newlineIdx === -1 ? '' : `//${source.slice(2, newlineIdx)}${source.slice(newlineIdx)}`
+}
+
+function formatScriptSyntaxError(error: Error): string {
+  const prefix = error.name && !error.message.startsWith(error.name) ? `${error.name}: ` : ''
+  return truncateDiagnostic(`${prefix}${error.message}`)
+}
+
+function parseCommonJsInProcess(source: string, filePath: string): string | null {
+  const body = stripHashbangPreservingLines(source)
+  try {
+    new Script(`(function (exports, require, module, __filename, __dirname) { ${body}\n});`, {
+      filename: filePath
+    })
+    return null
+  } catch (error) {
+    return error instanceof Error ? formatScriptSyntaxError(error) : null
+  }
+}
+
+type VmEsmParseResult =
+  | { readonly kind: 'ok' }
+  | { readonly kind: 'unsupported' }
+  | { readonly kind: 'error'; readonly message: string }
+
+function tryParseEsmViaVmModule(source: string, filePath: string): VmEsmParseResult {
+  if (!('SourceTextModule' in vmModule)) return { kind: 'unsupported' }
+  const SourceTextModuleCtor = vmModule.SourceTextModule
+  if (!SourceTextModuleCtor) return { kind: 'unsupported' }
+  try {
+    new SourceTextModuleCtor(source, { identifier: filePath })
+    return { kind: 'ok' }
+  } catch (error) {
+    if (!(error instanceof Error)) return { kind: 'unsupported' }
+    if (hasErrorCode(error, 'ERR_VM_MODULE_NOT_SUPPORTED')) return { kind: 'unsupported' }
+    return { kind: 'error', message: formatScriptSyntaxError(error) }
+  }
+}
+
+async function checkEsmSourceSyntax(
+  source: string,
+  filePath: string,
+  signal: AbortSignal
+): Promise<string | null> {
+  const vmResult = tryParseEsmViaVmModule(source, filePath)
+  if (vmResult.kind === 'ok') return null
+  if (vmResult.kind === 'error') return vmResult.message
+
+  const body = stripHashbangPreservingLines(source)
+  if (!ESM_GRAMMAR_HINT_RE.test(body)) {
+    try {
+      new Script(`"use strict";${body}`, { filename: filePath })
+      return null
+    } catch (error) {
+      return error instanceof Error ? formatScriptSyntaxError(error) : null
+    }
+  }
+  return checkNodeStdinSyntax(source, 'module', signal)
+}
+
+async function checkJavaScriptSyntax(
+  filePath: string,
+  ext: string,
+  content: string,
+  signal: AbortSignal
+): Promise<string | null> {
+  if (signal.aborted) return null
+  const source =
+    content.length > 0 ? content : await readFile(resolvePath(filePath), 'utf8').catch(() => null)
+  if (signal.aborted) return null
+  if (source === null) return checkNodeSyntax(filePath, signal)
+
+  if (ext === '.cjs') {
+    return parseCommonJsInProcess(source, filePath)
+  }
+  if (ext === '.mjs') {
+    return checkEsmSourceSyntax(source, filePath, signal)
+  }
+
+  // `.js` depends on nearest package.json `"type"` only for module/top-level-return/sloppy constructs.
+  const body = stripHashbangPreservingLines(source)
+  if (!MODULE_OR_RETURN_HINT_RE.test(body)) {
+    try {
+      new Script(`"use strict";${body}`, { filename: filePath })
+      return null
+    } catch {
+      // Fall through to sloppy parse / node --check in case a sloppy-only construct is valid CJS.
+    }
+  }
+  try {
+    new Script(body, { filename: filePath })
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      !ESM_SCRIPT_PARSE_ERROR_RE.test(error.message) &&
+      !ILLEGAL_RETURN_ERROR_RE.test(error.message)
+    ) {
+      return formatScriptSyntaxError(error)
+    }
+  }
+  return checkNodeSyntax(filePath, signal)
+}
 
 function truncateDiagnostic(text: string): string {
   const cleaned = text.trim()
@@ -208,19 +321,35 @@ function checkPythonSyntax(
 
 function findBashChecker(): string | undefined {
   if (process.platform !== 'win32') return 'bash'
+  const envKey = [
+    process.env.ProgramFiles ?? '',
+    process.env['ProgramFiles(x86)'] ?? '',
+    process.env.LOCALAPPDATA ?? '',
+    process.env.PATH ?? process.env.Path ?? ''
+  ].join('\0')
+  if (cachedBashChecker?.key === envKey) {
+    return cachedBashChecker.executable
+  }
   // The WindowsApps alias and System32 bash.exe start WSL, not a local parser.
   const roots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
   if (process.env.LOCALAPPDATA) roots.push(join(process.env.LOCALAPPDATA, 'Programs'))
   for (const root of roots) {
     if (!root || !isAbsolute(root)) continue
     const candidate = join(root, 'Git', 'bin', 'bash.exe')
-    if (existsSync(candidate)) return candidate
+    if (existsSync(candidate)) {
+      cachedBashChecker = { key: envKey, executable: candidate }
+      return candidate
+    }
   }
   for (const dir of (process.env.PATH ?? process.env.Path ?? '').split(delimiter)) {
     if (!isAbsolute(dir) || /[\\/](?:WindowsApps|System32|SysWOW64)[\\/]?$/i.test(dir)) continue
     const candidate = join(dir, 'bash.exe')
-    if (existsSync(candidate)) return candidate
+    if (existsSync(candidate)) {
+      cachedBashChecker = { key: envKey, executable: candidate }
+      return candidate
+    }
   }
+  cachedBashChecker = { key: envKey, executable: undefined }
   return undefined
 }
 
@@ -263,18 +392,29 @@ async function checkTypeScriptSyntax(
   if (stripped.kind === 'syntax_error') return stripped.message
   if (stripped.kind === 'unsupported') return null
 
+  if (ext === '.cts') {
+    return parseCommonJsInProcess(stripped.code, filePath)
+  }
+
+  const body = stripHashbangPreservingLines(stripped.code)
+  if (!ESM_GRAMMAR_HINT_RE.test(body)) {
+    try {
+      new Script(`"use strict";${body}`, { filename: filePath })
+      return null
+    } catch (error) {
+      return error instanceof Error ? formatScriptSyntaxError(error) : null
+    }
+  }
+
   try {
-    new Script(stripped.code, { filename: filePath })
+    new Script(body, { filename: filePath })
     return null
   } catch (error) {
     if (!(error instanceof Error)) return null
-    if (ext === '.cts') {
-      return truncateDiagnostic(error.message)
-    }
     if (ESM_SCRIPT_PARSE_ERROR_RE.test(error.message)) {
-      return checkNodeStdinSyntax(stripped.code, 'module', signal)
+      return checkEsmSourceSyntax(stripped.code, filePath, signal)
     }
-    return truncateDiagnostic(error.message)
+    return formatScriptSyntaxError(error)
   }
 }
 
@@ -303,7 +443,7 @@ async function checkWrittenFileSyntax(
     return checkYamlSyntax(content)
   }
   if (JS_EXTENSIONS.has(ext)) {
-    return checkNodeSyntax(filePath, signal)
+    return checkJavaScriptSyntax(filePath, ext, content, signal)
   }
   if (TS_EXTENSIONS.has(ext)) {
     return checkTypeScriptSyntax(filePath, ext, content, signal)

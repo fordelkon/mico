@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { truncateHead, truncateHeadTail, truncateLine, truncateTail } from './truncate'
+import {
+  sliceUtf8End,
+  sliceUtf8Start,
+  truncateHead,
+  truncateHeadTail,
+  truncateLine,
+  truncateTail
+} from './truncate'
 
 describe('truncate utilities', () => {
   it('user truncates head when lines or bytes exceed limits, then boundaries stay intact', () => {
@@ -81,5 +88,31 @@ describe('truncate utilities', () => {
     expect(truncated).toBe('😀...')
     expect(truncated.isWellFormed()).toBe(true)
     expect(truncateLine('abcdef', 3)).toBe('abc')
+  })
+
+  it('user slices multi-byte text when byte budgets vary, then UTF-8 boundaries match Buffer', () => {
+    const referenceStart = (text: string, maxBytes: number): string => {
+      if (maxBytes <= 0 || text.length === 0) return ''
+      const bytes = Buffer.from(text, 'utf8')
+      if (bytes.length <= maxBytes) return text
+      let end = maxBytes
+      while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1
+      return bytes.subarray(0, end).toString('utf8')
+    }
+    const referenceEnd = (text: string, maxBytes: number): string => {
+      if (maxBytes <= 0 || text.length === 0) return ''
+      const bytes = Buffer.from(text, 'utf8')
+      if (bytes.length <= maxBytes) return text
+      let start = bytes.length - maxBytes
+      while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1
+      return bytes.subarray(start).toString('utf8')
+    }
+
+    const sample = 'aé汉😀Ж€🚀z'
+    const totalBytes = Buffer.byteLength(sample, 'utf8')
+    for (let budget = -1; budget <= totalBytes + 4; budget += 1) {
+      expect(sliceUtf8Start(sample, budget)).toBe(referenceStart(sample, budget))
+      expect(sliceUtf8End(sample, budget)).toBe(referenceEnd(sample, budget))
+    }
   })
 })

@@ -2,7 +2,7 @@ import { mkdir, realpath, symlink, unlink, writeFile } from 'node:fs/promises'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
-import { discoverMacTools, macToolPath } from './macos-tools'
+import { clearMacToolsCache, discoverMacTools, macToolPath } from './macos-tools'
 
 afterEach(removeTemporaryPaths)
 
@@ -105,5 +105,29 @@ describe('macOS tool discovery', () => {
     const tools = await discoverMacTools(env, cwd)
     expect(tools).toContainEqual({ name: 'go', root: dirname(valid), bin: valid })
     expect(tools.some((tool) => tool.bin === alias || tool.bin === injected)).toBe(false)
+  })
+
+  it('user resolves macToolPath when tools change, then warm cache refreshes on updates', async () => {
+    clearMacToolsCache()
+    const home = await realpath(await createTemporaryWorkspace('mico-mac-cache-'))
+    const cwd = await realpath(await createTemporaryWorkspace('mico-mac-cache-cwd-'))
+    const goBin = join(home, 'go/bin')
+    await mkdir(goBin, { recursive: true })
+    const env = { HOME: home, PATH: '/usr/bin:/bin' }
+
+    const initial = (await macToolPath(env, cwd, undefined, [], true)).split(delimiter)
+    expect(initial).not.toContain(goBin)
+    // Warm cache hit returns identical result.
+    expect((await macToolPath(env, cwd, undefined, [], true)).split(delimiter)).toEqual(initial)
+
+    // Installing `go` inside watched `~/go/bin` mutates directory stamp and invalidates cache immediately.
+    await writeFile(join(goBin, 'go'), 'fixture', { mode: 0o755 })
+    const afterInstall = (await macToolPath(env, cwd, undefined, [], true)).split(delimiter)
+    expect(afterInstall).toContain(goBin)
+
+    // Explicit `discoverMacTools` forces a refresh and reflects current executable state.
+    await unlink(join(goBin, 'go'))
+    const refreshed = await discoverMacTools(env, cwd)
+    expect(refreshed.some((tool) => tool.bin === goBin)).toBe(false)
   })
 })

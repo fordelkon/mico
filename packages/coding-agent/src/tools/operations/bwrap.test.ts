@@ -8,7 +8,8 @@ import {
   BWRAP_EGRESS_SOCKET_ENV_VAR,
   BWRAP_EGRESS_SOCKET_PATH,
   buildBwrapArgs,
-  buildBwrapInvocation
+  buildBwrapInvocation,
+  clearBwrapProtectedPathsCache
 } from './bwrap'
 import type { ShellConfig } from './types'
 
@@ -286,5 +287,48 @@ describe('Linux bwrap sandbox hardening', () => {
     expect(await readFile(nonEmptyGitconfig, 'utf8')).toBe('[user]\nname = test\n')
     expect(await readFile(existingEnv, 'utf8')).toBe('KEEP=1\n')
     expect((await lstat(danglingSymlink)).isSymbolicLink()).toBe(true)
+  })
+
+  it('user cleans up bwrap stubs when empty user files exist, then user files stay intact', async () => {
+    clearBwrapProtectedPathsCache()
+    const cwd = await createTemporaryWorkspace('mico-bwrap-cache-zero-')
+    const canonicalCwd = await realpath(cwd)
+    const emptyUserEnv = join(cwd, '.env')
+    await writeFile(emptyUserEnv, '')
+    await mkdir(join(cwd, 'packages', 'web'), { recursive: true })
+
+    const first = buildBwrapInvocation(cwd, TEST_SHELL, 'echo first', undefined, {
+      denyHostCredentialReads: false
+    })
+    // Pre-existing 0-byte `.env` must be `--ro-bind` protected directly, never `/dev/null` stubbed or deleted on cleanup.
+    expect(
+      findBindMountIndex(
+        first.args,
+        '--ro-bind',
+        join(canonicalCwd, '.env'),
+        join(canonicalCwd, '.env')
+      )
+    ).toBeGreaterThan(-1)
+    expect(
+      findBindMountIndex(first.args, '--ro-bind', '/dev/null', join(canonicalCwd, '.env'))
+    ).toBe(-1)
+    first.cleanup()
+    expect((await lstat(emptyUserEnv)).isFile()).toBe(true)
+
+    // After cleanup clears pending stubs, a newly created 0-byte file at `.envrc` survives repeat cleanup.
+    const laterEmptyEnvrc = join(cwd, '.envrc')
+    await writeFile(laterEmptyEnvrc, '')
+    first.cleanup()
+    expect((await lstat(laterEmptyEnvrc)).isFile()).toBe(true)
+
+    // Creating a new nested `.env.local` updates `packages/web` directory stamp and invalidates `protectedScanCache`.
+    const nestedEnvLocal = join(canonicalCwd, 'packages', 'web', '.env.local')
+    await writeFile(nestedEnvLocal, 'WEB_SECRET=1\n')
+    const secondArgs = buildBwrapArgs(cwd, TEST_SHELL, 'echo second', undefined, {
+      denyHostCredentialReads: false
+    })
+    expect(
+      findBindMountIndex(secondArgs, '--ro-bind', nestedEnvLocal, nestedEnvLocal)
+    ).toBeGreaterThan(-1)
   })
 })

@@ -277,4 +277,36 @@ describe('syntax check', () => {
     inFlightController.abort()
     await expect(pendingCheck).resolves.toBeNull()
   })
+
+  it('user checks js cjs and cts syntax when hashbangs appear, then broken code fails fast', async () => {
+    const cwd = await createTemporaryWorkspace('mico-syntax-inproc-')
+    const signal = new AbortController().signal
+
+    await expect(
+      checkWrittenFileSyntax(
+        join(cwd, 'cli.cjs'),
+        '#!/usr/bin/env node\nif (!process.argv[2]) return\nmodule.exports = 1\n',
+        signal
+      )
+    ).resolves.toBeNull()
+    await expect(
+      checkWrittenFileSyntax(
+        join(cwd, 'cli.cts'),
+        '#!/usr/bin/env node\nconst count: number = 42\nmodule.exports = { count }\n',
+        signal
+      )
+    ).resolves.toBeNull()
+    await expect(
+      checkWrittenFileSyntax(
+        join(cwd, 'fast.js'),
+        '#!/usr/bin/env node\nconst sum = (a, b) => a + b\n',
+        signal
+      )
+    ).resolves.toBeNull()
+
+    const jsErr = await checkWrittenFileSyntax(join(cwd, 'broken.js'), 'const x = (\n', signal)
+    const cjsErr = await checkWrittenFileSyntax(join(cwd, 'bad.cjs'), 'const y = {\n', signal)
+    expect(jsErr).toContain('SyntaxError')
+    expect(cjsErr).toContain('SyntaxError')
+  })
 })

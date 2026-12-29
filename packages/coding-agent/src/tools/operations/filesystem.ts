@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { access, lstat, mkdir, open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { rgPath } from '@vscode/ripgrep'
 
-import { MAX_READ_BYTES } from '../contract'
+import { MAX_READ_BYTES, MAX_WRITE_BYTES } from '../contract'
 import { assertEditSize } from '../filesystem/edit-size'
 import { scrubbedParentEnv } from './process'
 import type {
@@ -18,6 +18,11 @@ const MAX_SEARCH_OUTPUT_BYTES = 1024 * 1024
 const SEARCH_TIMEOUT_MS = 30_000
 const O_NOFOLLOW_FLAG = constants.O_NOFOLLOW ?? 0
 const O_NONBLOCK_FLAG = constants.O_NONBLOCK ?? 0
+const localReadFullBaselines = new WeakMap<ReadWindowResult, string>()
+
+function getLocalReadFullBaseline(window: ReadWindowResult): string | undefined {
+  return localReadFullBaselines.get(window)
+}
 
 function isUnsupportedNoFollowError(error: Error): boolean {
   return 'code' in error && (error.code === 'EINVAL' || error.code === 'ENOSYS')
@@ -194,7 +199,14 @@ async function readFileHandleWindow(
     }
   }
   if (line < offset) throw new Error(`Offset ${offset} is beyond the end of the file.`)
-  if (used <= MAX_READ_BYTES) return decodeWindow(buffer, used, offset)
+  if (used <= MAX_READ_BYTES) {
+    const result = decodeWindow(buffer, used, offset)
+    if (offset === 1 && used === stats.size && stats.size <= MAX_WRITE_BYTES) {
+      const hasUtf8Bom = used >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf
+      localReadFullBaselines.set(result, hasUtf8Bom ? `\uFEFF${result.text}` : result.text)
+    }
+    return result
+  }
   if (lastBreak < 0)
     throw new Error(
       `Line ${offset} exceeds the ${MAX_READ_BYTES / 1024} KiB read limit. Use offset=${offset + 1} to skip it.`
@@ -286,5 +298,6 @@ export {
   defaultEditOperations,
   defaultReadOperations,
   defaultSearchOperations,
-  defaultWriteOperations
+  defaultWriteOperations,
+  getLocalReadFullBaseline
 }

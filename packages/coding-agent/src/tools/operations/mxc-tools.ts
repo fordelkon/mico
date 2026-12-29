@@ -1,8 +1,64 @@
-import { realpath, stat } from 'node:fs/promises'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { rgPath } from '@vscode/ripgrep'
 import { toolCandidates } from './toolchain-candidates'
+
+type WatchedMxcPathStamp = {
+  readonly path: string
+  readonly stamp: string
+}
+
+type Installation = { name: string; root: string; bin: string }
+
+type CachedMxcToolResolution = {
+  readonly paths: readonly string[]
+  readonly readonlyPaths: readonly string[]
+  readonly env: Readonly<Record<string, string>>
+  readonly installations: readonly Installation[]
+  readonly stamps: readonly WatchedMxcPathStamp[]
+  readonly expiresAt: number
+}
+
+const MAX_RESOLVED_MXC_CACHE_ENTRIES = 32
+const RESOLVED_MXC_CACHE_TTL_MS = 30_000
+const resolvedMxcToolCache = new Map<string, CachedMxcToolResolution>()
+
+async function captureMxcPathStamp(target: string): Promise<WatchedMxcPathStamp> {
+  try {
+    const info = await lstat(target, { bigint: true })
+    if (info.isSymbolicLink()) {
+      const linkTarget = await realpath(target).catch(() => '')
+      const targetInfo = linkTarget
+        ? await stat(linkTarget, { bigint: true }).catch(() => undefined)
+        : undefined
+      const targetPart = targetInfo
+        ? `${targetInfo.dev}:${targetInfo.ino}:${targetInfo.mode}:${targetInfo.size}:${targetInfo.ctimeNs}:${targetInfo.mtimeNs}`
+        : 'MISSING'
+      return {
+        path: target,
+        stamp: `L:${info.dev}:${info.ino}:${info.ctimeNs}:${info.mtimeNs}->${linkTarget}:${targetPart}`
+      }
+    }
+    return {
+      path: target,
+      stamp: `F:${info.dev}:${info.ino}:${info.mode}:${info.size}:${info.ctimeNs}:${info.mtimeNs}`
+    }
+  } catch {
+    return { path: target, stamp: 'ENOENT' }
+  }
+}
+
+async function validateMxcWatchedStamps(stamps: readonly WatchedMxcPathStamp[]): Promise<boolean> {
+  const checks = await Promise.all(
+    stamps.map(async (entry) => (await captureMxcPathStamp(entry.path)).stamp === entry.stamp)
+  )
+  return checks.every(Boolean)
+}
+
+export function clearMxcToolsCache(): void {
+  resolvedMxcToolCache.clear()
+}
 
 export function contains(parent: string, path: string): boolean {
   const rel = relative(parent, path)
@@ -37,28 +93,35 @@ const jdkVersion = /^jdk-?\d[\w.+-]*$/i
 
 // A Windows NVM link is only a hint. Never grant the link, its siblings,
 // or targets outside the manager's own version directories.
-async function nodeRoots(host: NodeJS.ProcessEnv, execPath: string, path: string[]) {
+async function nodeRoots(
+  host: NodeJS.ProcessEnv,
+  execPath: string,
+  path: string[],
+  watchedPaths: Set<string>
+) {
   const nvm = host.NVM_HOME ?? (host.LOCALAPPDATA && join(host.LOCALAPPDATA, 'nvm'))
+  if (localPath(nvm)) watchedPaths.add(nvm)
   const managed = (root: string) =>
     localPath(nvm) && relative(nvm, dirname(root)) === '' && nvmVersion.test(basename(root))
   const roots: string[] = []
   const candidates = path.filter((dir) => basename(dir).toLowerCase() === 'nodejs' || managed(dir))
   if (localPath(host.NVM_SYMLINK)) candidates.unshift(host.NVM_SYMLINK)
   for (const candidate of candidates.slice(0, 16)) {
+    watchedPaths.add(candidate)
     const root = await realpath(candidate).catch(() => undefined)
     if (!localPath(root)) continue
+    watchedPaths.add(root)
     const standalone = relative(candidate, root) === '' && basename(root).toLowerCase() === 'nodejs'
     if (standalone || managed(root)) roots.push(root)
   }
   // The desktop runs Electron, whose directory must not become a grant.
   if (basename(execPath).toLowerCase() === 'node.exe') {
+    watchedPaths.add(execPath)
     const node = await realpath(execPath).catch(() => undefined)
     if (node) roots.push(dirname(node))
   }
   return { roots, nvm }
 }
-
-type Installation = { name: string; root: string; bin: string }
 
 /** Pair each active executable directory with its own read-only installation.
  * Settings may also enumerate alternatives without mounting them. */
@@ -68,11 +131,54 @@ export async function resolveMxcTools(
   toolRoots: readonly string[] = [],
   enumerate = false
 ) {
+  const home = localPath(host.USERPROFILE) ? host.USERPROFILE : homedir()
+  const cacheKey = JSON.stringify([
+    execPath,
+    home,
+    host.PATH ?? host.Path ?? '',
+    host.NVM_HOME ?? '',
+    host.NVM_SYMLINK ?? '',
+    host.UV_PYTHON_INSTALL_DIR ?? '',
+    host.APPDATA ?? '',
+    host.LOCALAPPDATA ?? '',
+    host.ProgramFiles ?? '',
+    host['ProgramFiles(x86)'] ?? '',
+    host.GOROOT ?? '',
+    host.DOTNET_ROOT ?? '',
+    host.JAVA_HOME ?? '',
+    host.RUSTUP_HOME ?? '',
+    host.RUSTUP_TOOLCHAIN ?? '',
+    host.VCToolsInstallDir ?? '',
+    host.WindowsSdkDir ?? '',
+    toolRoots,
+    denied
+  ])
+
+  if (enumerate) {
+    resolvedMxcToolCache.delete(cacheKey)
+  } else {
+    const cached = resolvedMxcToolCache.get(cacheKey)
+    if (
+      cached !== undefined &&
+      cached.expiresAt > performance.now() &&
+      (await validateMxcWatchedStamps(cached.stamps))
+    ) {
+      resolvedMxcToolCache.delete(cacheKey)
+      resolvedMxcToolCache.set(cacheKey, cached)
+      return {
+        paths: new Set(cached.paths),
+        readonlyPaths: new Set(cached.readonlyPaths),
+        env: { ...cached.env },
+        installations: [...cached.installations]
+      }
+    }
+  }
+
+  const watchedPaths = new Set<string>()
   const installations: Installation[] = []
   const paths = new Set<string>()
   const readonlyPaths = new Set<string>()
   const env: Record<string, string> = {}
-  const home = localPath(host.USERPROFILE) ? host.USERPROFILE : homedir()
   const blocked = (root: string) => denied.some((path) => contains(path, root))
   const allowed = (root: string) =>
     localPath(root) &&
@@ -83,6 +189,8 @@ export async function resolveMxcTools(
 
   async function available(root: string, executable: string) {
     const binary = join(root, executable)
+    watchedPaths.add(root)
+    watchedPaths.add(binary)
     return allowed(root) && !blocked(binary) && (await installed(binary))
   }
 
@@ -90,6 +198,7 @@ export async function resolveMxcTools(
     const result: string[] = []
     for (const root of roots) {
       const parent = join(root, subpath)
+      watchedPaths.add(parent)
       if (blocked(parent) || !(await canonical(parent))) continue
       const entries = await toolCandidates(parent, enumerate)
       if (!entries) continue
@@ -162,7 +271,7 @@ export async function resolveMxcTools(
     return root
   }
 
-  const node = await nodeRoots(host, execPath, path)
+  const node = await nodeRoots(host, execPath, path, watchedPaths)
   const nvm = node.nvm
   const uv = [
     host.UV_PYTHON_INSTALL_DIR,
@@ -245,9 +354,11 @@ export async function resolveMxcTools(
       rustRoots,
       undefined,
       () => versions([...configured, ...homes], 'toolchains', managedRust),
-      async (root) =>
-        (await available(root, 'bin/rustc.exe')) &&
-        (await canonical(join(root, 'lib/rustlib', target, 'lib')))
+      async (root) => {
+        const stdlib = join(root, 'lib/rustlib', target, 'lib')
+        watchedPaths.add(stdlib)
+        return (await available(root, 'bin/rustc.exe')) && (await canonical(stdlib))
+      }
     )
   )
   if (rust) {
@@ -267,7 +378,10 @@ export async function resolveMxcTools(
     const kits = standard('Windows Kits/10')
     if (localPath(host.WindowsSdkDir)) kits.unshift(host.WindowsSdkDir)
     for (const sdk of await versions([...configured, ...kits], 'Lib', /^[\d.]+$/)) {
-      if (allowed(sdk) && (await installed(join(sdk, 'um', arch, 'kernel32.lib')))) {
+      const kernel32 = join(sdk, 'um', arch, 'kernel32.lib')
+      watchedPaths.add(sdk)
+      watchedPaths.add(kernel32)
+      if (allowed(sdk) && (await installed(kernel32))) {
         readonlyPaths.add(sdk)
         env.LIB = [env.LIB, join(sdk, 'um', arch), join(sdk, 'ucrt', arch)]
           .filter(Boolean)
@@ -275,6 +389,22 @@ export async function resolveMxcTools(
         break
       }
     }
+  }
+  if (!enumerate) {
+    const stamps = await Promise.all([...watchedPaths].map(captureMxcPathStamp))
+    resolvedMxcToolCache.delete(cacheKey)
+    if (resolvedMxcToolCache.size >= MAX_RESOLVED_MXC_CACHE_ENTRIES) {
+      const oldest = resolvedMxcToolCache.keys().next()
+      if (!oldest.done) resolvedMxcToolCache.delete(oldest.value)
+    }
+    resolvedMxcToolCache.set(cacheKey, {
+      paths: [...paths],
+      readonlyPaths: [...readonlyPaths],
+      env: { ...env },
+      installations: [...installations],
+      stamps,
+      expiresAt: performance.now() + RESOLVED_MXC_CACHE_TTL_MS
+    })
   }
   return { paths, readonlyPaths, env, installations }
 }

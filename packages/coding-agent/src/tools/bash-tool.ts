@@ -27,30 +27,30 @@ import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 // Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal
 // search handles stay clean without losing readable stdout/stderr content.
 function stripAnsi(text: string): string {
+  let escIndex = text.indexOf('\u001B')
+  if (escIndex === -1) return text
   const esc = 0x1b
   const bel = 0x07
-  if (!text.includes('\u001B')) return text
-  let out = ''
-  let index = 0
-  while (index < text.length) {
-    if (text.charCodeAt(index) !== esc) {
-      out += text[index]
-      index += 1
-      continue
+  const parts: string[] = []
+  let runStart = 0
+  while (escIndex !== -1) {
+    if (escIndex > runStart) {
+      parts.push(text.slice(runStart, escIndex))
     }
-    const next = text.charCodeAt(index + 1)
+    const next = text.charCodeAt(escIndex + 1)
+    let afterEsc: number
     if (next === 0x5b) {
       // CSI sequence: ESC [ ... final byte 0x40-0x7E
-      let cursor = index + 2
+      let cursor = escIndex + 2
       while (cursor < text.length) {
         const code = text.charCodeAt(cursor)
         cursor += 1
         if (code >= 0x40 && code <= 0x7e) break
       }
-      index = cursor
+      afterEsc = cursor
     } else if (next === 0x5d) {
       // OSC sequence: ESC ] ... BEL or ST (ESC \)
-      let cursor = index + 2
+      let cursor = escIndex + 2
       while (cursor < text.length) {
         const code = text.charCodeAt(cursor)
         if (code === bel) {
@@ -63,14 +63,19 @@ function stripAnsi(text: string): string {
         }
         cursor += 1
       }
-      index = cursor
+      afterEsc = cursor
     } else if (next >= 0x40 && next <= 0x5f) {
-      index += 2
+      afterEsc = escIndex + 2
     } else {
-      index += 1
+      afterEsc = escIndex + 1
     }
+    runStart = afterEsc
+    escIndex = text.indexOf('\u001B', runStart)
   }
-  return out
+  if (runStart < text.length) {
+    parts.push(text.slice(runStart))
+  }
+  return parts.join('')
 }
 
 const BashInputSchema = z.strictObject({
@@ -259,20 +264,22 @@ async function executeShell(
   let displayOutput: string
   let truncated: boolean
   let outputHandle: string | undefined
+  let cleanedInlineOutput: string | undefined
+  let sanitizedCaptureOutput: string | undefined
 
   if (!spilled) {
     // Late Guillotine: redact secret material before inline truncation.
-    const cleaned = redactSecrets(stripAnsi(fullOutput)).text
-    const finalResult = truncateHeadTail(cleaned, MAX_BASH_OUTPUT_BYTES)
+    cleanedInlineOutput = redactSecrets(stripAnsi(fullOutput)).text
+    const finalResult = truncateHeadTail(cleanedInlineOutput, MAX_BASH_OUTPUT_BYTES)
     truncated = finalResult.truncated
     displayOutput = finalResult.content || '(no output)'
   } else {
     truncated = true
     if (onFullOutput) {
+      // Late Guillotine: redact secret material before CAS spill persistence.
+      sanitizedCaptureOutput = redactSecrets(stripAnsi(captureChunks.join(''))).text
       try {
-        // Late Guillotine: redact secret material before CAS spill persistence.
-        const sanitizedCapture = redactSecrets(stripAnsi(captureChunks.join(''))).text
-        const candidate = onFullOutput(sanitizedCapture, {
+        const candidate = onFullOutput(sanitizedCaptureOutput, {
           command,
           isError,
           exitCode: execResult.exitCode
@@ -283,9 +290,14 @@ async function executeShell(
         // Storage failures must not mask command stdout/stderr or exit status.
       }
     }
-    const sanitizedTail = redactSecrets(stripAnsi(tailBuffer)).text
-    const finalTail = sliceUtf8End(sanitizedTail, tailBudget)
-    const cleanedHead = redactSecrets(stripAnsi(headBuffer)).text
+    const cleanedHead =
+      sanitizedCaptureOutput !== undefined
+        ? sliceUtf8Start(sanitizedCaptureOutput, headBudget)
+        : redactSecrets(stripAnsi(headBuffer)).text
+    const finalTail =
+      sanitizedCaptureOutput !== undefined && !captureCapped
+        ? sliceUtf8End(sanitizedCaptureOutput, tailBudget)
+        : sliceUtf8End(redactSecrets(stripAnsi(tailBuffer)).text, tailBudget)
     const handleNotice = outputHandle
       ? captureCapped
         ? ` First ${Math.round(MAX_BASH_CAPTURE_BYTES / 1024)} KiB saved; use ReadToolResult handle=${outputHandle} to inspect omitted sections.`
@@ -319,8 +331,32 @@ async function executeShell(
     )
   }
 
-  const structuredStdout = redactSecrets(stripAnsi(structuredStdoutChunks.join(''))).text
-  const structuredStderr = redactSecrets(stripAnsi(structuredStderrChunks.join(''))).text
+  const reusableSingleStreamClean = !structuredTruncated
+    ? !spilled
+      ? cleanedInlineOutput
+      : !captureCapped
+        ? sanitizedCaptureOutput
+        : undefined
+    : undefined
+
+  let structuredStdout: string
+  let structuredStderr: string
+  if (reusableSingleStreamClean !== undefined && structuredStderrChunks.length === 0) {
+    structuredStdout = reusableSingleStreamClean
+    structuredStderr = ''
+  } else if (reusableSingleStreamClean !== undefined && structuredStdoutChunks.length === 0) {
+    structuredStdout = ''
+    structuredStderr = reusableSingleStreamClean
+  } else {
+    structuredStdout =
+      structuredStdoutChunks.length === 0
+        ? ''
+        : redactSecrets(stripAnsi(structuredStdoutChunks.join(''))).text
+    structuredStderr =
+      structuredStderrChunks.length === 0
+        ? ''
+        : redactSecrets(stripAnsi(structuredStderrChunks.join(''))).text
+  }
   const structuredContent: BashOutput = {
     exitCode: execResult.exitCode,
     timedOut: execResult.timedOut,
