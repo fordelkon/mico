@@ -147,7 +147,7 @@ The coordinator limits control, results and worktree inspection to the owning se
 
 The [orchestration tools](../../packages/coding-agent/src/agents/orchestration/tools.ts) require a workspace, an enabled coordinator or provider, and an eligible depth and tool set. Desktop research settings and [role profiles](../../packages/protocol/src/types/subagent.ts) determine the available workers. Child registries can narrow the parent's tool and permission bounds. The desktop defaults to eight active workers and a maximum depth of two. Built-in roles cannot delegate further.
 
-Interactive desktop sessions allow eight active workers. Finishing a task releases its slot. The optional [turn budget](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) counts starts and resumes across batches, nested workers and Code Mode. Steering a live worker costs no start. New work stops when reported tokens or consecutive failures reach a configured limit. The [runner](../../packages/coding-agent/src/agents/orchestration/runner.ts) saves each complete tool exchange before the next model request.
+Finishing a task releases its slot. The optional [turn budget](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) counts starts and resumes across batches, nested workers and Code Mode. Steering a live worker costs no start. New work stops when reported tokens or consecutive failures reach a configured limit. The [runner](../../packages/coding-agent/src/agents/orchestration/runner.ts) saves each complete tool exchange before the next model request.
 
 In **Settings → Agents**, **Automatic delegation** defaults to on for new chats without a saved preference. An existing off setting stays off. By default, interactive workers finish when the work is verified. The host applies the user’s worker settings and token budgets. Longer runs can use more tokens. Resuming starts a new assignment under the current policy. Cumulative usage includes earlier attempts and the final tool-free report.
 
@@ -155,29 +155,61 @@ In **Settings → Agents**, **Automatic delegation** defaults to on for new chat
 
 The [task graph](../../packages/protocol/src/types/task-graph.ts) exposes `readyNodeIds` for planning and [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/task-graph-tool.ts) for unattended candidates. A changed check, scope, attempt or dependency invalidates stale evidence downstream. Without a trusted host verifier for node receipts, only pending nodes without prerequisites qualify for unattended work. The planner still owns interactive delegation. Updating a graph does not launch workers.
 
-| Tool | Observable outcome |
-| --- | --- |
-| `SpawnAgent` | Registers one worker or a batch. Interactive batches return run IDs so the parent can continue working. |
-| `SendAgent` | Delivers an instruction or answers a question using `replyTo`. A new assignment can resume a settled worker from saved history. |
-| `WaitAgents` | In desktop chat, `{}` waits for the next event from the current turn. A question can interrupt a wait for a different sibling. |
-| `MessageParent` | Shares progress or asks for a decision with `waitForReply: true`. |
-| `StopAgent` | Requests tool-free wrap-up or aborts execution. |
+#### Start and join a batch
 
-Use `task` for one worker or `agents` for a batch. Put each role, title, task and any owned paths on its assignment. In interactive desktop chat, `detached`, `sandboxMode` and `approvalMode` can apply across a batch. Both direct tools and Code Mode omit model-controlled scheduling and budget fields. Mico ignores step and time caps from older model requests. The programmatic coordinator still accepts explicit limits and foreground or background selection.
+`SpawnAgent` runs the entries in `agents` concurrently and normally returns their results together. Each assignment carries its own role, task and optional `ownedPaths`. The [input schema](../../packages/protocol/src/schemas/subagent.ts) also accepts a single `task`. Set `background: true` when the parent has independent work. Set `detached: true` only for an explicitly requested early return. Desktop chat manages step and time limits and ignores those caps in older model requests. Programmatic callers can still set limits.
+
+In this batch, the verifier can receive the explorer’s findings before the investigation ends.
+
+```json
+{
+  "agents": [
+    { "key": "logs", "role": "explorer", "task": "Find the failing CI assertion." },
+    { "key": "tests", "role": "verifier", "task": "Check the failure against the tests.", "shareFrom": ["logs"] }
+  ]
+}
+```
+
+Give each source a unique `key` in this batch. On the recipient, list each source once in `shareFrom`. Self-references and unknown keys fail validation. The recipient checks the evidence under its own permissions. Omit `shareFrom` for an independent review. If one task must finish before another starts, use `dependsOn` in the task graph. Sharing a finding cannot satisfy an acceptance check.
 
 If some registrations fail, `runs` contains the registered workers in request order. Each `launchErrors` entry identifies an unstarted assignment by its zero-based index in `agents`. Retry only those assignments. For pending workers, pass their `runId` values to `WaitAgents`. A rejected batch or a batch with no successful registrations still returns a tool error.
 
-Direct workers can use `MessageParent` if their profile allows it, the parent has wait and send controls and no exit review hook applies. Automatic delivery requires direct access to `WaitAgents` without an execution gate. Eligible workers can ask a question and pause at a completed tool exchange. The worker keeps its slot and context. Its active clock pauses until an instruction, wrap-up or cancellation. A detached worker cannot block on the parent.
+In managed desktop chat, `WaitAgents({})` waits for all attached background workers in the current turn. Use `runIds` for selected workers or `mode: "any"` for the first result. A blocking question from another worker or a user correction can interrupt the wait. Inspect `messages`, `completed` and `pending` before continuing. The parent can also finish its step and wait automatically. In `code-only` mode, use `agents.wait` with the returned run IDs inside `RunCode` and return the messages to the parent. `StopAgent` aborts by default or requests a final tool-free report with `mode: "wrap_up"`.
 
-The [turn mailbox](../../packages/coding-agent/src/agents/orchestration/worker-mailbox.ts) holds up to four unread updates of 1,024 characters per worker, replacing the oldest unread progress update on overflow while keeping unanswered questions intact, and coalesces staggered background settlements while sibling workers remain active (waking immediately on questions, steering, cancellation, or the final worker's completion). A model step acknowledges the updates it received when its response is recorded. A direct wait can also collect them. An unanswered question stays visible to waits even after delivery. Answer with `SendAgent` using the same `runId` and the question’s `messageId` as `replyTo`. Late or duplicate answers with that ID cannot resume work. Nested coordinators control only their own children.
+#### Exchange findings and decisions
+
+Interactive desktop chat enables [coordination](../../packages/coding-agent/src/agents/orchestration/agent-coordination.ts). [Headless sessions](../../packages/coding-agent/README.md#code-execution-and-subagents) retain the original dialogue by default. Live sharing requires direct children with `MessageParent` in their profiles, a parent with `SendAgent` and either `SpawnAgent` or `WaitAgents`, and no `onAfterDelegate` review hook. A foreground fork reuses the parent’s cached tools and omits `MessageParent`. Use isolated contexts or an eligible background batch for linked workers.
+
+Asking for a decision requires an interactive parent. The [turn runtime](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) checks that direct orchestration tools are active and no execution gate blocks automatic delivery. Detached workers cannot pause for a reply. Nested coordinators control only their own children.
+
+| `MessageParent.kind` | When to use it |
+| --- | --- |
+| `note` | Report routine progress without waking the parent. This is the default. |
+| `finding` | Share evidence with the parent and designated peers. Include source locations in `references`. Ordinary findings wait for the next step. A finding that answers a parent request can wake the parent. |
+| `coordinate` | Alert the parent to a change that affects the plan and continue working. |
+| `question` | Request a decision while continuing independent work. |
+| `blocked` | Pause after the current tool exchange. The older `waitForReply: true` also requests a pause. To escalate an open question, repeat its exact text and pass its `messageId` as `replyTo`. The parent can wake again even if it already read the question. |
+
+The [turn mailbox](../../packages/coding-agent/src/agents/orchestration/worker-mailbox.ts) keeps one open question per worker, separately from up to four quiet updates and four updates that can wake the parent. Keep messages within 1,024 characters. Under pressure, a newer update can replace a note. If the tool reports a full queue, include remaining findings in the final report.
+
+For a linked finding, `sharedWith` lists the workers that queued the evidence and `undelivered` counts unavailable recipients. First delivery requires a step that permits tools and has sufficient input budget. Up to eight recent findings remain available for later steps and the final report as space allows. Each receives one inclusion receipt. The receiving assignment ends its subscriptions and clears this context on settlement. Resuming a worker does not restore peer evidence.
+
+For `SendAgent`, use the worker’s `runId` and latest `assignmentId` when available. Specify `intent` according to what the worker should do.
+
+- Use `inform` to add context or `steer` to change direction. Neither answers an open question.
+- Use `ask` for a specific request. A worker answers with a finding that names the request’s `messageId` in `replyTo`. Set `followUp: true` to request a report when a specific condition is met. The answer closes only that request.
+- Use `reply` with the question’s `messageId` as `replyTo`. A duplicate or stale answer cannot release a different wait. A worker in `waiting_parent` keeps its slot while its active clock pauses.
+- Use `resume` with a new instruction after settlement. If the parent finishes without resolving a blocking question or the wait reaches two minutes, a successful wrap-up releases the worker’s slot as `needs_decision` and marks its linked task node `blocked`. A host can set `decisionTimeoutMs` to change this limit or use zero to disable it. When the decision is known, resume from saved history on the same branch with a compatible profile under the current policy. The new assignment receives its own ID. See [storage and recovery](storage-and-durability.md#session-journal-and-tool-ledger).
+
+#### Admission and workspace isolation
 
 After asynchronous review, the coordinator checks cancellation, the turn allowance and the shared slot limit again. It reserves the batch together. An ID collision releases the partial reservation. If one worker fails to register, only that worker gets its allowance back. Shutdown stops admission and waits for the workers still registering before draining the live handles.
 
 The [coordinator](../../packages/coding-agent/src/agents/orchestration/coordinator.ts) records requested and effective context modes. A warm fork depends on compatible models, permitted sharing and available context. [Budget tracking](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts) excludes time waiting for approval, warns at 80% and can request one final tool-free response at the limit. `partial_budget` preserves partial work for review or resumption.
 
-Read-only roles include explorer, planner, verifier and adversary. The desktop adds the writable coder profile only when the workspace and sandbox support it. [Writable workers](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts) use isolated worktrees and exclusive file leases. Automatic merging uses a [patch transaction](../../packages/coding-agent/src/agents/isolation/patch-transaction/). Manual merging leaves the run in `waiting_merge` for [review](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts).
+Read-only roles include explorer, planner, verifier and adversary. A writable coder normally edits the shared workspace directly. Give concurrent writers disjoint `ownedPaths` to lease their scopes. With a worktree pool, conflicting writers can move to isolated worktrees for manual review. An explicit `isolationMode: "worktree"` requires `ownedPaths`. [Isolated workers](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts) use a [patch transaction](../../packages/coding-agent/src/agents/isolation/patch-transaction/) for automatic merging. Manual merging leaves the run in `waiting_merge` for [review](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts).
 
-When a worker runs out of steps or active time, changes that pass the path and authorization checks stay in its isolated worktree for manual review. The worker keeps its interrupted status. Resuming it still requires manual merge. Review, resume or discard these changes before closing the app. Shutdown releases the live worktree and a saved transcript cannot restore it.
+When an isolated worker settles with `needs_decision`, `partial_budget` or `timeout`, changes that pass the path and authorization checks stay in its worktree for manual review. The worker keeps its interrupted status. Resolve a pending decision and resume the worker before merging. Resumed work still requires manual merge. Review, resume or discard these changes before closing the app. Shutdown releases the live worktree and a saved transcript cannot restore it.
 
 The live worktree must match the path recorded for the worker. A competing merge, discard or writable resume is refused during a decision. A manual merge retains its rollback snapshot through verification and the run state write. If the write fails, the parent is restored and the patch remains available. A discard must be recorded before deletion. After a restart the saved run alone cannot authorize a merge or discard.
 

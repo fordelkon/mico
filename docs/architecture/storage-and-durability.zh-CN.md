@@ -54,11 +54,14 @@
 | `0008_subagent_runs_and_events` | [`subagent_runs`](../../src/main/ai/session/stores/subagent-runs-repo.ts) 将子代理关联到会话、分支与父运行，跟踪预算、历史引用、上下文模式、结果及工作树状态。`subagent_events` 按运行和序号排列更新，`subagent_steering` 记录待处理、已应用及过期的引导消息。 |
 | `0009_code_mode_store_and_replay` | [`code_mode_store`](../../src/main/ai/session/stores/code-mode-repo.ts) 按会话、分支和键存储 JSON。[存储限制](../../packages/coding-agent/src/ports/code-mode.ts)为单值 64 KiB，每个范围最多 64 个键、合计 512 KiB。`code_mode_replay_logs` 将工具调用、代码哈希、轮次与状态关联到 CAS 日志。 |
 | `0010_turbo_approval` | 会话和工作者的审批模式增加 `turbo`，历史授权决策保留原有模式。 |
-| `0011_subagent_notices` | [后台通知](../../src/main/ai/session/stores/subagent-runs-repo.ts)在可直接使用 `WaitAgents` 且没有退出钩子过滤报告时，随新的顶层后台工作者结算持久化。仅向会话、分支、模型配置和策略匹配的父轮投递。在记录模型步骤或成功的直接等待时确认消费。历史运行不回填。 |
+| `0011_subagent_notices` | [后台通知](../../src/main/ai/session/stores/subagent-runs-repo.ts)在可直接使用 `SpawnAgent` 或 `WaitAgents` 且没有退出钩子过滤报告时，随新的顶层后台子代理结算持久化。仅向会话、分支、模型配置和策略匹配的父回合投递。在记录模型步骤或成功的直接等待时确认消费。历史运行不回填。 |
 | `0012_subagent_parent_wait` | 运行记录与事件支持独立于审批的 `waiting_parent` 状态。重启恢复会结束被中断的等待，已保存的问答仍可查阅。 |
 | `0013_subagent_workspace_and_task_nodes` | 将 `subagent_runs.isolation_mode` 扩展为支持 `shared-workspace`，为 `subagent_runs` 新增 `task_node_id`，并为 `working_task_nodes` 新增 `role`、`assigned_run_id` 和 `isolation_mode` 以支持[任务图](../../src/main/ai/session/task-graph.ts)编排。新增列前会检查 `PRAGMA table_info`，保证此前创建的数据库可幂等升级。 |
+| `0014_subagent_assignments` | 新增 `subagent_runs.assignment_id`，区分同一运行恢复前后的多次分派。历史记录保留 `NULL`。运行与事件支持 `needs_decision`，非活跃运行中待处理的引导消息会过期。 |
 
-[`SqliteSessionStore`](../../src/main/ai/session/sqlite-session-store.ts) 绑定各存储，并在恢复父运行后处理被中断的子代理。处于 `queued`、`running`、`waiting_approval`、`wrapping_up` 的子运行变为 `aborted`。恢复时清空它们的待审批 ID，将待处理的子代理引导消息标为过期，并追加审计记录。`waiting_merge` 保留供独立审核。
+[子代理循环](../../packages/coding-agent/src/agents/orchestration/runner.ts)仅按本次准备的步骤中包含的引导消息 ID 标记已应用。准备期间新到的消息留给后续步骤处理。消息进入模型请求并不保证模型采纳了指令。结算或重新入队时，未应用的引导消息会过期。
+
+[`SqliteSessionStore`](../../src/main/ai/session/sqlite-session-store.ts) 先恢复父运行，再处理子代理。处于 `queued`、`running`、`waiting_approval`、`waiting_parent` 或 `wrapping_up` 的子运行变为 `aborted`。恢复时清空它们的待审批 ID，将待处理的引导消息标为过期，并追加审计记录。已保存的事件仍可查阅。结算为 `needs_decision` 的任务需要显式[恢复](tools-skills-mcp.zh-CN.md#子代理编排)。处于 `waiting_merge` 的任务需单独审查。
 
 ### 回合准入与结算
 

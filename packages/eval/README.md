@@ -12,6 +12,10 @@ Start with `pnpm eval --suite harness-offline --out-dir test-results/calibration
 - [Runner](src/runner.ts) and [trial execution](src/trial-execution.ts) run scenarios. [Grading](src/grader.ts) and [statistics](src/statistics.ts) assess the resulting evidence. Preserve failed attempts and distinguish unrun checks from failures.
 - Run `pnpm --filter @mico/eval test` for package tests. From the root use `pnpm eval --suite harness-lint` for project instructions or `pnpm eval --suite context-offline` for local context probes.
 
+Run `pnpm eval --suite coordination-offline` to check directed sharing and parent replies with three scripted workers. The [probe](../../scripts/eval/coordination-offline.mjs) checks the subscriber's model input and an independent worker's input, then verifies the patch. The report contains checks and counts without message bodies. Add `--out-dir test-results/coordination` to save the JSON.
+
+Set `subagents: { enabled: true, managedDelegation: true, coordination: true }` on an evaluation arm to collect `metrics.coordination` when [coordination events](src/coordination.ts) occur. Counts distinguish queued findings, replies matched by ID, and messages included in a recipient's model input. Inclusion alone cannot show that a model acted on a message. A resumed assignment must establish its own workspace evidence and overlap.
+
 Use `pnpm eval --suite code-mode-offline` for local `RunCode` checks. The `code-mode`, `ptc`, `multi-agent`, `auto-multi-agent` and `stamina-curve` coding suites use live providers. [Preview a model and effort matrix](../../docs/architecture/evaluation-and-verification.md#model-and-effort-matrix) before a paid run. The [automatic delegation test](../../scripts/eval/auto-multi-agent.test.mjs) covers the same fixtures offline with scripted responses.
 
 **Cost boundary.** Always name the suite. The [CLI](../../scripts/eval/run.mjs) defaults to a billable baseline when the suite is omitted. See [evaluation and verification](../../docs/architecture/evaluation-and-verification.md) for setup, isolation, grading and recorded baselines.

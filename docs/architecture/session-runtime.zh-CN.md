@@ -99,12 +99,15 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 排查 CI 时，可以让 explorer 定位失败断言，同时让 verifier 核对证据。[角色配置](../../packages/protocol/src/types/subagent.ts)定义工具与预算。[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)限制委派深度与共用并发数。桌面策略默认最多两层、八个活跃子代理。子代理只能收窄继承的权限。分叉可以复用已结算的父级前缀，模型路由不同、前缀不可用或缓存已冷却时改用隔离上下文。
 
-- 桌面交互回合启用自动投递时，`SpawnAgent` 在并行批次注册后返回运行 ID。单个子代理可在发消息时交还控制权。`SendAgent` 可向运行中的任务发送指令，或从已保存的历史恢复任务。
-- 调用 `WaitAgents` 并传入 `{}` 即可等待本回合的下一条事件。`MessageParent` 可报告进度。设置 `waitForReply: true` 时，子代理先保存工具交互，再暂停等待父代理或用户回答。回复时把问题 ID 作为 `replyTo` 可拒绝过期答复。
-- 主代理收尾时会等待本回合关联的子代理，在剩余预算内继续处理新报告。如果主代理读到问题后未回答就结束，它会要求该子代理提交部分报告。取消主回合会停止等待答复的子代理。用户明确要求先返回时可用 `detached: true`。报告不会重启已经结束的父回合。
-- `StopAgent` 默认采用 `abort`。指定 `wrap_up` 可请求最后一次禁用工具的收尾。[预算检查](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)默认在用量达到 80% 时提醒一次，触限时可发起收尾。`partial_budget` 报告可能仍有未完成的检查。
+- **共享线索。** 父代理可以让 verifier 在并行调查时接收 explorer 的发现。需要独立核对时，可让 verifier 保持隔离。[协作规则](tools-skills-mcp.zh-CN.md#子代理编排)决定谁能接收证据以及何时将其交给模型。
+- **调整方向。** 如果 Linux 问题已修复，可请父代理安排相关子代理专查 Windows。向子代理发送纠正意见不会解答它提出的问题。待审批的操作仍需单独允许或拒绝。
+- **解决阻塞。** 子代理提出问题后，可以继续独立检查。必须等待决定才能继续时，它会保存工具交互，进入 `waiting_parent`。父代理或用户可回答对应的问题。如果子代理收尾时仍未获得决定，请查看它的 `needs_decision` 报告，带上答复恢复任务。
+- **收集结果。** 父代理在剩余的回合预算内等待关联的子代理。明确要求提前返回时可用 `detached: true`。报告不会重启已经结束的父回合。取消回合也会停止正在等待答复的子代理。
+- **停止工作。** `StopAgent` 默认采用 `abort`。指定 `wrap_up` 可请求最后一次禁用工具的收尾。[预算检查](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)默认在用量达到 80% 时提醒一次，触限时可发起收尾。`partial_budget` 报告可能仍有未完成的检查。
 
-[桌面策略](../../src/main/ai/session/agent-policy.ts)仅在工作区与沙箱支持时提供可写角色。[可写子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)需要非空的 `ownedPaths`、独占文件租约和独立工作树。手动合并模式下，任务可能停留在 `waiting_merge`。应用或丢弃修改前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。
+打开 **Agents** 并选择子代理，即可[查看交接记录](../../src/renderer/components/chat/workspace-dock/agents-conversation.tsx)。**Queued** 表示消息正在等待纳入请求。**Included in model input** 表示运行时准备的模型请求中包含这条消息。子代理实际执行了什么仍需通过答复或测试核实。**Inclusion unconfirmed** 表示视图中没有本次分派对应的回执。
+
+[桌面策略](../../src/main/ai/session/agent-policy.ts)可以提供直接编辑共享工作区的 coder。隔离工作树中处于 `waiting_merge` 的补丁仍需审查。应用或丢弃前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。在共享工作区执行的测试只能覆盖该目录中已有的改动。
 
 [工作区工具](../../packages/coding-agent/src/runtime/workspace-tools.ts) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md)
 

@@ -51,7 +51,9 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 
 A `full` workspace session defaults to `tools.codeMode` = `'hybrid'`, offering [`RunCode`](src/tools/code-mode/run-code-tool.ts) alongside ordinary tools. `off` removes `RunCode`. With `RunCode` enabled, `code-only` limits the outer tools to it and any available `ReadToolResult` and `FoldContext`. The [nested runner](src/tools/execution/nested-runner.ts) still checks inner calls. Changing which tools are displayed grants no additional permissions.
 
-The [coordinator](src/agents/orchestration/coordinator.ts) provides `SpawnAgent`, `SendAgent`, `WaitAgents` and `StopAgent`. Full headless sessions use in-memory run records by default. Pass `subagents: { enabled: false }` to disable delegation. Writable work also requires worktree isolation, file leases and a supported sandbox. Desktop [turn policy](../../src/main/ai/session/agent-policy.ts) resolves `sandboxMode` and `approvalMode` independently. The headless `policy.approval` option determines how the host answers approval requests.
+The [coordinator](src/agents/orchestration/coordinator.ts) provides `SpawnAgent`, `SendAgent`, `WaitAgents` and `StopAgent`. Full headless sessions use in-memory run records by default. Pass `subagents: { enabled: false }` to disable delegation. To opt into [worker coordination](../../docs/architecture/tools-skills-mcp.md#subagent-orchestration) with interactive questions and shared findings, use `subagents: { managedDelegation: true, coordination: true }` with the direct tools available.
+
+Writable workers can edit the shared workspace. Isolated execution requires a worktree pool and a supported sandbox. Desktop [turn policy](../../src/main/ai/session/agent-policy.ts) resolves `sandboxMode` and `approvalMode` independently. The headless `policy.approval` option determines how the host answers approval requests.
 
 ## Session lifecycle
 
