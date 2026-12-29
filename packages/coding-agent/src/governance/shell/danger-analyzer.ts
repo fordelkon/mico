@@ -1,3 +1,4 @@
+import { analyzeShellCommand } from './analyzed-command'
 import {
   hasInlineNetworkAndExec,
   INTERPRETER_PROGRAMS,
@@ -7,7 +8,7 @@ import {
   NETWORK_FETCH_PROGRAMS,
   normalizeProgramName
 } from './command-catalog'
-import { parseGitCommand, parseShellProgram, unwrapSimpleCommand } from './parser'
+import { parseGitCommand, unwrapSimpleCommand } from './parser'
 import { isSafeEnvAssignment } from './safe-constructs'
 import {
   MAX_RECURSION_DEPTH,
@@ -542,7 +543,7 @@ function checkDestructiveGit(parsed: ParsedGitCommand): BashCommandIntentResult 
 
 function programContainsFetchOrDecode(source: string, depth: number): FetchDecodePresence {
   if (depth > MAX_RECURSION_DEPTH) return { hasFetch: false, hasDecode: false }
-  const sub = parseShellProgram(source)
+  const sub = analyzeShellCommand(source).program
   let hasFetch = false
   let hasDecode = false
   for (const pipeline of sub.pipelines) {
@@ -710,7 +711,7 @@ function detectDangerousProgram(
 
       // Recursively analyze substitutions and nested shell/env -S commands.
       for (const nested of [...cmd.substitutions, ...unwrapped.nestedCommands]) {
-        const nestedDanger = detectDangerousProgram(parseShellProgram(nested), depth + 1)
+        const nestedDanger = detectDangerousProgram(analyzeShellCommand(nested).program, depth + 1)
         if (nestedDanger) {
           if (nestedDanger.matchedRule === 'network_pipe_exec') return nestedDanger
           if (nestedDanger.matchedRule === 'encoded_pipe_exec') encodedPipeHit ??= nestedDanger

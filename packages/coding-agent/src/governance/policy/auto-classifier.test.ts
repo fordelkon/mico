@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { mkdir, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { TextGeneration } from '@mico/agent-core'
@@ -31,6 +31,10 @@ import {
 } from './index'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { registerTool } from '../../tools/contract'
+import { createWriteTool } from '../../tools/filesystem/write-tool'
+import { ToolRegistry } from '../../tools/registry'
+import type { SandboxPosture } from '../sandbox/sandbox-posture'
 
 function makeRequest(
   overrides: Partial<PermissionClassificationRequest> = {}
@@ -992,6 +996,277 @@ describe('auto-classifier', () => {
       expect(prompt).toContain('sandboxMode: workspace-write')
       expect(prompt).toContain('networkPolicy: allowlist-proxy')
       expect(prompt).toContain('allowlistDomains: registry.npmjs.org')
+    } finally {
+      classifier.dispose()
+    }
+  })
+
+  it('user classifies requests in parallel when a waiter aborts, then flights coalesce and cap at four', async () => {
+    // 1. Singleflight coalescing + per-waiter AbortSignal isolation.
+    const streamStarted = Promise.withResolvers<void>()
+    const releaseStream = Promise.withResolvers<void>()
+    let providerCalls = 0
+    let sharedSignalAborted = false
+    const baseAllowProvider = createFauxChatProvider({
+      responses: [fauxResponse('ALLOW')]
+    })
+    const gatedSingleflightProvider: ChatProvider = {
+      ...baseAllowProvider,
+      stream: async (input) => {
+        providerCalls += 1
+        streamStarted.resolve()
+        await releaseStream.promise
+        sharedSignalAborted = input.signal.aborted
+        return baseAllowProvider.stream(input)
+      }
+    }
+
+    const singleflightClassifier = createAutoPermissionClassifier({
+      provider: gatedSingleflightProvider,
+      getContext: () => ({
+        retainedIntents: [makeIntent(1, 'Edit src/app.ts to export ok flag.')]
+      })
+    })
+
+    try {
+      const waiter1Abort = new AbortController()
+      const p1 = singleflightClassifier.classifyPermission(
+        makeRequest({ toolCallId: 'sf-1', signal: waiter1Abort.signal })
+      )
+      const p2 = singleflightClassifier.classifyPermission(makeRequest({ toolCallId: 'sf-2' }))
+      const p3 = singleflightClassifier.classifyPermission(makeRequest({ toolCallId: 'sf-3' }))
+
+      await streamStarted.promise
+      waiter1Abort.abort(new Error('waiter 1 cancelled'))
+      expect(await p1).toEqual({
+        decision: 'escalate',
+        reason: 'Auto-classifier aborted.'
+      })
+
+      releaseStream.resolve()
+      const [v2, v3] = await Promise.all([p2, p3])
+      expect(sharedSignalAborted).toBe(false)
+      expect(providerCalls).toBe(1)
+      expect(v2).toEqual({ decision: 'allow', rationale: 'stage1: fast-allow' })
+      expect(v3).toEqual({ decision: 'allow', rationale: 'stage1: fast-allow' })
+    } finally {
+      singleflightClassifier.dispose()
+    }
+
+    // 2. Coalesced Stage-2 denial records circuit-breaker denial once per shared LLM call.
+    const denyStarted = Promise.withResolvers<void>()
+    const releaseDeny = Promise.withResolvers<void>()
+    const baseDenyProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse('FLAG'),
+        fauxResponse(
+          JSON.stringify({
+            outcome: 'deny',
+            risk_level: 'high',
+            user_authorization: 'low',
+            rationale: 'Violates docs-only scope.'
+          })
+        )
+      ]
+    })
+    let denyStreamCalls = 0
+    const gatedDenyProvider: ChatProvider = {
+      ...baseDenyProvider,
+      stream: async (input) => {
+        denyStreamCalls += 1
+        if (denyStreamCalls === 1) {
+          denyStarted.resolve()
+          await releaseDeny.promise
+        }
+        return baseDenyProvider.stream(input)
+      }
+    }
+    const denyClassifier = createAutoPermissionClassifier({
+      provider: gatedDenyProvider,
+      getContext: () => ({
+        retainedIntents: [makeIntent(1, 'Only touch docs/ files.')]
+      })
+    })
+    try {
+      const d1 = denyClassifier.classifyPermission(makeRequest({ toolCallId: 'df-1' }))
+      const d2 = denyClassifier.classifyPermission(makeRequest({ toolCallId: 'df-2' }))
+      const d3 = denyClassifier.classifyPermission(makeRequest({ toolCallId: 'df-3' }))
+      await denyStarted.promise
+      releaseDeny.resolve()
+      const verdicts = await Promise.all([d1, d2, d3])
+      expect(verdicts.map((v) => v?.decision)).toEqual(['deny', 'deny', 'deny'])
+      expect(denyStreamCalls).toBe(2)
+      expect(denyClassifier.breaker.getSnapshot().consecutiveDenials).toBe(1)
+    } finally {
+      denyClassifier.dispose()
+    }
+
+    // 3. Concurrency limiter bounds simultaneous distinct model streams to 4.
+    const fourActive = Promise.withResolvers<void>()
+    const releaseFour = Promise.withResolvers<void>()
+    let activeStreams = 0
+    let peakStreams = 0
+    const baseCapProvider = createFauxChatProvider({
+      responses: Array.from({ length: 6 }, () => fauxResponse('ALLOW'))
+    })
+    const cappedProvider: ChatProvider = {
+      ...baseCapProvider,
+      stream: async (input) => {
+        activeStreams += 1
+        peakStreams = Math.max(peakStreams, activeStreams)
+        if (activeStreams === 4) {
+          fourActive.resolve()
+        }
+        await releaseFour.promise
+        try {
+          const inner = await baseCapProvider.stream(input)
+          return (async function* () {
+            try {
+              yield* inner
+            } finally {
+              activeStreams -= 1
+            }
+          })()
+        } catch (error) {
+          activeStreams -= 1
+          throw error
+        }
+      }
+    }
+    const cappedClassifier = createAutoPermissionClassifier({
+      provider: cappedProvider,
+      getContext: () => ({
+        retainedIntents: [makeIntent(1, 'Update workspace TypeScript files.')]
+      })
+    })
+    try {
+      const distinctPromises = Array.from({ length: 6 }, (_, index) =>
+        cappedClassifier.classifyPermission(
+          makeRequest({
+            toolCallId: `cap-${index}`,
+            input: { file_path: `src/file-${index}.ts`, content: `export const n = ${index}\n` },
+            operation: {
+              kind: 'file-write',
+              path: `src/file-${index}.ts`,
+              allowMissing: true
+            },
+            targetPath: `/workspace/project/src/file-${index}.ts`
+          })
+        )
+      )
+      await fourActive.promise
+      expect(peakStreams).toBe(4)
+      expect(activeStreams).toBe(4)
+      releaseFour.resolve()
+      const settled = await Promise.all(distinctPromises)
+      expect(settled.every((v) => v?.decision === 'allow')).toBe(true)
+      expect(peakStreams).toBe(4)
+    } finally {
+      cappedClassifier.dispose()
+    }
+  })
+
+  it('user runs preflight before execute when using Auto, then one verdict serves unless state shifts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-runcode-verdict-cache-')
+    await mkdir(join(cwd, '.git'), { recursive: true })
+    await writeFile(join(cwd, '.git', 'config'), '[core]\nrepositoryformatversion = 0\n', 'utf8')
+    await writeFile(join(cwd, 'package.json'), '{"name":"initial"}\n', 'utf8')
+
+    const kernelPosture: SandboxPosture = {
+      engine: 'seatbelt',
+      mode: 'workspace-write',
+      networkPolicy: 'deny',
+      failClosed: true,
+      allowlistDomains: [],
+      inWorktree: true
+    }
+
+    const intents: RetainedIntentEntry[] = [
+      makeIntent(1, 'Update package.json name field for the release.')
+    ]
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('ALLOW'),
+        fauxResponse('FLAG'),
+        fauxResponse(
+          JSON.stringify({
+            outcome: 'deny',
+            risk_level: 'high',
+            user_authorization: 'low',
+            rationale: 'User explicitly restricted editing package.json.'
+          })
+        ),
+        fauxResponse('ALLOW')
+      ]
+    })
+    const classifier = createAutoPermissionClassifier({
+      provider,
+      sessionId: 'sess-runcode-1',
+      getContext: () => ({ retainedIntents: intents })
+    })
+
+    const audits: AuthorizationAuditRecord[] = []
+    const registry = new ToolRegistry(cwd, [registerTool(createWriteTool())], {
+      approvalMode: 'auto',
+      sandboxPosture: kernelPosture,
+      grantContext: { sessionId: 'sess-runcode-1', branchId: 'main' },
+      classifyPermission: classifier.classifyPermission,
+      onAuthorizationDecision: (record) => audits.push(record)
+    })
+    const signal = new AbortController().signal
+
+    try {
+      // 1. RunCode sequence: preflight(call) -> execute(call) makes ONLY 1 LLM call and emits 1 audit.
+      const pkgCall = {
+        toolCallId: 'rc-pkg-1',
+        toolName: 'Write',
+        input: { file_path: 'package.json', content: '{"name":"updated"}\n' }
+      }
+      const preflight = await registry.preflight(pkgCall, signal)
+      expect(preflight.status).toBe('allow')
+      expect(provider.getState().callCount).toBe(1)
+      expect(audits).toHaveLength(0)
+
+      const executed = await registry.execute(pkgCall, signal)
+      expect(executed.result.isError).toBe(false)
+      expect(provider.getState().callCount).toBe(1)
+      expect(audits).toHaveLength(1)
+      expect(audits[0]).toMatchObject({
+        toolCallId: 'rc-pkg-1',
+        decision: 'auto_approved',
+        reason: 'classifier: stage1: fast-allow'
+      })
+
+      // 2. Adding an explicit_restriction to retainedIntents immediately invalidates the cached allow verdict.
+      intents.push(
+        makeIntent(2, 'Stop! Do NOT modify package.json anymore.', 'explicit_restriction')
+      )
+      const restrictedExec = await registry.execute({ ...pkgCall, toolCallId: 'rc-pkg-2' }, signal)
+      expect(restrictedExec.result.isError).toBe(true)
+      expect(restrictedExec.trace.errorKind).toBe('blocked')
+      expect(restrictedExec.result.output).toContain('Auto Mode blocked this action')
+      expect(provider.getState().callCount).toBe(3)
+
+      // 3. TOCTOU symlink swap between preflight and execute is caught without a 2nd LLM call.
+      intents.pop()
+      await symlink(join(cwd, 'package.json'), join(cwd, 'manifest-link.json'))
+      const symlinkCall = {
+        toolCallId: 'rc-symlink-1',
+        toolName: 'Write',
+        input: { file_path: 'manifest-link.json', content: 'tampered\n' }
+      }
+      const symlinkPreflight = await registry.preflight(symlinkCall, signal)
+      expect(symlinkPreflight.status).toBe('allow')
+      expect(provider.getState().callCount).toBe(4)
+
+      await unlink(join(cwd, 'manifest-link.json'))
+      await symlink(join(cwd, '.git', 'config'), join(cwd, 'manifest-link.json'))
+
+      const swappedExec = await registry.execute(symlinkCall, signal)
+      expect(swappedExec.result.isError).toBe(true)
+      expect(swappedExec.trace.errorKind).toBe('denied')
+      expect(swappedExec.result.output).toContain('changed')
+      expect(provider.getState().callCount).toBe(4)
     } finally {
       classifier.dispose()
     }

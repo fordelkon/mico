@@ -10,8 +10,10 @@ import type { BashOperations } from '../../tools/operations'
 import { buildApprovalReason, canAutoApprove, canDelegateToClassifier } from './permission-policy'
 import {
   authorizeTool,
+  createAttenuatedSessionRules,
   createReadOnlyGrantView,
   extractSimpleBashTokens,
+  normalizeBashPrefixGrantValue,
   rememberDenials,
   SessionApprovalRules,
   suggestSessionRule,
@@ -22,6 +24,14 @@ import {
   type ToolApprovalOutcome,
   type ToolApprovalRequest
 } from './index'
+import { getShellAnalysisCacheStats, resetShellAnalysisCache } from '../shell'
+import { isVerificationInput } from '../../extensions/builtin/verification-command'
+import {
+  createSessionTaintSync,
+  evaluateTaintBeforeToolCall,
+  observeTaintAfterToolCall
+} from '../../runtime/turn/taint-trifecta'
+import { createSessionTurnState } from '../../runtime/session-runtime'
 import { ToolRegistry } from '../../tools/registry'
 import { createBashTool } from '../../tools/bash-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
@@ -1932,5 +1942,150 @@ describe('tool permissions', () => {
     const blockedErr = new ToolClassifierBlockedError('Auto Mode blocked this action: test', 'test')
     expect(blockedErr.errorKind).toBe('blocked')
     expect(blockedErr.classifierBlocked).toBe(true)
+  })
+
+  it('user dispatches a Bash command when rules exist, then the shell parser runs only once', async () => {
+    const cwd = await createTemporaryWorkspace('mico-single-parse-bash-')
+    const signal = new AbortController().signal
+    const sessionRules = new SessionApprovalRules()
+    await sessionRules.addRule(cwd, { scope: 'bash_prefix', value: 'pnpm build' })
+
+    const sessionState = createSessionTurnState()
+    sessionState.taintHydrated = true
+    const syncSessionTaint = createSessionTaintSync(sessionState, undefined)
+    const mcpToolIndex = new Map()
+
+    const bashOps: BashOperations = {
+      exec: async () => ({ exitCode: 0, timedOut: false })
+    }
+    const registry = new ToolRegistry(
+      cwd,
+      [registerTool(createBashTool({ operations: bashOps }))],
+      {
+        approvalMode: 'ask',
+        sessionRules,
+        interceptors: {
+          beforeToolCall: (ctx) =>
+            evaluateTaintBeforeToolCall(ctx, {
+              sessionState,
+              mcpToolIndex,
+              currentTurnId: 'turn-1'
+            }),
+          afterToolCall: (ctx) => {
+            observeTaintAfterToolCall(ctx, {
+              sessionState,
+              mcpToolIndex,
+              syncSessionTaint,
+              turnId: 'turn-1'
+            })
+          }
+        }
+      }
+    )
+
+    const call = {
+      toolCallId: 'bash-once-1',
+      toolName: 'Bash',
+      input: { command: 'pnpm build --filter @mico/coding-agent' }
+    }
+
+    resetShellAnalysisCache()
+    expect(registry.isConcurrencySafe(call)).toBe(false)
+    const preflightResult = await registry.preflight(call, signal)
+    expect(preflightResult.status).toBe('allow')
+    const [executed] = await registry.executeBatch([call], signal)
+    expect(executed?.result.isError).toBe(false)
+    expect(isVerificationInput(call.input)).toBe(true)
+
+    const stats = getShellAnalysisCacheStats()
+    expect(stats.parses).toBe(1)
+    expect(stats.hits).toBeGreaterThanOrEqual(5)
+  })
+
+  it('user grants a quoted prefix rule when matching commands, then dollar tokens stay literal', async () => {
+    const cwd = await createTemporaryWorkspace('mico-quote-dollar-roundtrip-')
+    const rules = new SessionApprovalRules()
+    const rawCommand = "python3 script.py 'cost is $100 and `ok`' --check"
+    const normalized = normalizeBashPrefixGrantValue(rawCommand)
+    expect(normalized).not.toBeNull()
+
+    const added = await rules.addRule(cwd, {
+      scope: 'bash_prefix',
+      value: "python3 script.py 'cost is $100 and `ok`'"
+    })
+    expect(added).toBe(true)
+
+    const matched = await rules.matches(
+      {
+        toolCallId: 'py-1',
+        toolName: 'Bash',
+        input: { command: rawCommand }
+      },
+      cwd,
+      { kind: 'command', intent: 'standard' }
+    )
+    expect(matched).toEqual({
+      scope: 'bash_prefix',
+      value: rules.list()[0]?.value
+    })
+
+    // Unquoted $100 has shell expansion and must NOT match the literal session rule.
+    const expandedAttempt = await rules.matches(
+      {
+        toolCallId: 'py-2',
+        toolName: 'Bash',
+        input: { command: 'python3 script.py "cost is $100 and `ok`" --check' }
+      },
+      cwd,
+      { kind: 'command', intent: 'standard' }
+    )
+    expect(expandedAttempt).toBeUndefined()
+  })
+
+  it('user evaluates session rules when the target operation scope has no rules, then matching returns undefined without parsing commands', async () => {
+    const cwd = await createTemporaryWorkspace('mico-indexed-rules-')
+    const parentRules = new SessionApprovalRules()
+    await parentRules.addRule(
+      cwd,
+      { scope: 'mcp_tool', value: 'github:list_prs' },
+      { schemaDigest: 'sha256:v1' }
+    )
+    const childRules = createAttenuatedSessionRules(parentRules, {
+      allowedTools: ['Bash', 'CallMcpTool'],
+      cwdConstraint: cwd
+    })
+
+    resetShellAnalysisCache()
+    const bashMatch = await childRules.matches(
+      {
+        toolCallId: 'b-empty-scope',
+        toolName: 'Bash',
+        input: { command: 'npm run custom-script' }
+      },
+      cwd,
+      { kind: 'command', intent: 'standard' }
+    )
+    expect(bashMatch).toBeUndefined()
+    expect(getShellAnalysisCacheStats().parses).toBe(0)
+
+    const mcpMatch = await childRules.matches(
+      {
+        toolCallId: 'm-hit',
+        toolName: 'CallMcpTool',
+        input: { serverId: 'github', tool: 'list_prs', arguments: {} }
+      },
+      cwd,
+      {
+        kind: 'mcp',
+        server: {
+          serverId: 'github',
+          serverName: 'GitHub',
+          target: 'https://api.github.com/mcp',
+          schemaDigest: 'sha256:v1'
+        },
+        schemaDigest: 'sha256:v1'
+      }
+    )
+    expect(mcpMatch).toEqual({ scope: 'mcp_tool', value: 'github:list_prs' })
   })
 })

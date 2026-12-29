@@ -1,3 +1,4 @@
+import { analyzeShellCommand } from './analyzed-command'
 import {
   BASH_DEV_NET_RE,
   BIDIRECTIONAL_NET_PROGRAMS,
@@ -17,7 +18,7 @@ import {
   VERIFY_SCRIPT_RE,
   WGET_OUTBOUND_LONG_FLAGS
 } from './command-catalog'
-import { parseGitCommand, parseShellProgram, unwrapSimpleCommand } from './parser'
+import { parseGitCommand, unwrapSimpleCommand } from './parser'
 import {
   MAX_RECURSION_DEPTH,
   type BashNetworkDirection,
@@ -520,10 +521,19 @@ function collectNetworkDirection(
       }
 
       for (const nested of [...cmd.substitutions, ...unwrapped.nestedCommands]) {
-        collectNetworkDirection(parseShellProgram(nested), state, depth + 1)
+        collectNetworkDirection(analyzeShellCommand(nested).program, state, depth + 1)
       }
     }
   }
+}
+
+function extractNetworkDirectionFromProgram(program: ShellProgram): BashNetworkDirection {
+  const state = { inbound: false, outbound: false }
+  collectNetworkDirection(program, state)
+  if (state.inbound && state.outbound) return 'both'
+  if (state.inbound) return 'inbound'
+  if (state.outbound) return 'outbound'
+  return 'none'
 }
 
 /**
@@ -532,14 +542,7 @@ function collectNetworkDirection(
  * taint tracking and exfiltration gating.
  */
 function extractBashNetworkDirection(command: string): BashNetworkDirection {
-  const trimmed = command.trim()
-  if (!trimmed) return 'none'
-  const state = { inbound: false, outbound: false }
-  collectNetworkDirection(parseShellProgram(trimmed), state)
-  if (state.inbound && state.outbound) return 'both'
-  if (state.inbound) return 'inbound'
-  if (state.outbound) return 'outbound'
-  return 'none'
+  return analyzeShellCommand(command).networkDirection
 }
 
-export { extractBashNetworkDirection }
+export { extractBashNetworkDirection, extractNetworkDirectionFromProgram }

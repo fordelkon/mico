@@ -98,8 +98,11 @@ function classifyIfcSink(input: ClassifyIfcSinkInput): IfcSinkClass {
   }
 
   if (isBashCall(input)) {
+    const precomputedDirection =
+      input.operation?.kind === 'command' ? input.operation.analyzed?.networkDirection : undefined
     const direction =
       input.bashNetworkDirection ??
+      precomputedDirection ??
       (input.command !== undefined ? extractBashNetworkDirection(input.command) : 'none')
     if (direction === 'outbound' || direction === 'both') {
       return 'external_write_sink'

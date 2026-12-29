@@ -1,12 +1,14 @@
+import { analyzeShellCommand } from './analyzed-command'
 import { isDangerousGitConfigEntry } from './command-catalog'
-import { detectDangerousProgram } from './danger-analyzer'
 import { tokenizeShellCommand } from './lexer'
-import { parseGitCommand, parseShellProgram, unwrapSimpleCommand } from './parser'
+import { parseGitCommand, unwrapSimpleCommand } from './parser'
 import { isReadOnlyPipeline, isSafeReadOnlyGitSubcommand } from './read-analyzer'
 import { isHarmlessRedirection, isSafeEnvAssignment } from './safe-constructs'
 import type {
+  BashCommandIntentResult,
   GitCommandAnalysis,
   GitWriteScope,
+  ShellProgram,
   ShellRedirection,
   ShellSimpleCommand,
   ShellWord
@@ -608,12 +610,10 @@ function parseGitGlobalArgs(args: readonly ShellWord[]): ParsedGitGlobalArgs {
   }
 }
 
-function wordHasOnlySafeHeredocCatExpansions(word: ShellWord): boolean {
-  if (word.substitutions.length === 0) return false
-  if (!word.substitutions.every(isSafeLiteralHeredocCatSubstitution)) return false
+function replaceSafeHeredocCatsInWord(word: ShellWord, placeholder: string): string | null {
+  if (word.substitutions.length === 0) return null
+  if (!word.substitutions.every(isSafeLiteralHeredocCatSubstitution)) return null
 
-  // Replace every validated `$(cat <<'TAG'\n...\nTAG\n)` in `word.raw` with a literal placeholder
-  // and re-tokenize to prove no other `$VAR`, `$((...))`, or backtick expansion exists in the word.
   const raw = word.raw
   let stripped = ''
   let index = 0
@@ -643,7 +643,7 @@ function wordHasOnlySafeHeredocCatExpansions(word: ShellWord): boolean {
       if (ch === '$' && raw[index + 1] === '(') {
         const matched = matchSafeLiteralHeredocCatAt(raw, index)
         if (matched) {
-          stripped += 'x'
+          stripped += placeholder
           index = matched.nextIndex
           continue
         }
@@ -672,7 +672,7 @@ function wordHasOnlySafeHeredocCatExpansions(word: ShellWord): boolean {
     if (ch === '$' && raw[index + 1] === '(') {
       const matched = matchSafeLiteralHeredocCatAt(raw, index)
       if (matched) {
-        stripped += 'x'
+        stripped += placeholder
         index = matched.nextIndex
         continue
       }
@@ -682,9 +682,14 @@ function wordHasOnlySafeHeredocCatExpansions(word: ShellWord): boolean {
   }
 
   const { tokens, incomplete } = tokenizeShellCommand(stripped)
-  if (incomplete || tokens.length !== 1 || tokens[0].kind !== 'word') return false
+  if (incomplete || tokens.length !== 1 || tokens[0].kind !== 'word') return null
   const cleaned = tokens[0].word
-  return !cleaned.hasExpansion && cleaned.substitutions.length === 0
+  if (cleaned.hasExpansion || cleaned.substitutions.length > 0) return null
+  return cleaned.value
+}
+
+function wordHasOnlySafeHeredocCatExpansions(word: ShellWord): boolean {
+  return replaceSafeHeredocCatsInWord(word, 'x') !== null
 }
 
 function hasDisallowedGitSubArgs(sub: string, subArgs: readonly ShellWord[]): boolean {
@@ -901,21 +906,13 @@ function collectFallbackGitMetadata(cmd: ShellSimpleCommand, state: GitAnalysisS
   }
 }
 
-/**
- * Deterministically analyzes a Bash command to determine whether it is a pure Git command,
- * the minimum `.git` write scope (`'none' | 'metadata' | 'config'`) required in a
- * `workspace-write` OS sandbox, whether it contacts a remote repository, and whether it
- * overrides the target repository path outside `cwd`.
- */
-function analyzeGitCommandAccess(command: string): GitCommandAnalysis {
-  const trimmed = command.trim()
-  if (!trimmed) return EMPTY_GIT_ANALYSIS
-
-  const preprocessed = preprocessSafeLiteralHeredocs(trimmed)
-  const program = parseShellProgram(preprocessed.ok ? preprocessed.normalized : trimmed)
+function analyzeGitProgram(
+  program: ShellProgram,
+  preprocessed: Pick<HeredocPreprocessResult, 'ok' | 'heredocSentinel'>,
+  dangerous: BashCommandIntentResult | undefined
+): GitCommandAnalysis {
   if (program.pipelines.length === 0) return EMPTY_GIT_ANALYSIS
 
-  const dangerous = detectDangerousProgram(program)
   const isHighRiskDanger =
     dangerous?.matchedRule !== undefined && HIGH_RISK_DANGER_RULES.has(dangerous.matchedRule)
 
@@ -985,7 +982,8 @@ function analyzeGitCommandAccess(command: string): GitCommandAnalysis {
       const redirsOk = firstCmd.redirections.every(
         (redir) =>
           isHarmlessRedirection(redir) ||
-          isValidatedLiteralHeredocRedir(redir, preprocessed.heredocSentinel)
+          (preprocessed.heredocSentinel.length > 0 &&
+            isValidatedLiteralHeredocRedir(redir, preprocessed.heredocSentinel))
       )
       const downstreamStages = pipeline.commands.slice(1)
       const downstreamOk =
@@ -1047,4 +1045,23 @@ function analyzeGitCommandAccess(command: string): GitCommandAnalysis {
   }
 }
 
-export { analyzeGitCommandAccess, isSafeLiteralHeredocCatSubstitution, type GitCommandAnalysis }
+/**
+ * Deterministically analyzes a Bash command to determine whether it is a pure Git command,
+ * the minimum `.git` write scope (`'none' | 'metadata' | 'config'`) required in a
+ * `workspace-write` OS sandbox, whether it contacts a remote repository, and whether it
+ * overrides the target repository path outside `cwd`.
+ */
+function analyzeGitCommandAccess(command: string): GitCommandAnalysis {
+  return analyzeShellCommand(command).gitAccess
+}
+
+export {
+  analyzeGitCommandAccess,
+  analyzeGitProgram,
+  EMPTY_GIT_ANALYSIS,
+  isSafeLiteralHeredocCatSubstitution,
+  preprocessSafeLiteralHeredocs,
+  replaceSafeHeredocCatsInWord,
+  type GitCommandAnalysis,
+  type HeredocPreprocessResult
+}

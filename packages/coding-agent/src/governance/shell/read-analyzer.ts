@@ -1,4 +1,5 @@
 import { SAFE_ENV_TEMPLATE_NAMES } from '../../workspace/fs/path-policy'
+import { analyzeShellCommand } from './analyzed-command'
 import {
   BASH_GIT_READ_SUBCOMMANDS,
   BASH_LIST_SEGMENTS,
@@ -12,7 +13,7 @@ import {
   UNQUOTED_GLOB_OR_TILDE_RE,
   ZERO_LOCAL_READ_SEGMENTS
 } from './command-catalog'
-import { parseGitCommand, parseShellProgram } from './parser'
+import { parseGitCommand } from './parser'
 import { isHarmlessRedirection, isSafeEnvAssignment } from './safe-constructs'
 import type { ParsedGitCommand, ShellPipeline, ShellProgram, ShellWord } from './types'
 
@@ -693,17 +694,7 @@ function isFullyQuotedWord(raw: string): boolean {
   return false
 }
 
-/**
- * Returns true only when a shell command is provably free of local filesystem,
- * environment, or process-state reads (e.g. literal `echo`, `printf`, `true`, `false`
- * without expansions, substitutions, redirections, assignments, or unquoted globs).
- * Used conservatively by Lethal Trifecta taint tracking so all other successful Bash
- * commands latch `privateDataRead = true`.
- */
-function isZeroLocalReadBashCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (!trimmed) return true
-  const program = parseShellProgram(trimmed)
+function isZeroLocalReadProgram(program: ShellProgram): boolean {
   if (
     program.pipelines.length === 0 ||
     program.hasControlFlowOrUnparsed ||
@@ -739,6 +730,17 @@ function isZeroLocalReadBashCommand(command: string): boolean {
   return true
 }
 
+/**
+ * Returns true only when a shell command is provably free of local filesystem,
+ * environment, or process-state reads (e.g. literal `echo`, `printf`, `true`, `false`
+ * without expansions, substitutions, redirections, assignments, or unquoted globs).
+ * Used conservatively by Lethal Trifecta taint tracking so all other successful Bash
+ * commands latch `privateDataRead = true`.
+ */
+function isZeroLocalReadBashCommand(command: string): boolean {
+  return analyzeShellCommand(command).isZeroLocalRead
+}
+
 export {
   countUniqPositionalOperands,
   hasDisallowedReadSegmentFlag,
@@ -748,5 +750,6 @@ export {
   isSafeReadOnlyGitSubcommand,
   isSafeReadOnlySearchCommand,
   isZeroLocalReadBashCommand,
+  isZeroLocalReadProgram,
   targetsSensitiveReadPath
 }

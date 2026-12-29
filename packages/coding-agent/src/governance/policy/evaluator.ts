@@ -16,18 +16,18 @@ import type {
 import type { ToolOperation } from '../../ports/tool-contract'
 import { resolveWorkspacePath, type WorkspacePath } from '../../workspace/fs/path-policy'
 import { workspaceBashBlockReason } from '../sandbox/sandbox-posture'
-import {
-  analyzeGitCommandAccess,
-  classifyBashCommandIntent,
-  isDestructiveBashCommand
-} from '../shell'
+import { analyzeShellCommand } from '../shell'
 import {
   buildAuditRecord,
   computeToolInputSha256,
   emitAuthorizationDecision,
   isApprovalGranted
 } from './approval-format'
-import { evaluatePermissionClassifier } from './classifier-gate'
+import {
+  type CachedClassifierVerdict,
+  type ClassifierVerdictCache,
+  evaluatePermissionClassifier
+} from './classifier-gate'
 import {
   buildApprovalReason,
   canAutoApprove,
@@ -38,7 +38,6 @@ import {
 import {
   isForbiddenGitBashPrefix,
   isReadOnlyGrantView,
-  normalizeBashPrefixGrantValue,
   resolveCanonicalDirectory,
   suggestApprovalGrant,
   suggestSessionRule
@@ -57,6 +56,7 @@ const NonEmptyStringSchema = z.string().min(1)
 type TurnDenialCache = {
   readonly userDenied: Map<string, ToolApprovalOutcome>
   readonly classifierDenied: Map<string, string>
+  readonly classifierVerdicts: ClassifierVerdictCache
 }
 
 const TURN_DENIAL_CACHE_BY_APPROVER = new WeakMap<
@@ -78,7 +78,8 @@ function rememberDenials(
   if (!request) return undefined
   const cache: TurnDenialCache = {
     userDenied: new Map<string, ToolApprovalOutcome>(),
-    classifierDenied: new Map<string, string>()
+    classifierDenied: new Map<string, string>(),
+    classifierVerdicts: new Map<string, CachedClassifierVerdict>()
   }
   const wrapped: NonNullable<ToolPermissionOptions['requestApproval']> = async (call, signal) => {
     const key = toolRequestKey(call.toolName, call.input)
@@ -135,16 +136,16 @@ async function findMatchingDurableGrant(
     }
     const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
     if (!parsedCommand.success) return null
-    const gitAccess = analyzeGitCommandAccess(parsedCommand.data)
+    const analyzed = analyzeShellCommand(parsedCommand.data)
     if (
-      classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous' ||
-      isDestructiveBashCommand(parsedCommand.data) ||
-      gitAccess.writeScope === 'config' ||
-      gitAccess.isRemote
+      analyzed.intentResult.intent === 'dangerous' ||
+      analyzed.isDestructive ||
+      analyzed.gitAccess.writeScope === 'config' ||
+      analyzed.gitAccess.isRemote
     ) {
       return null
     }
-    const normalizedPrefix = normalizeBashPrefixGrantValue(parsedCommand.data)
+    const normalizedPrefix = analyzed.normalizedGrantPrefix
     if (!normalizedPrefix) return null
     matcherKind = 'bash_prefix'
     matcherValue = normalizedPrefix
@@ -203,14 +204,14 @@ async function persistApprovedGrant(
   }
 
   if (grant.matcherKind === 'bash_prefix') {
-    const gitAccess = analyzeGitCommandAccess(grant.matcherValue)
+    const analyzed = analyzeShellCommand(grant.matcherValue)
     if (
-      classifyBashCommandIntent(grant.matcherValue).intent === 'dangerous' ||
-      isDestructiveBashCommand(grant.matcherValue) ||
-      isForbiddenGitBashPrefix(grant.matcherValue) ||
-      gitAccess.writeScope === 'config' ||
-      gitAccess.isRemote ||
-      normalizeBashPrefixGrantValue(grant.matcherValue) === null
+      analyzed.intentResult.intent === 'dangerous' ||
+      analyzed.isDestructive ||
+      isForbiddenGitBashPrefix(grant.matcherValue, analyzed.simpleTokens ?? undefined, analyzed) ||
+      analyzed.gitAccess.writeScope === 'config' ||
+      analyzed.gitAccess.isRemote ||
+      analyzed.normalizedGrantPrefix === null
     ) {
       return undefined
     }
@@ -303,7 +304,7 @@ function buildToolApprovalRequest({
     const rule = suggestSessionRule(call, cwd, operation, target)
     if (rule) request.suggestedSessionRule = rule
     if (options.allowGrantSuggestions !== false && !isReadOnlyGrantView(options.approvalGrants)) {
-      const grant = suggestApprovalGrant(call, cwd, operation, target)
+      const grant = suggestApprovalGrant(call, cwd, operation, target, undefined, rule ?? null)
       if (grant) request.suggestedGrant = grant
     }
   }
@@ -347,12 +348,9 @@ async function validateModifiedToolOperation(
   let effectiveOperation = operation
   if (operation.kind === 'command') {
     const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
-    const reclassified = parsedCommand.success
-      ? classifyBashCommandIntent(parsedCommand.data)
-      : undefined
-    const gitAccess = parsedCommand.success
-      ? analyzeGitCommandAccess(parsedCommand.data)
-      : undefined
+    const analyzed = parsedCommand.success ? analyzeShellCommand(parsedCommand.data) : undefined
+    const reclassified = analyzed?.intentResult
+    const gitAccess = analyzed?.gitAccess
     const gitWriteScope =
       operation.gitWriteScope ??
       (gitAccess && gitAccess.writeScope !== 'none' ? gitAccess.writeScope : undefined)
@@ -362,6 +360,7 @@ async function validateModifiedToolOperation(
       intent: operation.intent ?? reclassified?.intent,
       riskNotice: operation.riskNotice ?? reclassified?.riskNotice
     }
+    if (analyzed !== undefined) commandOp.analyzed = analyzed
     if (gitWriteScope !== undefined) commandOp.gitWriteScope = gitWriteScope
     if (gitRemote !== undefined) commandOp.gitRemote = gitRemote
     effectiveOperation = commandOp
@@ -401,6 +400,7 @@ function reviewToolPermission(
     signal: AbortSignal
     hookAskReason?: string
     fallbackClassifierDenials?: Map<string, string>
+    fallbackClassifierVerdicts?: ClassifierVerdictCache
     argsSha256?: string
   }
 ) {
@@ -412,6 +412,7 @@ function reviewToolPermission(
     baseReason: buildApprovalReason(operation, target, hookAskReason, options),
     requestKey,
     classifierDenialCache: denials?.classifierDenied ?? input.fallbackClassifierDenials,
+    classifierVerdictCache: denials?.classifierVerdicts ?? input.fallbackClassifierVerdicts,
     alreadyUserDeniedThisTurn: denials?.userDenied.has(requestKey) ?? false
   })
 }
@@ -424,7 +425,9 @@ async function authorizeTool(
   options: ToolPermissionOptions,
   hookAskReason?: string,
   fallbackClassifierDenials?: Map<string, string>,
-  pauseTimer?: (reason: string) => () => void
+  pauseTimer?: (reason: string) => () => void,
+  fallbackClassifierVerdicts?: ClassifierVerdictCache,
+  preResolvedTarget?: WorkspacePath
 ): Promise<ToolAuthorizationResult> {
   signal.throwIfAborted()
   const argsSha256 = computeToolInputSha256(call.input)
@@ -432,8 +435,8 @@ async function authorizeTool(
   const fileOperation =
     operation.kind === 'file-read' || operation.kind === 'file-write' ? operation : undefined
   const allowMissing = operation.kind === 'file-write' && operation.allowMissing
-  let target: WorkspacePath | undefined
-  if (fileOperation) {
+  let target = preResolvedTarget
+  if (fileOperation && target === undefined) {
     target = await resolveWorkspacePath(cwd, fileOperation.path, {
       allowMissing,
       deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
@@ -511,6 +514,7 @@ async function authorizeTool(
     options,
     argsSha256,
     fallbackClassifierDenials,
+    fallbackClassifierVerdicts,
     hookAskReason
   })
   if (classifierOutcome.kind === 'approved') {

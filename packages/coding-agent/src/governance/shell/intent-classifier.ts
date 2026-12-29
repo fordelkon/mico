@@ -1,16 +1,14 @@
+import { analyzeShellCommand } from './analyzed-command'
 import {
   SAFE_VERIFY_PIPE_FILTERS,
   SHORT_CODE_LOAD_RUNNERS,
   UNIVERSAL_CODE_LOAD_LONG_FLAGS,
   VERIFY_SCRIPT_RE
 } from './command-catalog'
-import { detectDangerousProgram } from './danger-analyzer'
-import { parseShellProgram } from './parser'
 import {
   countUniqPositionalOperands,
   hasDisallowedReadSegmentFlag,
   isReadOnlyPipeline,
-  isReadOnlyProgram,
   isSafeReadOnlySearchCommand,
   targetsSensitiveReadPath
 } from './read-analyzer'
@@ -562,28 +560,12 @@ function classifyVerification(
  * to classify commands into `dangerous`, `read_only`, `workspace_verify`, or `standard`.
  */
 function classifyBashCommandIntent(command: string): BashCommandIntentResult {
-  const trimmed = command.trim()
-  if (!trimmed) return { intent: 'read_only' }
-
-  const program = parseShellProgram(trimmed)
-
-  const dangerous = detectDangerousProgram(program)
-  if (dangerous) return dangerous
-
-  if (isReadOnlyProgram(program)) {
-    return { intent: 'read_only' }
-  }
-
-  return classifyVerification(program, trimmed) ?? { intent: 'standard' }
+  return analyzeShellCommand(command).intentResult
 }
 
 /** Only parallelize simple, recognized commands without env-var hijacks or shell expansions. */
 function isReadOnlyBashCommand(command: string): boolean {
-  const trimmed = command.trim()
-  if (!trimmed) return false
-  const program = parseShellProgram(trimmed)
-  if (detectDangerousProgram(program)) return false
-  return isReadOnlyProgram(program)
+  return analyzeShellCommand(command).isReadOnly
 }
 
-export { classifyBashCommandIntent, isReadOnlyBashCommand }
+export { classifyBashCommandIntent, classifyVerification, isReadOnlyBashCommand }

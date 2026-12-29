@@ -1,3 +1,5 @@
+import { createHash, type Hash } from 'node:crypto'
+
 import type { JsonObject } from '@mico/ai-providers'
 
 import type { ToolOperation } from '../../../ports/tool-contract'
@@ -140,10 +142,23 @@ function resolveRequestTargetPath(request: ClassifierPromptRequest): string | nu
   return null
 }
 
-function sortIntentEntries(entries: readonly RetainedIntentEntry[]): RetainedIntentEntry[] {
-  return [...entries].sort(
-    (left, right) => left.seq - right.seq || left.createdAt - right.createdAt
-  )
+function sortIntentEntries(
+  entries: readonly RetainedIntentEntry[]
+): readonly RetainedIntentEntry[] {
+  for (let index = 1; index < entries.length; index += 1) {
+    const prev = entries[index - 1]
+    const curr = entries[index]
+    if (
+      prev &&
+      curr &&
+      (prev.seq > curr.seq || (prev.seq === curr.seq && prev.createdAt > curr.createdAt))
+    ) {
+      return [...entries].sort(
+        (left, right) => left.seq - right.seq || left.createdAt - right.createdAt
+      )
+    }
+  }
+  return entries
 }
 
 type RenderedBoundedIntents = {
@@ -420,8 +435,68 @@ function buildClassifierSharedPrefix(
   return prepareClassifierPrompt(request, context).prefix
 }
 
+function hashIntentList(
+  hash: Hash,
+  tag: string,
+  entries: readonly RetainedIntentEntry[] | undefined
+): void {
+  hash.update(`\0${tag}:`)
+  if (!entries) {
+    hash.update('undef')
+    return
+  }
+  const sorted = sortIntentEntries(entries)
+  hash.update(String(sorted.length))
+  for (const entry of sorted) {
+    hash.update(`\0${entry.seq}:${entry.kind}:${entry.content}`)
+  }
+}
+
+function hashStringList(hash: Hash, tag: string, items: readonly string[] | undefined): void {
+  hash.update(`\0${tag}:`)
+  if (!items || items.length === 0) return
+  hash.update(String(items.length))
+  for (const item of items) {
+    hash.update(`\0${item}`)
+  }
+}
+
+/**
+ * Computes a deterministic SHA-256 security watermark over the authorization-bearing
+ * classifier context (`sessionId`, `intentsTruncated`, `retainedIntents`, `rootEvidence`,
+ * `policyRules`, `sandboxContext`, `permissionSummary`), deliberately excluding
+ * `strippedToolHistory` so benign intervening tool calls do not thrash turn-scoped verdicts
+ * while any change to user intent, restrictions, policy rules, or sandbox posture
+ * invalidates cached verdicts immediately.
+ */
+function computeClassifierContextDigest(
+  context: AutoClassifierContext,
+  sessionId: string | undefined
+): string {
+  const hash = createHash('sha256')
+  hash.update(`session:${sessionId ?? ''}`)
+  hash.update(`\0trunc:${context.intentsTruncated === true ? '1' : '0'}`)
+  hashIntentList(hash, 'intents', context.retainedIntents)
+  hashIntentList(hash, 'root', context.rootEvidence)
+  hashStringList(hash, 'env', context.policyRules?.environment)
+  hashStringList(hash, 'allow', context.policyRules?.allow)
+  hashStringList(hash, 'softDeny', context.policyRules?.softDeny)
+  hashStringList(hash, 'hardDeny', context.policyRules?.hardDeny)
+  const sb = context.sandboxContext
+  if (sb) {
+    hash.update(
+      `\0sb:${sb.sandboxMode ?? ''}|${sb.networkPolicy ?? ''}|${String(sb.inWorktree ?? '')}|${String(sb.denyNetwork)}|${String(sb.sandboxActive)}`
+    )
+    hashStringList(hash, 'domains', sb.allowlistDomains)
+  }
+  hash.update(`\0perm:${context.permissionSummary?.trim() ?? ''}`)
+  return hash.digest('hex')
+}
+
 export {
   buildClassifierSharedPrefix,
+  computeClassifierContextDigest,
+  formatOperationSummary,
   prepareClassifierPrompt,
   STAGE1_USER_INSTRUCTION,
   STAGE2_USER_INSTRUCTION

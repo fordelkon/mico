@@ -8,7 +8,7 @@ import {
   type ScopedTaintState
 } from '../../governance/policy'
 import { REDACTED_SECRET_PLACEHOLDER, type SandboxPosture } from '../../governance/sandbox'
-import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../governance/shell'
+import { analyzeShellCommand } from '../../governance/shell'
 import type {
   SessionSensitivityTier,
   StoredSessionTaint,
@@ -259,12 +259,13 @@ function evaluateTaintBeforeToolCall(
   if (context.toolName === 'Bash') {
     const parsed = BashCommandInputSchema.safeParse(context.input)
     if (!parsed.success) return undefined
-    const direction = extractBashNetworkDirection(parsed.data.command)
-    const isOutboundBash = direction === 'outbound' || direction === 'both'
+    const analyzed = analyzeShellCommand(parsed.data.command)
+    const isOutboundBash =
+      analyzed.networkDirection === 'outbound' || analyzed.networkDirection === 'both'
     return evaluateTaintSinkGate({
       taint,
       toolName: context.toolName,
-      operation: { kind: 'command' },
+      operation: { kind: 'command', analyzed },
       sandboxPosture,
       isOutboundBash,
       currentTurnId
@@ -317,11 +318,12 @@ function observeTaintAfterToolCall(
   if (toolName === 'Bash') {
     const parsed = BashCommandInputSchema.safeParse(input)
     if (parsed.success) {
-      const direction = extractBashNetworkDirection(parsed.data.command)
-      isInboundUntrustedBash = direction === 'inbound' || direction === 'both'
+      const analyzed = analyzeShellCommand(parsed.data.command)
+      isInboundUntrustedBash =
+        analyzed.networkDirection === 'inbound' || analyzed.networkDirection === 'both'
       // Conservatively latch local read sensitivity on every successful Bash command
       // unless provably free of local filesystem/environment reads.
-      isLocalReadBash = !isZeroLocalReadBashCommand(parsed.data.command)
+      isLocalReadBash = !analyzed.isZeroLocalRead
       if (isInboundUntrustedBash) {
         untrustedOrigin = 'bash:inbound'
       }

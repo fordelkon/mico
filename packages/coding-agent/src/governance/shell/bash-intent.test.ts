@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  analyzeGitCommandAccess,
+  analyzeShellCommand,
   classifyBashCommandIntent,
   extractBashNetworkDirection,
+  formatBashGrantToken,
+  getShellAnalysisCacheStats,
   isReadOnlyBashCommand,
   isZeroLocalReadBashCommand,
+  MAX_ANALYZED_SHELL_CACHE_ENTRIES,
+  resetShellAnalysisCache,
   type BashCommandIntent,
   type BashNetworkDirection
 } from './index'
@@ -504,4 +510,54 @@ describe('bash POSIX intent classifier', () => {
       expect(classifyBashCommandIntent(command).intent).toBe(expectedIntent)
     }
   )
+
+  it('user evaluates a shell command across all analyzers when cached, then parse runs once and LRU bounds entries', () => {
+    resetShellAnalysisCache()
+    const command = 'git status --short && pnpm test'
+
+    expect(classifyBashCommandIntent(command).intent).toBe('workspace_verify')
+    expect(isReadOnlyBashCommand(command)).toBe(false)
+    expect(isZeroLocalReadBashCommand(command)).toBe(false)
+    expect(extractBashNetworkDirection(command)).toBe('none')
+    expect(analyzeGitCommandAccess(command).writeScope).toBe('none')
+    expect(analyzeShellCommand(command).isDestructive).toBe(false)
+    expect(analyzeShellCommand(command).isVerificationSuite).toBe(true)
+
+    const stats = getShellAnalysisCacheStats()
+    expect(stats.parses).toBe(1)
+    expect(stats.misses).toBe(1)
+    expect(stats.hits).toBe(6)
+
+    for (let index = 0; index < MAX_ANALYZED_SHELL_CACHE_ENTRIES + 16; index += 1) {
+      analyzeShellCommand(`echo item-${index}`)
+    }
+    expect(getShellAnalysisCacheStats().size).toBe(MAX_ANALYZED_SHELL_CACHE_ENTRIES)
+  })
+
+  it('user wraps a plain command when deriving canonical keys, then wrappers normalize to argv', () => {
+    const bare = analyzeShellCommand('pnpm test --run')
+    const wrapped = analyzeShellCommand('/bin/bash -lc "pnpm test --run"')
+    const redirected = analyzeShellCommand('/bin/bash -lc "pnpm test > out.log"')
+
+    expect(bare.canonicalApprovalKey).toEqual({
+      kind: 'argv',
+      executable: 'pnpm',
+      argv: ['pnpm', 'test', '--run']
+    })
+    expect(wrapped.canonicalApprovalKey).toEqual(bare.canonicalApprovalKey)
+    expect(redirected.canonicalApprovalKey).toEqual({
+      kind: 'script',
+      shellMode: '-lc',
+      script: 'pnpm test > out.log'
+    })
+  })
+
+  it('user formats special tokens when building grant prefixes, then roundtrip keeps literals', () => {
+    const trickyLiteral = 'it\'s $100 and `uname` with "quotes" \\slash'
+    const formatted = formatBashGrantToken(trickyLiteral)
+    const analyzed = analyzeShellCommand(`echo ${formatted}`)
+
+    expect(analyzed.strictSimpleTokens).toEqual(['echo', trickyLiteral])
+    expect(analyzed.normalizedGrantPrefix).toBe(`echo ${formatted}`)
+  })
 })

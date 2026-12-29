@@ -1,5 +1,4 @@
-import { realpath } from 'node:fs/promises'
-import { isAbsolute, relative, resolve } from 'node:path'
+import { isAbsolute, relative } from 'node:path'
 import {
   type ToolBatchRequest,
   type ToolCall,
@@ -27,7 +26,6 @@ import {
   createAttenuatedSessionRules,
   createReadOnlyGrantView,
   getMcpSchemaDigest,
-  normalizeBashPrefixGrantValue,
   rememberDenials,
   requiresPerCallApproval,
   resolveApprovalMode,
@@ -41,13 +39,14 @@ import {
   toolPolicyBlockReason,
   validateModifiedToolOperation
 } from '../governance/policy'
+import type {
+  CachedClassifierVerdict,
+  ClassifierVerdictCache
+} from '../governance/policy/classifier-gate'
+import { resolveCanonicalDirectory } from '../governance/policy/session-rules'
 import type { SandboxPosture } from '../governance/sandbox'
 import { toCamelCaseMethodName } from '../governance/sandbox/code-mode/sdk-generator'
-import {
-  analyzeGitCommandAccess,
-  classifyBashCommandIntent,
-  isDestructiveBashCommand
-} from '../governance/shell'
+import { analyzeShellCommand } from '../governance/shell'
 import type {
   CodeModePreApprovedDecision,
   CodeModeToolDescriptor,
@@ -352,6 +351,7 @@ function formatChildApprovalReason(reason: string, workerId?: string, role?: str
 type ToolPreparation = {
   snapshot: ToolCall
   prepared?: Awaited<ReturnType<RegisteredAgentTool['prepare']>>
+  executionContext?: ToolExecutionContext
   executionGrant?: ToolExecutionGrant
   result?: ChatProviderToolResultPart
   details?: JsonValue
@@ -422,14 +422,16 @@ type ToolRegistryExecuteOptions = {
 }
 
 const NonEmptyStringSchema = z.string().min(1)
+const MAX_PREFLIGHT_APPROVAL_ENTRIES = 64
+const PREFLIGHT_APPROVAL_TTL_MS = 30_000
 
-async function resolveCanonicalCwdForPreflight(cwd: string): Promise<string> {
-  const resolved = resolve(cwd)
-  try {
-    return await realpath(resolved)
-  } catch {
-    return resolved
-  }
+type PreflightApprovedEntry = {
+  readonly snapshotInput: ToolInput
+  readonly interceptorAskReason: string | undefined
+  readonly deniedReadPaths: readonly string[] | undefined
+  readonly prepared: PreparedToolCallHandle
+  readonly target: WorkspacePath | undefined
+  readonly createdAtPerf: number
 }
 
 async function hasMatchingDurableGrantReadOnly(
@@ -457,25 +459,25 @@ async function hasMatchingDurableGrantReadOnly(
     }
     const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
     if (!parsedCommand.success) return false
-    const gitAccess = analyzeGitCommandAccess(parsedCommand.data)
+    const analyzed = analyzeShellCommand(parsedCommand.data)
     if (
-      classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous' ||
-      isDestructiveBashCommand(parsedCommand.data) ||
-      gitAccess.writeScope === 'config' ||
-      gitAccess.isRemote
+      analyzed.intentResult.intent === 'dangerous' ||
+      analyzed.isDestructive ||
+      analyzed.gitAccess.writeScope === 'config' ||
+      analyzed.gitAccess.isRemote
     ) {
       return false
     }
-    const normalizedPrefix = normalizeBashPrefixGrantValue(parsedCommand.data)
+    const normalizedPrefix = analyzed.normalizedGrantPrefix
     if (!normalizedPrefix) return false
     matcherKind = 'bash_prefix'
     matcherValue = normalizedPrefix
-    canonicalCwd = await resolveCanonicalCwdForPreflight(cwd)
+    canonicalCwd = await resolveCanonicalDirectory(cwd)
   } else if (operation.kind === 'file-write') {
     if (!target || target.isProtected || target.isSensitiveCredential || target.isDeniedRead) {
       return false
     }
-    canonicalCwd = await resolveCanonicalCwdForPreflight(cwd)
+    canonicalCwd = await resolveCanonicalDirectory(cwd)
     const relTarget = relative(canonicalCwd, target.canonical).replaceAll('\\', '/')
     if (!relTarget || relTarget.startsWith('..') || isAbsolute(relTarget)) return false
     matcherKind = 'file_dir'
@@ -517,17 +519,56 @@ class ToolRegistry {
   readonly #cwd: string
   readonly #options: ToolRegistryOptions
   readonly #classifierDenials: Map<string, string>
+  readonly #classifierVerdicts: ClassifierVerdictCache
+  readonly #preflightApprovals = new Map<string, PreflightApprovedEntry>()
 
   constructor(
     cwd: string,
     tools: RegisteredAgentTool[],
     options: ToolRegistryOptions = {},
-    classifierDenials: Map<string, string> = new Map()
+    classifierDenials: Map<string, string> = new Map(),
+    classifierVerdicts: ClassifierVerdictCache = new Map()
   ) {
     this.#cwd = cwd
     this.#tools = new Map(tools.map((tool) => [tool.definition.name, tool]))
     this.#options = options
     this.#classifierDenials = classifierDenials
+    this.#classifierVerdicts = classifierVerdicts
+  }
+
+  private recordPreflightApproval(toolCallId: string, entry: PreflightApprovedEntry): void {
+    if (this.#preflightApprovals.has(toolCallId)) {
+      this.#preflightApprovals.delete(toolCallId)
+    } else if (this.#preflightApprovals.size >= MAX_PREFLIGHT_APPROVAL_ENTRIES) {
+      const oldest = this.#preflightApprovals.keys().next().value
+      if (oldest !== undefined) {
+        this.#preflightApprovals.delete(oldest)
+      }
+    }
+    this.#preflightApprovals.set(toolCallId, entry)
+  }
+
+  private consumePreflightApproval(
+    toolCallId: string,
+    snapshotInput: ToolInput,
+    interceptorAskReason: string | undefined
+  ): PreflightApprovedEntry | undefined {
+    const entry = this.#preflightApprovals.get(toolCallId)
+    if (!entry) return undefined
+    this.#preflightApprovals.delete(toolCallId)
+    if (performance.now() - entry.createdAtPerf > PREFLIGHT_APPROVAL_TTL_MS) {
+      return undefined
+    }
+    if (entry.interceptorAskReason !== interceptorAskReason) {
+      return undefined
+    }
+    if (entry.deniedReadPaths !== this.#options.deniedReadPaths) {
+      return undefined
+    }
+    if (!jsonValuesEqual(snapshotInput, entry.snapshotInput)) {
+      return undefined
+    }
+    return entry
   }
 
   get cwd(): string {
@@ -546,7 +587,8 @@ class ToolRegistry {
       this.#cwd,
       [...this.#tools.values()],
       { ...this.#options, deniedReadPaths },
-      this.#classifierDenials
+      this.#classifierDenials,
+      this.#classifierVerdicts
     )
   }
 
@@ -708,7 +750,19 @@ class ToolRegistry {
     const blocked = toolPolicyBlockReason(snapshot.toolName, operation, target, this.#options)
     if (blocked) return { status: 'block', snapshot, reason: blocked, errorKind: 'denied' }
 
+    const cacheAllowedPreflight = (): void => {
+      this.recordPreflightApproval(call.toolCallId, {
+        snapshotInput: snapshot.input,
+        interceptorAskReason,
+        deniedReadPaths: this.#options.deniedReadPaths,
+        prepared,
+        target,
+        createdAtPerf: performance.now()
+      })
+    }
+
     if (canAutoApprove(operation, target, this.#options, interceptorAskReason)) {
+      cacheAllowedPreflight()
       return {
         status: 'allow',
         snapshot,
@@ -727,6 +781,7 @@ class ToolRegistry {
         target
       )
       if (matchedRule) {
+        cacheAllowedPreflight()
         return {
           status: 'allow',
           snapshot,
@@ -746,6 +801,7 @@ class ToolRegistry {
         this.#options
       )
       if (matchedGrant) {
+        cacheAllowedPreflight()
         return {
           status: 'allow',
           snapshot,
@@ -768,7 +824,8 @@ class ToolRegistry {
         // A preview is not an execution decision. Only dispatch writes an audit record.
         options: { ...this.#options, onAuthorizationDecision: undefined },
         hookAskReason: interceptorAskReason,
-        fallbackClassifierDenials: this.#classifierDenials
+        fallbackClassifierDenials: this.#classifierDenials,
+        fallbackClassifierVerdicts: this.#classifierVerdicts
       })
     } catch (error) {
       if (signal.aborted) throw error
@@ -780,6 +837,7 @@ class ToolRegistry {
       return { status: 'block', snapshot, reason: error.message, errorKind: error.errorKind }
     }
     if (review.kind === 'approved') {
+      cacheAllowedPreflight()
       return { status: 'allow', snapshot, operation, prepared, decision: 'auto_approved' }
     }
     const { reason, classifierVerdict } = review
@@ -835,7 +893,13 @@ class ToolRegistry {
     toolOverrides?: readonly RegisteredAgentTool[]
   ): ToolRegistry {
     const filtered = this.selectTools(names, toolOverrides)
-    return new ToolRegistry(this.#cwd, filtered, this.#options, this.#classifierDenials)
+    return new ToolRegistry(
+      this.#cwd,
+      filtered,
+      this.#options,
+      this.#classifierDenials,
+      this.#classifierVerdicts
+    )
   }
 
   private selectTools(
@@ -1003,8 +1067,17 @@ class ToolRegistry {
     const childClassifierDenials = enforceChildIsolation
       ? new Map<string, string>()
       : this.#classifierDenials
+    const childClassifierVerdicts = enforceChildIsolation
+      ? new Map<string, CachedClassifierVerdict>()
+      : this.#classifierVerdicts
 
-    return new ToolRegistry(childCwd, tools, childOptions, childClassifierDenials)
+    return new ToolRegistry(
+      childCwd,
+      tools,
+      childOptions,
+      childClassifierDenials,
+      childClassifierVerdicts
+    )
   }
 
   async execute(
@@ -1169,8 +1242,26 @@ class ToolRegistry {
     }
 
     try {
-      const prepared = await tool.prepare(snapshot.input, prepareContext)
+      const preflightEntry =
+        approvedInput === undefined
+          ? this.consumePreflightApproval(call.toolCallId, snapshot.input, interceptorAskReason)
+          : undefined
+      const prepared =
+        preflightEntry !== undefined
+          ? preflightEntry.prepared
+          : await tool.prepare(snapshot.input, prepareContext)
       try {
+        if (preflightEntry?.target !== undefined) {
+          try {
+            await preflightEntry.target.revalidate()
+          } catch (error) {
+            throw new ToolPermissionDeniedError(
+              error instanceof Error
+                ? error.message
+                : 'The file target changed between preflight and execution.'
+            )
+          }
+        }
         const auth = await authorizeTool(
           snapshot,
           this.#cwd,
@@ -1178,7 +1269,10 @@ class ToolRegistry {
           prepared.operation,
           permissionOptions,
           interceptorAskReason,
-          this.#classifierDenials
+          this.#classifierDenials,
+          undefined,
+          this.#classifierVerdicts,
+          preflightEntry?.target
         )
         signal.throwIfAborted()
         if (auth.modifiedInput !== undefined) {
@@ -1210,13 +1304,19 @@ class ToolRegistry {
           const modifiedPreparation: ToolPreparation = {
             snapshot: modifiedSnapshot,
             prepared: rePrepared,
+            executionContext: prepareContext,
             interceptorAskReason
           }
           if (executionGrant !== undefined) modifiedPreparation.executionGrant = executionGrant
           return modifiedPreparation
         }
         const executionGrant = deriveExecutionGrant(prepared.operation, permissionOptions)
-        const preparation: ToolPreparation = { snapshot, prepared, interceptorAskReason }
+        const preparation: ToolPreparation = {
+          snapshot,
+          prepared,
+          executionContext: prepareContext,
+          interceptorAskReason
+        }
         if (executionGrant !== undefined) preparation.executionGrant = executionGrant
         return preparation
       } catch (error) {
@@ -1262,7 +1362,10 @@ class ToolRegistry {
 
     callbacks?.onExecutionStarted?.(preparation.snapshot, Date.now())
     try {
-      const output = await preparation.prepared.execute(preparation.executionGrant)
+      const output = await preparation.prepared.execute(
+        preparation.executionGrant,
+        preparation.executionContext
+      )
       const outcome: ToolExecutionOutcome = {
         result: {
           type: 'tool-result',

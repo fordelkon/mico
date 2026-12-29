@@ -22,6 +22,30 @@ type BashCommandClassification = {
   matchedRule?: string
 }
 
+type BashNetworkDirection = 'inbound' | 'outbound' | 'both' | 'none'
+
+type CanonicalApprovalCommandKey =
+  | { readonly kind: 'argv'; readonly executable: string; readonly argv: readonly string[] }
+  | { readonly kind: 'script'; readonly shellMode: string; readonly script: string }
+
+type PrecomputedShellCommandFacts = {
+  readonly raw: string
+  readonly trimmed: string
+  readonly isReadOnly: boolean
+  readonly isDestructive: boolean
+  readonly isZeroLocalRead: boolean
+  readonly hasMaskedExitCode: boolean
+  readonly isVerificationSuite: boolean
+  readonly networkDirection: BashNetworkDirection
+  readonly simpleTokens: readonly string[] | null
+  readonly strictSimpleTokens: readonly string[] | null
+  readonly normalizedGrantPrefix: string | null
+  readonly canonicalApprovalKey: CanonicalApprovalCommandKey
+  readonly gitSubcommands: readonly string[]
+  readonly isPureGitCommand: boolean
+  readonly gitHasPathOverride: boolean
+}
+
 type ToolInput = JsonObject
 
 /** Authorized execution privileges granted by `ToolRegistry` strictly after permission checks pass. */
@@ -41,6 +65,7 @@ type ToolOperation =
       requiresSandboxForAutoApproval?: boolean
       gitWriteScope?: GitWriteScope
       gitRemote?: boolean
+      analyzed?: PrecomputedShellCommandFacts
     }
   | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']>; schemaDigest?: string }
   | { kind: 'memory-write'; scope: 'user' | 'project' }
@@ -51,7 +76,10 @@ export type {
   ActiveBashSandbox,
   BashCommandClassification,
   BashCommandIntent,
+  BashNetworkDirection,
+  CanonicalApprovalCommandKey,
   GitWriteScope,
+  PrecomputedShellCommandFacts,
   ToolExecutionGrant,
   ToolInput,
   ToolOperation

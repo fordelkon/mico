@@ -3,7 +3,7 @@ import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers
 import type { CodeModeNamespace } from '@mico/protocol'
 
 import * as z from 'zod'
-import { toToolOutputJsonSchema } from '../governance/sandbox/code-mode/schema-to-ts'
+import { toToolOutputJsonSchema as buildRawToolOutputJsonSchema } from '../governance/sandbox/code-mode/schema-to-ts'
 import type {
   BashCommandClassification,
   BashCommandIntent,
@@ -12,6 +12,7 @@ import type {
   ToolInput,
   ToolOperation
 } from '../ports/tool-contract'
+import { freezeInput, isDeepFrozenInput } from './execution/interceptors'
 
 const MAX_READ_BYTES = 256 * 1024
 const MAX_READ_LINES = 2_000
@@ -20,6 +21,10 @@ const MAX_BASH_OUTPUT_BYTES = 256 * 1024
 const DEFAULT_BASH_TIMEOUT_MS = 120_000
 // Bounds model history without changing complete tool results or persisted traces.
 const MAX_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
+
+const JsonSchemaObjectValidator = z.record(z.string(), z.json())
+const providerInputSchemaCache = new WeakMap<z.ZodType, JsonObject>()
+const toolOutputSchemaCache = new WeakMap<z.ZodType, JsonObject>()
 
 /** A bounded, in-progress fragment suitable for the chat's live tool output. */
 type ToolOutputDelta = {
@@ -86,7 +91,7 @@ class ToolExecutionFailureError extends Error {
 /** A semantic rejection with a model-facing hint for recovering on retry. */
 type ToolValidationFailure = { message: string }
 /**
- * A tool in the Claude Code shape: one Zod schema generates both the provider
+ * A tool in the Claude Code pattern: one Zod schema generates both the provider
  * JSON Schema and the runtime validation, safety is declared per invocation
  * (the parsed input, not just the tool), and semantic checks are layered above
  * schema conformance.
@@ -130,9 +135,12 @@ type AgentToolDefinition<Input, Output = JsonValue> = Omit<
 
 // Fail closed: an unannotated tool runs serially and requires approval.
 // A missing annotation costs performance, never safety.
+const DEFAULT_CONCURRENCY_SAFE = (): boolean => false
+const DEFAULT_OPERATION = (): ToolOperation => ({ kind: 'unknown' })
+
 const SAFE_DEFAULTS = {
-  isConcurrencySafe: () => false,
-  operation: (): ToolOperation => ({ kind: 'unknown' })
+  isConcurrencySafe: DEFAULT_CONCURRENCY_SAFE,
+  operation: DEFAULT_OPERATION
 }
 
 function defineAgentTool<Input, Output = JsonValue>(
@@ -142,15 +150,27 @@ function defineAgentTool<Input, Output = JsonValue>(
 }
 
 /**
- * Projects the Zod schema onto the provider-facing JSON Schema. The `$schema`
- * key is stripped so the payload stays a plain object like the provider APIs
- * expect; refinements are intentionally unrepresented (runtime validation owns
- * them).
+ * Projects the Zod schema onto a deep-frozen, WeakMap-cached provider-facing JSON Schema.
+ * The `$schema` key is stripped so the payload stays a plain object like the provider APIs
+ * expect; refinements are intentionally unrepresented (runtime validation owns them).
  */
 function toProviderInputSchema<Input>(schema: z.ZodType<Input>): JsonObject {
+  const cached = providerInputSchemaCache.get(schema)
+  if (cached !== undefined) return cached
   const { $schema: _omitted, ...jsonSchema } = z.toJSONSchema(schema, { io: 'input' })
-  // SAFETY: z.record(z.string(), z.json()) parsed every value as JSON before this boundary.
-  return z.record(z.string(), z.json()).parse(jsonSchema) as JsonObject
+  // SAFETY: JsonSchemaObjectValidator parsed every value as JSON before deep-freezing.
+  const frozen = freezeInput(JsonSchemaObjectValidator.parse(jsonSchema) as JsonObject)
+  providerInputSchemaCache.set(schema, frozen)
+  return frozen
+}
+
+/** Projects a registered output contract onto a deep-frozen, WeakMap-cached JSON Schema. */
+function toToolOutputJsonSchema<Output>(schema: z.ZodType<Output>): JsonObject {
+  const cached = toolOutputSchemaCache.get(schema)
+  if (cached !== undefined) return cached
+  const frozen = freezeInput(buildRawToolOutputJsonSchema(schema))
+  toolOutputSchemaCache.set(schema, frozen)
+  return frozen
 }
 
 function emitToolOutputDelta(context: ToolExecutionContext, delta: ToolOutputDelta): void {
@@ -178,13 +198,61 @@ type RegisteredAgentTool = {
     context: ToolExecutionContext
   ) => Promise<{
     operation: ToolOperation
-    execute: (grant?: ToolExecutionGrant) => Promise<ToolExecutionResult>
+    execute: (
+      grant?: ToolExecutionGrant,
+      executionContext?: ToolExecutionContext
+    ) => Promise<ToolExecutionResult>
   }>
 }
+
+type CachedToolInputParse<Parsed> =
+  | { readonly kind: 'parsed'; readonly result: z.ZodSafeParseResult<Parsed> }
+  | { readonly kind: 'prepare_error'; readonly message: string }
 
 function registerTool<Input, Output = JsonValue>(
   tool: AgentTool<Input, Output>
 ): RegisteredAgentTool {
+  const hasCustomConcurrencyCheck = tool.isConcurrencySafe !== DEFAULT_CONCURRENCY_SAFE
+  const parsedFrozenInputCache = new WeakMap<ToolInput, CachedToolInputParse<Input>>()
+
+  const parseRawInput = (input: ToolInput, consumeCache: boolean): CachedToolInputParse<Input> => {
+    const cacheable = isDeepFrozenInput(input)
+    if (cacheable) {
+      const cached = parsedFrozenInputCache.get(input)
+      if (cached !== undefined) {
+        if (consumeCache) {
+          parsedFrozenInputCache.delete(input)
+        }
+        return cached
+      }
+    }
+
+    let normalized = input
+    if (tool.prepareArguments) {
+      try {
+        normalized = tool.prepareArguments(input)
+      } catch (error) {
+        const failure: CachedToolInputParse<Input> = {
+          kind: 'prepare_error',
+          message: error instanceof Error ? error.message : 'Invalid tool input.'
+        }
+        if (cacheable && !consumeCache) {
+          parsedFrozenInputCache.set(input, failure)
+        }
+        return failure
+      }
+    }
+
+    const entry: CachedToolInputParse<Input> = {
+      kind: 'parsed',
+      result: tool.inputSchema.safeParse(normalized)
+    }
+    if (cacheable && !consumeCache) {
+      parsedFrozenInputCache.set(input, entry)
+    }
+    return entry
+  }
+
   const registered: RegisteredAgentTool = {
     maxHistoryOutputBytes: tool.maxHistoryOutputBytes ?? MAX_TOOL_RESULT_HISTORY_BYTES,
     definition: {
@@ -193,11 +261,11 @@ function registerTool<Input, Output = JsonValue>(
       inputSchema: toProviderInputSchema(tool.inputSchema)
     },
     isConcurrencySafe(input) {
+      if (!hasCustomConcurrencyCheck) return false
       try {
-        const normalized = tool.prepareArguments ? tool.prepareArguments(input) : input
-        const parsed = tool.inputSchema.safeParse(normalized)
-        if (!parsed.success) return false
-        return tool.isConcurrencySafe(parsed.data)
+        const entry = parseRawInput(input, false)
+        if (entry.kind === 'prepare_error' || !entry.result.success) return false
+        return tool.isConcurrencySafe(entry.result.data)
       } catch {
         // If preparation or classification throws (e.g. an unparseable command string),
         // treat as not concurrency-safe to be conservative.
@@ -205,17 +273,11 @@ function registerTool<Input, Output = JsonValue>(
       }
     },
     async prepare(input, context) {
-      let normalized = input
-      if (tool.prepareArguments) {
-        try {
-          normalized = tool.prepareArguments(input)
-        } catch (error) {
-          throw new ToolValidationError(
-            error instanceof Error ? error.message : 'Invalid tool input.'
-          )
-        }
+      const entry = parseRawInput(input, true)
+      if (entry.kind === 'prepare_error') {
+        throw new ToolValidationError(entry.message)
       }
-      const parsed = tool.inputSchema.safeParse(normalized)
+      const parsed = entry.result
       if (!parsed.success) {
         const issues = parsed.error.issues
           .slice(0, 3)
@@ -246,11 +308,13 @@ function registerTool<Input, Output = JsonValue>(
       }
       return {
         operation,
-        execute: (grant) =>
-          tool.execute(
+        execute: (grant, executionContext) => {
+          const activeContext = executionContext ?? context
+          return tool.execute(
             parsed.data,
-            grant !== undefined ? { ...context, executionGrant: grant } : context
+            grant !== undefined ? { ...activeContext, executionGrant: grant } : activeContext
           )
+        }
       }
     }
   }

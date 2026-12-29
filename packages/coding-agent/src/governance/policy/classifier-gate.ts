@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { ToolCall } from '@mico/agent-core'
 import {
   ToolPermissionClassifierVerdictSchema,
@@ -5,10 +7,21 @@ import {
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
-import type { ToolOperation } from '../../ports/tool-contract'
+import type { ToolInput, ToolOperation } from '../../ports/tool-contract'
 import type { WorkspacePath } from '../../workspace/fs/path-policy'
-import { classifyBashCommandIntent } from '../shell'
-import { buildAuditRecord, emitAuthorizationDecision } from './approval-format'
+import { analyzeShellCommand } from '../shell'
+import {
+  buildAuditRecord,
+  canonicalizeJson,
+  computeToolInputSha256,
+  emitAuthorizationDecision
+} from './approval-format'
+import {
+  attachPrefetchedClassifierContext,
+  resolveClassifierWatermark,
+  type ResolvedClassifierWatermark
+} from './auto-classifier/classifier'
+import { formatOperationSummary } from './auto-classifier/prompt-builder'
 import {
   canDelegateToClassifier,
   resolveApprovalMode,
@@ -24,6 +37,7 @@ import {
 
 const NonEmptyStringSchema = z.string().min(1)
 const DEFAULT_CLASSIFIER_TIMEOUT_MS = 15_000
+const MAX_CLASSIFIER_VERDICT_CACHE_ENTRIES = 256
 
 const PermissionClassificationVerdictSchema = z.discriminatedUnion('decision', [
   z.object({
@@ -42,6 +56,19 @@ const PermissionClassificationVerdictSchema = z.discriminatedUnion('decision', [
   })
 ])
 
+type CachedClassifierVerdict =
+  | {
+      readonly decision: 'allow'
+      readonly rationale?: string
+    }
+  | {
+      readonly decision: 'deny'
+      readonly reason: string
+      readonly rationale?: string
+    }
+
+type ClassifierVerdictCache = Map<string, CachedClassifierVerdict>
+
 type ClassifierGateInput = {
   readonly call: ToolCall
   readonly cwd: string
@@ -53,6 +80,7 @@ type ClassifierGateInput = {
   readonly argsSha256?: string
   readonly requestKey: string
   readonly classifierDenialCache: Map<string, string> | undefined
+  readonly classifierVerdictCache?: ClassifierVerdictCache
   readonly alreadyUserDeniedThisTurn: boolean
   readonly hookAskReason?: string
 }
@@ -142,10 +170,113 @@ async function runClassifierWithTimeout(
 function isCommandDangerousByInput(call: ToolCall, operation: ToolOperation): boolean {
   if (operation.kind !== 'command') return false
   if (operation.intent === 'dangerous') return true
+  if (operation.analyzed !== undefined) {
+    return (
+      !operation.analyzed.isReadOnly &&
+      analyzeShellCommand(operation.analyzed.raw).intentResult.intent === 'dangerous'
+    )
+  }
   const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
   return (
-    parsedCommand.success && classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous'
+    parsedCommand.success &&
+    analyzeShellCommand(parsedCommand.data).intentResult.intent === 'dangerous'
   )
+}
+
+function computeCanonicalArgsCacheDigest(
+  call: ToolCall,
+  operation: ToolOperation,
+  argsSha256: string | undefined
+): string {
+  if (operation.kind === 'command') {
+    const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
+    if (parsedCommand.success) {
+      const analyzed = operation.analyzed ?? analyzeShellCommand(parsedCommand.data)
+      const restInput: ToolInput = {}
+      let hasExtraKeys = false
+      for (const [key, value] of Object.entries(call.input)) {
+        if (key === 'command') continue
+        restInput[key] = value
+        hasExtraKeys = true
+      }
+      const key = analyzed.canonicalApprovalKey
+      const hash = createHash('sha256')
+      if (key.kind === 'argv') {
+        hash.update(`argv:${key.executable}\0${key.argv.join('\0')}`)
+      } else {
+        hash.update(`script:${key.shellMode}\0${key.script}`)
+      }
+      if (hasExtraKeys) {
+        hash.update(`\0extra:${canonicalizeJson(restInput)}`)
+      }
+      return hash.digest('hex')
+    }
+  }
+  return argsSha256 ?? computeToolInputSha256(call.input)
+}
+
+function buildClassifierVerdictCacheKey(
+  contextWatermark: string,
+  input: ClassifierGateInput,
+  effectiveApprovalMode: string
+): string {
+  const { call, cwd, operation, target, options, baseReason, argsSha256, hookAskReason } = input
+  const hash = createHash('sha256')
+  hash.update(`ctx:${contextWatermark}`)
+  hash.update(
+    `\0grant:${options.grantContext?.sessionId ?? ''}|${options.grantContext?.branchId ?? ''}`
+  )
+  hash.update(`\0mode:${options.approvalMode ?? 'implicit'}|${effectiveApprovalMode}`)
+  const effectiveSandbox = resolveEffectiveBashSandbox(options) ?? 'none'
+  const posture = options.sandboxPosture
+  hash.update(
+    `\0sb:${effectiveSandbox}|${posture?.mode ?? ''}|${posture?.engine ?? ''}|${posture?.networkPolicy ?? ''}|${String(posture?.inWorktree ?? '')}|${(posture?.allowlistDomains ?? []).join(',')}`
+  )
+  hash.update(
+    `\0flags:${String(options.protectSensitiveReads === true)}|${String(options.blockDangerousCommands === true)}|${(options.deniedReadPaths ?? []).join('\0')}`
+  )
+  hash.update(`\0taintHook:${hookAskReason ?? ''}\0reason:${baseReason}`)
+  hash.update(`\0cwd:${cwd}\0tool:${call.toolName}\0op:${formatOperationSummary(operation)}`)
+  if (target) {
+    hash.update(
+      `\0target:${target.canonical}|${target.protectionTier}|${String(target.isProtected)}|${String(target.isSensitiveCredential)}|${String(target.isHardLocked)}|${String(target.isDeniedRead)}`
+    )
+  }
+  if (operation.kind === 'mcp') {
+    const schemaDigest = (operation.schemaDigest ?? operation.server.schemaDigest)?.trim() ?? ''
+    hash.update(`\0mcp:${operation.server.serverId}|${operation.server.target}|${schemaDigest}`)
+  }
+  hash.update(`\0args:${computeCanonicalArgsCacheDigest(call, operation, argsSha256)}`)
+  return hash.digest('hex')
+}
+
+function getCachedClassifierVerdict(
+  cache: ClassifierVerdictCache | undefined,
+  key: string | undefined
+): CachedClassifierVerdict | undefined {
+  if (!cache || !key) return undefined
+  const existing = cache.get(key)
+  if (existing === undefined) return undefined
+  cache.delete(key)
+  cache.set(key, existing)
+  return existing
+}
+
+function storeCachedClassifierVerdict(
+  cache: ClassifierVerdictCache | undefined,
+  key: string | undefined,
+  verdict: CachedClassifierVerdict
+): void {
+  if (!cache || !key) return
+  if (cache.has(key)) {
+    cache.delete(key)
+  } else if (cache.size >= MAX_CLASSIFIER_VERDICT_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+  cache.set(key, verdict)
 }
 
 async function evaluatePermissionClassifier(
@@ -162,6 +293,7 @@ async function evaluatePermissionClassifier(
     argsSha256,
     requestKey,
     classifierDenialCache,
+    classifierVerdictCache,
     alreadyUserDeniedThisTurn,
     hookAskReason
   } = input
@@ -194,9 +326,85 @@ async function evaluatePermissionClassifier(
     return { kind: 'proceed', reason: baseReason }
   }
 
+  const classify = options.classifyPermission
+  let verdictCacheKey: string | undefined
+  let prefetchedContext:
+    | Extract<ResolvedClassifierWatermark, { kind: 'ready' }>['prefetchedContext']
+    | undefined
+
+  if (classifierVerdictCache !== undefined) {
+    const watermarkResult = await resolveClassifierWatermark(classify, signal)
+    if (signal.aborted) {
+      emitAuthorizationDecision(
+        options,
+        buildAuditRecord(call, operation, options, {
+          decision: 'approval_cancelled',
+          reason: `Approval cancelled for ${call.toolName}.`,
+          argsSha256,
+          approvalMode: effectiveApprovalMode
+        })
+      )
+      signal.throwIfAborted()
+    }
+    if (watermarkResult.kind === 'ready') {
+      prefetchedContext = watermarkResult.prefetchedContext
+      verdictCacheKey = buildClassifierVerdictCacheKey(
+        watermarkResult.watermark,
+        input,
+        effectiveApprovalMode
+      )
+      const cachedVerdict = getCachedClassifierVerdict(classifierVerdictCache, verdictCacheKey)
+      if (cachedVerdict !== undefined) {
+        if (cachedVerdict.decision === 'allow') {
+          try {
+            await target?.revalidate()
+          } catch (error) {
+            throw new ToolPermissionDeniedError(
+              error instanceof Error
+                ? error.message
+                : 'The file target changed while waiting for permission classification.'
+            )
+          }
+          const rationale = cachedVerdict.rationale?.trim()
+          const auditReason = rationale
+            ? `classifier: ${rationale}`
+            : `classifier: Approved ${call.toolName} by permission classifier.`
+          emitAuthorizationDecision(
+            options,
+            buildAuditRecord(call, operation, options, {
+              decision: 'auto_approved',
+              reason: auditReason,
+              argsSha256,
+              approvalMode: effectiveApprovalMode
+            })
+          )
+          return { kind: 'approved' }
+        }
+        const denyReason = cachedVerdict.reason.trim()
+        const rationale = cachedVerdict.rationale?.trim()
+        const auditReason = rationale
+          ? `classifier: ${denyReason} (${rationale})`
+          : `classifier: ${denyReason}`
+        classifierDenialCache?.set(requestKey, denyReason)
+        emitAuthorizationDecision(
+          options,
+          buildAuditRecord(call, operation, options, {
+            decision: 'policy_blocked',
+            reason: auditReason,
+            argsSha256,
+            approvalMode: effectiveApprovalMode
+          })
+        )
+        throw new ToolClassifierBlockedError(
+          formatDenyAndContinueMessage(denyReason),
+          rationale ?? denyReason
+        )
+      }
+    }
+  }
+
   let rawVerdict: PermissionClassificationVerdict | null
   try {
-    const classify = options.classifyPermission
     rawVerdict = await runClassifierWithTimeout(
       signal,
       resolveClassifierTimeoutMs(options.classifyPermissionTimeoutMs),
@@ -228,6 +436,7 @@ async function evaluatePermissionClassifier(
         if (operation.kind === 'mcp') {
           classificationRequest.mcp = operation.server
         }
+        attachPrefetchedClassifierContext(classificationRequest, prefetchedContext)
         return classify(classificationRequest)
       }
     )
@@ -278,6 +487,13 @@ async function evaluatePermissionClassifier(
         )
       }
       const rationale = verdict.rationale?.trim()
+      if (!signal.aborted) {
+        storeCachedClassifierVerdict(
+          classifierVerdictCache,
+          verdictCacheKey,
+          rationale !== undefined ? { decision: 'allow', rationale } : { decision: 'allow' }
+        )
+      }
       const auditReason = rationale
         ? `classifier: ${rationale}`
         : `classifier: Approved ${call.toolName} by permission classifier.`
@@ -300,6 +516,13 @@ async function evaluatePermissionClassifier(
         : `classifier: ${denyReason}`
       if (!signal.aborted) {
         classifierDenialCache?.set(requestKey, denyReason)
+        storeCachedClassifierVerdict(
+          classifierVerdictCache,
+          verdictCacheKey,
+          rationale !== undefined
+            ? { decision: 'deny', reason: denyReason, rationale }
+            : { decision: 'deny', reason: denyReason }
+        )
       }
       emitAuthorizationDecision(
         options,
@@ -321,4 +544,9 @@ async function evaluatePermissionClassifier(
   return { kind: 'proceed', reason: baseReason }
 }
 
-export { evaluatePermissionClassifier }
+export {
+  evaluatePermissionClassifier,
+  MAX_CLASSIFIER_VERDICT_CACHE_ENTRIES,
+  type CachedClassifierVerdict,
+  type ClassifierVerdictCache
+}
