@@ -612,9 +612,9 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     // + secretB (assistant detail) + secretC (tool descriptionPreview) = 3.
     expect(snap1.pipeline.totalRedactedSecrets).toBe(3)
 
-    // Rebuilding step 2 with identical part objects hits WeakMap memoization (parts aren't re-scanned).
+    // Rebuilding step 2 with identical part and tool objects hits WeakMap memoization.
     const callsAfterStep1 = redactSpy.mock.calls.length
-    buildContextProjectionSnapshot({
+    const snap2 = buildContextProjectionSnapshot({
       stepIndex: 2,
       createdAt: 1_700_000_001_000,
       userPromptText: `Use key ${secretA} to test auth.`,
@@ -639,8 +639,9 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       anchorReconcile: anchors.reconcile([...messages], toolsWithSecret, false),
       redactText: redactSpy
     })
-    // Step 2 only redacts userPromptPreview + 2 details + 1 tool description (4 calls), skipping both parts!
-    expect(redactSpy.mock.calls.length - callsAfterStep1).toBe(4)
+    // Step 2 only redacts userPromptPreview + 2 details (3 calls), skipping both parts and unchanged tool descriptions while preserving exact redacted counts.
+    expect(redactSpy.mock.calls.length - callsAfterStep1).toBe(3)
+    expect(snap2.pipeline.totalRedactedSecrets).toBe(3)
   })
 
   it('user runs range folds, sawtooth latches, and previews when preparing turns, then provenance distinguishes latched vs new transforms', () => {

@@ -245,10 +245,17 @@ interface ArchiveWritesOptions {
   onArchivedMessageIndex?: (messageIndex: number) => void
 }
 
+interface CachedArchivedCallPart {
+  readonly rawArgumentsJson: string
+  readonly handle: string
+  readonly part: ChatProviderToolCallPart
+}
+
 /** Index original journal strings by content. Provider call IDs can repeat across steps. */
 class TurnObservations {
   readonly #backingStore?: ObservationBackingStore
   readonly #hashes = new WeakMap<Observation, string>()
+  readonly #archivedCallParts = new WeakMap<ChatProviderToolCallPart, CachedArchivedCallPart>()
   readonly #outputs = new Map<string, string>()
   readonly #meta = new Map<string, ObservationStoreMeta>()
   readonly #persistedHandles = new Set<string>()
@@ -422,6 +429,23 @@ class TurnObservations {
         if (part.toolName !== 'Write' && part.toolName !== 'Edit') return part
         const handle = this.#hash(part, part.argumentsJson)
         if (!this.isWriteArchived(part.toolCallId, handle)) return part
+        const cached = this.#archivedCallParts.get(part)
+        if (
+          cached !== undefined &&
+          cached.rawArgumentsJson === part.argumentsJson &&
+          cached.handle === handle &&
+          cached.part.toolCallId === part.toolCallId &&
+          cached.part.toolName === part.toolName
+        ) {
+          this.#store(part, part.argumentsJson, {
+            toolName: part.toolName,
+            toolCallId: part.toolCallId,
+            kind: 'tool_input'
+          })
+          changed = true
+          applied += 1
+          return cached.part
+        }
         const filePath = parseWriteFilePath(part.argumentsJson)
         if (!filePath) return part
         this.#store(part, part.argumentsJson, {
@@ -433,9 +457,15 @@ class TurnObservations {
           file_path: filePath,
           archivedArguments: `ReadToolResult handle=${handle}`
         })
+        const archivedPart: ChatProviderToolCallPart = { ...part, argumentsJson }
+        this.#archivedCallParts.set(part, {
+          rawArgumentsJson: part.argumentsJson,
+          handle,
+          part: archivedPart
+        })
         changed = true
         applied += 1
-        return { ...part, argumentsJson }
+        return archivedPart
       })
       if (changed) {
         messages[i] = { ...message, parts }
@@ -748,7 +778,13 @@ class TurnObservations {
         this.latchArchivedWrite(part.toolCallId, handle)
         deficit -= saved
         count += 1
-        return { ...part, argumentsJson }
+        const archivedPart: ChatProviderToolCallPart = { ...part, argumentsJson }
+        this.#archivedCallParts.set(part, {
+          rawArgumentsJson: part.argumentsJson,
+          handle,
+          part: archivedPart
+        })
+        return archivedPart
       })
       if (parts.some((part, index) => part !== message.parts[index])) {
         messages[i] = { ...message, parts }

@@ -27,6 +27,40 @@ interface ShortenedToolResult {
   readonly detail: string
 }
 
+const MAX_BUDGET_CACHE_ENTRIES_PER_PART = 8
+
+interface CachedRenderedToolResult {
+  readonly rawOutput: string
+  readonly toolName: string
+  readonly isError: boolean | undefined
+  readonly part: ChatProviderToolResultPart
+  readonly crusher?: ShortenCrusherKind
+  readonly detail?: string
+}
+
+const renderedToolResultCache = new WeakMap<
+  ChatProviderToolResultPart,
+  Map<string, CachedRenderedToolResult>
+>()
+
+function storeCachedRenderedToolResult(
+  result: ChatProviderToolResultPart,
+  cacheKey: string,
+  entry: CachedRenderedToolResult
+): ChatProviderToolResultPart {
+  let perPart = renderedToolResultCache.get(result)
+  if (!perPart) {
+    perPart = new Map<string, CachedRenderedToolResult>()
+    renderedToolResultCache.set(result, perPart)
+  }
+  if (perPart.size >= MAX_BUDGET_CACHE_ENTRIES_PER_PART && !perPart.has(cacheKey)) {
+    const oldest = perPart.keys().next().value
+    if (oldest !== undefined) perPart.delete(oldest)
+  }
+  perPart.set(cacheKey, entry)
+  return entry.part
+}
+
 function classifyLogCrusherDetail(crushedLog: string): string {
   if (crushedLog.includes('[Crushed unified diff')) {
     return 'Unified diff crushed preserving headers & hunks'
@@ -146,37 +180,100 @@ function renderToolResultAtBudget(
 ): ChatProviderToolResultPart {
   const size = Buffer.byteLength(result.output)
   if (size <= budget) return result
+
+  const cacheKey = `${budget}\0${handle ?? ''}`
+  const cached = renderedToolResultCache.get(result)?.get(cacheKey)
+  if (
+    cached !== undefined &&
+    cached.rawOutput === result.output &&
+    cached.toolName === result.toolName &&
+    cached.isError === result.isError
+  ) {
+    if (cached.crusher !== undefined && cached.detail !== undefined) {
+      onCrushed?.(cached.crusher, cached.detail)
+    }
+    return cached.part
+  }
+
   if (!result.isError) {
     if (result.toolName === 'ReadToolResult') {
       const preview = pagePreview(result)
       if (preview) {
         const rendered = preview(budget)
-        if (rendered !== result) {
+        const changed = rendered !== result
+        if (changed) {
           onCrushed?.('page_preview', 'ReadToolResult JSON page preview')
         }
-        return rendered
+        const entry: CachedRenderedToolResult = changed
+          ? {
+              rawOutput: result.output,
+              toolName: result.toolName,
+              isError: result.isError,
+              part: rendered,
+              crusher: 'page_preview',
+              detail: 'ReadToolResult JSON page preview'
+            }
+          : {
+              rawOutput: result.output,
+              toolName: result.toolName,
+              isError: result.isError,
+              part: rendered
+            }
+        return storeCachedRenderedToolResult(result, cacheKey, entry)
       }
     } else {
       const preview = searchPreview(result)
       if (preview) {
         const rendered = preview(budget)
-        if (rendered !== result) {
-          onCrushed?.('search_preview', `${result.toolName} whole-entry JSON preview`)
+        const changed = rendered !== result
+        const detail = `${result.toolName} whole-entry JSON preview`
+        if (changed) {
+          onCrushed?.('search_preview', detail)
         }
-        return rendered
+        const entry: CachedRenderedToolResult = changed
+          ? {
+              rawOutput: result.output,
+              toolName: result.toolName,
+              isError: result.isError,
+              part: rendered,
+              crusher: 'search_preview',
+              detail
+            }
+          : {
+              rawOutput: result.output,
+              toolName: result.toolName,
+              isError: result.isError,
+              part: rendered
+            }
+        return storeCachedRenderedToolResult(result, cacheKey, entry)
       }
     }
   }
   if (result.toolName === 'DelegateResearch' && !result.isError) {
     const preview = researchPreview(result)?.(Math.floor(budget / 8))
     if (preview && Buffer.byteLength(preview.output) <= budget) {
-      onCrushed?.('research_preview', 'DelegateResearch per-task report preview')
-      return preview
+      const detail = 'DelegateResearch per-task report preview'
+      onCrushed?.('research_preview', detail)
+      return storeCachedRenderedToolResult(result, cacheKey, {
+        rawOutput: result.output,
+        toolName: result.toolName,
+        isError: result.isError,
+        part: preview,
+        crusher: 'research_preview',
+        detail
+      })
     }
   }
   const shortened = shortenToolResultWithKind(result, budget, handle)
   onCrushed?.(shortened.crusher, shortened.detail)
-  return shortened.part
+  return storeCachedRenderedToolResult(result, cacheKey, {
+    rawOutput: result.output,
+    toolName: result.toolName,
+    isError: result.isError,
+    part: shortened.part,
+    crusher: shortened.crusher,
+    detail: shortened.detail
+  })
 }
 
 export type { ShortenCrusherKind, ShortenedToolResult }

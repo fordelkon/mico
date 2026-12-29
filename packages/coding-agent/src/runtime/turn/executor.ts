@@ -23,7 +23,10 @@ import {
   type ExtensionRunner
 } from '../../extensions'
 import { findSafeCutPoint } from '../../context/compaction/cut-point'
-import { estimatePreparedContextTokens } from '../../context/context-estimator'
+import {
+  estimatePreparedContextTokens,
+  TOKEN_CALIBRATION_MAX_FACTOR
+} from '../../context/context-estimator'
 import { getMessageText, toProviderCheckpointContext } from '../../context/provider-messages'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
 import { resolveTransformedBoundary, type StepPrepareDiagnostics } from './context'
@@ -370,6 +373,10 @@ class TurnExecutor {
       let extensionPrefixMessages: ChatProviderMessage[] = []
       let midTurnCompacted = false
       let repairingResponse = false
+      let lastPreparedEstimatedTokens: number | undefined
+      let lastPreparedApplicationBudget: number | undefined
+      let lastPreparedHistoryLength = 0
+      let lastPreparedToolsAllowed: boolean | undefined
       const effectiveValidateResponse =
         hooks?.validateResponse ?? policy?.validateResponse ?? this.validateResponse
       const injectedContinuationPrompts = new Set<string>()
@@ -495,6 +502,10 @@ class TurnExecutor {
             diagnostics
           )
           const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
+          lastPreparedEstimatedTokens = estimatedInputTokens
+          lastPreparedApplicationBudget = applicationInputBudgetTokens
+          lastPreparedHistoryLength = history.length
+          lastPreparedToolsAllowed = toolsAllowed
           if (
             applicationInputBudgetTokens &&
             estimatedInputTokens >= Math.floor(applicationInputBudgetTokens * 0.85)
@@ -605,6 +616,28 @@ class TurnExecutor {
           !history.some((message) => message.role === 'tool')
         ) {
           return undefined
+        }
+        if (
+          !extensionRunner &&
+          stepBoundary === undefined &&
+          lastPreparedApplicationBudget !== undefined &&
+          lastPreparedApplicationBudget > 0 &&
+          lastPreparedEstimatedTokens !== undefined &&
+          lastPreparedToolsAllowed === toolsAllowed &&
+          history.length >= lastPreparedHistoryLength
+        ) {
+          const addedMessages = history.slice(lastPreparedHistoryLength)
+          const addedRawTokens =
+            addedMessages.length > 0
+              ? estimatePreparedContextTokens(addedMessages).estimatedInputTokens
+              : 0
+          const upperBoundTokens =
+            lastPreparedEstimatedTokens +
+            Math.ceil(addedRawTokens * TOKEN_CALIBRATION_MAX_FACTOR) +
+            2_048
+          if (upperBoundTokens <= Math.floor(lastPreparedApplicationBudget * 0.8)) {
+            return undefined
+          }
         }
         const budgetCheck = context.estimateMidTurnBudget(
           history,

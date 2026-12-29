@@ -42,6 +42,41 @@ const LATCH_KIND_TO_TRANSFORM = {
   eviction: 'sawtooth_phase2'
 } as const satisfies Record<BudgetLatchKind, ContextProjectionTransformKind>
 
+const MAX_OVERLAY_ENTRIES_PER_PART = 4
+
+const overlayPartCache = new WeakMap<
+  ChatProviderToolResultPart,
+  Map<string, ChatProviderToolResultPart>
+>()
+
+function getMemoizedOverlayPart(
+  result: ChatProviderToolResultPart,
+  nextOutput: string
+): ChatProviderToolResultPart {
+  if (nextOutput === result.output) return result
+  let perPart = overlayPartCache.get(result)
+  if (!perPart) {
+    perPart = new Map<string, ChatProviderToolResultPart>()
+    overlayPartCache.set(result, perPart)
+  }
+  const cached = perPart.get(nextOutput)
+  if (
+    cached !== undefined &&
+    cached.toolCallId === result.toolCallId &&
+    cached.toolName === result.toolName &&
+    cached.isError === result.isError
+  ) {
+    return cached
+  }
+  if (perPart.size >= MAX_OVERLAY_ENTRIES_PER_PART && !perPart.has(nextOutput)) {
+    const oldest = perPart.keys().next().value
+    if (oldest !== undefined) perPart.delete(oldest)
+  }
+  const created: ChatProviderToolResultPart = { ...result, output: nextOutput }
+  perPart.set(nextOutput, created)
+  return created
+}
+
 function computeToolPartOccurrences(
   history: readonly ChatProviderMessage[],
   observations?: TurnObservations
@@ -201,7 +236,7 @@ function projectToolHistory(
           foldSpanKey: activeFold.spanKey,
           latchedFromPriorStep: !isNewFold
         })
-        return { ...result, output: foldedText }
+        return getMemoizedOverlayPart(result, foldedText)
       }
 
       // Stage 3: previously latched snip receipt stays monotonically collapsed.
@@ -213,7 +248,7 @@ function projectToolHistory(
           artifactHandle: observations?.index(result),
           latchedFromPriorStep: true
         })
-        return { ...result, output: latchedSnip }
+        return getMemoizedOverlayPart(result, latchedSnip)
       }
 
       let budget = limit
@@ -331,7 +366,7 @@ function projectToolHistory(
               )
               trace.recordPartTransform(index, partIndex, 'research_preview', meta)
             }
-            return preview
+            return getMemoizedOverlayPart(result, preview.output)
           }
         }
       }

@@ -100,6 +100,35 @@ interface ParsedToolHint {
   readonly displayTarget?: string
 }
 
+const EMPTY_TOOL_HINT: ParsedToolHint = {}
+
+const toolCallHintCache = new WeakMap<
+  ChatProviderToolCallPart,
+  {
+    readonly toolName: string
+    readonly argumentsJson: string
+    readonly hint: ParsedToolHint
+  }
+>()
+
+const explorationResultTokenCache = new WeakMap<
+  ChatProviderToolResultPart,
+  {
+    readonly output: string
+    readonly tokens: number
+  }
+>()
+
+function getMemoizedResultTokens(part: ChatProviderToolResultPart): number {
+  const cached = explorationResultTokenCache.get(part)
+  if (cached !== undefined && cached.output === part.output) {
+    return cached.tokens
+  }
+  const tokens = Math.max(1, estimateTextTokens(part.output))
+  explorationResultTokenCache.set(part, { output: part.output, tokens })
+  return tokens
+}
+
 function sanitizeSlug(raw: string): string {
   return raw
     .toLowerCase()
@@ -118,43 +147,66 @@ function extractBasenameWithoutExt(filePath: string): string {
 }
 
 function parseToolCallHint(call: ChatProviderToolCallPart | undefined): ParsedToolHint {
-  if (!call) return {}
+  if (!call) return EMPTY_TOOL_HINT
+  const cached = toolCallHintCache.get(call)
+  if (
+    cached !== undefined &&
+    cached.toolName === call.toolName &&
+    cached.argumentsJson === call.argumentsJson
+  ) {
+    return cached.hint
+  }
   let parsedArgs: z.infer<typeof ToolTargetHintSchema> | undefined
   try {
     const parsed = ToolTargetHintSchema.safeParse(JSON.parse(call.argumentsJson))
     if (parsed.success) parsedArgs = parsed.data
   } catch {
-    return {}
+    toolCallHintCache.set(call, {
+      toolName: call.toolName,
+      argumentsJson: call.argumentsJson,
+      hint: EMPTY_TOOL_HINT
+    })
+    return EMPTY_TOOL_HINT
   }
-  if (!parsedArgs) return {}
+  if (!parsedArgs) {
+    toolCallHintCache.set(call, {
+      toolName: call.toolName,
+      argumentsJson: call.argumentsJson,
+      hint: EMPTY_TOOL_HINT
+    })
+    return EMPTY_TOOL_HINT
+  }
 
+  let hint: ParsedToolHint = EMPTY_TOOL_HINT
   const pathLike = parsedArgs.file_path ?? parsedArgs.path
   if (pathLike) {
     const cleanPath = pathLike.replaceAll('\\', '/').replace(/^\.\//, '')
-    return {
+    hint = {
       slugCandidate: sanitizeSlug(extractBasenameWithoutExt(cleanPath)),
       displayTarget: cleanPath
     }
-  }
-  if (parsedArgs.pattern) {
-    return {
+  } else if (parsedArgs.pattern) {
+    hint = {
       slugCandidate: sanitizeSlug(call.toolName),
       displayTarget: `"${parsedArgs.pattern.slice(0, 32)}"`
     }
-  }
-  if (parsedArgs.query) {
-    return {
+  } else if (parsedArgs.query) {
+    hint = {
       slugCandidate: sanitizeSlug(parsedArgs.query),
       displayTarget: `"${parsedArgs.query.slice(0, 32)}"`
     }
-  }
-  if (parsedArgs.handle) {
-    return {
+  } else if (parsedArgs.handle) {
+    hint = {
       slugCandidate: sanitizeSlug(call.toolName),
       displayTarget: parsedArgs.handle
     }
   }
-  return {}
+  toolCallHintCache.set(call, {
+    toolName: call.toolName,
+    argumentsJson: call.argumentsJson,
+    hint
+  })
+  return hint
 }
 
 function findExcludedTrailingStartIndex(messages: readonly ChatProviderMessage[]): number {
@@ -342,7 +394,7 @@ function computeFoldableSpans(
       if (seenCallIds.has(part.toolCallId)) continue
       seenCallIds.add(part.toolCallId)
       toolCallIds.push(part.toolCallId)
-      estimatedTokens += Math.max(1, estimateTextTokens(part.output))
+      estimatedTokens += getMemoizedResultTokens(part)
     }
     if (toolCallIds.length === 0) continue
 

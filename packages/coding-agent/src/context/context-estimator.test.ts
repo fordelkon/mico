@@ -251,4 +251,66 @@ describe('estimatePreparedContextTokens', () => {
     expect(legacy.estimatedInputTokens).toBe(15)
     expect(legacy.breakdown).toBeUndefined()
   })
+
+  it('user estimates repeated parts across calibration factors when measuring context, then bucket sums stay exact', () => {
+    const sharedMessages: ChatProviderMessage[] = [
+      { role: 'system', parts: [{ type: 'text', text: 'System instructions for coding agent.' }] },
+      userMessage('Available skills:\n- code-review\n- tdd'),
+      userMessage('Inspect packages/coding-agent/src/index.ts'),
+      {
+        role: 'assistant',
+        parts: [
+          { type: 'reasoning', text: 'Checking file exports first.' },
+          {
+            type: 'tool-call',
+            toolCallId: 'call-read-1',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"packages/coding-agent/src/index.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-read-1',
+            toolName: 'Read',
+            output: 'export * from "./runtime/coding-agent"\n'.repeat(40),
+            isError: false
+          }
+        ]
+      }
+    ]
+    const toolsList: readonly ChatProviderTool[] = [
+      tool,
+      {
+        name: 'Read',
+        description: 'Read a file from disk',
+        inputSchema: {
+          type: 'object',
+          properties: { file_path: { type: 'string' }, offset: { type: 'integer' } },
+          required: ['file_path']
+        }
+      }
+    ]
+
+    const uncalibratedFirst = estimatePreparedContextTokens(sharedMessages, toolsList)
+    const highCalibrated = estimatePreparedContextTokens(sharedMessages, [...toolsList], {
+      calibrationFactor: 1.45
+    })
+    const lowCalibrated = estimatePreparedContextTokens(sharedMessages, [...toolsList], {
+      calibrationFactor: 0.65
+    })
+    const uncalibratedAfter = estimatePreparedContextTokens(sharedMessages, [...toolsList])
+
+    expect(sumBreakdown(uncalibratedFirst.breakdown!)).toBe(uncalibratedFirst.estimatedInputTokens)
+    expect(sumBreakdown(highCalibrated.breakdown!)).toBe(highCalibrated.estimatedInputTokens)
+    expect(sumBreakdown(lowCalibrated.breakdown!)).toBe(lowCalibrated.estimatedInputTokens)
+    expect(uncalibratedAfter).toEqual(uncalibratedFirst)
+    expect(highCalibrated.estimatedInputTokens).toBeGreaterThan(
+      uncalibratedFirst.estimatedInputTokens
+    )
+    expect(lowCalibrated.estimatedInputTokens).toBeLessThan(uncalibratedFirst.estimatedInputTokens)
+  })
 })

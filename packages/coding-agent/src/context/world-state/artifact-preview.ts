@@ -70,9 +70,22 @@ interface FormattedToolProjectionResult {
   readonly redactedSecretsCount: number
 }
 
+interface CachedToolProjectionMetrics {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: ChatProviderTool['inputSchema']
+  readonly fallbackTokens: number
+  readonly redactedSecretsCount: number
+  readonly descriptionPreview: string
+}
+
 const partMetricsCacheByRedactor = new WeakMap<
   RedactTextFn,
   WeakMap<MessagePart, CachedPartMetrics>
+>()
+const toolProjectionCacheByRedactor = new WeakMap<
+  RedactTextFn,
+  WeakMap<ChatProviderTool, CachedToolProjectionMetrics>
 >()
 
 function sliceUtf16Safe(text: string, maxChars: number): string {
@@ -164,6 +177,46 @@ function formatPromptPreview(userPromptText: string, redact: RedactTextFn): stri
   return formatPreviewLine(redactedPrompt.text, MAX_USER_PROMPT_PREVIEW_CHARS)
 }
 
+function getMemoizedToolProjectionMetrics(
+  tool: ChatProviderTool,
+  redact: RedactTextFn
+): CachedToolProjectionMetrics {
+  let perTool = toolProjectionCacheByRedactor.get(redact)
+  if (!perTool) {
+    perTool = new WeakMap<ChatProviderTool, CachedToolProjectionMetrics>()
+    toolProjectionCacheByRedactor.set(redact, perTool)
+  }
+  const existing = perTool.get(tool)
+  if (
+    existing !== undefined &&
+    existing.name === tool.name &&
+    existing.description === tool.description &&
+    existing.inputSchema === tool.inputSchema
+  ) {
+    return existing
+  }
+  const toolDescScanLimit = MAX_TOOL_DESCRIPTION_PREVIEW_CHARS + REDACT_SCAN_OVERHEAD_CHARS
+  const redactedDesc = redact(sliceUtf16Safe(tool.description, toolDescScanLimit))
+  const descriptionPreview = formatPreviewLine(
+    redactedDesc.text,
+    MAX_TOOL_DESCRIPTION_PREVIEW_CHARS
+  )
+  const fallbackTokens =
+    estimateTextTokens(tool.name) +
+    estimateTextTokens(tool.description) +
+    estimateTextTokens(JSON.stringify(tool.inputSchema) ?? '')
+  const computed: CachedToolProjectionMetrics = {
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+    fallbackTokens,
+    redactedSecretsCount: redactedDesc.redactedCount,
+    descriptionPreview
+  }
+  perTool.set(tool, computed)
+  return computed
+}
+
 /**
  * Pairs declared tools with their measured (or directly estimated) token counts
  * and redacts description previews so credentials inside MCP/custom tools never leak.
@@ -177,19 +230,13 @@ function formatToolProjectionEntries(
   for (const def of measurement.toolDefinitions ?? []) {
     measuredToolTokens.set(def.name, def.tokens)
   }
-  const toolDescScanLimit = MAX_TOOL_DESCRIPTION_PREVIEW_CHARS + REDACT_SCAN_OVERHEAD_CHARS
   let redactedSecretsCount = 0
   const tools: ContextProjectionTool[] = (declaredTools ?? []).map((tool) => {
-    const tokens =
-      measuredToolTokens.get(tool.name) ??
-      estimateTextTokens(tool.name) +
-        estimateTextTokens(tool.description) +
-        estimateTextTokens(JSON.stringify(tool.inputSchema) ?? '')
-    const redactedDesc = redact(sliceUtf16Safe(tool.description, toolDescScanLimit))
-    redactedSecretsCount += redactedDesc.redactedCount
-    const preview = formatPreviewLine(redactedDesc.text, MAX_TOOL_DESCRIPTION_PREVIEW_CHARS)
-    return preview
-      ? { name: tool.name, tokens, descriptionPreview: preview }
+    const cached = getMemoizedToolProjectionMetrics(tool, redact)
+    const tokens = measuredToolTokens.get(tool.name) ?? cached.fallbackTokens
+    redactedSecretsCount += cached.redactedSecretsCount
+    return cached.descriptionPreview
+      ? { name: tool.name, tokens, descriptionPreview: cached.descriptionPreview }
       : { name: tool.name, tokens }
   })
   return { tools, redactedSecretsCount }
