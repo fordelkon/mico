@@ -148,13 +148,12 @@ function formatConsoleArg(
   }
 }
 
-function marshalJsonToQuickJs(
+function marshalJsonStringToQuickJs(
   context: QuickJSContext,
   intrinsics: PristineIntrinsics,
-  value: JsonValue
+  serialized: string
 ): MarshalResult {
   try {
-    const serialized = JSON.stringify(value)
     const strHandle = context.newString(serialized)
     try {
       const parsed = context.callFunction(intrinsics.jsonParseFn, intrinsics.jsonObj, strHandle)
@@ -167,6 +166,22 @@ function marshalJsonToQuickJs(
     } finally {
       strHandle.dispose()
     }
+  } catch {
+    return {
+      ok: false,
+      error: 'Failed to marshal host response into QuickJS (memory limit exceeded).'
+    }
+  }
+}
+
+function marshalJsonToQuickJs(
+  context: QuickJSContext,
+  intrinsics: PristineIntrinsics,
+  value: JsonValue
+): MarshalResult {
+  try {
+    const serialized = JSON.stringify(value) ?? 'null'
+    return marshalJsonStringToQuickJs(context, intrinsics, serialized)
   } catch {
     return {
       ok: false,
@@ -818,6 +833,7 @@ export {
   extractJsonValue,
   installHostBindings,
   installSdkBindings,
+  marshalJsonStringToQuickJs,
   marshalJsonToQuickJs,
   type HostBindingCallbacks,
   type SdkBindingCallbacks

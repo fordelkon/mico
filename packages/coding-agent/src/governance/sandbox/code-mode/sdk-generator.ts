@@ -86,9 +86,17 @@ const RESERVED_TS_KEYWORDS = new Set([
 
 const AGENT_OPS: readonly CodeModeAgentOp[] = ['spawn', 'send', 'wait', 'stop', 'list']
 
+const agentInputTsCache = new WeakMap<z.ZodType, string>()
+const agentInputSchemaCache = new WeakMap<z.ZodType, JsonObject>()
+const agentDeclarationCache = new Map<string, string>()
+const agentDescriptorCache = new Map<string, CodeModeToolDescriptor>()
+
 function agentInput(schema: z.ZodType): string {
-  const input = z.toJSONSchema(schema, { io: 'input' })
-  return jsonSchemaToTypeScript(z.record(z.string(), z.json()).parse(input))
+  const cached = agentInputTsCache.get(schema)
+  if (cached !== undefined) return cached
+  const rendered = jsonSchemaToTypeScript(toJsonInputSchema(schema))
+  agentInputTsCache.set(schema, rendered)
+  return rendered
 }
 
 // The protocol owns task fields. The bridge adds the legacy background alias and
@@ -109,6 +117,9 @@ function spawnDeclaration(managed: boolean) {
 }
 
 function agentDeclaration(op: CodeModeAgentOp, managed: boolean): string {
+  const cacheKey = `${op}:${managed ? '1' : '0'}`
+  const cached = agentDeclarationCache.get(cacheKey)
+  if (cached !== undefined) return cached
   const declarations = {
     get spawn() {
       return spawnDeclaration(managed)
@@ -127,7 +138,9 @@ function agentDeclaration(op: CodeModeAgentOp, managed: boolean): string {
     },
     list: '  function list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; workerId: string; role: string; state: string }>>;'
   } satisfies Record<CodeModeAgentOp, string>
-  return declarations[op]
+  const computed = declarations[op]
+  agentDeclarationCache.set(cacheKey, computed)
+  return computed
 }
 const STORE_OPS: readonly CodeModeStoreOp[] = ['get', 'set', 'delete', 'keys']
 const DISCOVERY_OPS: readonly CodeModeDiscoverOp[] = ['api', 'searchTools', 'describe']
@@ -252,13 +265,22 @@ function normalizeLooseIdentifier(value: string): string {
 }
 
 function toJsonInputSchema(schema: z.ZodType): JsonObject {
+  const cached = agentInputSchemaCache.get(schema)
+  if (cached !== undefined) return cached
   const { $schema: _omitted, ...raw } = z.toJSONSchema(schema, { io: 'input' })
-  return z.record(z.string(), z.json()).parse(raw)
+  const validated = z.record(z.string(), z.json()).parse(raw)
+  agentInputSchemaCache.set(schema, validated)
+  return validated
 }
 
 function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeToolDescriptor {
+  const cacheKey = `${op}:${managed ? '1' : '0'}`
+  const cached = agentDescriptorCache.get(cacheKey)
+  if (cached !== undefined) return cached
+
+  let computed: CodeModeToolDescriptor
   if (op === 'list') {
-    return {
+    computed = {
       name: 'agents.list',
       namespace: 'agents',
       method: 'list',
@@ -286,9 +308,8 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
         }
       }
     }
-  }
-  if (op === 'spawn') {
-    return {
+  } else if (op === 'spawn') {
+    computed = {
       name: 'agents.spawn',
       namespace: 'agents',
       method: 'spawn',
@@ -296,9 +317,8 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
       readOnly: false,
       inputSchema: toJsonInputSchema(managed ? ManagedSpawnAgentSpecSchema : SpawnAgentSpecSchema)
     }
-  }
-  if (op === 'send') {
-    return {
+  } else if (op === 'send') {
+    computed = {
       name: 'agents.send',
       namespace: 'agents',
       method: 'send',
@@ -306,9 +326,8 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
       readOnly: false,
       inputSchema: toJsonInputSchema(managed ? ManagedSendAgentInputSchema : SendAgentInputSchema)
     }
-  }
-  if (op === 'wait') {
-    return {
+  } else if (op === 'wait') {
+    computed = {
       name: 'agents.wait',
       namespace: 'agents',
       method: 'wait',
@@ -316,15 +335,18 @@ function buildAgentDescriptor(op: CodeModeAgentOp, managed: boolean): CodeModeTo
       readOnly: true,
       inputSchema: toJsonInputSchema(managed ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema)
     }
+  } else {
+    computed = {
+      name: 'agents.stop',
+      namespace: 'agents',
+      method: 'stop',
+      description: 'Stop a running subagent immediately (abort) or request a wrap-up summary.',
+      readOnly: false,
+      inputSchema: toJsonInputSchema(StopAgentInputSchema)
+    }
   }
-  return {
-    name: 'agents.stop',
-    namespace: 'agents',
-    method: 'stop',
-    description: 'Stop a running subagent immediately (abort) or request a wrap-up summary.',
-    readOnly: false,
-    inputSchema: toJsonInputSchema(StopAgentInputSchema)
-  }
+  agentDescriptorCache.set(cacheKey, computed)
+  return computed
 }
 
 /**

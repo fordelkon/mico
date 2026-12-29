@@ -27,6 +27,7 @@ import {
   DEFAULT_DETERMINISTIC_SEED,
   DEFAULT_MAX_REPLAY_EPOCHS,
   defaultTaintForRequest,
+  deleteFromWorkingStore,
   formatRpcRequestLabel,
   isJsonString,
   latchMonotonicTaint,
@@ -111,7 +112,7 @@ function executeTransactionalStoreOp(
     return null
   }
   if (request.key === undefined) throw new Error('store.delete requires a string key.')
-  const existed = workingStore.delete(request.key)
+  const existed = deleteFromWorkingStore(workingStore, request.key)
   storeBuffer.push({ op: 'delete', key: request.key })
   return existed
 }
@@ -364,13 +365,14 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
     }
 
     const triggerPause = (step: CodeModePendingApprovalStep<TReq>): never => {
+      const pauseError = new CodeModeApprovalPauseError(step.request, step.reason)
       if (pausedStep === undefined) {
         pausedStep = step
         log.pendingStep = step
         log.phase = 'paused_approval'
-        epochAbortController.abort()
+        epochAbortController.abort(pauseError)
       }
-      throw new CodeModeApprovalPauseError(step.request, step.reason)
+      throw pauseError
     }
 
     const triggerDivergence = (

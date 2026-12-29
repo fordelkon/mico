@@ -70,12 +70,25 @@ export {
   stripCodeModeTypeScript
 } from './ts-stripper'
 export {
+  DEFAULT_MAX_RENDER_WORK_BYTES,
   DEFAULT_MAX_SCHEMA_DEPTH,
   DEFAULT_MAX_SCHEMA_NODES,
+  DEFAULT_MAX_TOTAL_REF_EXPANSIONS,
   type JsonSchemaToTsOptions,
   jsonSchemaToTypeScript,
   type McpStubToolDescriptor
 } from './schema-to-ts'
+export {
+  type CatalogCacheStats,
+  clearCodeModeCatalogCache,
+  getCodeModeCatalogCacheStats,
+  isPreValidatedWorkerManifest,
+  type PreparedCodeModeCatalog,
+  type PreparedCodeModeCatalogOptions,
+  projectValidatedWorkerManifest,
+  resolvePreparedCodeModeCatalog,
+  toBm25DescriptorDocument
+} from './sdk-catalog-cache'
 export {
   isUnifiedCodeModeRpcRequest,
   WORKER_RUNTIME_KIND,
@@ -96,6 +109,18 @@ export {
   WorkerQuickJsCodeExecutor,
   type WorkerQuickJsCodeExecutorOptions
 } from './worker-host'
+export {
+  DEFAULT_MAX_RUNS_PER_WORKER,
+  DEFAULT_POOL_IDLE_GRACE_MS,
+  DEFAULT_POOL_MAX_WORKERS,
+  DEFAULT_POOL_MIN_IDLE_WORKERS,
+  disposeSharedQuickJsWarmWorkerPool,
+  getSharedQuickJsWarmWorkerPool,
+  QuickJsWarmWorkerPool,
+  type QuickJsWorkerPoolOptions,
+  type QuickJsWorkerPoolRunContext,
+  type QuickJsWorkerPoolStats
+} from './worker-pool'
 export {
   CONTROL_SLOT_INTERRUPT,
   CONTROL_SLOT_PAUSED_IN_RPC,

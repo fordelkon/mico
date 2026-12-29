@@ -461,8 +461,46 @@ function recoverCodeModeReplayLog<TReq extends CodeModeAnyRpcRequest = CodeModeR
   return log
 }
 
+interface WorkingStoreMetrics {
+  readonly entryBytes: Map<string, number>
+  totalBytes: number
+}
+
+const workingStoreMetricsCache = new WeakMap<Map<string, JsonValue>, WorkingStoreMetrics>()
+
 function measureStoreValueBytes(key: string, value: JsonValue): number {
   return Buffer.byteLength(key, 'utf8') + Buffer.byteLength(JSON.stringify(value), 'utf8')
+}
+
+function getWorkingStoreMetrics(workingStore: Map<string, JsonValue>): WorkingStoreMetrics {
+  const existing = workingStoreMetricsCache.get(workingStore)
+  if (existing !== undefined && existing.entryBytes.size === workingStore.size) {
+    return existing
+  }
+  const entryBytes = new Map<string, number>()
+  let totalBytes = 0
+  for (const [key, value] of workingStore.entries()) {
+    const bytes = measureStoreValueBytes(key, value)
+    entryBytes.set(key, bytes)
+    totalBytes += bytes
+  }
+  const computed: WorkingStoreMetrics = { entryBytes, totalBytes }
+  workingStoreMetricsCache.set(workingStore, computed)
+  return computed
+}
+
+function deleteFromWorkingStore(workingStore: Map<string, JsonValue>, key: string): boolean {
+  const existed = workingStore.delete(key)
+  if (!existed) return false
+  const existing = workingStoreMetricsCache.get(workingStore)
+  if (existing !== undefined) {
+    const removedBytes = existing.entryBytes.get(key)
+    if (removedBytes !== undefined) {
+      existing.entryBytes.delete(key)
+      existing.totalBytes = Math.max(0, existing.totalBytes - removedBytes)
+    }
+  }
+  return true
 }
 
 function validateAndStageStoreSet(
@@ -479,23 +517,24 @@ function validateAndStageStoreSet(
       `store.set value for "${key}" exceeds the ${MAX_CODE_MODE_STORE_KEY_BYTES / 1024} KiB per-key limit.`
     )
   }
-  const nextCount = workingStore.has(key) ? workingStore.size : workingStore.size + 1
+  const metrics = getWorkingStoreMetrics(workingStore)
+  const previousBytes = metrics.entryBytes.get(key)
+  const nextCount = previousBytes !== undefined ? workingStore.size : workingStore.size + 1
   if (nextCount > MAX_CODE_MODE_STORE_KEYS) {
     throw new Error(
       `store.set exceeded maximum branch key limit (${MAX_CODE_MODE_STORE_KEYS} keys).`
     )
   }
-  let totalBytes = measureStoreValueBytes(key, value)
-  for (const [existingKey, existingValue] of workingStore.entries()) {
-    if (existingKey === key) continue
-    totalBytes += measureStoreValueBytes(existingKey, existingValue)
-  }
+  const nextEntryBytes = Buffer.byteLength(key, 'utf8') + serializedValueBytes
+  const totalBytes = metrics.totalBytes - (previousBytes ?? 0) + nextEntryBytes
   if (totalBytes > MAX_CODE_MODE_STORE_TOTAL_BYTES) {
     throw new Error(
       `store.set exceeded maximum branch store size (${MAX_CODE_MODE_STORE_TOTAL_BYTES / 1024} KiB).`
     )
   }
   workingStore.set(key, value)
+  metrics.entryBytes.set(key, nextEntryBytes)
+  metrics.totalBytes = totalBytes
 }
 
 export {
@@ -524,6 +563,7 @@ export {
   DEFAULT_DETERMINISTIC_SEED,
   DEFAULT_MAX_REPLAY_EPOCHS,
   defaultTaintForRequest,
+  deleteFromWorkingStore,
   formatRpcRequestLabel,
   isJsonString,
   latchMonotonicTaint,

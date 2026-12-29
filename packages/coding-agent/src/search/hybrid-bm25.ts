@@ -281,6 +281,12 @@ interface HybridBm25Result<T> {
   readonly disambiguationHints: readonly string[]
 }
 
+interface PreparedBm25Index<T> {
+  readonly size: number
+  readonly docs: readonly HybridBm25Document<T>[]
+  search(query: string, options?: HybridBm25Options): HybridBm25Result<T>
+}
+
 function normalizeText(text: string): string {
   return text.normalize('NFKC')
 }
@@ -777,66 +783,32 @@ function resolveMatchingTerm(
 }
 
 /**
- * Ranks documents with multilingual Hybrid BM25, negative-trigger suppression,
- * 40-char proximity boost, 1-edit typo tolerance, and evidence-first abstention.
+ * Precomputes tokenized document vectors, negative-trigger splits, proximity spans,
+ * and corpus-wide document frequencies once so repeated queries run in O(queryTerms * docs)
+ * without re-normalizing or re-tokenizing descriptions.
  */
-function searchHybridBm25<T>(
-  docs: readonly HybridBm25Document<T>[],
-  query: string,
-  options: HybridBm25Options = {}
-): HybridBm25Result<T> {
-  const trimmed = normalizeText(query).trim()
+function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): PreparedBm25Index<T> {
   if (docs.length === 0) {
-    const terms = trimmed ? tokenizeQuery(trimmed) : []
     return {
-      ranked: [],
-      abstained: trimmed.length > 0,
-      corpusMissing: trimmed.length > 0,
-      unmatchedTerms: terms,
-      disambiguationHints: []
-    }
-  }
-
-  const lambda = options.lambda ?? DEFAULT_NEGATIVE_PENALTY_LAMBDA
-  const k1 = options.k1 ?? DEFAULT_BM25_K1
-  const b = options.b ?? DEFAULT_BM25_B
-  const minScore = options.minScore ?? DEFAULT_MIN_SCORE
-  const matchPolicy = options.matchPolicy ?? 'all-preferred'
-  const nameWeight = options.nameWeight ?? 3.0
-  const identifierWeight = options.identifierWeight ?? 2.0
-  const positiveWeight = options.positiveWeight ?? 1.0
-
-  if (!trimmed) {
-    return {
-      ranked: docs.map((doc) => ({
-        item: doc.item,
-        id: doc.id,
-        score: 0,
-        positiveScore: 0,
-        negativePenalty: 0,
-        exactMatch: false,
-        proximityBoosted: false,
-        matchedTerms: [],
-        matchedFields: [],
-        siblingHints: []
-      })),
-      abstained: false,
-      corpusMissing: false,
-      unmatchedTerms: [],
-      disambiguationHints: []
+      size: 0,
+      docs,
+      search(query: string): HybridBm25Result<T> {
+        const trimmed = normalizeText(query).trim()
+        const terms = trimmed ? tokenizeQuery(trimmed) : []
+        return {
+          ranked: [],
+          abstained: trimmed.length > 0,
+          corpusMissing: trimmed.length > 0,
+          unmatchedTerms: terms,
+          disambiguationHints: []
+        }
+      }
     }
   }
 
   const prepared = docs.map((doc, index) => prepareDocument(doc, index))
   const n = prepared.length
-  const lowerQuery = trimmed.toLowerCase()
-  const singleTokenIdentifier = !/\s/.test(lowerQuery)
-  const dollarMentionMatch = /\$([a-z0-9][a-z0-9._-]{0,63})/i.exec(lowerQuery)
-  const mentionedName = dollarMentionMatch?.[1]
-  const queryEntries = tokenizeQueryEntries(trimmed)
-  const queryTerms = queryEntries.map((entry) => entry.stem)
 
-  // Compute corpus document frequencies and average field lengths.
   const dfName = new Map<string, number>()
   const dfId = new Map<string, number>()
   const dfPos = new Map<string, number>()
@@ -862,167 +834,245 @@ function searchHybridBm25<T>(
   const avgPosLen = totalPosLen / n
   const avgNegLen = totalNegLen / n
 
-  const matchedCorpusTerms = new Set<string>()
-  const disambiguationHintSet = new Set<string>()
-
-  type ScoredCandidate = {
-    readonly hit: HybridBm25Hit<T>
-    readonly index: number
-    readonly matchedAllTerms: boolean
-  }
-
-  const candidates: ScoredCandidate[] = []
-
-  for (const p of prepared) {
-    const fuzzyPosCache = new Map<string, string | null>()
-    const fuzzyNegCache = new Map<string, string | null>()
-    const exactMatch =
-      p.lowerName === lowerQuery ||
-      p.lowerId === lowerQuery ||
-      (mentionedName !== undefined && p.lowerName === mentionedName)
-    const prefixMatch =
-      !exactMatch &&
-      singleTokenIdentifier &&
-      lowerQuery.length >= 3 &&
-      (p.lowerName.startsWith(lowerQuery) || p.lowerId.endsWith(`:${lowerQuery}`))
-
-    let positiveScore = 0
-    let negativePenalty = 0
-    const matchedQueryTerms: string[] = []
-    const matchedPosTokens: string[] = []
-    const matchedFields = new Set<string>()
-    let matchedNegativeTerm = false
-
-    for (const qEntry of queryEntries) {
-      const qTerm = qEntry.stem
-      const posHit = resolveMatchingTerm(
-        qEntry,
-        p.positiveVocab,
-        p.positiveRawToStem,
-        fuzzyPosCache
-      )
-      if (posHit) {
-        matchedCorpusTerms.add(qTerm)
-        matchedQueryTerms.push(qTerm)
-        matchedPosTokens.push(posHit.matchedToken)
-
-        const nameTf = p.nameCounts.get(posHit.matchedToken) ?? 0
-        if (nameTf > 0) {
-          matchedFields.add('name')
-          positiveScore +=
-            nameWeight *
-            posHit.weight *
-            bm25TermScore(
-              nameTf,
-              p.nameLen,
-              avgNameLen,
-              dfName.get(posHit.matchedToken) ?? 1,
-              n,
-              k1,
-              b
-            )
-        }
-        const idTf = p.idCounts.get(posHit.matchedToken) ?? 0
-        if (idTf > 0) {
-          matchedFields.add('identifiers')
-          positiveScore +=
-            identifierWeight *
-            posHit.weight *
-            bm25TermScore(idTf, p.idLen, avgIdLen, dfId.get(posHit.matchedToken) ?? 1, n, k1, b)
-        }
-        const posTf = p.posCounts.get(posHit.matchedToken) ?? 0
-        if (posTf > 0) {
-          matchedFields.add('description')
-          positiveScore +=
-            positiveWeight *
-            posHit.weight *
-            bm25TermScore(posTf, p.posLen, avgPosLen, dfPos.get(posHit.matchedToken) ?? 1, n, k1, b)
-        }
-        continue
-      }
-
-      const negHit = resolveMatchingTerm(qEntry, p.negOnlyVocab, p.negOnlyRawToStem, fuzzyNegCache)
-      if (negHit) {
-        matchedNegativeTerm = true
-        const negTf = p.negOnlyCounts.get(negHit.matchedToken) ?? 0
-        negativePenalty +=
-          negHit.weight *
-          bm25TermScore(negTf, p.negLen, avgNegLen, dfNeg.get(negHit.matchedToken) ?? 1, n, k1, b)
-      }
-    }
-
-    if (matchedNegativeTerm) {
-      for (const hint of p.siblingHints) disambiguationHintSet.add(hint)
-    }
-
-    if (exactMatch) {
-      matchedFields.add('exact')
-      for (const qTerm of queryTerms) matchedCorpusTerms.add(qTerm)
-    } else if (prefixMatch) {
-      matchedFields.add('prefix')
-      for (const qTerm of queryTerms) matchedCorpusTerms.add(qTerm)
-    }
-
-    const proximityBoosted = hasProximityCooccurrence(matchedPosTokens, p.positiveSpans)
-    const exactIdBoost = exactMatch ? 12 : prefixMatch ? 4 : 0
-    const rawPositive =
-      positiveScore * (proximityBoosted ? PROXIMITY_BOOST_MULTIPLIER : 1) + exactIdBoost
-    if (rawPositive <= 0) continue
-
-    const netScore = rawPositive - lambda * negativePenalty
-    if (netScore <= 0) continue
-
-    const matchedAllTerms =
-      exactMatch ||
-      prefixMatch ||
-      (queryTerms.length > 0 && matchedQueryTerms.length >= queryTerms.length)
-
-    candidates.push({
-      index: p.index,
-      matchedAllTerms,
-      hit: {
-        item: p.doc.item,
-        id: p.doc.id,
-        score: netScore,
-        positiveScore: rawPositive,
-        negativePenalty: lambda * negativePenalty,
-        exactMatch,
-        proximityBoosted,
-        matchedTerms: exactMatch || prefixMatch ? [...queryTerms] : matchedQueryTerms,
-        matchedFields: [...matchedFields],
-        siblingHints: p.siblingHints
-      }
-    })
-  }
-
-  let selected = candidates
-  if (matchPolicy === 'all') {
-    selected = candidates.filter((candidate) => candidate.matchedAllTerms)
-  } else if (matchPolicy === 'all-preferred' && queryTerms.length > 1) {
-    const fullMatches = candidates.filter((candidate) => candidate.matchedAllTerms)
-    if (fullMatches.length > 0) selected = fullMatches
-  }
-
-  selected.sort((left, right) => {
-    if (left.hit.exactMatch !== right.hit.exactMatch) return left.hit.exactMatch ? -1 : 1
-    if (Math.abs(right.hit.score - left.hit.score) > 1e-9) return right.hit.score - left.hit.score
-    return left.index - right.index
-  })
-
-  const ranked = selected.map((candidate) => candidate.hit)
-  const unmatchedTerms = queryTerms.filter((term) => !matchedCorpusTerms.has(term))
-  const corpusMissing =
-    queryTerms.length > 0 && matchedCorpusTerms.size === 0 && ranked.length === 0
-  const topScore = ranked[0]?.score ?? 0
-  const abstained = ranked.length === 0 || topScore < minScore
-
   return {
-    ranked: abstained && topScore < minScore ? [] : ranked,
-    abstained,
-    corpusMissing,
-    unmatchedTerms,
-    disambiguationHints: [...disambiguationHintSet]
+    size: n,
+    docs,
+    search(query: string, options: HybridBm25Options = {}): HybridBm25Result<T> {
+      const trimmed = normalizeText(query).trim()
+      const lambda = options.lambda ?? DEFAULT_NEGATIVE_PENALTY_LAMBDA
+      const k1 = options.k1 ?? DEFAULT_BM25_K1
+      const b = options.b ?? DEFAULT_BM25_B
+      const minScore = options.minScore ?? DEFAULT_MIN_SCORE
+      const matchPolicy = options.matchPolicy ?? 'all-preferred'
+      const nameWeight = options.nameWeight ?? 3.0
+      const identifierWeight = options.identifierWeight ?? 2.0
+      const positiveWeight = options.positiveWeight ?? 1.0
+
+      if (!trimmed) {
+        return {
+          ranked: docs.map((doc) => ({
+            item: doc.item,
+            id: doc.id,
+            score: 0,
+            positiveScore: 0,
+            negativePenalty: 0,
+            exactMatch: false,
+            proximityBoosted: false,
+            matchedTerms: [],
+            matchedFields: [],
+            siblingHints: []
+          })),
+          abstained: false,
+          corpusMissing: false,
+          unmatchedTerms: [],
+          disambiguationHints: []
+        }
+      }
+
+      const lowerQuery = trimmed.toLowerCase()
+      const singleTokenIdentifier = !/\s/.test(lowerQuery)
+      const dollarMentionMatch = /\$([a-z0-9][a-z0-9._-]{0,63})/i.exec(lowerQuery)
+      const mentionedName = dollarMentionMatch?.[1]
+      const queryEntries = tokenizeQueryEntries(trimmed)
+      const queryTerms = queryEntries.map((entry) => entry.stem)
+
+      const matchedCorpusTerms = new Set<string>()
+      const disambiguationHintSet = new Set<string>()
+
+      type ScoredCandidate = {
+        readonly hit: HybridBm25Hit<T>
+        readonly index: number
+        readonly matchedAllTerms: boolean
+      }
+
+      const candidates: ScoredCandidate[] = []
+
+      for (const p of prepared) {
+        const fuzzyPosCache = new Map<string, string | null>()
+        const fuzzyNegCache = new Map<string, string | null>()
+        const exactMatch =
+          p.lowerName === lowerQuery ||
+          p.lowerId === lowerQuery ||
+          (mentionedName !== undefined && p.lowerName === mentionedName)
+        const prefixMatch =
+          !exactMatch &&
+          singleTokenIdentifier &&
+          lowerQuery.length >= 3 &&
+          (p.lowerName.startsWith(lowerQuery) || p.lowerId.endsWith(`:${lowerQuery}`))
+
+        let positiveScore = 0
+        let negativePenalty = 0
+        const matchedQueryTerms: string[] = []
+        const matchedPosTokens: string[] = []
+        const matchedFields = new Set<string>()
+        let matchedNegativeTerm = false
+
+        for (const qEntry of queryEntries) {
+          const qTerm = qEntry.stem
+          const posHit = resolveMatchingTerm(
+            qEntry,
+            p.positiveVocab,
+            p.positiveRawToStem,
+            fuzzyPosCache
+          )
+          if (posHit) {
+            matchedCorpusTerms.add(qTerm)
+            matchedQueryTerms.push(qTerm)
+            matchedPosTokens.push(posHit.matchedToken)
+
+            const nameTf = p.nameCounts.get(posHit.matchedToken) ?? 0
+            if (nameTf > 0) {
+              matchedFields.add('name')
+              positiveScore +=
+                nameWeight *
+                posHit.weight *
+                bm25TermScore(
+                  nameTf,
+                  p.nameLen,
+                  avgNameLen,
+                  dfName.get(posHit.matchedToken) ?? 1,
+                  n,
+                  k1,
+                  b
+                )
+            }
+            const idTf = p.idCounts.get(posHit.matchedToken) ?? 0
+            if (idTf > 0) {
+              matchedFields.add('identifiers')
+              positiveScore +=
+                identifierWeight *
+                posHit.weight *
+                bm25TermScore(idTf, p.idLen, avgIdLen, dfId.get(posHit.matchedToken) ?? 1, n, k1, b)
+            }
+            const posTf = p.posCounts.get(posHit.matchedToken) ?? 0
+            if (posTf > 0) {
+              matchedFields.add('description')
+              positiveScore +=
+                positiveWeight *
+                posHit.weight *
+                bm25TermScore(
+                  posTf,
+                  p.posLen,
+                  avgPosLen,
+                  dfPos.get(posHit.matchedToken) ?? 1,
+                  n,
+                  k1,
+                  b
+                )
+            }
+            continue
+          }
+
+          const negHit = resolveMatchingTerm(
+            qEntry,
+            p.negOnlyVocab,
+            p.negOnlyRawToStem,
+            fuzzyNegCache
+          )
+          if (negHit) {
+            matchedNegativeTerm = true
+            const negTf = p.negOnlyCounts.get(negHit.matchedToken) ?? 0
+            negativePenalty +=
+              negHit.weight *
+              bm25TermScore(
+                negTf,
+                p.negLen,
+                avgNegLen,
+                dfNeg.get(negHit.matchedToken) ?? 1,
+                n,
+                k1,
+                b
+              )
+          }
+        }
+
+        if (matchedNegativeTerm) {
+          for (const hint of p.siblingHints) disambiguationHintSet.add(hint)
+        }
+
+        if (exactMatch) {
+          matchedFields.add('exact')
+          for (const qTerm of queryTerms) matchedCorpusTerms.add(qTerm)
+        } else if (prefixMatch) {
+          matchedFields.add('prefix')
+          for (const qTerm of queryTerms) matchedCorpusTerms.add(qTerm)
+        }
+
+        const proximityBoosted = hasProximityCooccurrence(matchedPosTokens, p.positiveSpans)
+        const exactIdBoost = exactMatch ? 12 : prefixMatch ? 4 : 0
+        const rawPositive =
+          positiveScore * (proximityBoosted ? PROXIMITY_BOOST_MULTIPLIER : 1) + exactIdBoost
+        if (rawPositive <= 0) continue
+
+        const netScore = rawPositive - lambda * negativePenalty
+        if (netScore <= 0) continue
+
+        const matchedAllTerms =
+          exactMatch ||
+          prefixMatch ||
+          (queryTerms.length > 0 && matchedQueryTerms.length >= queryTerms.length)
+
+        candidates.push({
+          index: p.index,
+          matchedAllTerms,
+          hit: {
+            item: p.doc.item,
+            id: p.doc.id,
+            score: netScore,
+            positiveScore: rawPositive,
+            negativePenalty: lambda * negativePenalty,
+            exactMatch,
+            proximityBoosted,
+            matchedTerms: exactMatch || prefixMatch ? [...queryTerms] : matchedQueryTerms,
+            matchedFields: [...matchedFields],
+            siblingHints: p.siblingHints
+          }
+        })
+      }
+
+      let selected = candidates
+      if (matchPolicy === 'all') {
+        selected = candidates.filter((candidate) => candidate.matchedAllTerms)
+      } else if (matchPolicy === 'all-preferred' && queryTerms.length > 1) {
+        const fullMatches = candidates.filter((candidate) => candidate.matchedAllTerms)
+        if (fullMatches.length > 0) selected = fullMatches
+      }
+
+      selected.sort((left, right) => {
+        if (left.hit.exactMatch !== right.hit.exactMatch) return left.hit.exactMatch ? -1 : 1
+        if (Math.abs(right.hit.score - left.hit.score) > 1e-9)
+          return right.hit.score - left.hit.score
+        return left.index - right.index
+      })
+
+      const ranked = selected.map((candidate) => candidate.hit)
+      const unmatchedTerms = queryTerms.filter((term) => !matchedCorpusTerms.has(term))
+      const corpusMissing =
+        queryTerms.length > 0 && matchedCorpusTerms.size === 0 && ranked.length === 0
+      const topScore = ranked[0]?.score ?? 0
+      const abstained = ranked.length === 0 || topScore < minScore
+
+      return {
+        ranked: abstained && topScore < minScore ? [] : ranked,
+        abstained,
+        corpusMissing,
+        unmatchedTerms,
+        disambiguationHints: [...disambiguationHintSet]
+      }
+    }
   }
+}
+
+/**
+ * Ranks documents with multilingual Hybrid BM25, negative-trigger suppression,
+ * 40-char proximity boost, 1-edit typo tolerance, and evidence-first abstention.
+ */
+function searchHybridBm25<T>(
+  docs: readonly HybridBm25Document<T>[],
+  query: string,
+  options: HybridBm25Options = {}
+): HybridBm25Result<T> {
+  return createHybridBm25Index(docs).search(query, options)
 }
 
 export {
@@ -1030,6 +1080,7 @@ export {
   PROXIMITY_BOOST_MULTIPLIER,
   PROXIMITY_WINDOW_CHARS,
   TECH_TWO_CHAR_ALLOWLIST,
+  createHybridBm25Index,
   damerauLevenshteinAtMostOne,
   searchHybridBm25,
   splitNegativeClauses,
@@ -1042,5 +1093,6 @@ export type {
   HybridBm25Hit,
   HybridBm25Options,
   HybridBm25Result,
-  NegativeClauseSplit
+  NegativeClauseSplit,
+  PreparedBm25Index
 }

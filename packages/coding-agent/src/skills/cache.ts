@@ -1,4 +1,4 @@
-import { realpath, stat } from 'node:fs/promises'
+import { lstat, realpath, stat } from 'node:fs/promises'
 import type {
   SkillCollision,
   SkillLintWarning,
@@ -68,15 +68,23 @@ type MutableSkillMetadata = {
 }
 
 const statGateCache = new Map<string, CachedSkillParse>()
+const clearHooks = new Set<() => void>()
 let statCacheHits = 0
 let statCacheMisses = 0
 let statCacheDocumentBytes = 0
+
+function registerSkillCacheClearHook(hook: () => void): void {
+  clearHooks.add(hook)
+}
 
 function clearSkillSnapshotCache(): void {
   statGateCache.clear()
   statCacheHits = 0
   statCacheMisses = 0
   statCacheDocumentBytes = 0
+  for (const hook of clearHooks) {
+    hook()
+  }
 }
 
 function getSkillSnapshotCacheStats(): SkillSnapshotCacheStats {
@@ -114,16 +122,24 @@ async function lookupStatGateCache(
 ): Promise<CachedSkillParse | undefined> {
   const candidate = statGateCache.get(canonicalDocument)
   if (!candidate || candidate.folderName !== folderName) return undefined
+  if (!lazyBody && candidate.pinnedDocument === undefined) return undefined
+
+  const lexicalStat = await lstat(lexicalPath, { bigint: true })
+  if (lexicalStat.isFile()) {
+    if (!sameStatIdentity(candidate.identity, toStatIdentity(lexicalStat))) {
+      return undefined
+    }
+    statCacheHits += 1
+    return candidate
+  }
+
   const currentStat = await stat(canonicalDocument, { bigint: true })
   if (!currentStat.isFile()) return undefined
   const currentIdentity = toStatIdentity(currentStat)
-  if (
-    !sameStatIdentity(candidate.identity, currentIdentity) ||
-    (!lazyBody && candidate.pinnedDocument === undefined)
-  ) {
+  if (!sameStatIdentity(candidate.identity, currentIdentity)) {
     return undefined
   }
-  // Re-check lexical target resolves to the same canonical path to preserve TOCTOU guard.
+  // Re-check symlink lexical target resolves to the same canonical path to preserve TOCTOU guard.
   if ((await realpath(lexicalPath)) !== canonicalDocument) {
     throw new Error('Skill resource path changed while reading. Retry in a new turn.')
   }
@@ -200,6 +216,7 @@ export {
   getSkillSnapshotCacheStats,
   lookupStatGateCache,
   recordStatGateMiss,
+  registerSkillCacheClearHook,
   sameStatIdentity,
   setStatGateEntry
 }

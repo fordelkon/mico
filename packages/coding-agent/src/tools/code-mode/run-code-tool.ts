@@ -22,7 +22,6 @@ import {
   observeIfcTaintUpdate
 } from '../../governance/policy/ifc-sink-policy'
 import {
-  buildSyntheticSdkDescriptors,
   type CodeModeAgentOp,
   type CodeModeDeterministicConfig,
   type CodeModeExecutionLimits,
@@ -32,19 +31,22 @@ import {
   type CodeModeSandboxExecutor,
   type CodeModeStepApprovalOutcome,
   type CodeModeUnifiedRpcRequest,
+  type CodeModeWorkerConsoleEvent,
   codeModeToolPath,
   createCodeModeReplayLog,
   DEFAULT_CODE_MODE_TIMEOUT_MS,
   executeWithApprovalReplay,
-  generateCodeModeSdk,
+  getSharedQuickJsWarmWorkerPool,
   MAX_CODE_MODE_TIMEOUT_MS,
   normalizeLooseIdentifier,
   normalizeRequestAsJson,
+  type PreparedCodeModeCatalog,
+  QuickJsWarmWorkerPool,
   renderCompactToolSignature,
   renderFilteredSdkDeclarations,
   renderSingleToolDeclaration,
-  stripCodeModeTypeScript,
-  WorkerQuickJsCodeExecutor
+  resolvePreparedCodeModeCatalog,
+  stripCodeModeTypeScript
 } from '../../governance/sandbox/code-mode'
 import {
   isWorkspaceBashBlocked,
@@ -318,13 +320,28 @@ function extractRequiredParamNames(inputSchema: JsonObject): string[] | undefine
   return parsed.data
 }
 
-function summarizeTool(item: CodeModeToolDescriptor, managedDelegation?: boolean): JsonObject {
+function formatCompactSignature(
+  item: CodeModeToolDescriptor,
+  managedDelegation?: boolean,
+  preparedCatalog?: PreparedCodeModeCatalog
+): string {
+  if (preparedCatalog !== undefined) {
+    return preparedCatalog.getCompactSignature(item, { managedDelegation })
+  }
+  return renderCompactToolSignature(item, { managedDelegation })
+}
+
+function summarizeTool(
+  item: CodeModeToolDescriptor,
+  managedDelegation?: boolean,
+  preparedCatalog?: PreparedCodeModeCatalog
+): JsonObject {
   const entry: JsonObject = {
     name: item.name,
     namespace: item.namespace,
     method: item.method,
     path: codeModeToolPath(item),
-    signature: renderCompactToolSignature(item, { managedDelegation }),
+    signature: formatCompactSignature(item, managedDelegation, preparedCatalog),
     description: item.description
   }
   if (item.readOnly !== undefined) entry.readOnly = item.readOnly
@@ -339,7 +356,8 @@ async function searchSdkTools(
   runner: NestedToolCallRunner,
   catalog: readonly CodeModeToolDescriptor[],
   args: JsonObject,
-  managedDelegation?: boolean
+  managedDelegation?: boolean,
+  preparedCatalog?: PreparedCodeModeCatalog
 ): Promise<JsonValue> {
   const query = NonEmptyStringSchema.safeParse(args.query)
   const namespace = NamespaceSchema.safeParse(args.namespace)
@@ -359,12 +377,12 @@ async function searchSdkTools(
     limit: !page && limit.success ? limit.data : undefined
   }
   const matches = await runner.searchTools(query.success ? query.data : undefined, filter, catalog)
-  if (!page) return matches.map((item) => summarizeTool(item, managedDelegation))
+  if (!page) return matches.map((item) => summarizeTool(item, managedDelegation, preparedCatalog))
   const offset = page.data.offset ?? 0
   const size = Math.min(page.data.limit ?? DEFAULT_SEARCH_PAGE_SIZE, MAX_SEARCH_PAGE_SIZE)
   const results = matches
     .slice(offset, offset + size)
-    .map((item) => summarizeTool(item, managedDelegation))
+    .map((item) => summarizeTool(item, managedDelegation, preparedCatalog))
   const response: JsonObject = { results, total: matches.length }
   if (offset + results.length < matches.length) response.nextOffset = offset + results.length
   return response
@@ -412,14 +430,15 @@ function matchNamespaceLookup(
 
 function formatDescribeToolEntry(
   found: CodeModeToolDescriptor,
-  managedDelegation?: boolean
+  managedDelegation?: boolean,
+  preparedCatalog?: PreparedCodeModeCatalog
 ): JsonObject {
   const described: JsonObject = {
     name: found.name,
     namespace: found.namespace,
     method: found.method,
     path: codeModeToolPath(found),
-    signature: renderCompactToolSignature(found, { managedDelegation }),
+    signature: formatCompactSignature(found, managedDelegation, preparedCatalog),
     description: found.description,
     dts: renderSingleToolDeclaration(found, { managedDelegation }),
     inputSchema: found.inputSchema
@@ -430,7 +449,8 @@ function formatDescribeToolEntry(
 
 function formatDescribeNamespaceEntry(
   match: NamespaceMatch,
-  managedDelegation?: boolean
+  managedDelegation?: boolean,
+  preparedCatalog?: PreparedCodeModeCatalog
 ): JsonObject {
   return {
     name: match.path,
@@ -444,7 +464,7 @@ function formatDescribeNamespaceEntry(
       name: member.name,
       method: member.method,
       path: codeModeToolPath(member),
-      signature: renderCompactToolSignature(member, { managedDelegation }),
+      signature: formatCompactSignature(member, managedDelegation, preparedCatalog),
       description: member.description
     }))
   }
@@ -454,17 +474,18 @@ async function describeSingleRef(
   ref: string,
   runner: NestedToolCallRunner,
   catalog: readonly CodeModeToolDescriptor[],
-  managedDelegation?: boolean
+  managedDelegation?: boolean,
+  preparedCatalog?: PreparedCodeModeCatalog
 ): Promise<JsonObject | null> {
   const trimmed = ref.trim()
   if (!trimmed) return null
   const nsMatch = matchNamespaceLookup(trimmed, catalog)
   if (nsMatch !== undefined) {
-    return formatDescribeNamespaceEntry(nsMatch, managedDelegation)
+    return formatDescribeNamespaceEntry(nsMatch, managedDelegation, preparedCatalog)
   }
   const found = await runner.describeTool(trimmed, catalog)
   if (found === undefined) return null
-  return formatDescribeToolEntry(found, managedDelegation)
+  return formatDescribeToolEntry(found, managedDelegation, preparedCatalog)
 }
 
 async function resolveApiTargets(
@@ -737,32 +758,28 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       }
 
       const rawDescriptors = await options.runner.listDescriptors()
-      const descriptors = rawDescriptors.filter(
-        (descriptor) => descriptor.hidden !== true && descriptor.name !== 'RunCode'
-      )
       const agentOps: CodeModeAgentOp[] = []
       if (options.agents !== undefined) {
         for (const op of ['spawn', 'send', 'wait', 'stop'] as const) {
-          if (descriptors.some((descriptor) => descriptor.name === AGENT_TOOLS[op]))
+          if (
+            rawDescriptors.some(
+              (descriptor) =>
+                descriptor.hidden !== true &&
+                descriptor.name !== 'RunCode' &&
+                descriptor.name === AGENT_TOOLS[op]
+            )
+          )
             agentOps.push(op)
         }
         agentOps.push('list')
       }
-      const sdk = generateCodeModeSdk(descriptors, {
+      const preparedCatalog = resolvePreparedCodeModeCatalog(rawDescriptors, {
         includeAgents: agentOps,
         managedDelegation: options.managedDelegation,
         includeStore: options.store !== undefined,
         includeDiscovery: true
       })
-      const syntheticDescriptors = buildSyntheticSdkDescriptors({
-        includeStore: options.store !== undefined,
-        includeAgents: agentOps,
-        managedDelegation: options.managedDelegation
-      })
-      const discoveryCatalog: readonly CodeModeToolDescriptor[] = [
-        ...descriptors,
-        ...syntheticDescriptors
-      ]
+      const { descriptors, syntheticDescriptors, discoveryCatalog, sdk } = preparedCatalog
 
       // A replay changes the VM epoch, not the identity of a call. Bound the prefix even
       // when a provider supplies a maximum-length parent id or a worker adds attribution.
@@ -786,21 +803,28 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
         }
       >()
 
-      const executor: CodeModeSandboxExecutor<CodeModeUnifiedRpcRequest> =
-        options.executor ??
-        new WorkerQuickJsCodeExecutor({
-          manifest: sdk.manifest,
-          onConsole: (entry) => {
-            emitSafeCodeModeEvent(options.onCodeModeEvent, {
-              type: 'console',
-              toolCallId,
-              epoch: currentEpoch,
-              stream: entry.stream,
-              chunk: sliceUtf8Prefix(entry.line, 16 * 1024),
-              timestamp: Date.now()
-            })
-          }
+      const handleWorkerConsole = (entry: CodeModeWorkerConsoleEvent): void => {
+        emitSafeCodeModeEvent(options.onCodeModeEvent, {
+          type: 'console',
+          toolCallId,
+          epoch: currentEpoch,
+          stream: entry.stream,
+          chunk: sliceUtf8Prefix(entry.line, 16 * 1024),
+          timestamp: Date.now()
         })
+      }
+      const executor: CodeModeSandboxExecutor<CodeModeUnifiedRpcRequest> =
+        options.executor === undefined
+          ? getSharedQuickJsWarmWorkerPool().withRunContext({
+              manifest: preparedCatalog.workerManifest,
+              onConsole: handleWorkerConsole
+            })
+          : options.executor instanceof QuickJsWarmWorkerPool
+            ? options.executor.withRunContext({
+                manifest: preparedCatalog.workerManifest,
+                onConsole: handleWorkerConsole
+              })
+            : options.executor
 
       const initial = options.getInitialTaint?.()
       const initialTaint = {
@@ -864,9 +888,11 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
               blockedRpcCalls += 1
             }
             if (preflight.errorKind === 'validation' && descriptor !== undefined) {
-              const signature = renderCompactToolSignature(descriptor, {
-                managedDelegation: options.managedDelegation
-              })
+              const signature = formatCompactSignature(
+                descriptor,
+                options.managedDelegation,
+                preparedCatalog
+              )
               throw new Error(`${preflight.reason}\nExpected signature: ${signature}`)
             }
             throw new Error(preflight.reason)
@@ -971,7 +997,8 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                   options.runner,
                   discoveryCatalog,
                   request.args,
-                  options.managedDelegation
+                  options.managedDelegation,
+                  preparedCatalog
                 )
                 emitInnerCall('completed', { durationMs: Date.now() - startedAt })
                 return results
@@ -986,7 +1013,8 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                       ref,
                       options.runner,
                       discoveryCatalog,
-                      options.managedDelegation
+                      options.managedDelegation,
+                      preparedCatalog
                     )
                   )
                 }
@@ -1004,7 +1032,8 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                 nameParsed.data,
                 options.runner,
                 discoveryCatalog,
-                options.managedDelegation
+                options.managedDelegation,
+                preparedCatalog
               )
               emitInnerCall('completed', { durationMs: Date.now() - startedAt })
               return described
@@ -1018,7 +1047,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
               if (!filterParsed.success) {
                 const listDesc = syntheticDescriptors.find((item) => item.name === 'agents.list')
                 const sig = listDesc
-                  ? `\nExpected signature: ${renderCompactToolSignature(listDesc, { managedDelegation: options.managedDelegation })}`
+                  ? `\nExpected signature: ${formatCompactSignature(listDesc, options.managedDelegation, preparedCatalog)}`
                   : ''
                 throw new Error(`Invalid agents.list filter: ${filterParsed.error.message}${sig}`)
               }
@@ -1098,9 +1127,11 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
                 failureStatus = nested.errorKind
               }
               if (nested.errorKind === 'validation' && descriptor !== undefined) {
-                const signature = renderCompactToolSignature(descriptor, {
-                  managedDelegation: options.managedDelegation
-                })
+                const signature = formatCompactSignature(
+                  descriptor,
+                  options.managedDelegation,
+                  preparedCatalog
+                )
                 throw new Error(`${nested.output}\nExpected signature: ${signature}`)
               }
               throw new Error(nested.output)

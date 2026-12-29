@@ -4,13 +4,19 @@ import * as z from 'zod'
 
 const DEFAULT_MAX_SCHEMA_DEPTH = 10
 const DEFAULT_MAX_SCHEMA_NODES = 256
+const DEFAULT_MAX_TOTAL_REF_EXPANSIONS = 32
+const DEFAULT_MAX_RENDER_WORK_BYTES = 64 * 1024
 const MAX_PROP_DOC_CHARS = 96
 
 const VALID_IDENT_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 
+const outputJsonSchemaCache = new WeakMap<z.ZodType, JsonObject>()
+
 type JsonSchemaToTsOptions = {
   readonly maxDepth?: number
   readonly maxNodes?: number
+  readonly maxTotalRefExpansions?: number
+  readonly maxRenderBytes?: number
   readonly rootSchema?: JsonObject
   readonly includePropertyDescriptions?: boolean
 }
@@ -28,17 +34,24 @@ type McpStubToolDescriptor = {
 
 /** Project a registered output contract into the schema consumed by Code Mode. */
 function toToolOutputJsonSchema<Output>(schema: z.ZodType<Output>): JsonObject {
+  const cached = outputJsonSchemaCache.get(schema)
+  if (cached !== undefined) return cached
   const { $schema: _omitted, ...jsonSchema } = z.toJSONSchema(schema, { io: 'output' })
   // SAFETY: z.record(z.string(), z.json()) parsed every value as JSON before this boundary.
-  return z.record(z.string(), z.json()).parse(jsonSchema) as JsonObject
+  const validated = z.record(z.string(), z.json()).parse(jsonSchema) as JsonObject
+  outputJsonSchemaCache.set(schema, validated)
+  return validated
 }
 
 type ConversionState = {
   readonly rootSchema: JsonObject
   readonly maxDepth: number
   readonly maxNodes: number
+  readonly maxTotalRefExpansions: number
   readonly includePropertyDescriptions: boolean
   nodes: number
+  totalRefExpansions: number
+  remainingRenderBytes: number
 }
 
 function isString(value: JsonValue | undefined): value is string {
@@ -128,27 +141,92 @@ function resolveLocalRef(root: JsonObject, ref: string): JsonObject | undefined 
   return isJsonObject(cursor) ? cursor : undefined
 }
 
-function formatLiteralValue(value: JsonValue, depth: number, maxDepth: number): string {
-  if (value === null) return 'null'
+function chargeRenderWork(state: ConversionState, bytes: number): boolean {
+  if (bytes > state.remainingRenderBytes) {
+    return false
+  }
+  state.remainingRenderBytes -= bytes
+  return true
+}
+
+function degradeToUnknown(state: ConversionState): string {
+  state.remainingRenderBytes = Math.max(0, state.remainingRenderBytes - 7)
+  return 'unknown'
+}
+
+function estimateLiteralUpperBoundBytes(
+  value: JsonValue,
+  depth: number,
+  maxDepth: number,
+  budget: number
+): number {
+  if (value === null) return 4
+  if (value === true) return 4
+  if (value === false) return 5
+  if (isString(value)) return value.length * 6 + 2
+  if (Object.prototype.toString.call(value) === '[object Number]') return 24
+  if (depth >= maxDepth) return 7
+  if (Array.isArray(value)) {
+    let total = 2
+    for (const item of value) {
+      total += 2 + estimateLiteralUpperBoundBytes(item, depth + 1, maxDepth, budget)
+      if (total > budget) return total
+    }
+    return total
+  }
+  if (isJsonObject(value)) {
+    let total = 4
+    for (const [key, child] of Object.entries(value)) {
+      total +=
+        key.length * 6 + 4 + estimateLiteralUpperBoundBytes(child, depth + 1, maxDepth, budget)
+      if (total > budget) return total
+    }
+    return total
+  }
+  return 7
+}
+
+function formatLiteralValue(value: JsonValue, depth: number, state: ConversionState): string {
+  const upperBound = estimateLiteralUpperBoundBytes(
+    value,
+    depth,
+    state.maxDepth,
+    state.remainingRenderBytes
+  )
+  if (upperBound > state.remainingRenderBytes) {
+    return degradeToUnknown(state)
+  }
+  if (value === null) {
+    return chargeRenderWork(state, 4) ? 'null' : degradeToUnknown(state)
+  }
   if (
     isString(value) ||
     isBoolean(value) ||
     Object.prototype.toString.call(value) === '[object Number]'
   ) {
-    return JSON.stringify(value)
+    const rendered = JSON.stringify(value)
+    return chargeRenderWork(state, rendered.length) ? rendered : degradeToUnknown(state)
   }
-  if (depth >= maxDepth) return 'unknown'
+  if (depth >= state.maxDepth) return degradeToUnknown(state)
   if (Array.isArray(value)) {
-    const items = value.map((entry) => formatLiteralValue(entry, depth + 1, maxDepth))
+    const items: string[] = []
+    for (const entry of value) {
+      if (!chargeRenderWork(state, 2)) return degradeToUnknown(state)
+      items.push(formatLiteralValue(entry, depth + 1, state))
+    }
     return `[${items.join(', ')}]`
   }
   if (isJsonObject(value)) {
-    const entries = Object.entries(value).map(
-      ([k, v]) => `${formatPropertyKey(k)}: ${formatLiteralValue(v, depth + 1, maxDepth)}`
-    )
+    const entries: string[] = []
+    for (const [k, v] of Object.entries(value)) {
+      const keyRendered = formatPropertyKey(k)
+      if (!chargeRenderWork(state, keyRendered.length + 4)) return degradeToUnknown(state)
+      const valRendered = formatLiteralValue(v, depth + 1, state)
+      entries.push(`${keyRendered}: ${valRendered}`)
+    }
     return entries.length === 0 ? 'Record<string, never>' : `{ ${entries.join('; ')} }`
   }
-  return 'unknown'
+  return degradeToUnknown(state)
 }
 
 function convertObjectSchema(
@@ -165,25 +243,45 @@ function convertObjectSchema(
   }
 
   const members: string[] = []
+  let truncatedByBudget = false
   if (isJsonObject(schema.properties)) {
     for (const [key, propValue] of Object.entries(schema.properties)) {
       const propKey = formatPropertyKey(key)
       const optionalFlag = requiredSet.has(key) ? '' : '?'
+      const framingBytes = propKey.length + optionalFlag.length + 6
+      if (state.remainingRenderBytes < framingBytes + 40) {
+        truncatedByBudget = true
+        break
+      }
+      state.remainingRenderBytes -= framingBytes
       let propType: string
       let propDoc = ''
       if (isJsonObject(propValue)) {
         propType = convertSchema(propValue, state, depth + 1, visitingRefs)
         if (state.includePropertyDescriptions && isString(propValue.description)) {
           const summary = sanitizeDocText(propValue.description, MAX_PROP_DOC_CHARS)
-          if (summary.length > 0) propDoc = `/** ${summary} */ `
+          if (summary.length > 0) {
+            const candidateDoc = `/** ${summary} */ `
+            if (chargeRenderWork(state, candidateDoc.length)) {
+              propDoc = candidateDoc
+            }
+          }
         }
       } else if (propValue === false) {
         propType = 'never'
       } else {
-        propType = 'unknown'
+        propType = degradeToUnknown(state)
       }
       members.push(`${propDoc}${propKey}${optionalFlag}: ${propType}`)
     }
+  }
+
+  if (truncatedByBudget) {
+    if (members.length === 0) {
+      return 'Record<string, unknown>'
+    }
+    members.push('[key: string]: unknown')
+    return `{ ${members.join('; ')} }`
   }
 
   const additional = schema.additionalProperties
@@ -274,31 +372,46 @@ function convertSchema(
   depth: number,
   visitingRefs: ReadonlySet<string>
 ): string {
-  if (depth > state.maxDepth) return 'unknown'
+  if (state.remainingRenderBytes < 7) return 'unknown'
+  if (depth > state.maxDepth) return degradeToUnknown(state)
   state.nodes += 1
-  if (state.nodes > state.maxNodes) return 'unknown'
+  if (state.nodes > state.maxNodes) return degradeToUnknown(state)
 
   const nullable = schema.nullable === true
 
   if (isString(schema.$ref)) {
     const ref = schema.$ref
-    if (visitingRefs.has(ref)) return 'unknown'
+    if (visitingRefs.has(ref)) return degradeToUnknown(state)
+    if (state.totalRefExpansions >= state.maxTotalRefExpansions) return degradeToUnknown(state)
     const target = resolveLocalRef(state.rootSchema, ref)
-    if (target === undefined) return 'unknown'
+    if (target === undefined) return degradeToUnknown(state)
+    state.totalRefExpansions += 1
     const nextVisiting = new Set(visitingRefs)
     nextVisiting.add(ref)
-    return applyNullable(convertSchema(target, state, depth + 1, nextVisiting), nullable)
+    const expanded = convertSchema(target, state, depth + 1, nextVisiting)
+    return applyNullable(expanded, nullable)
   }
 
   if (Object.hasOwn(schema, 'const')) {
-    return applyNullable(formatLiteralValue(schema.const, depth, state.maxDepth), nullable)
+    const literal = formatLiteralValue(schema.const, depth, state)
+    return applyNullable(literal, nullable)
   }
 
   if (Array.isArray(schema.enum)) {
     if (schema.enum.length === 0) return 'never'
-    const literals = deduplicateTypes(
-      schema.enum.map((entry) => formatLiteralValue(entry, depth, state.maxDepth))
-    )
+    const renderedItems: string[] = []
+    for (const entry of schema.enum) {
+      if (renderedItems.length > 0 && !chargeRenderWork(state, 3)) {
+        renderedItems.push(degradeToUnknown(state))
+        break
+      }
+      if (state.remainingRenderBytes < 12) {
+        renderedItems.push(degradeToUnknown(state))
+        break
+      }
+      renderedItems.push(formatLiteralValue(entry, depth, state))
+    }
+    const literals = deduplicateTypes(renderedItems)
     return applyNullable(literals.join(' | '), nullable)
   }
 
@@ -345,10 +458,11 @@ function convertSchema(
   }
 
   if (isString(schema.type)) {
-    return applyNullable(
-      convertSingleTypeKeyword(schema.type, schema, state, depth, visitingRefs),
-      nullable
-    )
+    const prim = convertSingleTypeKeyword(schema.type, schema, state, depth, visitingRefs)
+    if (schema.type !== 'object' && schema.type !== 'array') {
+      if (!chargeRenderWork(state, prim.length)) return 'unknown'
+    }
+    return applyNullable(prim, nullable)
   }
 
   if (isJsonObject(schema.properties) || Object.hasOwn(schema, 'additionalProperties')) {
@@ -368,27 +482,41 @@ function convertSchema(
 
 /**
  * Converts a bounded JSON Schema object into a compact TypeScript type expression.
- * Enforces hard depth (`<= 10`) and node (`<= 256`) limits plus local `$ref` cycle guards.
+ * Enforces hard depth (`<= 10`), node (`<= 256`), total local `$ref` fan-out (`<= 32`),
+ * and incremental render work byte (`<= 64 KiB`) limits plus local `$ref` cycle guards.
  */
 function jsonSchemaToTypeScript(schema: JsonObject, options?: JsonSchemaToTsOptions): string {
   const requestedDepth = options?.maxDepth ?? DEFAULT_MAX_SCHEMA_DEPTH
   const requestedNodes = options?.maxNodes ?? DEFAULT_MAX_SCHEMA_NODES
+  const requestedRefExpansions = options?.maxTotalRefExpansions ?? DEFAULT_MAX_TOTAL_REF_EXPANSIONS
+  const requestedRenderBytes = options?.maxRenderBytes ?? DEFAULT_MAX_RENDER_WORK_BYTES
   const maxDepth = Math.max(1, Math.min(DEFAULT_MAX_SCHEMA_DEPTH, Math.trunc(requestedDepth)))
   const maxNodes = Math.max(1, Math.min(DEFAULT_MAX_SCHEMA_NODES, Math.trunc(requestedNodes)))
+  const maxTotalRefExpansions = Math.max(1, Math.trunc(requestedRefExpansions))
+  const maxRenderBytes = Math.max(64, Math.trunc(requestedRenderBytes))
 
   const state: ConversionState = {
     rootSchema: options?.rootSchema ?? schema,
     maxDepth,
     maxNodes,
+    maxTotalRefExpansions,
     includePropertyDescriptions: options?.includePropertyDescriptions === true,
-    nodes: 0
+    nodes: 0,
+    totalRefExpansions: 0,
+    remainingRenderBytes: maxRenderBytes
   }
-  return convertSchema(schema, state, 0, new Set<string>())
+  const rendered = convertSchema(schema, state, 0, new Set<string>())
+  if (rendered.length > maxRenderBytes) {
+    return 'unknown'
+  }
+  return rendered
 }
 
 export {
+  DEFAULT_MAX_RENDER_WORK_BYTES,
   DEFAULT_MAX_SCHEMA_DEPTH,
   DEFAULT_MAX_SCHEMA_NODES,
+  DEFAULT_MAX_TOTAL_REF_EXPANSIONS,
   jsonSchemaToTypeScript,
   toToolOutputJsonSchema,
   type JsonSchemaToTsOptions,

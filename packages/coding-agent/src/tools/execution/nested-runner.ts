@@ -25,7 +25,12 @@ import type {
   NestedToolCallRunner
 } from '../../ports/code-mode'
 import type { ToolInput } from '../../ports/tool-contract'
-import { searchHybridBm25 } from '../../search/hybrid-bm25'
+import {
+  createHybridBm25Index,
+  type HybridBm25Document,
+  type PreparedBm25Index,
+  searchHybridBm25
+} from '../../search/hybrid-bm25'
 import { AsyncRwLock, MAX_PARALLEL_CALLS } from './batch'
 
 type NestedToolCallDispatch = {
@@ -112,6 +117,69 @@ function measureExecutionRawBytes(execution: ToolExecution): number {
   }
 }
 
+interface CachedCatalogBm25Entry {
+  readonly snapshot: readonly CodeModeToolDescriptor[]
+  readonly index: PreparedBm25Index<CodeModeToolDescriptor>
+}
+
+const catalogBm25ByArray = new WeakMap<readonly CodeModeToolDescriptor[], CachedCatalogBm25Entry>()
+const catalogBm25ByFirstItem = new WeakMap<CodeModeToolDescriptor, CachedCatalogBm25Entry>()
+
+function sameDescriptorList(
+  left: readonly CodeModeToolDescriptor[],
+  right: readonly CodeModeToolDescriptor[]
+): boolean {
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false
+  }
+  return true
+}
+
+function toCodeModeBm25Document(
+  descriptor: CodeModeToolDescriptor
+): HybridBm25Document<CodeModeToolDescriptor> {
+  return {
+    item: descriptor,
+    id: codeModeToolPath(descriptor),
+    // Keep the raw tool prefix searchable even when every hit shares a server.
+    name: descriptor.mcp?.toolName ?? descriptor.name,
+    identifiers: [
+      descriptor.namespace,
+      descriptor.method,
+      descriptor.mcp?.serverName,
+      descriptor.mcp?.serverSlug,
+      descriptor.name
+    ],
+    description: descriptor.description
+  }
+}
+
+function getOrCreateCatalogBm25Index(
+  descriptors: readonly CodeModeToolDescriptor[]
+): PreparedBm25Index<CodeModeToolDescriptor> {
+  const byArray = catalogBm25ByArray.get(descriptors)
+  if (byArray !== undefined && sameDescriptorList(byArray.snapshot, descriptors)) {
+    return byArray.index
+  }
+  const first = descriptors[0]
+  if (first !== undefined) {
+    const byFirst = catalogBm25ByFirstItem.get(first)
+    if (byFirst !== undefined && sameDescriptorList(byFirst.snapshot, descriptors)) {
+      catalogBm25ByArray.set(descriptors, byFirst)
+      return byFirst.index
+    }
+  }
+  const snapshot = [...descriptors]
+  const index = createHybridBm25Index(snapshot.map(toCodeModeBm25Document))
+  const entry: CachedCatalogBm25Entry = { snapshot, index }
+  catalogBm25ByArray.set(descriptors, entry)
+  if (first !== undefined) {
+    catalogBm25ByFirstItem.set(first, entry)
+  }
+  return index
+}
+
 function matchDescriptorRef(descriptor: CodeModeToolDescriptor, normalizedRef: string): boolean {
   if (descriptor.name.toLowerCase() === normalizedRef) return true
   if (descriptor.method.toLowerCase() === normalizedRef) return true
@@ -192,10 +260,22 @@ function createNestedToolCallRunner(
 ): ManagedNestedToolCallRunner {
   const rwLock = new AsyncRwLock(options.maxConcurrentReads ?? MAX_PARALLEL_CALLS)
   let innerRawBytes = 0
+  let lastRawDescriptors: readonly CodeModeToolDescriptor[] | undefined
+  let lastBoundDescriptors: readonly CodeModeToolDescriptor[] | undefined
 
   const listDescriptors = async (): Promise<readonly CodeModeToolDescriptor[]> => {
     const all = await options.dispatch.listDescriptors()
-    return bindCodeModeDescriptors(all)
+    if (
+      lastRawDescriptors !== undefined &&
+      lastBoundDescriptors !== undefined &&
+      sameDescriptorList(lastRawDescriptors, all)
+    ) {
+      return lastBoundDescriptors
+    }
+    const bound = bindCodeModeDescriptors(all)
+    lastRawDescriptors = [...all]
+    lastBoundDescriptors = bound
+    return bound
   }
 
   return {
@@ -237,23 +317,10 @@ function createNestedToolCallRunner(
       const trimmed = query?.trim()
       let ordered: readonly CodeModeToolDescriptor[]
       if (trimmed) {
-        const result = searchHybridBm25(
-          filtered.map((descriptor) => ({
-            item: descriptor,
-            id: codeModeToolPath(descriptor),
-            // Keep the raw tool prefix searchable even when every hit shares a server.
-            name: descriptor.mcp?.toolName ?? descriptor.name,
-            identifiers: [
-              descriptor.namespace,
-              descriptor.method,
-              descriptor.mcp?.serverName,
-              descriptor.mcp?.serverSlug,
-              descriptor.name
-            ],
-            description: descriptor.description
-          })),
-          trimmed
-        )
+        const result =
+          filtered.length === descriptors.length
+            ? getOrCreateCatalogBm25Index(descriptors).search(trimmed)
+            : searchHybridBm25(filtered.map(toCodeModeBm25Document), trimmed)
         ordered = result.ranked.map((hit) => hit.item)
       } else {
         ordered = filtered

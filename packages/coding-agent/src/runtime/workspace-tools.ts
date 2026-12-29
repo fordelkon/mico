@@ -43,7 +43,8 @@ import {
   type CodeModeReplayLog,
   type CodeModeSandboxExecutor,
   type CodeModeUnifiedRpcRequest,
-  renderCodeModePromptSummary
+  renderCodeModePromptSummary,
+  resolvePreparedCodeModeCatalog
 } from '../governance/sandbox/code-mode'
 import type { MemoryContext } from '../memory/schema'
 import type { CodeModeReplayStorePort, CodeModeStorePort } from '../ports/code-mode'
@@ -773,6 +774,10 @@ function createWorkspaceTools(
         ? options.mcpTools
         : undefined
     )
+    const combinedCodeModeDescriptors = Object.freeze([
+      ...innerRegistry.codeModeDescriptors,
+      ...mcpDescriptors
+    ])
 
     if (options.onCodeModePromptSummary) {
       const codeModeAgentOps: CodeModeAgentOp[] = []
@@ -784,19 +789,18 @@ function createWorkspaceTools(
         if (innerNames.has('StopAgent')) codeModeAgentOps.push('stop')
         codeModeAgentOps.push('list')
       }
-      options.onCodeModePromptSummary(
-        renderCodeModePromptSummary([...innerRegistry.codeModeDescriptors, ...mcpDescriptors], {
-          loadout: effectiveLoadout,
-          includeStore: true,
-          includeAgents: codeModeAgentOps,
-          managedDelegation: subagents?.managedDelegation
-        })
-      )
+      const preparedCatalog = resolvePreparedCodeModeCatalog(combinedCodeModeDescriptors, {
+        includeStore: true,
+        includeAgents: codeModeAgentOps,
+        managedDelegation: subagents?.managedDelegation,
+        includeDiscovery: true
+      })
+      options.onCodeModePromptSummary(preparedCatalog.getPromptSummary(effectiveLoadout))
     }
 
     const nestedRunner = createNestedToolCallRunner({
       dispatch: {
-        listDescriptors: () => [...innerRegistry.codeModeDescriptors, ...mcpDescriptors],
+        listDescriptors: () => combinedCodeModeDescriptors,
         isConcurrencySafe: (toolName, input) =>
           innerRegistry.isConcurrencySafe({ toolName, input }),
         async preflight(call, signal) {

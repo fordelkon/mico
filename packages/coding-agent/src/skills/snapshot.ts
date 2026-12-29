@@ -1,10 +1,12 @@
+import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { SkillDocument, SkillSource } from '@mico/protocol'
+import type { SkillCollision, SkillDocument, SkillSource } from '@mico/protocol'
 import {
   clearSkillSnapshotCache,
   getSkillSnapshotCacheStats,
+  registerSkillCacheClearHook,
   sameStatIdentity,
   type SkillSnapshotCacheStats
 } from './cache'
@@ -105,6 +107,58 @@ function isBlockedByTrustPolicy(
   return false
 }
 
+const MAX_COLLISION_CACHE_ENTRIES = 16
+const skillCollisionCache = new Map<string, ReadonlyMap<string, readonly SkillCollision[]>>()
+
+registerSkillCacheClearHook(() => {
+  skillCollisionCache.clear()
+})
+
+function resolveCachedSkillCollisions(
+  enabledWinners: readonly RegisteredSkill[],
+  bypassCache?: boolean
+): ReadonlyMap<string, readonly SkillCollision[]> {
+  if (enabledWinners.length <= 1) {
+    return new Map()
+  }
+  if (bypassCache === true) {
+    return detectSkillCollisions(
+      enabledWinners.map(({ metadata }) => ({
+        id: metadata.id,
+        name: metadata.name,
+        description: metadata.description,
+        whenToUse: metadata.whenToUse
+      }))
+    )
+  }
+  const hash = createHash('sha256')
+  for (const skill of enabledWinners) {
+    hash.update(`${skill.metadata.id}\0${skill.contentHash}\n`)
+  }
+  const cacheKey = hash.digest('hex')
+  const cached = skillCollisionCache.get(cacheKey)
+  if (cached !== undefined) {
+    skillCollisionCache.delete(cacheKey)
+    skillCollisionCache.set(cacheKey, cached)
+    return cached
+  }
+  const computed = detectSkillCollisions(
+    enabledWinners.map(({ metadata }) => ({
+      id: metadata.id,
+      name: metadata.name,
+      description: metadata.description,
+      whenToUse: metadata.whenToUse
+    }))
+  )
+  skillCollisionCache.set(cacheKey, computed)
+  while (skillCollisionCache.size > MAX_COLLISION_CACHE_ENTRIES) {
+    const oldestKey = skillCollisionCache.keys().next().value
+    if (oldestKey === undefined) break
+    skillCollisionCache.delete(oldestKey)
+  }
+  return computed
+}
+
 /** Captures catalog and skill documents once for a turn; resource text is read on demand. */
 async function createSkillSnapshot(
   cwd: string,
@@ -155,15 +209,8 @@ async function createSkillSnapshot(
       !preferences?.disabledSources.includes(metadata.source) && !disabledIds.has(metadata.id)
   )
 
-  // Compute stripped-positive TF-IDF collisions across active winning skills.
-  const collisionMap = detectSkillCollisions(
-    enabledWinners.map(({ metadata }) => ({
-      id: metadata.id,
-      name: metadata.name,
-      description: metadata.description,
-      whenToUse: metadata.whenToUse
-    }))
-  )
+  // Compute stripped-positive TF-IDF collisions across active winning skills (memoized by active content digest).
+  const collisionMap = resolveCachedSkillCollisions(enabledWinners, options.bypassCache)
   const registered: RegisteredSkill[] = enabledWinners.map((skill) => {
     const collisions = collisionMap.get(skill.metadata.id)
     const trustDisabled = isBlockedByTrustPolicy(

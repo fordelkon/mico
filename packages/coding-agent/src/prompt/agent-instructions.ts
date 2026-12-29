@@ -1,4 +1,8 @@
-import { searchHybridBm25 } from '../search/hybrid-bm25'
+import {
+  createHybridBm25Index,
+  type HybridBm25Document,
+  type PreparedBm25Index
+} from '../search/hybrid-bm25'
 import {
   buildL0SkillDomainMap,
   type SkillMetadata,
@@ -68,10 +72,50 @@ function toClusterOnlySkill(skill: SkillMetadata): SkillMetadata {
   return { ...skill, source: clusterSource }
 }
 
-// Keep small catalogs stable. For large catalogs (>4 KiB), emit a fair water-filling
-// L0 domain map instead of dropping to empty, and rank turn-local suggestions with Hybrid BM25.
-// See https://agentskills.io/client-implementation/adding-skills-support
-function skillDiscovery(snapshot: SkillSnapshot, preferences?: { favorites?: readonly string[] }) {
+const MAX_CACHED_FAVORITE_KEYS_PER_SNAPSHOT = 8
+
+interface CachedSkillDiscoveryEntry {
+  readonly summary: string
+  readonly candidates: readonly SkillMetadata[]
+  readonly favoriteSet: ReadonlySet<string> | undefined
+  bm25Index: PreparedBm25Index<SkillMetadata> | undefined
+}
+
+const skillDiscoveryCache = new WeakMap<SkillSnapshot, Map<string, CachedSkillDiscoveryEntry>>()
+
+function computeFavoritesCacheKey(favorites: readonly string[] | undefined): string {
+  if (!favorites || favorites.length === 0) return ''
+  return [...new Set(favorites)].sort().join('\0')
+}
+
+function toSkillBm25Document(skill: SkillMetadata): HybridBm25Document<SkillMetadata> {
+  return {
+    item: skill,
+    id: skill.id,
+    name: skill.name,
+    identifiers: [skill.domain, ...(skill.tags ?? [])],
+    description: skill.description,
+    whenToUse: skill.whenToUse,
+    whenNotToUse: skill.whenNotToUse,
+    excludes: skill.excludes
+  }
+}
+
+function resolveCachedSkillDiscovery(
+  snapshot: SkillSnapshot,
+  preferences?: { favorites?: readonly string[] }
+): CachedSkillDiscoveryEntry {
+  const favKey = computeFavoritesCacheKey(preferences?.favorites)
+  let perSnapshot = skillDiscoveryCache.get(snapshot)
+  if (!perSnapshot) {
+    perSnapshot = new Map<string, CachedSkillDiscoveryEntry>()
+    skillDiscoveryCache.set(snapshot, perSnapshot)
+  }
+  const existing = perSnapshot.get(favKey)
+  if (existing !== undefined) {
+    return existing
+  }
+
   const favoriteSet =
     preferences?.favorites && preferences.favorites.length > 0
       ? new Set(preferences.favorites)
@@ -116,24 +160,36 @@ function skillDiscovery(snapshot: SkillSnapshot, preferences?: { favorites?: rea
     catalog || diagnostics
       ? `${DISCOVERY_HEADER}\n${catalog}${diagnostics ? '\nDiscovery diagnostics:\n' + diagnostics : ''}`
       : ''
-  return {
+
+  const created: CachedSkillDiscoveryEntry = {
     summary,
+    candidates,
+    favoriteSet,
+    bm25Index: undefined
+  }
+  if (perSnapshot.size >= MAX_CACHED_FAVORITE_KEYS_PER_SNAPSHOT && !perSnapshot.has(favKey)) {
+    const oldest = perSnapshot.keys().next().value
+    if (oldest !== undefined) perSnapshot.delete(oldest)
+  }
+  perSnapshot.set(favKey, created)
+  return created
+}
+
+// Keep small catalogs stable. For large catalogs (>4 KiB), emit a fair water-filling
+// L0 domain map instead of dropping to empty, and rank turn-local suggestions with Hybrid BM25.
+// See https://agentskills.io/client-implementation/adding-skills-support
+function skillDiscovery(snapshot: SkillSnapshot, preferences?: { favorites?: readonly string[] }) {
+  const state = resolveCachedSkillDiscovery(snapshot, preferences)
+  return {
+    summary: state.summary,
     suggest(this: void, request: string): string {
-      if (!candidates.length || !request.trim()) return ''
-      const searchResult = searchHybridBm25(
-        candidates.map((skill) => ({
-          item: skill,
-          id: skill.id,
-          name: skill.name,
-          identifiers: [skill.domain, ...(skill.tags ?? [])],
-          description: skill.description,
-          whenToUse: skill.whenToUse,
-          whenNotToUse: skill.whenNotToUse,
-          excludes: skill.excludes
-        })),
-        request.slice(0, 8192)
-      )
+      if (!state.candidates.length || !request.trim()) return ''
+      const index = (state.bm25Index ??= createHybridBm25Index(
+        state.candidates.map(toSkillBm25Document)
+      ))
+      const searchResult = index.search(request.slice(0, 8192))
       if (searchResult.abstained || searchResult.ranked.length === 0) return ''
+      const favoriteSet = state.favoriteSet
       const ranked = favoriteSet
         ? [...searchResult.ranked].sort((left, right) => {
             const leftScore = left.score * (favoriteSet.has(left.item.id) ? 1.1 : 1)

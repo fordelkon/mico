@@ -11,7 +11,11 @@ import {
   renderMcpCatalogPage
 } from '../governance/sandbox/code-mode/sdk-generator'
 import type { CodeModeToolDescriptor } from '../ports/code-mode'
-import { searchHybridBm25 } from '../search/hybrid-bm25'
+import {
+  createHybridBm25Index,
+  type PreparedBm25Index,
+  searchHybridBm25
+} from '../search/hybrid-bm25'
 import { defineAgentTool, registerTool, type RegisteredAgentTool } from './contract'
 import { applyJsonFieldProjection, parseStructuredJson } from './projection'
 import { redactSecrets } from '../governance/sandbox/secret-redactor'
@@ -462,14 +466,15 @@ function toBm25Document(tool: IndexedMcpTool) {
 function suggestFuzzyToolNames(
   pool: readonly IndexedMcpTool[],
   missedTerms: readonly string[],
-  maxSuggestions = MCP_DISAMBIGUATION_MAX
+  maxSuggestions = MCP_DISAMBIGUATION_MAX,
+  prebuiltIndex?: PreparedBm25Index<IndexedMcpTool>
 ): string[] {
   if (pool.length === 0 || missedTerms.length === 0) return []
-  const docs = pool.map(toBm25Document)
+  const index = prebuiltIndex ?? createHybridBm25Index(pool.map(toBm25Document))
   const seen = new Set<string>()
   const suggestions: string[] = []
   const collectFrom = (queryText: string): void => {
-    const result = searchHybridBm25(docs, queryText)
+    const result = index.search(queryText)
     for (const hit of result.ranked) {
       const key = hit.item.name.toLowerCase()
       if (seen.has(key)) continue
@@ -609,7 +614,8 @@ function catalogStubPage(
 
 function catalogPage(
   tools: readonly IndexedMcpTool[],
-  input: z.infer<typeof SearchInput>
+  input: z.infer<typeof SearchInput>,
+  fullBm25Index?: PreparedBm25Index<IndexedMcpTool>
 ): CatalogPageResult {
   const { query, offset = 0, limit, includeSchema, format } = input
   const normalized = query?.trim()
@@ -622,7 +628,10 @@ function catalogPage(
   let meta: SearchEnvelopeMeta | undefined
 
   if (normalized) {
-    const result = searchHybridBm25(filtered.map(toBm25Document), normalized)
+    const result =
+      filtered.length === tools.length && fullBm25Index !== undefined
+        ? fullBm25Index.search(normalized)
+        : searchHybridBm25(filtered.map(toBm25Document), normalized)
     matches = result.ranked.map((hit) => hit.item)
     if (
       result.abstained ||
@@ -647,9 +656,12 @@ function catalogPage(
     )
     if (missedExactNames.length > 0) {
       const facetPool = tools.filter((tool) => matchesSearchFacets(tool, input, EMPTY_EXACT_KEYS))
+      const suggestionPool = facetPool.length > 0 ? facetPool : tools
       const suggestions = suggestFuzzyToolNames(
-        facetPool.length > 0 ? facetPool : tools,
-        missedExactNames
+        suggestionPool,
+        missedExactNames,
+        MCP_DISAMBIGUATION_MAX,
+        suggestionPool.length === tools.length ? fullBm25Index : undefined
       )
       const fallbackHints =
         suggestions.length > 0
@@ -680,7 +692,7 @@ function catalogPage(
         const hintQuery = [input.serverName, input.namespace].filter((term): term is string =>
           Boolean(term?.trim())
         )
-        const fuzzy = suggestFuzzyToolNames(tools, hintQuery)
+        const fuzzy = suggestFuzzyToolNames(tools, hintQuery, MCP_DISAMBIGUATION_MAX, fullBm25Index)
         if (fuzzy.length > 0) {
           facetHints.push(...fuzzy)
         } else {
@@ -1275,6 +1287,7 @@ function createMcpTools(
       topLevelParams
     }
   })
+  const fullBm25Index = createHybridBm25Index(tools.map(toBm25Document))
   const resolve = (input: z.infer<typeof McpCallInputSchema>): IndexedMcpTool => {
     const found = tools.filter(
       ({ serverId, name }) => serverId === input.serverId && name === input.tool
@@ -1297,7 +1310,7 @@ function createMcpTools(
     isConcurrencySafe: () => true,
     operation: () => ({ kind: 'read-only' }),
     async execute(input) {
-      const page = catalogPage(tools, input)
+      const page = catalogPage(tools, input, fullBm25Index)
       return {
         output: page.output,
         structuredContent: JsonValueSchema.parse(page.structuredContent)

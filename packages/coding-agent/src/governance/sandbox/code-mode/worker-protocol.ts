@@ -33,6 +33,32 @@ type CodeModeWorkerData = {
   readonly rpcPort: MessagePort
 }
 
+type PooledCodeModeWorkerData = {
+  readonly pooled: true
+}
+
+type PoolHostToWorkerMessage =
+  | {
+      readonly type: 'lease'
+      readonly leaseId: string
+      readonly controlBuffer: SharedArrayBuffer
+      readonly rpcPort: MessagePort
+    }
+  | { readonly type: 'shutdown' }
+
+type PoolWorkerToHostMessage =
+  | { readonly type: 'worker_ready' }
+  | {
+      readonly type: 'lease_settled'
+      readonly leaseId: string
+      readonly clean: boolean
+    }
+
+type CodeModeConsoleLineEntry = {
+  readonly stream: 'stdout' | 'stderr'
+  readonly line: string
+}
+
 type HostToWorkerMessage =
   | { readonly type: 'interrupt' }
   | {
@@ -47,6 +73,11 @@ type HostToWorkerMessage =
       readonly type: 'rpc_resolve'
       readonly callId: number
       readonly value: JsonValue
+    }
+  | {
+      readonly type: 'rpc_resolve_json'
+      readonly callId: number
+      readonly valueJson: string
     }
   | {
       readonly type: 'rpc_reject'
@@ -65,6 +96,10 @@ type WorkerToHostMessage =
       readonly type: 'console'
       readonly stream: 'stdout' | 'stderr'
       readonly line: string
+    }
+  | {
+      readonly type: 'console_batch'
+      readonly entries: readonly CodeModeConsoleLineEntry[]
     }
   | {
       readonly type: 'result'
@@ -167,6 +202,11 @@ const HostToWorkerMessageSchema = z.discriminatedUnion('type', [
     value: z.json()
   }),
   z.object({
+    type: z.literal('rpc_resolve_json'),
+    callId: z.number().int().positive(),
+    valueJson: z.string()
+  }),
+  z.object({
     type: z.literal('rpc_reject'),
     callId: z.number().int().positive(),
     error: z.string()
@@ -185,6 +225,11 @@ const CodeModeExecutionResultSchema = z.object({
   fingerprint: z.string().optional()
 })
 
+const CodeModeConsoleLineEntrySchema = z.object({
+  stream: z.enum(['stdout', 'stderr']),
+  line: z.string()
+})
+
 const WorkerToHostMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ready') }),
   z.object({
@@ -198,9 +243,22 @@ const WorkerToHostMessageSchema = z.discriminatedUnion('type', [
     line: z.string()
   }),
   z.object({
+    type: z.literal('console_batch'),
+    entries: z.array(CodeModeConsoleLineEntrySchema)
+  }),
+  z.object({
     type: z.literal('result'),
     runId: z.string(),
     result: CodeModeExecutionResultSchema
+  })
+])
+
+const PoolWorkerToHostMessageSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('worker_ready') }),
+  z.object({
+    type: z.literal('lease_settled'),
+    leaseId: z.string(),
+    clean: z.boolean()
   })
 ])
 
@@ -282,14 +340,19 @@ export {
   INTERRUPT_NONE,
   INTERRUPT_TIMEOUT,
   isWorkerPausedInRpc,
+  PoolWorkerToHostMessageSchema,
   readWorkerInterrupt,
   setWorkerPausedInRpc,
   signalWorkerInterrupt,
   WORKER_CONTROL_BUFFER_BYTES,
   WorkerToHostMessageSchema,
+  type CodeModeConsoleLineEntry,
   type CodeModeWorkerData,
   type CodeModeWorkerManifest,
   type HostToWorkerMessage,
+  type PooledCodeModeWorkerData,
+  type PoolHostToWorkerMessage,
+  type PoolWorkerToHostMessage,
   type WorkerInterruptReason,
   type WorkerToHostMessage
 }

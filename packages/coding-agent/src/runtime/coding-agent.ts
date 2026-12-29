@@ -12,6 +12,7 @@ import type {
 } from '@mico/protocol'
 import type { SubagentCoordinator } from '../agents/orchestration'
 import { createLazyExtensionRunner } from '../extensions/runner'
+import { QuickJsWarmWorkerPool } from '../governance/sandbox/code-mode'
 import { SessionModelProfile, type SessionModels } from '../models/model-profile'
 import type { ModelSelection } from '../models/model-selection'
 import type {
@@ -111,6 +112,7 @@ class CodingAgent {
   private readonly profiles: SessionModelProfile
   private readonly executor: TurnExecutor
   private readonly compactor: SessionCompactor
+  private readonly codeModePool: QuickJsWarmWorkerPool | undefined
   private readonly sessionStates = new SessionRuntime()
   private readonly subagentEventListeners = new Set<
     (sessionId: string, event: SubagentStreamEvent) => void
@@ -162,8 +164,15 @@ class CodingAgent {
       getHotCacheContext: (sessionId) => this.sessionStates.getHotCacheContext(sessionId),
       onCompacted: (sessionId, details) => this.sessionStates.reset(sessionId, details)
     })
+    this.codeModePool =
+      options.codeMode?.executor === undefined ? new QuickJsWarmWorkerPool() : undefined
+    const effectiveCodeMode =
+      this.codeModePool !== undefined
+        ? { ...options.codeMode, executor: this.codeModePool }
+        : options.codeMode
     this.executor = new TurnExecutor({
       ...options,
+      codeMode: effectiveCodeMode,
       runtime,
       profiles: this.profiles,
       compactor: this.compactor,
@@ -434,6 +443,7 @@ class CodingAgent {
   beginShutdown(): void {
     this.executor.stopAdmission()
     this.stopCompactions()
+    this.codeModePool?.beginShutdown()
   }
 
   /** Stops turns, drains all active subagent coordinators, and settles persistence before storage closes. */
@@ -448,7 +458,11 @@ class CodingAgent {
         try {
           await this.compactor.drain()
         } finally {
-          await subagentDrain
+          try {
+            await subagentDrain
+          } finally {
+            await this.codeModePool?.drain(timeoutMs)
+          }
         }
       }
     }
@@ -462,6 +476,7 @@ class CodingAgent {
       try {
         this.compactor.dispose()
       } finally {
+        void this.codeModePool?.dispose()
         this.subagentEventListeners.clear()
         this.codeModeEventListeners.clear()
         this.sessionStates.clear()

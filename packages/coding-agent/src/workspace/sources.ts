@@ -19,6 +19,7 @@ interface DiscoveryOptions {
   discoverSkills?: boolean
   projectGuidance?: string
   userHome?: string
+  lazySkillBodies?: boolean
 }
 
 interface WorkspaceDiscovery {
@@ -43,7 +44,12 @@ async function prepareWorkspaceSources(
 ): Promise<WorkspaceDiscovery | WorkspaceSources> {
   const [skills, guidance] = await Promise.all([
     cwd !== null && options.discoverSkills !== false
-      ? createSkillSnapshot(cwd, options.userHome, options.skillPreferences)
+      ? createSkillSnapshot(
+          cwd,
+          options.userHome,
+          options.skillPreferences,
+          options.lazySkillBodies ? { lazyBody: true } : undefined
+        )
       : undefined,
     options.projectGuidance !== undefined
       ? (() => {
@@ -83,4 +89,4 @@ async function prepareWorkspaceSources(
 }
 
 export { prepareWorkspaceSources }
-export type { WorkspaceDiscovery, WorkspaceSources }
+export type { DiscoveryOptions, WorkspaceDiscovery, WorkspaceSources }

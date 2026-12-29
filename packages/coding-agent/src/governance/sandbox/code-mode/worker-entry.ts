@@ -1,4 +1,4 @@
-import { isMainThread, MessagePort, workerData } from 'node:worker_threads'
+import { isMainThread, MessagePort, parentPort, workerData } from 'node:worker_threads'
 import type { JsonValue } from '@mico/ai-providers'
 import type {
   QuickJSContext,
@@ -11,6 +11,7 @@ import {
   createRejectedPromiseHandle,
   extractJsonValue,
   installSdkBindings,
+  marshalJsonStringToQuickJs,
   marshalJsonToQuickJs
 } from './bridge-bindings'
 import { createConsoleCaptureBuffer, createWakeupLatch } from './execution-controls'
@@ -45,14 +46,31 @@ import {
   readWorkerInterrupt,
   setWorkerPausedInRpc,
   signalWorkerInterrupt,
+  type CodeModeConsoleLineEntry,
   type CodeModeWorkerData,
   type CodeModeWorkerManifest,
   type HostToWorkerMessage,
+  type PoolHostToWorkerMessage,
+  type PoolWorkerToHostMessage,
   type WorkerToHostMessage
 } from './worker-protocol'
 
+const CONSOLE_BATCH_MAX_BYTES = 4 * 1024
+const CONSOLE_BATCH_MAX_LINES = 64
+
 type PendingRpcSettlement =
-  | { readonly ok: true; readonly callId: number; readonly value: JsonValue }
+  | {
+      readonly ok: true
+      readonly callId: number
+      readonly kind: 'value'
+      readonly value: JsonValue
+    }
+  | {
+      readonly ok: true
+      readonly callId: number
+      readonly kind: 'json'
+      readonly valueJson: string
+    }
   | { readonly ok: false; readonly callId: number; readonly error: string }
 
 function extractWorkerInitData(): CodeModeWorkerData | undefined {
@@ -65,8 +83,33 @@ function extractWorkerInitData(): CodeModeWorkerData | undefined {
   return { controlBuffer, rpcPort }
 }
 
+function isPooledWorkerInitData(): boolean {
+  if (workerData === null || workerData === undefined) return false
+  if (Object.prototype.toString.call(workerData) !== '[object Object]') return false
+  return Object.getOwnPropertyDescriptor(workerData, 'pooled')?.value === true
+}
+
+function parsePoolHostMessage(raw: PoolHostToWorkerMessage): PoolHostToWorkerMessage | undefined {
+  if (raw === null || raw === undefined) return undefined
+  if (Object.prototype.toString.call(raw) !== '[object Object]') return undefined
+  const msgType = Object.getOwnPropertyDescriptor(raw, 'type')?.value
+  if (msgType === 'shutdown') return { type: 'shutdown' }
+  if (msgType !== 'lease') return undefined
+  const leaseId = Object.getOwnPropertyDescriptor(raw, 'leaseId')?.value
+  const controlBuffer = Object.getOwnPropertyDescriptor(raw, 'controlBuffer')?.value
+  const rpcPort = Object.getOwnPropertyDescriptor(raw, 'rpcPort')?.value
+  if (Object.prototype.toString.call(leaseId) !== '[object String]') return undefined
+  if (!(controlBuffer instanceof SharedArrayBuffer)) return undefined
+  if (!(rpcPort instanceof MessagePort)) return undefined
+  return { type: 'lease', leaseId: String(leaseId), controlBuffer, rpcPort }
+}
+
 function postToHost(rpcPort: MessagePort, message: WorkerToHostMessage): void {
   rpcPort.postMessage(message)
+}
+
+function postPoolToHost(port: MessagePort, message: PoolWorkerToHostMessage): void {
+  port.postMessage(message)
 }
 
 async function runQuickJsInWorker(
@@ -106,6 +149,35 @@ async function runQuickJsInWorker(
   let settledOutcome: SettledOutcome | undefined
   let virtualClockMs = deterministic !== undefined ? deterministic.baseEpochMs : undefined
 
+  const pendingConsoleEntries: CodeModeConsoleLineEntry[] = []
+  let pendingConsoleBytes = 0
+
+  const flushConsoleBatch = (): void => {
+    if (pendingConsoleEntries.length === 0) return
+    const entries = pendingConsoleEntries.splice(0)
+    pendingConsoleBytes = 0
+    if (entries.length === 1) {
+      postToHost(rpcPort, {
+        type: 'console',
+        stream: entries[0].stream,
+        line: entries[0].line
+      })
+    } else {
+      postToHost(rpcPort, { type: 'console_batch', entries })
+    }
+  }
+
+  const enqueueConsoleLine = (stream: 'stdout' | 'stderr', line: string): void => {
+    pendingConsoleEntries.push({ stream, line })
+    pendingConsoleBytes += Buffer.byteLength(line, 'utf8')
+    if (
+      pendingConsoleBytes >= CONSOLE_BATCH_MAX_BYTES ||
+      pendingConsoleEntries.length >= CONSOLE_BATCH_MAX_LINES
+    ) {
+      flushConsoleBatch()
+    }
+  }
+
   const triggerFatalHostError = (error: string, errorKind: CodeModeErrorKind): void => {
     if (fatalHostError === undefined) {
       fatalHostError = { error, errorKind }
@@ -128,16 +200,19 @@ async function runQuickJsInWorker(
   const makeErrorResult = (
     error: string,
     errorKind: CodeModeErrorKind
-  ): CodeModeExecutionResult => ({
-    ok: false,
-    error,
-    errorKind,
-    consoleOutput: consoleBuffer.getOutput(),
-    consoleTruncated: consoleBuffer.isTruncated(),
-    rpcCalls,
-    durationMs: Date.now() - startedAt,
-    fingerprint
-  })
+  ): CodeModeExecutionResult => {
+    flushConsoleBatch()
+    return {
+      ok: false,
+      error,
+      errorKind,
+      consoleOutput: consoleBuffer.getOutput(),
+      consoleTruncated: consoleBuffer.isTruncated(),
+      rpcCalls,
+      durationMs: Date.now() - startedAt,
+      fingerprint
+    }
+  }
 
   const checkTerminalInterruption = (): CodeModeExecutionResult | undefined => {
     const interrupt = readWorkerInterrupt(ctrl)
@@ -202,6 +277,7 @@ async function runQuickJsInWorker(
     })
 
     const dispatchRpc = (request: CodeModeUnifiedRpcRequest): QuickJSHandle => {
+      flushConsoleBatch()
       if (rpcCalls >= maxRpcCalls) {
         rpcLimitHit = true
         return createRejectedPromiseHandle(
@@ -222,9 +298,16 @@ async function runQuickJsInWorker(
     installSdkBindings(vm, vmIntrinsics, manifest, {
       isFatal: () => fatalHostError !== undefined || readWorkerInterrupt(ctrl) !== INTERRUPT_NONE,
       onConsoleLine: (stream, line) => {
+        // Once console output is already truncated at maxConsoleBytes, keep accounting toward
+        // maxFatalConsoleBytes locally without flooding the host IPC channel in the dead zone.
+        const alreadyTruncated = consoleBuffer.isTruncated()
         consoleBuffer.appendLine(line)
-        if (fatalHostError === undefined && readWorkerInterrupt(ctrl) === INTERRUPT_NONE) {
-          postToHost(rpcPort, { type: 'console', stream, line })
+        if (
+          !alreadyTruncated &&
+          fatalHostError === undefined &&
+          readWorkerInterrupt(ctrl) === INTERRUPT_NONE
+        ) {
+          enqueueConsoleLine(stream, line)
         }
       },
       dispatchRpc
@@ -322,7 +405,10 @@ async function runQuickJsInWorker(
           virtualClockMs += 1
         }
         if (next.ok) {
-          const marshaled = marshalJsonToQuickJs(vm, vmIntrinsics, next.value)
+          const marshaled =
+            next.kind === 'json'
+              ? marshalJsonStringToQuickJs(vm, vmIntrinsics, next.valueJson)
+              : marshalJsonToQuickJs(vm, vmIntrinsics, next.value)
           try {
             if (marshaled.ok) {
               deferred.resolve(marshaled.handle)
@@ -423,6 +509,7 @@ async function runQuickJsInWorker(
         )
       }
 
+      flushConsoleBatch()
       if (activeRpcCount > 0) {
         setWorkerPausedInRpc(ctrl, true)
       }
@@ -443,6 +530,7 @@ async function runQuickJsInWorker(
           'memory_limit'
         )
       }
+      flushConsoleBatch()
       const successResult: CodeModeExecutionResult = {
         ok: true,
         consoleOutput: consoleBuffer.getOutput(),
@@ -471,14 +559,35 @@ async function runQuickJsInWorker(
   }
 }
 
-function startCodeModeWorker(): void {
-  const initData = extractWorkerInitData()
-  if (initData === undefined) return
-  const { controlBuffer, rpcPort } = initData
+function attachLeaseSession(
+  rpcPort: MessagePort,
+  controlBuffer: SharedArrayBuffer,
+  onLeaseFinished?: (clean: boolean) => void
+): void {
   const ctrl = new Int32Array(controlBuffer)
   const rpcInbox: PendingRpcSettlement[] = []
   const wakeup = createWakeupLatch()
   let started = false
+  let finished = false
+
+  const detachAndSettle = (clean: boolean): void => {
+    if (finished) return
+    finished = true
+    if (onLeaseFinished !== undefined) {
+      rpcPort.removeAllListeners('message')
+      rpcPort.removeAllListeners('close')
+      rpcPort.unref()
+      onLeaseFinished(clean)
+    }
+  }
+
+  if (onLeaseFinished !== undefined) {
+    rpcPort.on('close', () => {
+      if (!started) {
+        detachAndSettle(true)
+      }
+    })
+  }
 
   rpcPort.on('message', (raw: HostToWorkerMessage) => {
     const parsed = HostToWorkerMessageSchema.safeParse(raw)
@@ -487,10 +596,19 @@ function startCodeModeWorker(): void {
     if (msg.type === 'interrupt') {
       // The host already latched the reason in shared memory. Wake an idle RPC wait.
       wakeup.notify()
+      if (!started && onLeaseFinished !== undefined) {
+        started = true
+        detachAndSettle(true)
+      }
       return
     }
     if (msg.type === 'rpc_resolve') {
-      rpcInbox.push({ ok: true, callId: msg.callId, value: msg.value })
+      rpcInbox.push({ ok: true, callId: msg.callId, kind: 'value', value: msg.value })
+      wakeup.notify()
+      return
+    }
+    if (msg.type === 'rpc_resolve_json') {
+      rpcInbox.push({ ok: true, callId: msg.callId, kind: 'json', valueJson: msg.valueJson })
       wakeup.notify()
       return
     }
@@ -515,6 +633,7 @@ function startCodeModeWorker(): void {
     )
       .then((result) => {
         postToHost(rpcPort, { type: 'result', runId: msg.runId, result })
+        detachAndSettle(true)
       })
       .catch((error) => {
         const message = error instanceof Error ? error.message : 'QuickJS worker execution crashed.'
@@ -532,10 +651,39 @@ function startCodeModeWorker(): void {
             fingerprint: msg.fingerprint
           }
         })
+        detachAndSettle(false)
       })
   })
 
   postToHost(rpcPort, { type: 'ready' })
+}
+
+async function startPooledCodeModeWorker(port: MessagePort): Promise<void> {
+  await loadQuickJsModule()
+  port.on('message', (raw: PoolHostToWorkerMessage) => {
+    const msg = parsePoolHostMessage(raw)
+    if (msg === undefined) return
+    if (msg.type === 'shutdown') {
+      port.removeAllListeners('message')
+      port.close()
+      return
+    }
+    attachLeaseSession(msg.rpcPort, msg.controlBuffer, (clean) => {
+      postPoolToHost(port, { type: 'lease_settled', leaseId: msg.leaseId, clean })
+    })
+  })
+  postPoolToHost(port, { type: 'worker_ready' })
+}
+
+function startCodeModeWorker(): void {
+  const initData = extractWorkerInitData()
+  if (initData !== undefined) {
+    attachLeaseSession(initData.rpcPort, initData.controlBuffer)
+    return
+  }
+  if (isPooledWorkerInitData() && parentPort !== null) {
+    void startPooledCodeModeWorker(parentPort)
+  }
 }
 
 if (!isMainThread) {
