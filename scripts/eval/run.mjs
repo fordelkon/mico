@@ -12,7 +12,7 @@ import { runMcpOffline } from './mcp-offline.mjs'
 import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
 import { summarizeNegativeControls } from './negative-control.mjs'
 import { buildPairedArms, PAIRED_SUITES } from './paired-arms.mjs'
-import { createObservedProvider } from './request-evidence.mjs'
+import { createObservedProvider, createTrialProviderFactory } from './request-evidence.mjs'
 import { runSkillsOffline } from './skills-offline.mjs'
 import { runOfflineSubsystems, summarizeSubsystems } from './subsystem-offline.mjs'
 
@@ -451,12 +451,15 @@ async function main() {
           skills,
           protocol: target.label,
           model: target.config.modelId,
-          provider: (attempts, modelId = target.config.modelId) =>
-            createObservedProvider(
-              providersMod.createChatProvider,
-              { ...target.config, modelId },
-              attempts
-            )
+          // Keep matrix cells independent across models and requested efforts.
+          provider: plan
+            ? (attempts, modelId) =>
+                createObservedProvider(
+                  providersMod.createChatProvider,
+                  { ...target.config, modelId },
+                  attempts
+                )
+            : createTrialProviderFactory(providersMod.createChatProvider, target.config)
         }
         if (plan) {
           const passed = await runContextMatrix(
@@ -729,14 +732,14 @@ async function main() {
             throw new Error(`Negative control failed on ${scenario.id}`)
           }
         }
+        const providerForTrial = createTrialProviderFactory(
+          providersMod.createChatProvider,
+          target.config
+        )
         for (let repeatIndex = 0; repeatIndex < args.repeats; repeatIndex++) {
           for (const scenario of scenarios) {
             const attempts = []
-            const provider = createObservedProvider(
-              providersMod.createChatProvider,
-              target.config,
-              attempts
-            )
+            const provider = providerForTrial(attempts)
             const trial = await evalMod.runSingleEvalTrial({
               scenario,
               arm,

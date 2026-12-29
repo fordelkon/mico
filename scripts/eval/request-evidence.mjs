@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 const efforts = new Set(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 const thinkingTypes = new Set(['disabled', 'enabled', 'adaptive'])
 
@@ -26,13 +28,37 @@ function readAttempt(init, config) {
   }
 }
 
+export function createTrialProviderFactory(createChatProvider, config, transport = fetch) {
+  if (config.provider !== 'anthropic-compatible') {
+    return (attempts) => createObservedProvider(createChatProvider, config, attempts, transport)
+  }
+
+  // One CLI target owns a fixed endpoint, credential and model. Reuse its
+  // negotiated capabilities, but keep concurrent retries on their original trial.
+  const evidence = new AsyncLocalStorage()
+  const provider = observeRequests(
+    createChatProvider,
+    { ...config },
+    (attempt) => evidence.getStore().push(attempt),
+    transport
+  )
+  return (attempts) => ({
+    ...provider,
+    stream: (input) => evidence.run(attempts, () => provider.stream(input))
+  })
+}
+
 export function createObservedProvider(createChatProvider, config, attempts, transport = fetch) {
+  return observeRequests(createChatProvider, config, (attempt) => attempts.push(attempt), transport)
+}
+
+function observeRequests(createChatProvider, config, recordAttempt, transport) {
   return createChatProvider(config, {
     createId: () => crypto.randomUUID(),
     fetch: async (input, init) => {
       const attempt = readAttempt(init, config)
       // Record in send order, including attempts that never receive an HTTP response.
-      if (attempt) attempts.push(attempt)
+      if (attempt) recordAttempt(attempt)
       const signal = init?.signal
       let settled = false
       let cancelStream

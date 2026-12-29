@@ -1,6 +1,6 @@
 import { createChatProvider } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { createObservedProvider } from './request-evidence.mjs'
+import { createObservedProvider, createTrialProviderFactory } from './request-evidence.mjs'
 
 const config = {
   provider: 'openai-compatible',
@@ -9,6 +9,11 @@ const config = {
   apiKey: 'private-key'
 }
 const anthropic = { ...config, provider: 'anthropic-compatible' }
+const disabledRejected = () =>
+  new Response('{"error":{"message":"thinking.type disabled is not supported"}}', {
+    status: 400
+  })
+const messageStop = () => new Response('event: message_stop\ndata: {}\n\n')
 const omitted = {
   model: 'model',
   status: 200,
@@ -27,6 +32,54 @@ async function generate(provider, thinkingEffort) {
 }
 
 describe('eval request evidence', () => {
+  it('user repeats a trial when disabled thinking is rejected, then the same target probes only once', async () => {
+    const transport = (_, init) =>
+      JSON.parse(init.body).thinking?.type === 'disabled' ? disabledRejected() : messageStop()
+    const providerForTrial = createTrialProviderFactory(createChatProvider, anthropic, transport)
+    const first = []
+    const second = []
+    await generate(providerForTrial(first), 'none')
+    await generate(providerForTrial(second), 'none')
+
+    const rejected = { ...omitted, status: 400, thinkingType: 'disabled' }
+    const accepted = { ...omitted, effort: 'low', thinkingType: 'adaptive' }
+    expect(first).toEqual([rejected, accepted])
+    expect(second).toEqual([accepted])
+    const independent = createTrialProviderFactory(createChatProvider, anthropic, messageStop)
+    const nextRun = []
+    await generate(independent(nextRun), 'none')
+    expect(nextRun).toEqual([{ ...omitted, thinkingType: 'disabled' }])
+  })
+
+  it('user overlaps trials when a rejection arrives late, then the retry stays with the original trial', async () => {
+    const sent = Promise.withResolvers()
+    const delayed = Promise.withResolvers()
+    const providerForTrial = createTrialProviderFactory(
+      createChatProvider,
+      anthropic,
+      (_, init) => {
+        if (JSON.parse(init.body).thinking?.type === 'disabled') {
+          sent.resolve()
+          return delayed.promise
+        }
+        return messageStop()
+      }
+    )
+    const first = []
+    const second = []
+    const pending = generate(providerForTrial(first), 'none')
+    await sent.promise
+    await generate(providerForTrial(second), 'high')
+    delayed.resolve(disabledRejected())
+    await pending
+
+    expect(first).toEqual([
+      { ...omitted, status: 400, thinkingType: 'disabled' },
+      { ...omitted, effort: 'low', thinkingType: 'adaptive' }
+    ])
+    expect(second).toEqual([{ ...omitted, effort: 'high', thinkingType: 'adaptive' }])
+  })
+
   it('user requests high when rejected, then sees retries and later omissions', async () => {
     const attempts = []
     const provider = createObservedProvider(createChatProvider, config, attempts, (_, init) => {
