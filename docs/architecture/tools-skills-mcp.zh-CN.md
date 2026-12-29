@@ -81,7 +81,7 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 工作区能否写入取决于隔离模式。MXC 禁止访问项目根目录下的受保护项和配置的拒绝路径，只授予有限的 Windows 与工具安装目录读取权限。[原生测试](../../packages/coding-agent/src/tools/operations/mxc.test.ts)在支持的系统上验证文件访问、回环、输出流、超时和取消。探测通过不能保证特定命令一定能启动。路径策略无法覆盖硬链接文件的所有别名。
 
-**Settings → Permissions → Local environment → Tool installations → Detected tools** 列出每种工具的首选安装目录。展开 **Show other installations** 可查看其他版本。扫描只检查目录和文件，不会执行候选程序。切换目录会影响所有工作区之后启动的命令，工作区限制仍然生效。**Rescan** 重新检查磁盘上的安装。修改宿主环境变量后请重启 Mico。 候选目录名最多缓存 5 秒。重新扫描会刷新缓存，执行前仍检查链接和访问限制。
+**Settings → Permissions → Local environment → Tool installations → Detected tools** 列出每种工具的首选安装目录。展开 **Show other installations** 可查看其他版本。扫描只检查目录和文件，不会执行候选程序。切换目录会影响所有工作区之后启动的命令，工作区限制仍然生效。**Rescan** 重新检查磁盘上的安装。修改宿主环境变量后请重启 Mico。候选目录名结合目录状态校验最多缓存 60 秒。重新扫描会刷新缓存，执行前仍检查链接和访问限制。
 
 审批模式与工具发现各自独立。在网络受限的内核沙箱中，Auto、Turbo 和开启常规检查的 Request 可自动批准精确的版本查询，如 `git --version`、`go version`、`node -v`、`python3 --version`、`rustc -V` 和 `cargo --version`。额外参数、重定向、路径和未知命令不会通过这条规则。显式阻止、强制审批和 Plan 限制继续生效。审批不会增加文件权限。
 
@@ -133,7 +133,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ### RunCode
 
-[`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在 [QuickJS-WASM 工作线程](../../packages/coding-agent/src/governance/sandbox/code-mode/worker-host.ts)中执行 JavaScript 或可擦除类型的 TypeScript。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
+[`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在基于[工作线程宿主](../../packages/coding-agent/src/governance/sandbox/code-mode/worker-host.ts)和[缓存 SDK 目录](../../packages/coding-agent/src/governance/sandbox/code-mode/sdk-catalog-cache.ts)的[预热 QuickJS-WASM 工作线程池](../../packages/coding-agent/src/governance/sandbox/code-mode/worker-pool.ts)中执行 JavaScript 或可擦除类型的 TypeScript。每次运行分配全新隔离的 QuickJS 运行时与上下文，同时在正常结束和审批暂停重放间复用已编译的 WASM 模块。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
 
 - `off` 不挂载执行器。默认的 `hybrid` 同时提供执行器及符合条件的工具。使用 `code-only` 且执行器已注册时，外层只可出现 `RunCode`、`ReadToolResult` 和 `FoldContext`。
 - 在混合模式下，单次调用只返回少量结果时优先直接使用工具。过滤大结果、汇总多份数据或串联相互依赖的调用时使用程序。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查权限，禁止递归调用 `RunCode`。[编辑计划](../../packages/coding-agent/src/tools/code-mode/edit-plan-tools.ts)将规划与提交改动分开。
@@ -169,7 +169,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 角色允许、主代理具备等待和发送权限且没有结果审查钩子时，直属子代理可使用 `MessageParent`。自动投递要求主代理能直接使用 `WaitAgents` 且未启用执行限制。符合条件的子代理可在工具调用完成后暂停等答复，保留并发槽和上下文，暂停活动时钟，直到收到指令、收尾或取消。独立后台任务不能阻塞等待父代理。
 
-[回合邮箱](../../packages/coding-agent/src/agents/orchestration/worker-mailbox.ts)为每个子代理保存最多 4 条未读更新，每条最多 1,024 个字符。模型响应记录后才确认该步已接收的消息，直接等待也可以取走消息。尚未回答的问题送达后仍可在等待时查看。用 `SendAgent` 回复时传入同一 `runId`，将问题的 `messageId` 作为 `replyTo`。带该 ID 的迟到或重复回复无法重启任务。嵌套协调器只能管理自己的直属子任务。
+[回合邮箱](../../packages/coding-agent/src/agents/orchestration/worker-mailbox.ts)为每个子代理保存最多 4 条未读更新，每条最多 1,024 个字符（溢出时替换最早的未读普通进展并保留未决提问），并在仍有同级后台子代理运行时合并交错的完成通知（提问、纠偏、取消或最后一个子代理结束时立即唤醒）。模型响应记录后才确认该步已接收的消息，直接等待也可以取走消息。尚未回答的问题送达后仍可在等待时查看。用 `SendAgent` 回复时传入同一 `runId`，将问题的 `messageId` 作为 `replyTo`。带该 ID 的迟到或重复回复无法重启任务。嵌套协调器只能管理自己的直属子任务。
 
 异步审查结束后，协调器再次检查取消信号、回合配额和共享并发槽位，再统一预留整批任务。ID 冲突时释放本批已取得的槽位。若有工作者建档失败，只退还失败成员的配额。关停时停止准入，先等待建档中的工作者完成注册或退出，再等待已注册的工作者结束。
 

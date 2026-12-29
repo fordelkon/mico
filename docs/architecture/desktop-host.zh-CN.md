@@ -61,8 +61,8 @@ flowchart LR
 
 | 推送路径 | 合并规则 |
 | --- | --- |
-| `chat.onTurnEvent` | 同一会话、请求、片段类型和 ID 下连续且无 Provider 元数据的文本或推理增量。Code Mode 控制台片段还需匹配工具调用、执行轮次和输出流。 |
-| [`agents.onEvent`](../../src/main/ipc/handlers/agents.ts) | 同一会话、运行、工作线程、流和步骤下的连续子代理增量。运行状态更新和时间线事件到达前先发送已有输出。 |
+| `chat.onTurnEvent` | 按独立流桶合并同一会话、请求、片段类型与 ID 下无 Provider 元数据的连续文本或推理增量、同一工具调用与输出流的实时工具输出增量，以及匹配工具调用、执行轮次和输出流的 Code Mode 控制台片段；已挂载 `agents.onEvent` 时省略重复的子代理帧。 |
+| [`agents.onEvent`](../../src/main/ipc/handlers/agents.ts) | 按会话、运行、工作线程、流、步骤与工具调用分桶合并连续子代理增量，并在刷新发送时执行机密脱敏。运行状态更新和时间线事件仅刷新对应运行的缓冲输出，不影响并发同级运行。 |
 | [`approvals.onGrantsChanged`](../../src/main/ipc/handlers/approvals.ts) | 授权变更逐条通知。查询授权列表可获取当前记录。 |
 
 [RendererSenderGate](../../src/main/ipc/renderer-sender-gate.ts) 监听崩溃、主帧跨文档导航与销毁。清理时中止该发送方的轮次，释放流缓冲和终端订阅，取消其手动压缩。[ToolApprovals](../../src/main/ai/session/approvals.ts) 拒绝其他窗口代为回应。建模范围见 [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)。
@@ -151,7 +151,7 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 | 切换会话时的后台回复与摘要 | [useChatActivity](../../src/renderer/hooks/chat/use-chat-activity.ts) |
 | 节流读取消息，恢复文档、技能、纠偏与工具片段，单独订阅先进先出审批队列 | [对话记录钩子](../../src/renderer/hooks/chat/conversation-transcript.ts) |
 
-[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) 在发送前订阅事件，按请求 ID 过滤，并在渲染端单独按 16 毫秒或 4,096 个字符合并文本增量。其他片段和终态事件到达前先发送已有文本。本地中止会丢弃待发批次、移除监听并向主进程请求取消。再次发送及删除需等待取消确认。取消失败可按请求 ID 重试。可用 **Retry stop** 重新请求确认。等待时可以编辑草稿，暂时不能发送。
+[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) 在发送前订阅事件，按请求 ID 过滤，并在渲染端单独按 16 毫秒或 4,096 个字符合并连续的文本、推理及同工具调用的 `tool-input-delta` 增量。其他片段和终态事件到达前先发送已有缓冲。本地中止会丢弃待发批次、移除监听并向主进程请求取消。再次发送及删除需等待取消确认。取消失败可按请求 ID 重试。可用 **Retry stop** 重新请求确认。等待时可以编辑草稿，暂时不能发送。
 
 ### 导航与输入框草稿
 

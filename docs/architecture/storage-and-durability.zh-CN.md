@@ -9,7 +9,7 @@
 四个存储均通过 [`SqliteDatabase`](../../src/main/data/sqlite-database.ts) 调用 `better-sqlite3`，均支持 `:memory:` 隔离测试。在 POSIX 上，数据库及已存在的 `-wal` 和 `-shm` 文件均设置为仅所有者可读写（`0600`）。Windows 跳过此步骤。
 
 - WAL 配合 `synchronous = NORMAL` 允许读写并行。已提交的更改能经受应用崩溃，断电仍可能回滚最近提交。
-- 公共封装启用外键，设置 `busy_timeout = 5000`，禁用内存映射，使用内存临时表，页缓存目标为 16 MiB。业务事务助手使用 `BEGIN IMMEDIATE`。
+- 公共封装启用外键，设置 `busy_timeout = 5000`，禁用内存映射，对新建数据库配置 `auto_vacuum = INCREMENTAL`，按连接缓存预编译语句，并使用内存临时表；默认页缓存目标为 16 MiB（`sessions.db` 为 `64 MiB`）。业务事务助手使用 `BEGIN IMMEDIATE`。
 - 各库独立登记迁移。启动时检查每个已登记 ID，对缺失的迁移逐项执行，每项的 SQL、可选回填与登记处于同一事务中。未知 ID 或迁移错误会关闭连接并中止初始化。
 
 ## 四个 SQLite 数据库
@@ -25,7 +25,7 @@
 
 日志使用两种标识。Blob 摘要定位 `blobs` 中的字节，产物句柄用于在会话中找回文本。两者的编码不同。
 
-- [`CasBlobStore`](../../src/main/data/cas-blobs.ts) 对 UTF-8 文本计算 SHA-256，JSON 先经[规范化序列化](../../src/main/data/canonical-json.ts)。重复摘要增加引用计数。超过 2 KiB 的内容仅在 gzip 节省空间时压缩。[日志读取](../../src/main/ai/session/journal/event-integrity.ts)会校验解压后的内容摘要。
+- [`CasBlobStore`](../../src/main/data/cas-blobs.ts) 对 UTF-8 文本计算 SHA-256，JSON 先经[规范化序列化](../../src/main/data/canonical-json.ts)。重复摘要增加引用计数。超过 2 KiB 的内容仅在 `Z_BEST_SPEED` gzip 节省空间时压缩，已校验的不可变文本缓存在 32 MiB 内存 LRU 中。[日志读取](../../src/main/ai/session/journal/event-integrity.ts)会校验解压后的内容摘要。
 - 删除和更新触发器释放引用。多次引用及插入冲突还需显式增减计数。[删除会话](../../src/main/ai/session/stores/session-crud-repo.ts)会清理无引用的 Blob。新增引用列时应一并核对迁移触发器和删除路径。
 - [`ArtifactHandleStore`](../../src/main/data/artifact-handle-store.ts) 取 UTF-16LE 文本 SHA-256 的前 24 位十六进制字符作为句柄，记录有界预览，并将约 4 KiB 的[按行分块](../../src/main/data/artifact-chunker.ts)写入 FTS5。[`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 支持分页、行切片、正则筛选和关键词搜索。
 - 迁移 `0005_artifact_run_links` 为每个去重句柄记录全部来源运行。读取、预览、检索与固定仅覆盖[当前分支及各级祖先分叉前的记录](../../src/main/data/sessions/branch-history.ts)。迁移通过 `tool_ledger.result_handle` 和 `artifact_handles.run_id` 恢复来源，无法确认来源的旧产物仅在 `main` 上可见。结算前写入的新产物关联当前运行，无活动运行时仅在写入它的分支上可见。

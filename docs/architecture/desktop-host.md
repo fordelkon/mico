@@ -61,8 +61,8 @@ On quit, main waits for startup, stops scheduled tasks and terminals, tells the 
 
 | Push path | What can be combined |
 | --- | --- |
-| `chat.onTurnEvent` | Consecutive text or reasoning deltas without provider metadata for the same session, request, chunk type and ID. Code Mode console chunks must also match tool call, epoch and output stream. |
-| [`agents.onEvent`](../../src/main/ipc/handlers/agents.ts) | Consecutive subagent deltas for the same session, run, worker, stream and step. Run updates and timeline events flush prior output. |
+| `chat.onTurnEvent` | Per-stream buckets for consecutive text or reasoning deltas without provider metadata (matching session, request, chunk type and ID), live tool output deltas (matching tool call and stream), and Code Mode console chunks (matching tool call, epoch and output stream). Duplicate subagent frames are omitted when `agents.onEvent` is attached. |
+| [`agents.onEvent`](../../src/main/ipc/handlers/agents.ts) | Per-stream buckets for consecutive subagent deltas matching session, run, worker, stream, step and tool call, with secret redaction applied on flush. Run updates and timeline events flush buffered output only for that run. |
 | [`approvals.onGrantsChanged`](../../src/main/ipc/handlers/approvals.ts) | Individual grant change notifications. Query the grant list for the current records. |
 
 [RendererSenderGate](../../src/main/ipc/renderer-sender-gate.ts) watches crashes, cross-document main-frame navigation and destruction. Teardown aborts the sender's turns, runs keyed cleanups for stream buffers and terminal subscriptions, and cancels its manual compactions. [ToolApprovals](../../src/main/ai/session/approvals.ts) rejects responses from another owner. See [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) for the modeled cases.
@@ -151,7 +151,7 @@ Use the [chat barrel](../../src/renderer/hooks/chat/index.ts) from product compo
 | Background replies and summaries across navigation | [useChatActivity](../../src/renderer/hooks/chat/use-chat-activity.ts) |
 | Throttled message reads, restored document, skill, steering and tool parts, independent FIFO approval subscriptions | [Transcript hooks](../../src/renderer/hooks/chat/conversation-transcript.ts) |
 
-[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) subscribes before sending, filters by request ID and batches text deltas separately from main at 16 ms or 4,096 characters. It flushes before other chunks and terminal events. Local abort drops the pending batch, detaches listeners and requests cancellation in main. Sending and deletion wait for cancellation acknowledgement. A failed cancellation can be retried by request ID. Use **Retry stop** to request acknowledgement again. You can edit the draft while waiting, but cannot send it.
+[ElectronChatTransport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) subscribes before sending, filters by request ID and batches consecutive text, reasoning and matching `tool-input-delta` chunks separately from main at 16 ms or 4,096 characters. It flushes before other chunks and terminal events. Local abort drops the pending batch, detaches listeners and requests cancellation in main. Sending and deletion wait for cancellation acknowledgement. A failed cancellation can be retried by request ID. Use **Retry stop** to request acknowledgement again. You can edit the draft while waiting, but cannot send it.
 
 ### Navigation and Composer Drafts
 
