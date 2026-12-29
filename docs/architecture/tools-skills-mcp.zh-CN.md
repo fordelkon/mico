@@ -39,7 +39,7 @@
 | `plan` | 直接策略可放行只读命令，不使用分类器。 |
 | `ask` | 未解决的调用交给用户判断，可单独允许安全命令。 |
 | `auto` | 可放行非只读模式下的普通工作区写入、只读命令，以及满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)的验证命令。 |
-| `turbo` | 在允许工作区写入且满足内核隔离条件时，还可放行普通命令和符合条件的可写委派。 |
+| `turbo` | 在允许工作区写入且满足内核隔离条件时，还可放行普通命令（不含 Git 写入和远程 Git 命令）和符合条件的可写委派。 |
 | `dont-ask` | 拒绝仍需人工批准的请求。 |
 
 按执行顺序查看[策略求值器](../../packages/coding-agent/src/governance/policy/evaluator.ts)。
@@ -51,7 +51,7 @@
 
 ### 路径保护与编辑
 
-[路径解析器](../../packages/coding-agent/src/workspace/fs/path-policy.ts)同时检查字面路径和规范路径，涵盖尚不存在的文件，按更严格的等级处理。第 0 级包括 `.git`、`.agents` 及凭据等严格保护的路径，写入不能交给分类器批准。第 1 级涵盖 `package.json`、`AGENTS.md`、`.github` 等清单和项目指导，可交给分类器，但不会通过普通编辑自动放行。第 2 级为普通路径。
+[路径解析器](../../packages/coding-agent/src/workspace/fs/path-policy.ts)同时检查字面路径和规范路径，涵盖尚不存在的文件，按更严格的等级处理。第 0 级包括 `.git`、`.agents` 及凭据等严格保护的路径，直接文件写入不能交给分类器批准（获批的纯 Git Shell 命令使用独立的受限 `.git` 授权，参见[操作系统沙箱中的受限 Git 写入](#操作系统沙箱中的受限-git-写入)）。第 1 级涵盖 `package.json`、`AGENTS.md`、`.github` 等清单和项目指导，可交给分类器，但不会通过普通编辑自动放行。第 2 级为普通路径。
 
 - [文件变更队列](../../packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts)按规范路径串行执行。[`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) 使用[内容追踪](../../packages/coding-agent/src/tools/filesystem/file-content-tracker.ts)检测冲突，支持多处替换，保留 BOM 和换行符，并检查源文件与最终文件大小。写入后的[语法诊断](../../packages/coding-agent/src/tools/filesystem/syntax-check.ts)仅供参考。
 - **文件活动追踪与作用域指引**：[`FileActivity`](../../packages/coding-agent/src/workspace/file-activity.ts) 在两次验证检查之间记录未验证的已修改文件，并在触及子目录或前端文件时按需排队子目录 `AGENTS.md` 与 `DESIGN.md` 设计指引以供尾部锁存注入。
@@ -73,7 +73,7 @@
 
 强制要求的沙箱不可用时，直接 Bash 调用和 RunCode 预检都会在请求审批前拒绝命令，执行器在启动前再次检查。使用网络白名单时，桌面端列表为空表示出站代理不允许访问任何目标。只有调用方省略列表时，SDK 才会使用内置开发域名。
 
-[Shell 分类器](../../packages/coding-agent/src/governance/shell/intent-classifier.ts)区分只读、验证、普通与危险命令。[本地执行](../../packages/coding-agent/src/tools/operations/bash.ts)在 Unix 上使用非登录 Shell，在 Windows 上优先查找 Git Bash，未找到时使用 `cmd.exe`。[进程适配器](../../packages/coding-agent/src/tools/operations/process.ts)默认清理敏感环境变量，并管理超时、取消与管道清理。
+[Shell 分类器](../../packages/coding-agent/src/governance/shell/intent-classifier.ts)区分只读、验证、普通与危险命令，[Git 分析器](../../packages/coding-agent/src/governance/shell/git-analyzer.ts)进一步识别纯 Git 命令的写入范围与远程操作。[本地执行](../../packages/coding-agent/src/tools/operations/bash.ts)在 Unix 上使用非登录 Shell，在 Windows 上优先查找 Git Bash，未找到时使用 `cmd.exe`。[进程适配器](../../packages/coding-agent/src/tools/operations/process.ts)默认清理敏感环境变量，并管理超时、取消与管道清理。
 
 [沙箱解析器](../../packages/coding-agent/src/tools/operations/bash.ts)在后端设为 `auto` 时按可用性选择 macOS 的 [Seatbelt](../../packages/coding-agent/src/tools/operations/seatbelt.ts)、Linux 的 [bubblewrap](../../packages/coding-agent/src/tools/operations/bwrap.ts)，以及受支持 Windows 上的 [Microsoft MXC](../../packages/coding-agent/src/tools/operations/mxc.ts)。所请求的后端不可用时，`failClosed` 会阻止退回无沙箱执行。
 
@@ -85,7 +85,7 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 审批模式与工具发现各自独立。在网络受限的内核沙箱中，Auto、Turbo 和开启常规检查的 Request 可自动批准精确的版本查询，如 `git --version`、`go version`、`node -v`、`python3 --version`、`rustc -V` 和 `cargo --version`。额外参数、重定向、路径和未知命令不会通过这条规则。显式阻止、强制审批和 Plan 限制继续生效。审批不会增加文件权限。
 
-[macOS 工具发现](../../packages/coding-agent/src/tools/operations/macos-tools.ts)保留已有的自定义 PATH 顺序。Finder 只提供系统目录时，优先使用发现的工具安装。检查位置包括 Homebrew、NVM（按数字匹配默认版本）、fnm、Volta、pyenv、uv、Cargo 和 rustup。**Prefer** 把已检测到的整个 bin 目录提前，可能影响该目录下的其他工具。扫描不运行登录脚本，执行时排除指向工作区的工具目录。Seatbelt 禁止写入 Git 元数据，关闭 Git 可选锁和交互式凭据提示。
+[macOS 工具发现](../../packages/coding-agent/src/tools/operations/macos-tools.ts)保留已有的自定义 PATH 顺序。Finder 只提供系统目录时，优先使用发现的工具安装。检查位置包括 Homebrew、NVM（按数字匹配默认版本）、fnm、Volta、pyenv、uv、Cargo 和 rustup。**Prefer** 把已检测到的整个 bin 目录提前，可能影响该目录下的其他工具。扫描不运行登录脚本，执行时排除指向工作区的工具目录。Seatbelt 默认禁止写入 Git 元数据（仅在 `workspace-write` 模式下对已批准的纯 Git 写入按范围放行），并关闭 Git 可选锁（`GIT_OPTIONAL_LOCKS=0`）和交互式凭据提示（`GIT_TERMINAL_PROMPT=0`）；Linux `bwrap` 与 Windows MXC 同样设置这两项 Git 环境变量。
 
 [Windows 工具发现](../../packages/coding-agent/src/tools/operations/mxc-tools.ts)会检查受支持的安装布局和 PATH 提示，包括 NVM、uv、Rust 的 `RUSTUP_TOOLCHAIN` 和多个 MSVC 工具链。**Allow and prefer** 将目录移到优先列表首位。MXC 为每个工具选择一个安装，其他候选版本不会因列出而获得挂载权限。通过 `node --version` 或 `python --version` 验证实际版本。运行工作区内程序时请使用显式路径，如 `.\build.cmd`。临时主目录和 Cargo 目录隔离宿主凭据和包缓存。离线构建需要能在沙箱内访问依赖。
 
@@ -94,7 +94,7 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 - Rust 支持 `RUSTUP_HOME`、手动指定的 rustup 主目录（如 `D:\Rust\.rustup`）或具体 MSVC 工具链根目录。主目录按本机架构查找 stable。沙箱检查 Cargo、rustc 和标准库，不导入 `.cargo\bin` 代理。用 `rustc --print sysroot` 检查实际选择。自定义链接环境可以添加含有 `bin\Hostx64\x64\link.exe` 的 MSVC 版本目录（ARM64 使用 `Hostarm64\arm64`）和含有 `Lib` 的 Windows SDK 根目录。
 - 其他工具填写安装根目录，如包含 `cmd\git.exe` 的 Git 目录或包含 `bin\java.exe` 的 JDK 目录。MXC 也会检查 `GOROOT`、`JAVA_HOME`、`DOTNET_ROOT`、`VCToolsInstallDir` 和 `WindowsSdkDir`。环境变量仅用于发现工具。修改宿主环境后请重新启动 Mico。
 
-**Read Git metadata** 默认关闭。确认开启后，所有工作区的 MXC 命令都能读取工作区根目录下普通 `.git` 目录中的配置和历史，可能包含凭据和旧版文件内容。可使用 `git status` 和 `git diff`，仍禁止写入元数据。显式拒读规则继续生效。不会跟随链接工作树的指针或目录联接，也不会在空工作区创建仓库。
+**Read Git metadata** 默认关闭。确认开启后，所有工作区的 MXC 命令都能读取工作区根目录下普通 `.git` 目录中的配置和历史，可能包含凭据和旧版文件内容。可使用 `git status` 和 `git diff`，但此开关本身仅授予只读权限（写入元数据仍需在 `workspace-write` 模式下单独批准纯 Git 命令）。显式拒读规则继续生效。MXC 从不跟随链接工作树的指针或目录联接，只读元数据权限也不会初始化空工作区。
 
 桌面端的[首轮摘要](../../packages/coding-agent/src/extensions/builtin/local-context-snapshot.ts)遵守拒读路径，拒读配置改变后会重新计算。它不在宿主执行 Git。SDK 仅在受信任仓库显式设置 `includeGitStatus: true` 且没有冲突的拒读限制时采集状态。此选项在回合沙箱外运行 Git。Windows 的 **Git → Review Git access** 可直接定位 MXC 元数据授权。**Changes** 面板使用独立的只读 Git 查询，最多同时请求四份文件差异。
 
@@ -102,9 +102,23 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 解析失败时，`unavailableBackend` 记录原始请求，`engine` 保持为 `none`。重建本地执行器时会保留这一差别，直接 Bash 和 `RunCode` 内嵌调用遵循相同规则。显式关闭后端或选择 `full-access` 仍会关闭隔离。
 
-`turbo` 审批模式直接放行普通 Bash 命令需要实际启用的隔离后端、`workspace-write` 访问权限和 `deny` 或 `allowlist-proxy` 网络策略。代理模式下，[出站代理](../../packages/coding-agent/src/governance/sandbox/egress-proxy.ts)按域名列表检查目标。仅有设置值无法证明操作系统隔离已生效。
+`turbo` 审批模式直接放行普通 Bash 命令需要实际启用的隔离后端、`workspace-write` 访问权限和 `deny` 或 `allowlist-proxy` 网络策略，且绝不自动放行 Git 写入或远程 Git 命令。代理模式下，[出站代理](../../packages/coding-agent/src/governance/sandbox/egress-proxy.ts)按域名列表检查目标。仅有设置值无法证明操作系统隔离已生效。
 
 [`Bash`](../../packages/coding-agent/src/tools/bash-tool.ts) 内联输出上限为 256 KiB。接入观察存储时，溢出句柄最多可找回 512 KiB 捕获内容。超出上限时应缩小命令范围。
+
+#### 操作系统沙箱中的受限 Git 写入
+
+默认情况下，所有已启用的操作系统沙箱都会将 `.git` 保持为只读（包括未获批调用、非 Git 或混合命令、`read-only` 模式，以及与 `deniedReadPaths` 重叠的 `.git` 路径）。只有在 `workspace-write` 模式下严格通过权限授权后（[`permission-policy.ts`](../../packages/coding-agent/src/governance/policy/permission-policy.ts)、[`evaluator.ts`](../../packages/coding-agent/src/governance/policy/evaluator.ts)），[`ToolRegistry`](../../packages/coding-agent/src/tools/registry.ts) 才会向 [`bash.ts`](../../packages/coding-agent/src/tools/operations/bash.ts) 授予针对纯 Git 命令的 [`ToolExecutionGrant.gitWriteAccess`](../../packages/coding-agent/src/ports/tool-contract.ts)（`'metadata'` 或 `'config'`）。
+
+| 范围（`gitWriteScope`） | 典型纯 Git 命令 | 操作系统沙箱写入放行范围（`workspace-write`） | 治理与复用策略 |
+| --- | --- | --- | --- |
+| `'none'`（默认） | 只读查询（`status`、`diff`、`log`、`stash list/show`、`worktree list`、`submodule status`、`notes list/show`、`check-ignore`、`count-objects`、`diff-index`、`diff-files`、`for-each-ref`、`show-ref`、`show-branch`、`whatchanged`、只读 `symbolic-ref`）、非 Git 或混合命令、路径覆盖（`-C`、`--git-dir`、`--work-tree`、`--bare`） | Seatbelt、`bwrap` 与 MXC 中 `.git` 均保持只读。 | 安全只读查询（[`read-analyzer.ts`](../../packages/coding-agent/src/governance/shell/read-analyzer.ts)）遵循常规只读策略；非纯 Git 或路径覆盖命令不会解锁 `.git`。 |
+| `'metadata'` | 本地元数据写入（`git add`、`git commit`、`git stash push`、`git tag`、`git merge`、`git rebase`、`git cherry-pick`、`git revert`、`git restore`、`git rm`、`git mv`，以及组合命令 `git add && git commit`） | 仅放行仓库 Git 元数据写入（`.git/index`、`objects`、`refs`、`HEAD`、`logs`；在 Seatbelt 与 `bwrap` 中还通过 [`resolveWorkspaceGitTargets`](../../packages/coding-agent/src/tools/operations/sandbox.ts) 放行链接工作树的 `gitdir`/`commondir`，同时保持工作区 `.git` 指针文件只读）。**`.git/hooks`（及子模块 `modules/**/hooks`）、`.git/config`、`.git/config.lock`、`.git/config.worktree`、`.git/info/attributes`、`.env*`、`.husky`、宿主凭据和工作区外路径仍由内核锁定不可写。** | 绝不在 `turbo` 下静默自动批准。具备内核隔离时，可在 `auto`/`turbo` 下交给自动分类器审核。非破坏性命令（`git add`、`git commit`，含单引号字面量 heredoc 提交信息）支持按 `bash_prefix` 创建会话或工作区授权（[`session-rules.ts`](../../packages/coding-agent/src/governance/policy/session-rules.ts)）。 |
+| `'config'` | 修改配置或仓库结构的命令（`git config`、`git remote`、`git init`、`git clone`、`git checkout -b`、`git switch -c`、`git branch -m/-d`、`git submodule`、`git worktree`、`git push -u`、`git sparse-checkout`） | 在元数据范围之外额外放行 `.git/config`，并允许在空工作区以 `GIT_TEMPLATE_DIR=''` 执行 `git init`（避免复制默认钩子模板）。**`.git/hooks` 与其余所有第 0 级保护路径仍由内核锁定不可写。** | **硬性底线（Hardline Floor）**：绝不在 `turbo` 下自动批准，排除自动分类器审核，且不允许创建或复用 `bash_prefix` 会话/持久授权；必须逐次人工审批。 |
+
+- **确定性分析与失败关闭边界**：[`analyzeGitCommandAccess`](../../packages/coding-agent/src/governance/shell/git-analyzer.ts) 仅接受纯 Git 命令、纯 Git 组合链、可选的下游只读管道过滤器，以及单引号字面量 heredoc 消息写法（`git commit -m "$(cat <<'EOF'...EOF)"`、`git commit -F - <<'EOF'...EOF`）。包含任意命令执行参数（`rebase -x/--exec`、`bisect run`、`submodule foreach`、`--ext-diff`、`--textconv`、`--output`）、未加单引号的 heredoc、常规 Shell 展开、不安全的内联 `-c` 配置或混合非 Git 写入时，均失败关闭为 `writeScope: 'none'`。[`danger-analyzer.ts`](../../packages/coding-agent/src/governance/shell/danger-analyzer.ts) 将劫持执行的 `git config` 写入（`core.hooksPath`、`core.sshCommand`、`core.fsmonitor`、`credential.helper`、`alias.*=!...`）、Git 传输层 RCE 参数（`--upload-pack`、`--receive-pack`、`--exec`）及批量递归 `git rm`（`.`、`*`、`..`、`.git`）标为 `dangerous`。
+- **远程 Git 命令**：标记为 `isRemote: true` 的命令（`push`、`pull`、`fetch`、`clone`、`ls-remote`、`send-email` 及会修改状态的 `submodule`）始终触发硬性底线（逐次人工审批、禁止 `turbo` 自动批准、禁止自动分类器与 `bash_prefix` 复用），并继续受当前沙箱网络策略（`deny` 或 `allowlist-proxy`；MXC 为完全断网）与宿主凭据隔离（`~/.ssh`、Keychain 及清理后的环境变量）约束。
+- **平台与子代理工作树限制**：[Seatbelt](../../packages/coding-agent/src/tools/operations/seatbelt.ts)、[bubblewrap](../../packages/coding-agent/src/tools/operations/bwrap.ts) 与 [MXC](../../packages/coding-agent/src/tools/operations/mxc.ts) 统一设置 `GIT_OPTIONAL_LOCKS=0` 与 `GIT_TERMINAL_PROMPT=0`。MXC 仅支持工作区根目录下的普通 `.git` 目录（以及 `'config'` 下的空工作区 `git init`），从不跟随链接工作树指针或目录联接。隔离子代理工作树工作者（[`createWorktreeWorkerBashOperations`](../../packages/coding-agent/src/agents/isolation/worktree-pool/sandbox.ts)）始终将 `gitWriteAccess` 剥离为 `'none'`，防止子代理修改 `.git`。
 
 ### `ReadToolResult`：四种检索模式
 
