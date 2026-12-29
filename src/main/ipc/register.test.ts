@@ -2559,4 +2559,84 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       vi.useRealTimers()
     }
   })
+
+  it('user streams split secrets when subagents run, then flush redacts them', async () => {
+    vi.useFakeTimers()
+    try {
+      const { handlers, agents, turnExecutor } = createHarness()
+      const { event, sender } = createEvent({ id: 207 })
+
+      turnExecutor.startTurn.mockImplementation((_input, emit) => {
+        emit({
+          type: 'chunk',
+          requestId: startTurnRequest.requestId,
+          chunk: { type: 'text-delta', id: 'main-t1', delta: 'Parent ' }
+        })
+        emit({
+          type: 'subagent',
+          requestId: startTurnRequest.requestId,
+          event: {
+            type: 'output_delta',
+            runId: 'srun-dup',
+            workerId: 'worker-dup',
+            delta: 'duplicate-via-turn-stream',
+            timestamp: 101
+          }
+        })
+        emit({
+          type: 'chunk',
+          requestId: startTurnRequest.requestId,
+          chunk: { type: 'text-delta', id: 'main-t1', delta: 'coalesced' }
+        })
+        emit({ type: 'finish', requestId: startTurnRequest.requestId })
+      })
+
+      await handlers.get(IpcChannel.Chat_StartTurn)?.(event, startTurnRequest)
+
+      // Emit a secret split across two token deltas within the 16ms coalescer window.
+      agents.emitSubagentEvent('session-1', {
+        type: 'output_delta',
+        runId: 'srun-split',
+        workerId: 'worker-split',
+        stream: 'text',
+        delta: 'token=ghp_1234567890abcdef',
+        timestamp: 100
+      })
+      agents.emitSubagentEvent('session-1', {
+        type: 'output_delta',
+        runId: 'srun-split',
+        workerId: 'worker-split',
+        stream: 'text',
+        delta: '1234567890abcdef1234\n',
+        timestamp: 104
+      })
+      vi.advanceTimersByTime(25)
+
+      const turnFrames = sender.send.mock.calls
+        .filter(([channel]) => channel === IpcChannel.Chat_TurnEvent)
+        .map(([, payload]) => payload)
+      // Duplicate `{ type: 'subagent' }` frame was suppressed on Chat_TurnEvent so Parent text coalesced cleanly!
+      expect(turnFrames).toEqual([
+        {
+          type: 'chunk',
+          requestId: startTurnRequest.requestId,
+          chunk: { type: 'text-delta', id: 'main-t1', delta: 'Parent coalesced' }
+        },
+        { type: 'finish', requestId: startTurnRequest.requestId }
+      ])
+
+      const agentFrames = sender.send.mock.calls
+        .filter(([channel]) => channel === IpcChannel.Agents_Event)
+        .map(([, payload]) => payload)
+      expect(agentFrames).toHaveLength(1)
+      expect(JSON.stringify(agentFrames)).not.toContain('ghp_1234567890abcdef1234567890abcdef1234')
+      expect(agentFrames[0]).toMatchObject({
+        type: 'subagent.delta',
+        subagentRunId: 'srun-split',
+        delta: expect.stringContaining('[REDACTED_SECRET]')
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

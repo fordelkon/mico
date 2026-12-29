@@ -56,12 +56,15 @@ function createChatHandlers({
           .catch(() => undefined)
       }
 
+      const hasDedicatedSubagentStream = Boolean(sessionHost.subscribeSubagentEvents)
       activity.begin(window, request.requestId)
       try {
         sessionHost.agent.startTurn(
           { ownerId, request },
           (item) => {
-            coalesced.emit(item)
+            if (item.type !== 'subagent' || !hasDedicatedSubagentStream) {
+              coalesced.emit(item)
+            }
             if (item.type === 'finish' || item.type === 'error' || item.type === 'cancelled') {
               unregisterCoalescer()
               coalesced.dispose()

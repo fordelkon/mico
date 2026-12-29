@@ -152,7 +152,7 @@ function toSubagentIpcEvent(
         workerId: event.workerId,
         stream: event.stream ?? 'output',
         step: stepByRunId.get(event.runId) ?? 0,
-        delta: event.delta ? redactSecrets(event.delta).text : '',
+        delta: event.delta ?? '',
         timestamp: event.timestamp
       }
       if (toolCallId) frame.toolCallId = toolCallId
@@ -194,20 +194,28 @@ function ensureSubagentEventsAttached(
     stop?.()
   }
 
-  coalesced = createCoalescedSubagentEventSender(sender, (frame) => {
-    if (sender.isDestroyed() || senderFrame.isDestroyed()) {
-      detach()
-      return
-    }
-    try {
-      const delivered = sendIpcEvent(sender, IpcChannel.Agents_Event, frame)
-      if (!delivered && sender.isDestroyed()) {
+  coalesced = createCoalescedSubagentEventSender(
+    sender,
+    (frame) => {
+      if (sender.isDestroyed() || senderFrame.isDestroyed()) {
+        detach()
+        return
+      }
+      try {
+        const delivered = sendIpcEvent(sender, IpcChannel.Agents_Event, frame)
+        if (!delivered && sender.isDestroyed()) {
+          detach()
+        }
+      } catch {
         detach()
       }
-    } catch {
-      detach()
+    },
+    {
+      // Redact secrets once on coalescer flush so secrets split across adjacent token
+      // chunks are caught reliably while avoiding per-token regex sweeps.
+      transformDelta: (delta) => (delta ? redactSecrets(delta).text : '')
     }
-  })
+  )
 
   unsubscribe = sessionHost.subscribeSubagentEvents((sessionId, streamEvent) => {
     if (sender.isDestroyed() || senderFrame.isDestroyed()) {

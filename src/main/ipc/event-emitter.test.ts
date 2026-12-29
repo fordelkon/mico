@@ -67,6 +67,48 @@ describe('sendIpcEvent', () => {
       errorLog.mockRestore()
     }
   })
+
+  it('user streams delta frames when NODE_ENV is production, then valid frames take the fast path and malformed frames are dropped', () => {
+    const prevEnv = process.env.NODE_ENV
+    process.env.NODE_ENV = 'production'
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    try {
+      const { sender, send } = createFakeSender()
+      expect(
+        sendIpcEvent(sender, IpcChannel.Chat_TurnEvent, {
+          type: 'chunk',
+          requestId: 'req-prod-1',
+          chunk: { type: 'text-delta', id: 'part-1', delta: 'fast token' }
+        })
+      ).toBe(true)
+      expect(
+        sendIpcEvent(sender, IpcChannel.Agents_Event, {
+          type: 'subagent.delta',
+          sessionId: 'session-1',
+          subagentRunId: 'srun-1',
+          workerId: 'worker-1',
+          stream: 'text',
+          step: 1,
+          delta: 'fast subagent token',
+          timestamp: 100
+        })
+      ).toBe(true)
+      expect(send).toHaveBeenCalledTimes(2)
+
+      // Malformed frames fall back to Zod validation and are dropped safely.
+      expect(
+        sendIpcEvent(sender, IpcChannel.Chat_TurnEvent, {
+          type: 'chunk',
+          requestId: '',
+          chunk: { type: 'text-delta', id: '', delta: 'bad' }
+        })
+      ).toBe(false)
+      expect(send).toHaveBeenCalledTimes(2)
+    } finally {
+      process.env.NODE_ENV = prevEnv
+      errorLog.mockRestore()
+    }
+  })
 })
 
 describe('createCoalescedTurnEventSender', () => {
@@ -534,6 +576,94 @@ describe('createCoalescedTurnEventSender', () => {
       chunk: { type: 'tool-output-available', toolCallId: 'tc-1', output: 'done' }
     })
   })
+
+  it('user runs parallel tools and code-mode console when streaming text, then independent buckets coalesce without cross-flushing', () => {
+    const { sender } = createFakeSender()
+    const sent: TurnStreamEvent[] = []
+    const coalescer = createCoalescedTurnEventSender(sender, (item) => sent.push(item), {
+      sessionId: 'session-1'
+    })
+
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: { type: 'text-delta', id: 't-1', delta: 'Thinking ' }
+    })
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stdout', delta: 'build-1 ' }
+      }
+    })
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-2', toolName: 'Bash', stream: 'stdout', delta: 'test-1 ' }
+      }
+    })
+    coalescer.emit(consoleFrame)
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: { type: 'text-delta', id: 't-1', delta: 'deeply' }
+    })
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stdout', delta: 'build-2' }
+      }
+    })
+    coalescer.emit({
+      type: 'chunk',
+      requestId: 'req-1',
+      chunk: {
+        type: 'data-tool-output-delta',
+        data: { toolCallId: 'tc-2', toolName: 'Bash', stream: 'stdout', delta: 'test-2' }
+      }
+    })
+    coalescer.emit({
+      ...consoleFrame,
+      event: { ...consoleFrame.event, chunk: 'line 2\n', timestamp: 108 }
+    })
+
+    // None of the 4 concurrent stream buckets flushed prematurely during interleaving.
+    expect(sent).toEqual([])
+
+    vi.advanceTimersByTime(DEFAULT_TURN_COALESCE_WINDOW_MS)
+    expect(sent).toEqual([
+      {
+        type: 'chunk',
+        requestId: 'req-1',
+        chunk: { type: 'text-delta', id: 't-1', delta: 'Thinking deeply' }
+      },
+      {
+        type: 'chunk',
+        requestId: 'req-1',
+        chunk: {
+          type: 'data-tool-output-delta',
+          data: { toolCallId: 'tc-1', toolName: 'Bash', stream: 'stdout', delta: 'build-1 build-2' }
+        }
+      },
+      {
+        type: 'chunk',
+        requestId: 'req-1',
+        chunk: {
+          type: 'data-tool-output-delta',
+          data: { toolCallId: 'tc-2', toolName: 'Bash', stream: 'stdout', delta: 'test-1 test-2' }
+        }
+      },
+      {
+        ...consoleFrame,
+        event: { ...consoleFrame.event, chunk: 'line 1\nline 2\n', timestamp: 108 }
+      }
+    ])
+  })
 })
 
 describe('createCoalescedSubagentEventSender', () => {
@@ -994,5 +1124,94 @@ describe('createCoalescedSubagentEventSender', () => {
       subagentRunId: 'srun-2'
     })
     expect(secondSent).toHaveLength(1)
+  })
+
+  it('user receives a subagent milestone when siblings stream, then only that run flushes', () => {
+    const { sender } = createFakeSender()
+    const sent: SubagentIpcEvent[] = []
+    const transformCalls: string[] = []
+    const coalescer = createCoalescedSubagentEventSender(sender, (event) => sent.push(event), {
+      transformDelta: (delta) => {
+        transformCalls.push(delta)
+        return delta.replaceAll('SECRET_TOKEN', '[REDACTED]')
+      }
+    })
+
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'w-1',
+      stream: 'text',
+      step: 1,
+      delta: 'key=SECRET_',
+      timestamp: 100
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-2',
+      workerId: 'w-2',
+      stream: 'text',
+      step: 1,
+      delta: 'Sibling part 1 ',
+      timestamp: 101
+    })
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-1',
+      workerId: 'w-1',
+      stream: 'text',
+      step: 1,
+      delta: 'TOKEN',
+      timestamp: 102
+    })
+
+    // Milestone for srun-1 flushes ONLY srun-1; srun-2 stays buffered!
+    coalescer.emit({
+      type: 'subagent.event',
+      sessionId: 'session-1',
+      event: {
+        id: 'evt-srun-1',
+        runId: 'srun-1',
+        sessionId: 'session-1',
+        workerId: 'w-1',
+        role: 'explorer',
+        kind: 'completed',
+        state: 'completed',
+        timestamp: 105
+      }
+    })
+
+    expect(sent).toHaveLength(2)
+    expect(sent[0]).toMatchObject({
+      type: 'subagent.delta',
+      subagentRunId: 'srun-1',
+      delta: 'key=[REDACTED]'
+    })
+    expect(sent[1]).toMatchObject({ type: 'subagent.event' })
+    expect(transformCalls).toEqual(['key=SECRET_TOKEN'])
+
+    // srun-2 continues coalescing undisturbed until the 16ms window expires.
+    coalescer.emit({
+      type: 'subagent.delta',
+      sessionId: 'session-1',
+      subagentRunId: 'srun-2',
+      workerId: 'w-2',
+      stream: 'text',
+      step: 1,
+      delta: 'part 2',
+      timestamp: 108
+    })
+    expect(sent).toHaveLength(2)
+
+    vi.advanceTimersByTime(DEFAULT_SUBAGENT_COALESCE_WINDOW_MS)
+    expect(sent).toHaveLength(3)
+    expect(sent[2]).toMatchObject({
+      type: 'subagent.delta',
+      subagentRunId: 'srun-2',
+      delta: 'Sibling part 1 part 2'
+    })
   })
 })

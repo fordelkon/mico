@@ -63,6 +63,8 @@ type CoalescedTurnEventSender = {
 type CoalescedSubagentEventOptions = {
   windowMs?: number
   maxChars?: number
+  /** Optional post-coalesce delta transformer (e.g. `redactSecrets` on flush). */
+  transformDelta?: (delta: string) => string
 }
 
 type CoalescedSubagentEventSender = {
@@ -91,35 +93,28 @@ type PendingTurnDelta =
       event: CodeModeConsoleEvent
     }
 
-/**
- * Validates and sends one main->renderer push event through its shared contract.
- * Ignores destroyed senders and drops malformed payloads rather than throwing into
- * native Electron event listeners.
- */
-function sendIpcEvent<C extends EventChannel>(
-  sender: EventSender,
-  channel: C,
-  payload: NoInfer<IpcEventPayload<C>>
-): boolean {
-  if (sender.isDestroyed()) return false
-  const parsed = z.safeParse(eventSchema(channel), payload)
-  if (!parsed.success) {
-    console.error(`Refusing to send invalid IPC event payload for ${channel}.`, parsed.error)
-    return false
-  }
-  sender.send(channel, parsed.data)
-  return true
+function getObjectTag<T>(value: T): string {
+  return Object.prototype.toString.call(value)
 }
 
 function isStringValue<T>(value: T): boolean {
-  return Object.prototype.toString.call(value) === '[object String]'
+  return getObjectTag(value) === '[object String]'
+}
+
+function isNonEmptyString<T>(value: T): boolean {
+  // SAFETY: guarded by isStringValue check immediately before length access.
+  return isStringValue(value) && (value as string).length > 0
+}
+
+function isPlainObject<T>(value: T): boolean {
+  return getObjectTag(value) === '[object Object]'
 }
 
 function isCoalesceableToolOutputDeltaChunk(chunk: UIMessageChunk): chunk is ToolOutputDeltaChunk {
   if (chunk.type !== 'data-tool-output-delta') return false
   const raw = chunk.data
-  if (Object.prototype.toString.call(raw) !== '[object Object]') return false
-  // SAFETY: Object.prototype.toString confirmed a non-null plain object; each field is validated below.
+  if (!isPlainObject(raw)) return false
+  // SAFETY: isPlainObject confirmed a non-null plain object; each field is validated below.
   const candidate = raw as Partial<ToolOutputDeltaData>
   return (
     isStringValue(candidate.toolCallId) &&
@@ -132,6 +127,98 @@ function isCoalesceableToolOutputDeltaChunk(chunk: UIMessageChunk): chunk is Too
   )
 }
 
+function isValidProductionStreamingFrame<C extends EventChannel>(
+  channel: C,
+  payload: IpcEventPayload<C>
+): boolean {
+  if (!isPlainObject(payload)) return false
+  if (channel === IpcChannel.Chat_TurnEvent) {
+    // SAFETY: channel check and isPlainObject narrow payload to a TurnStreamEvent candidate object.
+    const candidate = payload as Partial<TurnStreamEvent>
+    if (!isNonEmptyString(candidate.requestId)) return false
+    if (candidate.type === 'chunk') {
+      const chunk = candidate.chunk
+      if (!isPlainObject(chunk) || !chunk) return false
+      if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
+        return (
+          isNonEmptyString(chunk.id) &&
+          isStringValue(chunk.delta) &&
+          chunk.providerMetadata === undefined
+        )
+      }
+      if (isCoalesceableToolOutputDeltaChunk(chunk)) {
+        return (
+          isNonEmptyString(chunk.data.toolCallId) &&
+          isNonEmptyString(chunk.data.toolName) &&
+          (chunk.data.parentToolCallId === undefined ||
+            isNonEmptyString(chunk.data.parentToolCallId))
+        )
+      }
+      return false
+    }
+    if (candidate.type === 'code-mode') {
+      const ev = candidate.event
+      if (!isPlainObject(ev) || !ev || ev.type !== 'console') return false
+      return (
+        isNonEmptyString(ev.toolCallId) &&
+        Number.isInteger(ev.epoch) &&
+        ev.epoch >= 0 &&
+        (ev.stream === 'stdout' || ev.stream === 'stderr') &&
+        isStringValue(ev.chunk) &&
+        ev.chunk.length <= CODE_MODE_CONSOLE_MAX_CHUNK_CHARS &&
+        Number.isFinite(ev.timestamp)
+      )
+    }
+    return false
+  }
+  if (channel === IpcChannel.Agents_Event) {
+    // SAFETY: channel check and isPlainObject narrow payload to a SubagentDeltaFrame candidate object.
+    const candidate = payload as Partial<SubagentDeltaFrame>
+    if (candidate.type !== 'subagent.delta') return false
+    return (
+      isNonEmptyString(candidate.sessionId) &&
+      isNonEmptyString(candidate.subagentRunId) &&
+      (candidate.workerId === undefined || isNonEmptyString(candidate.workerId)) &&
+      (candidate.toolCallId === undefined || isNonEmptyString(candidate.toolCallId)) &&
+      (candidate.stream === 'text' ||
+        candidate.stream === 'reasoning' ||
+        candidate.stream === 'output' ||
+        candidate.stream === 'stdout' ||
+        candidate.stream === 'stderr' ||
+        candidate.stream === 'preview') &&
+      Number.isInteger(candidate.step) &&
+      Number(candidate.step) >= 0 &&
+      isStringValue(candidate.delta) &&
+      Number.isFinite(candidate.timestamp)
+    )
+  }
+  return false
+}
+
+/**
+ * Validates and sends one main->renderer push event through its shared contract.
+ * Ignores destroyed senders and drops malformed payloads rather than throwing into
+ * native Electron event listeners.
+ */
+function sendIpcEvent<C extends EventChannel>(
+  sender: EventSender,
+  channel: C,
+  payload: NoInfer<IpcEventPayload<C>>
+): boolean {
+  if (sender.isDestroyed()) return false
+  if (process.env.NODE_ENV === 'production' && isValidProductionStreamingFrame(channel, payload)) {
+    sender.send(channel, payload)
+    return true
+  }
+  const parsed = z.safeParse(eventSchema(channel), payload)
+  if (!parsed.success) {
+    console.error(`Refusing to send invalid IPC event payload for ${channel}.`, parsed.error)
+    return false
+  }
+  sender.send(channel, parsed.data)
+  return true
+}
+
 function isCoalesceableTurnEvent(event: TurnStreamEvent): event is CoalesceableTurnEvent {
   if (event.type === 'chunk') {
     const { chunk } = event
@@ -141,6 +228,16 @@ function isCoalesceableTurnEvent(event: TurnStreamEvent): event is CoalesceableT
     return isCoalesceableToolOutputDeltaChunk(chunk)
   }
   return event.type === 'code-mode' && event.event.type === 'console'
+}
+
+function turnDeltaBucketKey(event: CoalesceableTurnEvent): string {
+  if (event.type === 'code-mode') {
+    return 'code-mode-console'
+  }
+  if (isCoalesceableToolOutputDeltaChunk(event.chunk)) {
+    return `tool-output:${event.requestId}\0${event.chunk.data.toolCallId}`
+  }
+  return 'chunk'
 }
 
 function matchesPendingDelta(
@@ -182,14 +279,16 @@ function pendingDeltaLength(pending: PendingTurnDelta): number {
 }
 
 /**
- * Coalesces consecutive high-frequency text/reasoning delta chunks for the
- * same `(sessionId, requestId, chunk.type, chunk.id)`, consecutive
- * `data-tool-output-delta` chunks for the same `(sessionId, requestId,
- * toolCallId, stream)`, and consecutive `code-mode` console chunks for the same
- * `(sessionId, requestId, toolCallId, epoch, stream)` within a 16ms window or
- * 2,048-character cap. Any non-matching, structural, tool, approval, status,
- * context-measurement, steering, subagent, or terminal event flushes buffered
- * text first so stream ordering stays exact.
+ * Coalesces high-frequency turn deltas across independent keyed stream buckets:
+ * - `'chunk'` for text/reasoning deltas (`chunk.type` + `chunk.id`),
+ * - `'tool-output:<requestId>\0<toolCallId>'` so concurrent parallel tools
+ *   coalesce independently without flushing each other while preserving
+ *   stdout/stderr stream ordering within each `toolCallId`,
+ * - `'code-mode-console'` for QuickJS console chunks (`toolCallId` + `epoch` + `stream`).
+ *
+ * Any structural, tool-lifecycle, approval, status, context-measurement,
+ * steering, or terminal event flushes all buffered buckets in insertion order
+ * before emitting so stream ordering stays exact.
  */
 function createCoalescedTurnEventSender(
   sender: EventSender,
@@ -202,40 +301,57 @@ function createCoalescedTurnEventSender(
   const windowMs = options.windowMs ?? DEFAULT_TURN_COALESCE_WINDOW_MS
   const maxChars = options.maxChars ?? DEFAULT_TURN_COALESCE_MAX_CHARS
 
-  let pending: PendingTurnDelta | undefined
+  const pending = new Map<string, PendingTurnDelta>()
   let timer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
-  const clearPending = (): void => {
+  const clearTimer = (): void => {
     if (timer !== undefined) {
       clearTimeout(timer)
       timer = undefined
     }
-    pending = undefined
   }
 
-  const flush = (): void => {
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      timer = undefined
-    }
-    if (!pending) return
-    const next = pending
-    pending = undefined
+  const clearPending = (): void => {
+    clearTimer()
+    pending.clear()
+  }
+
+  const emitPendingItem = (item: PendingTurnDelta): void => {
     if (disposed || sender.isDestroyed()) return
-    if (next.kind === 'chunk' || next.kind === 'tool-output-delta') {
+    if (item.kind === 'chunk' || item.kind === 'tool-output-delta') {
       sendFn({
         type: 'chunk',
-        requestId: next.requestId,
-        chunk: next.chunk
+        requestId: item.requestId,
+        chunk: item.chunk
       })
       return
     }
     sendFn({
       type: 'code-mode',
-      requestId: next.requestId,
-      event: next.event
+      requestId: item.requestId,
+      event: item.event
     })
+  }
+
+  const flushKey = (key: string): void => {
+    const item = pending.get(key)
+    if (!item) return
+    pending.delete(key)
+    if (pending.size === 0) clearTimer()
+    emitPendingItem(item)
+  }
+
+  const flush = (): void => {
+    clearTimer()
+    if (pending.size === 0) return
+    const items = Array.from(pending.values())
+    pending.clear()
+    if (disposed || sender.isDestroyed()) return
+    for (const item of items) {
+      if (disposed || sender.isDestroyed()) return
+      emitPendingItem(item)
+    }
   }
 
   const dispose = (): void => {
@@ -256,59 +372,65 @@ function createCoalescedTurnEventSender(
       return
     }
 
-    if (pending && !matchesPendingDelta(pending, sessionId, event)) {
-      flush()
+    const bucketKey = turnDeltaBucketKey(event)
+    const existing = pending.get(bucketKey)
+    if (existing && !matchesPendingDelta(existing, sessionId, event)) {
+      flushKey(bucketKey)
       if (disposed || sender.isDestroyed()) return
     }
 
-    if (pending) {
+    const current = pending.get(bucketKey)
+    let nextPending: PendingTurnDelta
+    if (current) {
       if (
-        pending.kind === 'chunk' &&
+        current.kind === 'chunk' &&
         event.type === 'chunk' &&
         (event.chunk.type === 'text-delta' || event.chunk.type === 'reasoning-delta')
       ) {
-        pending = {
-          ...pending,
+        nextPending = {
+          ...current,
           chunk: {
-            ...pending.chunk,
-            delta: pending.chunk.delta + event.chunk.delta
+            ...current.chunk,
+            delta: current.chunk.delta + event.chunk.delta
           }
         }
       } else if (
-        pending.kind === 'tool-output-delta' &&
+        current.kind === 'tool-output-delta' &&
         event.type === 'chunk' &&
         isCoalesceableToolOutputDeltaChunk(event.chunk)
       ) {
-        pending = {
-          ...pending,
+        nextPending = {
+          ...current,
           chunk: {
-            ...pending.chunk,
+            ...current.chunk,
             data: {
-              ...pending.chunk.data,
-              delta: pending.chunk.data.delta + event.chunk.data.delta
+              ...current.chunk.data,
+              delta: current.chunk.data.delta + event.chunk.data.delta
             }
           }
         }
-      } else if (pending.kind === 'code-mode-console' && event.type === 'code-mode') {
-        pending = {
-          ...pending,
+      } else if (current.kind === 'code-mode-console' && event.type === 'code-mode') {
+        nextPending = {
+          ...current,
           event: {
-            ...pending.event,
-            chunk: pending.event.chunk + event.event.chunk,
+            ...current.event,
+            chunk: current.event.chunk + event.event.chunk,
             timestamp: event.event.timestamp
           }
         }
+      } else {
+        return
       }
     } else if (event.type === 'chunk') {
       if (isCoalesceableToolOutputDeltaChunk(event.chunk)) {
-        pending = {
+        nextPending = {
           kind: 'tool-output-delta',
           sessionId,
           requestId: event.requestId,
           chunk: { ...event.chunk, data: { ...event.chunk.data } }
         }
       } else {
-        pending = {
+        nextPending = {
           kind: 'chunk',
           sessionId,
           requestId: event.requestId,
@@ -316,7 +438,7 @@ function createCoalescedTurnEventSender(
         }
       }
     } else {
-      pending = {
+      nextPending = {
         kind: 'code-mode-console',
         sessionId,
         requestId: event.requestId,
@@ -324,8 +446,10 @@ function createCoalescedTurnEventSender(
       }
     }
 
-    if (pendingDeltaLength(pending) >= maxChars || windowMs <= 0) {
-      flush()
+    pending.set(bucketKey, nextPending)
+
+    if (pendingDeltaLength(nextPending) >= maxChars || windowMs <= 0) {
+      flushKey(bucketKey)
       return
     }
 
@@ -355,13 +479,22 @@ function matchesPendingSubagentDelta(
   )
 }
 
+function resolveMilestoneTargetRunId(
+  event: Exclude<SubagentIpcEvent, SubagentDeltaFrame>
+): string | undefined {
+  if (event.type === 'subagent.upsert') return event.run.runId
+  if (event.type === 'subagent.event') return event.event.runId
+  return event.subagentRunId
+}
+
 /**
  * Coalesces `subagent.delta` frames in a per-`(sessionId, subagentRunId)` map
  * within a 16ms window or 2,048-character cap so concurrent subagents never
  * defeat each other's coalescing. Within the same run, changing `workerId`,
  * `toolCallId`, `stream`, or `step` flushes that run's buffered frame first,
- * and any `subagent.upsert`, `subagent.event`, or `subagent.removed` flushes
- * pending output strictly beforehand so renderer state ordering stays exact.
+ * and `subagent.upsert` / `subagent.event` / `subagent.removed` flush ONLY the
+ * affected run's buffered output strictly beforehand without interrupting
+ * sibling workers' coalescing windows.
  */
 function createCoalescedSubagentEventSender(
   sender: EventSender,
@@ -370,6 +503,7 @@ function createCoalescedSubagentEventSender(
 ): CoalescedSubagentEventSender {
   const windowMs = options.windowMs ?? DEFAULT_SUBAGENT_COALESCE_WINDOW_MS
   const maxChars = options.maxChars ?? DEFAULT_SUBAGENT_COALESCE_MAX_CHARS
+  const transformDelta = options.transformDelta
 
   const pending = new Map<string, SubagentDeltaFrame>()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -387,13 +521,31 @@ function createCoalescedSubagentEventSender(
     pending.clear()
   }
 
+  const deliverFrame = (frame: SubagentDeltaFrame): void => {
+    if (disposed || sender.isDestroyed()) return
+    if (transformDelta && frame.delta.length > 0) {
+      const transformed = transformDelta(frame.delta)
+      sendFn(transformed === frame.delta ? frame : { ...frame, delta: transformed })
+      return
+    }
+    sendFn(frame)
+  }
+
   const flushKey = (key: string): void => {
     const frame = pending.get(key)
     if (!frame) return
     pending.delete(key)
     if (pending.size === 0) clearTimer()
-    if (disposed || sender.isDestroyed()) return
-    sendFn(frame)
+    deliverFrame(frame)
+  }
+
+  const flushSession = (sessionId: string): void => {
+    const prefix = `${sessionId}\0`
+    for (const key of Array.from(pending.keys())) {
+      if (key.startsWith(prefix)) {
+        flushKey(key)
+      }
+    }
   }
 
   const flush = (): void => {
@@ -404,7 +556,7 @@ function createCoalescedSubagentEventSender(
     if (disposed || sender.isDestroyed()) return
     for (const frame of frames) {
       if (disposed || sender.isDestroyed()) return
-      sendFn(frame)
+      deliverFrame(frame)
     }
   }
 
@@ -420,7 +572,12 @@ function createCoalescedSubagentEventSender(
     }
 
     if (event.type !== 'subagent.delta') {
-      flush()
+      const targetRunId = resolveMilestoneTargetRunId(event)
+      if (targetRunId !== undefined) {
+        flushKey(subagentRunBucketKey(event.sessionId, targetRunId))
+      } else {
+        flushSession(event.sessionId)
+      }
       if (disposed || sender.isDestroyed()) return
       sendFn(event)
       return
