@@ -1,5 +1,5 @@
 export { createLocalBashOperations, resolveActiveBashSandbox } from './bash'
-export { buildBwrapArgs, isBwrapAvailable } from './bwrap'
+export { buildBwrapArgs, buildBwrapInvocation, isBwrapAvailable } from './bwrap'
 export {
   defaultEditOperations,
   defaultReadOperations,
@@ -7,6 +7,11 @@ export {
   defaultWriteOperations
 } from './filesystem'
 export { scrubbedParentEnv } from './process'
+export {
+  isPathCoveredByDeniedTargets,
+  resolveWorkspaceGitTargets,
+  type WorkspaceGitTargets
+} from './sandbox'
 export { buildSeatbeltProfile, isSeatbeltAvailable } from './seatbelt'
 export type {
   ActiveBashSandbox,
@@ -14,6 +19,7 @@ export type {
   BashExecResult,
   BashOperations,
   BwrapArgsOptions,
+  GitWriteScope,
   LocalBashOperationsOptions,
   LocalBashSandboxMode,
   SeatbeltProfileOptions,

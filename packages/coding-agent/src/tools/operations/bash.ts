@@ -33,6 +33,7 @@ import type {
   BashOperations,
   EgressProxyChildEnv,
   EgressProxyEndpoint,
+  GitWriteScope,
   LocalBashOperationsOptions,
   LocalBashSandboxMode,
   ShellConfig
@@ -188,18 +189,22 @@ function createLocalBashOperations(
             readOnly: sandboxMode === 'read-only',
             mxcToolRoots: options.mxcToolRoots,
             mxcReadGitMetadata: options.mxcReadGitMetadata,
-            deniedReadPaths: options.deniedReadPaths
+            deniedReadPaths: options.deniedReadPaths,
+            gitWriteAccess:
+              sandboxMode === 'read-only' ? 'none' : (execution.gitWriteAccess ?? 'none')
           },
           execution
         )
     }
   }
   return {
-    async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
+    async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr, gitWriteAccess }) {
       if (signal.aborted) throw new Error('Command aborted')
       const blocked = workspaceBashBlockReason(posture)
       if (blocked) throw new Error(blocked)
 
+      const effectiveGitWriteAccess: GitWriteScope =
+        sandboxMode === 'read-only' ? 'none' : (gitWriteAccess ?? 'none')
       const shell = getShellConfig()
       const canonicalCwd = canonicalizePath(cwd)
 
@@ -265,6 +270,9 @@ function createLocalBashOperations(
         if (activeSandbox === 'seatbelt') {
           env.GIT_OPTIONAL_LOCKS = '0'
           env.GIT_TERMINAL_PROMPT = '0'
+          if (effectiveGitWriteAccess === 'config' && env.GIT_TEMPLATE_DIR === undefined) {
+            env.GIT_TEMPLATE_DIR = ''
+          }
           spawnExecutable = MACOS_SANDBOX_EXEC
           spawnArgs = [
             '-p',
@@ -273,20 +281,27 @@ function createLocalBashOperations(
               sandboxMode,
               networkPolicy: effectiveNetworkPolicy,
               egressProxy: egressProxyBinding,
-              denyHostCredentialReads: options.denyHostCredentialReads
+              denyHostCredentialReads: options.denyHostCredentialReads,
+              gitWriteAccess: effectiveGitWriteAccess
             }),
             shell.executable,
             ...shell.arguments,
             command
           ]
         } else if (activeSandbox === 'bwrap') {
+          env.GIT_OPTIONAL_LOCKS = '0'
+          env.GIT_TERMINAL_PROMPT = '0'
+          if (effectiveGitWriteAccess === 'config' && env.GIT_TEMPLATE_DIR === undefined) {
+            env.GIT_TEMPLATE_DIR = ''
+          }
           spawnExecutable = LINUX_BWRAP_EXEC
           const invocation = buildBwrapInvocation(cwd, shell, command, options.deniedReadPaths, {
             sandboxMode,
             networkPolicy: effectiveNetworkPolicy,
             egressProxy: egressProxyBinding,
             denyHostCredentialReads: options.denyHostCredentialReads,
-            maskMissingProtectedFiles: options.maskMissingProtectedFiles
+            maskMissingProtectedFiles: options.maskMissingProtectedFiles,
+            gitWriteAccess: effectiveGitWriteAccess
           })
           spawnArgs = invocation.args
           bwrapCleanup = invocation.cleanup
@@ -311,6 +326,7 @@ function createLocalBashOperations(
           postExitPipeIdleMs,
           activeSandbox,
           canonicalCwd,
+          gitWriteAccess: effectiveGitWriteAccess,
           onStdout,
           onStderr
         })

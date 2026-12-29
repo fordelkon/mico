@@ -569,6 +569,15 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
       expect(tamperPointer.exitCode).not.toBe(0)
       expect(await readFile(join(lease.worktreePath, '.git'), 'utf8')).toBe(originalGitPointer)
 
+      // Even if a caller passes `gitWriteAccess: 'metadata'`, worktree workers strip it and keep `.git` write-locked.
+      await writeFile(join(lease.worktreePath, 'worker-file.txt'), 'change\n')
+      const strippedGitWrite = await ops.exec(
+        'git add worker-file.txt && git commit -m "blocked"',
+        lease.worktreePath,
+        { ...execOpts, gitWriteAccess: 'metadata' }
+      )
+      expect(strippedGitWrite.exitCode).not.toBe(0)
+
       // Offline default denies socket binding.
       const bindSocketScript = [
         "const net = require('node:net');",

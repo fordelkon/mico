@@ -2,7 +2,7 @@ import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import type { SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
 
 import type { EgressProxyDecision } from '../../governance/sandbox/egress-proxy'
-import type { ActiveBashSandbox } from '../../ports/tool-contract'
+import type { ActiveBashSandbox, GitWriteScope } from '../../ports/tool-contract'
 
 type ReadWindowResult = {
   text: string
@@ -37,6 +37,12 @@ type BashExecOptions = {
   signal: AbortSignal
   onStdout: (text: string) => void
   onStderr: (text: string) => void
+  /**
+   * Scoped `.git` write grant passed only by the authorization layer for verified
+   * pure-Git commands in `workspace-write` mode. Ignored in `read-only` mode and
+   * stripped in isolated subagent worktrees.
+   */
+  gitWriteAccess?: GitWriteScope
 }
 
 type BashExecResult = {
@@ -95,6 +101,8 @@ type SeatbeltProfileOptions = {
   networkPolicy?: SandboxNetworkPolicy
   /** Host egress proxy endpoints used when `networkPolicy === 'allowlist-proxy'`. */
   egressProxy?: EgressProxyEndpoint
+  /** Scoped `.git` write grant authorized for a verified pure-Git command in `workspace-write` mode. */
+  gitWriteAccess?: GitWriteScope
 }
 
 type BwrapArgsOptions = {
@@ -106,6 +114,8 @@ type BwrapArgsOptions = {
   networkPolicy?: SandboxNetworkPolicy
   /** Host egress proxy endpoints used when `networkPolicy === 'allowlist-proxy'`. */
   egressProxy?: EgressProxyEndpoint
+  /** Scoped `.git` write grant authorized for a verified pure-Git command in `workspace-write` mode. */
+  gitWriteAccess?: GitWriteScope
 }
 
 type LocalBashProcessSpawner = (
@@ -190,6 +200,7 @@ export {
   type EditOperations,
   type EgressProxyChildEnv,
   type EgressProxyEndpoint,
+  type GitWriteScope,
   type LocalBashOperationsOptions,
   type LocalBashSandboxMode,
   type LocalBashSandboxOptions,

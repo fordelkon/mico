@@ -13,12 +13,14 @@ import {
   isValidTcpPort,
   resolveDefaultDeniedHostReadPaths,
   resolveDeniedReadTargets,
-  resolveEffectiveNetworkPolicy
+  resolveEffectiveNetworkPolicy,
+  resolveWorkspaceGitTargets
 } from './sandbox'
 import type {
   BwrapArgsOptions,
   EgressProxyChildEnv,
   EgressProxyEndpoint,
+  GitWriteScope,
   ShellConfig
 } from './types'
 
@@ -163,14 +165,12 @@ function isWithinDirectory(baseDir: string, candidate: string): boolean {
   return rel === '' || (!rel.startsWith('../') && rel !== '..' && !isAbsolute(rel))
 }
 
-function pathDepthWithin(baseDir: string, candidate: string): number {
-  const rel = relative(baseDir, candidate)
-  if (!rel || rel === '.') return 0
-  return rel.split(/[\\/]/).filter(Boolean).length
+function absolutePathDepth(targetPath: string): number {
+  return targetPath.split(/[\\/]/).filter(Boolean).length
 }
 
-function compareTopDown(baseDir: string, a: string, b: string): number {
-  const depthDiff = pathDepthWithin(baseDir, a) - pathDepthWithin(baseDir, b)
+function compareTopDown(a: string, b: string): number {
+  const depthDiff = absolutePathDepth(a) - absolutePathDepth(b)
   if (depthDiff !== 0) return depthDiff
   return a < b ? -1 : a > b ? 1 : 0
 }
@@ -190,11 +190,11 @@ function measureArgvBytes(args: readonly string[]): number {
  * `rename(2)` / `rmdir(2)` on a parent directory fails with `EBUSY`, preventing `mv <parent>`
  * from bypassing child read-only or `/dev/null` mounts.
  */
-function collectStrictAncestorsWithinCwd(canonicalCwd: string, targetPath: string): string[] {
-  if (!isWithinDirectory(canonicalCwd, targetPath) || targetPath === canonicalCwd) return []
+function collectStrictAncestorsWithinRoot(rootDir: string, targetPath: string): string[] {
+  if (!isWithinDirectory(rootDir, targetPath) || targetPath === rootDir) return []
   const ancestors: string[] = []
   let cursor = dirname(targetPath)
-  while (cursor !== canonicalCwd && isWithinDirectory(canonicalCwd, cursor)) {
+  while (cursor !== rootDir && isWithinDirectory(rootDir, cursor)) {
     try {
       const info = lstatSync(cursor)
       if (info.isDirectory()) {
@@ -209,6 +209,10 @@ function collectStrictAncestorsWithinCwd(canonicalCwd: string, targetPath: strin
   }
   ancestors.reverse()
   return ancestors
+}
+
+function collectStrictAncestorsWithinCwd(canonicalCwd: string, targetPath: string): string[] {
+  return collectStrictAncestorsWithinRoot(canonicalCwd, targetPath)
 }
 
 /**
@@ -294,7 +298,7 @@ function collectExistingProtectedPaths(canonicalCwd: string): CollectedProtected
     }
   }
 
-  return [...found.values()].sort((a, b) => compareTopDown(canonicalCwd, a.path, b.path))
+  return [...found.values()].sort((a, b) => compareTopDown(a.path, b.path))
 }
 
 function buildBwrapInvocation(
@@ -380,7 +384,11 @@ function buildBwrapInvocation(
     configuredDeniedReadPaths.push(...deniedReadPaths)
   }
 
-  for (const deniedTarget of resolveDeniedReadTargets(configuredDeniedReadPaths, canonicalCwd)) {
+  const resolvedDeniedReadTargets = resolveDeniedReadTargets(
+    configuredDeniedReadPaths,
+    canonicalCwd
+  )
+  for (const deniedTarget of resolvedDeniedReadTargets) {
     if (deniedTargetSet.has(deniedTarget)) continue
     try {
       const info = statSync(deniedTarget)
@@ -416,10 +424,30 @@ function buildBwrapInvocation(
   }
 
   if (!isReadOnly) {
+    const effectiveGitWriteAccess: GitWriteScope = options?.gitWriteAccess ?? 'none'
+    const gitTargets =
+      effectiveGitWriteAccess === 'metadata' || effectiveGitWriteAccess === 'config'
+        ? resolveWorkspaceGitTargets(canonicalCwd, resolvedDeniedReadTargets)
+        : undefined
+    const unlockWorkspaceDotGitDir = gitTargets?.kind === 'directory'
+
     // 2. Collect existing Tier-0 protected paths (top-level priority first, then nested shallowest-first).
     const existingProtected = collectExistingProtectedPaths(canonicalCwd)
     const topLevelProtected = existingProtected.filter((entry) => entry.isTopLevel)
     const nestedProtected = existingProtected.filter((entry) => !entry.isTopLevel)
+
+    const pinWritableDir = (dirPath: string): void => {
+      if (
+        dirPath === canonicalCwd ||
+        pinnedAncestors.has(dirPath) ||
+        deniedDirSet.has(dirPath) ||
+        protectedDirSet.has(dirPath)
+      ) {
+        return
+      }
+      pinnedAncestors.add(dirPath)
+      usedBytes += measureArgvBytes(['--bind', dirPath, dirPath])
+    }
 
     const addProtectedEntry = (entry: CollectedProtectedPath, enforceArgvCap: boolean): boolean => {
       if (protectedSet.has(entry.path) || deniedTargetSet.has(entry.path)) return true
@@ -451,8 +479,178 @@ function buildBwrapInvocation(
       return true
     }
 
+    const addGitProtectedTarget = (rootDir: string, targetPath: string): void => {
+      if (protectedSet.has(targetPath) || deniedTargetSet.has(targetPath)) return
+      let info
+      try {
+        info = lstatSync(targetPath)
+      } catch {
+        return
+      }
+      for (const ancestor of collectStrictAncestorsWithinRoot(rootDir, targetPath)) {
+        pinWritableDir(ancestor)
+      }
+      for (const ancestor of collectStrictAncestorsWithinCwd(canonicalCwd, targetPath)) {
+        pinWritableDir(ancestor)
+      }
+      usedBytes += measureArgvBytes(['--ro-bind', targetPath, targetPath])
+      if (info.isDirectory()) {
+        protectedDirSet.add(targetPath)
+        if (pinnedAncestors.delete(targetPath)) {
+          usedBytes -= measureArgvBytes(['--bind', targetPath, targetPath])
+        }
+      }
+      protectedSet.add(targetPath)
+      protectedMounts.push(targetPath)
+    }
+
+    const addGitMissingStub = (rootDir: string, targetPath: string): void => {
+      if (options?.maskMissingProtectedFiles === false) return
+      if (
+        protectedSet.has(targetPath) ||
+        deniedTargetSet.has(targetPath) ||
+        pathExistsOrSymlink(targetPath)
+      ) {
+        return
+      }
+      if (!existsSync(dirname(targetPath))) return
+      for (const ancestor of collectStrictAncestorsWithinRoot(rootDir, targetPath)) {
+        pinWritableDir(ancestor)
+      }
+      for (const ancestor of collectStrictAncestorsWithinCwd(canonicalCwd, targetPath)) {
+        pinWritableDir(ancestor)
+      }
+      usedBytes += measureArgvBytes(['--ro-bind', '/dev/null', targetPath])
+      protectedSet.add(targetPath)
+      stubTargets.push(targetPath)
+    }
+
+    const protectGitModules = (gitRoot: string, scope: 'metadata' | 'config'): void => {
+      const modulesRoot = join(gitRoot, 'modules')
+      try {
+        const modulesStat = lstatSync(modulesRoot)
+        if (modulesStat.isSymbolicLink() || !modulesStat.isDirectory()) return
+      } catch {
+        return
+      }
+
+      const queue: Array<{ dir: string; depth: number }> = [{ dir: modulesRoot, depth: 0 }]
+      let visited = 0
+      while (queue.length > 0 && visited < 256) {
+        const current = queue.shift()
+        if (!current) break
+        let entries
+        try {
+          entries = readdirSync(current.dir, { withFileTypes: true })
+        } catch {
+          continue
+        }
+        for (const entry of entries) {
+          visited += 1
+          if (visited > 256) break
+          const entryPath = join(current.dir, entry.name)
+          const normalized = normalizePolicySegment(entry.name)
+          if (entry.isDirectory()) {
+            if (normalized === 'hooks') {
+              addGitProtectedTarget(gitRoot, entryPath)
+              continue
+            }
+            if (normalized === 'info' && scope === 'metadata') {
+              const attrs = join(entryPath, 'attributes')
+              if (pathExistsOrSymlink(attrs)) addGitProtectedTarget(gitRoot, attrs)
+              continue
+            }
+            if (current.depth < MAX_NESTED_SCAN_DEPTH) {
+              queue.push({ dir: entryPath, depth: current.depth + 1 })
+            }
+          } else if (
+            scope === 'metadata' &&
+            (normalized === 'config' ||
+              normalized === 'config.lock' ||
+              normalized === 'config.worktree')
+          ) {
+            addGitProtectedTarget(gitRoot, entryPath)
+          }
+        }
+      }
+    }
+
     for (const entry of topLevelProtected) {
+      if (unlockWorkspaceDotGitDir && entry.path === gitTargets.dotGitPath) continue
       addProtectedEntry(entry, false)
+    }
+
+    if (gitTargets?.kind === 'directory' && effectiveGitWriteAccess !== 'none') {
+      pinWritableDir(gitTargets.dotGitPath)
+      const hooksPath = join(gitTargets.gitDir, 'hooks')
+      if (pathExistsOrSymlink(hooksPath)) {
+        addGitProtectedTarget(gitTargets.gitDir, hooksPath)
+      } else {
+        addGitMissingStub(gitTargets.gitDir, hooksPath)
+      }
+      protectGitModules(gitTargets.gitDir, effectiveGitWriteAccess)
+
+      if (effectiveGitWriteAccess === 'metadata') {
+        for (const relPath of ['config', 'config.worktree', join('info', 'attributes')]) {
+          const targetPath = join(gitTargets.gitDir, relPath)
+          if (pathExistsOrSymlink(targetPath)) {
+            addGitProtectedTarget(gitTargets.gitDir, targetPath)
+          }
+        }
+        const configLockPath = join(gitTargets.gitDir, 'config.lock')
+        if (pathExistsOrSymlink(configLockPath)) {
+          addGitProtectedTarget(gitTargets.gitDir, configLockPath)
+        } else {
+          addGitMissingStub(gitTargets.gitDir, configLockPath)
+        }
+      }
+    } else if (gitTargets?.kind === 'worktree' && effectiveGitWriteAccess !== 'none') {
+      // Keep the workspace `.git` pointer file read-only while exposing resolved git admin dirs.
+      addGitProtectedTarget(canonicalCwd, gitTargets.dotGitPath)
+      pinWritableDir(gitTargets.commonGitDir)
+      pinWritableDir(gitTargets.gitDir)
+
+      const commonHooksPath = join(gitTargets.commonGitDir, 'hooks')
+      if (pathExistsOrSymlink(commonHooksPath)) {
+        addGitProtectedTarget(gitTargets.commonGitDir, commonHooksPath)
+      } else {
+        addGitMissingStub(gitTargets.commonGitDir, commonHooksPath)
+      }
+      if (gitTargets.gitDir !== gitTargets.commonGitDir) {
+        const worktreeHooksPath = join(gitTargets.gitDir, 'hooks')
+        if (pathExistsOrSymlink(worktreeHooksPath)) {
+          addGitProtectedTarget(gitTargets.gitDir, worktreeHooksPath)
+        }
+      }
+      protectGitModules(gitTargets.commonGitDir, effectiveGitWriteAccess)
+
+      if (effectiveGitWriteAccess === 'metadata') {
+        for (const relPath of ['config', 'config.worktree', join('info', 'attributes')]) {
+          const targetPath = join(gitTargets.commonGitDir, relPath)
+          if (pathExistsOrSymlink(targetPath)) {
+            addGitProtectedTarget(gitTargets.commonGitDir, targetPath)
+          }
+        }
+        const commonConfigLock = join(gitTargets.commonGitDir, 'config.lock')
+        if (pathExistsOrSymlink(commonConfigLock)) {
+          addGitProtectedTarget(gitTargets.commonGitDir, commonConfigLock)
+        } else {
+          addGitMissingStub(gitTargets.commonGitDir, commonConfigLock)
+        }
+        if (gitTargets.gitDir !== gitTargets.commonGitDir) {
+          for (const relPath of [
+            'config',
+            'config.lock',
+            'config.worktree',
+            join('info', 'attributes')
+          ]) {
+            const targetPath = join(gitTargets.gitDir, relPath)
+            if (pathExistsOrSymlink(targetPath)) {
+              addGitProtectedTarget(gitTargets.gitDir, targetPath)
+            }
+          }
+        }
+      }
     }
 
     // 3. Mask non-existent top-level Tier-0 protected files with read-only `/dev/null` stubs before
@@ -491,12 +689,12 @@ function buildBwrapInvocation(
 
   const orderedAncestors = [...pinnedAncestors]
     .filter((ancestor) => !protectedDirSet.has(ancestor) && !deniedDirSet.has(ancestor))
-    .sort((a, b) => compareTopDown(canonicalCwd, a, b))
+    .sort(compareTopDown)
   for (const ancestor of orderedAncestors) {
     args.push('--bind', ancestor, ancestor)
   }
 
-  protectedMounts.sort((a, b) => compareTopDown(canonicalCwd, a, b))
+  protectedMounts.sort(compareTopDown)
   for (const protectedPath of protectedMounts) {
     args.push('--ro-bind', protectedPath, protectedPath)
   }
@@ -507,7 +705,7 @@ function buildBwrapInvocation(
 
   deniedMounts.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'tmpfs' ? -1 : 1
-    return compareTopDown(canonicalCwd, a.target, b.target)
+    return compareTopDown(a.target, b.target)
   })
   for (const entry of deniedMounts) {
     if (entry.kind === 'tmpfs') {

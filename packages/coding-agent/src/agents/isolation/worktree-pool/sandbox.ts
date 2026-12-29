@@ -297,7 +297,7 @@ function createWorktreeWorkerBashOperations(
           `Worktree worker Bash refused cwd "${cwd}" outside assigned worktree "${resolvedWorktreePath}".`
         )
       }
-      return bashOps.exec(command, cwd, execOptions)
+      return bashOps.exec(command, cwd, { ...execOptions, gitWriteAccess: 'none' })
     }
   }
 }

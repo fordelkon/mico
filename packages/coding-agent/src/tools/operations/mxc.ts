@@ -8,6 +8,7 @@ import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 import { utf8CmdArgs } from './cmd'
 import { contains, resolveMxcTools } from './mxc-tools'
 import {
+  isPathCoveredByDeniedTargets,
   isTier0ProtectedFileName,
   PROTECTED_FILES,
   PROTECTED_SEGMENT_SEQUENCES,
@@ -15,7 +16,7 @@ import {
   resolveDefaultDeniedHostReadPaths,
   resolveDeniedReadTargets
 } from './sandbox'
-import type { BashExecOptions, BashExecResult } from './types'
+import type { BashExecOptions, BashExecResult, GitWriteScope } from './types'
 
 type MxcSdk = typeof import('@microsoft/mxc-sdk/v1')
 let sdk: MxcSdk | undefined
@@ -61,6 +62,96 @@ export interface MxcExecutionPolicy {
   readonly mxcToolRoots?: readonly string[]
   readonly mxcReadGitMetadata?: boolean
   readonly deniedReadPaths?: readonly string[]
+  readonly gitWriteAccess?: GitWriteScope
+}
+
+export interface MxcGitFilesystemPlan {
+  readonly skipDenyGitRoot: boolean
+  readonly addReadonlyGitRoot: boolean
+  readonly extraDeniedPaths: readonly string[]
+  readonly emptyGitTemplateDir: boolean
+}
+
+type DirectoryEntryLike = {
+  readonly name: string
+  isDirectory(): boolean
+}
+
+function resolveMxcGitFilesystemPlan(
+  root: string,
+  entries: readonly DirectoryEntryLike[],
+  denied: ReadonlySet<string>,
+  policy: Pick<MxcExecutionPolicy, 'readOnly' | 'mxcReadGitMetadata' | 'gitWriteAccess'>
+): MxcGitFilesystemPlan {
+  const git = join(root, '.git')
+  const deniedList = [...denied]
+  const hasDotGitEntry = entries.some((entry) => entry.name.toLowerCase() === '.git')
+  // Never follow a linked worktree pointer or junction into another project.
+  const hasRegularGitDir =
+    entries.some((entry) => entry.name.toLowerCase() === '.git' && entry.isDirectory()) &&
+    (() => {
+      try {
+        return relative(git, realpathSync.native(git)) === ''
+      } catch {
+        return false
+      }
+    })()
+
+  const allowGitWrite =
+    !policy.readOnly && (policy.gitWriteAccess === 'metadata' || policy.gitWriteAccess === 'config')
+  const coveredByDenied = isPathCoveredByDeniedTargets(git, deniedList)
+
+  if (allowGitWrite && hasRegularGitDir && !coveredByDenied) {
+    const extraDeniedPaths = [join(git, 'hooks')]
+    if (policy.gitWriteAccess === 'metadata') {
+      extraDeniedPaths.push(
+        join(git, 'config'),
+        join(git, 'config.lock'),
+        join(git, 'config.worktree'),
+        join(git, 'info', 'attributes')
+      )
+    }
+    return {
+      skipDenyGitRoot: true,
+      addReadonlyGitRoot: false,
+      extraDeniedPaths,
+      emptyGitTemplateDir: policy.gitWriteAccess === 'config'
+    }
+  }
+
+  if (
+    !policy.readOnly &&
+    policy.gitWriteAccess === 'config' &&
+    !hasDotGitEntry &&
+    !coveredByDenied
+  ) {
+    return {
+      skipDenyGitRoot: true,
+      addReadonlyGitRoot: false,
+      extraDeniedPaths: [],
+      emptyGitTemplateDir: true
+    }
+  }
+
+  const readGit =
+    Boolean(policy.mxcReadGitMetadata) &&
+    hasRegularGitDir &&
+    !deniedList.some((path) => contains(path, git))
+  if (readGit) {
+    return {
+      skipDenyGitRoot: true,
+      addReadonlyGitRoot: true,
+      extraDeniedPaths: [],
+      emptyGitTemplateDir: false
+    }
+  }
+
+  return {
+    skipDenyGitRoot: false,
+    addReadonlyGitRoot: false,
+    extraDeniedPaths: [],
+    emptyGitTemplateDir: false
+  }
 }
 
 // PSEC accepts a missing leaf but rejects missing parent directories. Protect
@@ -97,15 +188,11 @@ async function workspaceRequest(
   )
   const entries = await readdir(root, { withFileTypes: true })
   const git = join(root, '.git')
-  // Never follow a linked worktree pointer or junction into another project.
-  const readGit =
-    policy.mxcReadGitMetadata &&
-    entries.some((entry) => entry.name.toLowerCase() === '.git' && entry.isDirectory()) &&
-    relative(git, realpathSync.native(git)) === '' &&
-    ![...denied].some((path) => contains(path, git))
+  const gitPlan = resolveMxcGitFilesystemPlan(root, entries, denied, policy)
   for (const name of [...PROTECTED_SUBPATHS, ...PROTECTED_FILES]) {
-    if (name !== '.git' || !readGit) denied.add(join(root, name))
+    if (name !== '.git' || !gitPlan.skipDenyGitRoot) denied.add(join(root, name))
   }
+  for (const extraDenied of gitPlan.extraDeniedPaths) denied.add(extraDenied)
   for (const parts of PROTECTED_SEGMENT_SEQUENCES) denied.add(join(root, ...parts))
   for (const { name } of entries) {
     if (isTier0ProtectedFileName(name)) denied.add(join(root, name))
@@ -114,10 +201,34 @@ async function workspaceRequest(
   // Tool discovery must not add a writable project directory to the trusted PATH.
   const tools = await resolveMxcTools([...deniedPaths, root], process, policy.mxcToolRoots)
   const readable = new Set([windows, ...tools.readonlyPaths])
-  if (readGit) readable.add(git)
+  if (gitPlan.addReadonlyGitRoot) readable.add(git)
   const writable = [scratch]
   if (policy.readOnly) readable.add(root)
   else writable.push(root)
+  const environment: NonNullable<ContainerRequest['environment']> = {
+    SystemRoot: windows,
+    WINDIR: windows,
+    ComSpec: shell,
+    MICO_CMD: command,
+    HOME: scratch,
+    USERPROFILE: scratch,
+    APPDATA: scratch,
+    LOCALAPPDATA: scratch,
+    TEMP: scratch,
+    TMP: scratch,
+    CARGO_HOME: join(scratch, 'cargo'),
+    ...tools.env,
+    PATH: [system, windows, join(system, 'WindowsPowerShell', 'v1.0'), ...tools.paths].join(';'),
+    PATHEXT: '.COM;.EXE;.BAT;.CMD',
+    // A workspace-local node.cmd or git.exe must not shadow an installed tool.
+    NoDefaultCurrentDirectoryInExePath: '1',
+    NO_COLOR: '1',
+    GIT_OPTIONAL_LOCKS: '0',
+    GIT_TERMINAL_PROMPT: '0'
+  }
+  if (gitPlan.emptyGitTemplateDir) {
+    environment.GIT_TEMPLATE_DIR = ''
+  }
   return {
     containment: { type: 'processcontainer' },
     workingDirectory: root,
@@ -125,27 +236,7 @@ async function workspaceRequest(
     // Create it inside the sandbox before compilers and linkers need it.
     command: `"${shell}" ${utf8CmdArgs('if not exist "!TEMP!" md "!TEMP!" & ').join(' ')}`,
     timeoutMs,
-    environment: {
-      SystemRoot: windows,
-      WINDIR: windows,
-      ComSpec: shell,
-      MICO_CMD: command,
-      HOME: scratch,
-      USERPROFILE: scratch,
-      APPDATA: scratch,
-      LOCALAPPDATA: scratch,
-      TEMP: scratch,
-      TMP: scratch,
-      CARGO_HOME: join(scratch, 'cargo'),
-      ...tools.env,
-      PATH: [system, windows, join(system, 'WindowsPowerShell', 'v1.0'), ...tools.paths].join(';'),
-      PATHEXT: '.COM;.EXE;.BAT;.CMD',
-      // A workspace-local node.cmd or git.exe must not shadow an installed tool.
-      NoDefaultCurrentDirectoryInExePath: '1',
-      NO_COLOR: '1',
-      GIT_OPTIONAL_LOCKS: '0',
-      GIT_TERMINAL_PROMPT: '0'
-    },
+    environment,
     inheritDefaultEnvironment: false,
     filesystem: {
       readwritePaths: writable,
@@ -224,4 +315,4 @@ async function runMxc(
   }
 }
 
-export { isMxcAvailable, runMxc }
+export { isMxcAvailable, resolveMxcGitFilesystemPlan, runMxc }

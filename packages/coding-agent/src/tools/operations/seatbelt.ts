@@ -13,9 +13,10 @@ import {
   isValidTcpPort,
   resolveDefaultDeniedHostReadPaths,
   resolveDeniedReadTargets,
-  resolveEffectiveNetworkPolicy
+  resolveEffectiveNetworkPolicy,
+  resolveWorkspaceGitTargets
 } from './sandbox'
-import type { EgressProxyEndpoint, SeatbeltProfileOptions } from './types'
+import type { EgressProxyEndpoint, GitWriteScope, SeatbeltProfileOptions } from './types'
 
 const MACOS_SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 const MAX_REGEX_GROUP_SIZE = 10
@@ -140,6 +141,30 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
 
   const sections = ['(version 1)', '(allow default)', '(deny file-write*)']
 
+  const configuredDeniedReadPaths: string[] = []
+  if (options.denyHostCredentialReads !== false) {
+    configuredDeniedReadPaths.push(...resolveDefaultDeniedHostReadPaths())
+  }
+  if (options.deniedReadPaths?.length) {
+    configuredDeniedReadPaths.push(...options.deniedReadPaths)
+  }
+
+  const canonicalHome = canonicalizePath(homedir())
+  const deniedReadTargets = resolveDeniedReadTargets(configuredDeniedReadPaths, canonicalCwd)
+  const effectiveGitWriteAccess: GitWriteScope = isReadOnly
+    ? 'none'
+    : (options.gitWriteAccess ?? 'none')
+  // For linked worktrees (even when the main repo lives under `/tmp` or `/var/folders`),
+  // explicitly write-lock resolved git admin dirs by default; only scoped `gitWriteAccess`
+  // may later re-allow them (and only when not covered by `deniedReadTargets`).
+  const rawGitTargets = resolveWorkspaceGitTargets(canonicalCwd)
+  const defaultWorktreeDenySubpaths =
+    rawGitTargets.kind === 'worktree'
+      ? [...new Set([rawGitTargets.gitDir, rawGitTargets.commonGitDir])].map(
+          (root) => `  (subpath "${escapeSbplString(root)}")`
+        )
+      : []
+
   if (isReadOnly) {
     // Kernel read-only mode omits workspace write permission and explicitly denies writes
     // under `canonicalCwd` in case the workspace itself resides under a writable temp root.
@@ -152,6 +177,7 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
       ')',
       '(deny file-write*',
       `  (subpath "${escapedCwd}")`,
+      ...defaultWorktreeDenySubpaths,
       ')'
     )
   } else {
@@ -223,22 +249,125 @@ function buildSeatbeltProfile(cwd: string, options: HardenedSeatbeltProfileOptio
       ')',
       '(deny file-write*',
       ...denySubpaths,
+      ...defaultWorktreeDenySubpaths,
       ...dirRegexRules,
       ...skillRegexRules,
       ')'
     )
+
+    if (effectiveGitWriteAccess === 'metadata' || effectiveGitWriteAccess === 'config') {
+      const gitTargets = resolveWorkspaceGitTargets(canonicalCwd, deniedReadTargets)
+      const ciGit = escapeSbplString(toCaseInsensitivePosixRegex('.git'))
+      const ciHooks = escapeSbplString(toCaseInsensitivePosixRegex('hooks'))
+      const ciModules = escapeSbplString(toCaseInsensitivePosixRegex('modules'))
+
+      if (gitTargets.kind === 'missing' && effectiveGitWriteAccess === 'config') {
+        const escapedDotGit = escapeSbplString(gitTargets.dotGitPath)
+        const regexDotGit = escapeSbplString(escapePosixRegex(gitTargets.dotGitPath))
+        sections.push(
+          '(allow file-write*',
+          `  (subpath "${escapedDotGit}")`,
+          ')',
+          '(deny file-write*',
+          `  (subpath "${escapedDotGit}/hooks")`,
+          `  (regex "^${regexDotGit}/${ciHooks}(/.*)?$")`,
+          `  (regex "^${regexDotGit}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`,
+          ')',
+          '(deny file-write-unlink',
+          `  (literal "${escapedDotGit}")`,
+          `  (regex "^${regexCwd}/${ciGit}$")`,
+          `  (literal "${escapedDotGit}/hooks")`,
+          `  (subpath "${escapedDotGit}/hooks")`,
+          `  (regex "^${regexDotGit}/${ciHooks}(/.*)?$")`,
+          `  (regex "^${regexDotGit}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`,
+          ')'
+        )
+      } else if (gitTargets.kind === 'directory' || gitTargets.kind === 'worktree') {
+        const writableGitRoots =
+          gitTargets.kind === 'directory'
+            ? [gitTargets.gitDir]
+            : [...new Set([gitTargets.gitDir, gitTargets.commonGitDir])]
+        const escapedDotGit = escapeSbplString(gitTargets.dotGitPath)
+        const allowGitLines = writableGitRoots.map(
+          (root) => `  (subpath "${escapeSbplString(root)}")`
+        )
+        const denyGitWriteLines: string[] = []
+        const denyGitUnlinkLines: string[] = [
+          `  (literal "${escapedDotGit}")`,
+          `  (regex "^${regexCwd}/${ciGit}$")`
+        ]
+
+        if (gitTargets.kind === 'worktree') {
+          denyGitWriteLines.push(
+            `  (literal "${escapedDotGit}")`,
+            `  (regex "^${regexCwd}/${ciGit}$")`
+          )
+        }
+
+        const ciConfig = escapeSbplString(toCaseInsensitivePosixRegex('config'))
+        const ciConfigLock = escapeSbplString(toCaseInsensitivePosixRegex('config.lock'))
+        const ciConfigWorktree = escapeSbplString(toCaseInsensitivePosixRegex('config.worktree'))
+        const ciConfigWorktreeLock = escapeSbplString(
+          toCaseInsensitivePosixRegex('config.worktree.lock')
+        )
+        const ciInfo = escapeSbplString(toCaseInsensitivePosixRegex('info'))
+        const ciAttributes = escapeSbplString(toCaseInsensitivePosixRegex('attributes'))
+
+        for (const root of writableGitRoots) {
+          const escapedRoot = escapeSbplString(root)
+          const regexRoot = escapeSbplString(escapePosixRegex(root))
+          if (root !== gitTargets.dotGitPath) {
+            denyGitUnlinkLines.push(`  (literal "${escapedRoot}")`)
+          }
+
+          denyGitWriteLines.push(
+            `  (subpath "${escapedRoot}/hooks")`,
+            `  (regex "^${regexRoot}/${ciHooks}(/.*)?$")`,
+            `  (regex "^${regexRoot}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`
+          )
+          denyGitUnlinkLines.push(
+            `  (literal "${escapedRoot}/hooks")`,
+            `  (subpath "${escapedRoot}/hooks")`,
+            `  (regex "^${regexRoot}/${ciHooks}(/.*)?$")`,
+            `  (regex "^${regexRoot}/${ciModules}/(.*/)?${ciHooks}(/.*)?$")`
+          )
+
+          if (effectiveGitWriteAccess === 'metadata') {
+            denyGitWriteLines.push(
+              `  (literal "${escapedRoot}/config")`,
+              `  (literal "${escapedRoot}/config.lock")`,
+              `  (literal "${escapedRoot}/config.worktree")`,
+              `  (literal "${escapedRoot}/config.worktree.lock")`,
+              `  (literal "${escapedRoot}/info/attributes")`,
+              `  (regex "^${regexRoot}/(${ciConfig}|${ciConfigLock}|${ciConfigWorktree}|${ciConfigWorktreeLock}|${ciInfo}/${ciAttributes})$")`,
+              `  (regex "^${regexRoot}/${ciModules}/(.*/)?(${ciConfig}|${ciConfigLock}|${ciConfigWorktree}|${ciConfigWorktreeLock}|${ciInfo}/${ciAttributes})$")`
+            )
+            denyGitUnlinkLines.push(
+              `  (literal "${escapedRoot}/config")`,
+              `  (literal "${escapedRoot}/config.worktree")`,
+              `  (literal "${escapedRoot}/info")`,
+              `  (literal "${escapedRoot}/info/attributes")`,
+              `  (regex "^${regexRoot}/(${ciConfig}|${ciConfigWorktree}|${ciInfo}|${ciInfo}/${ciAttributes})$")`,
+              `  (regex "^${regexRoot}/${ciModules}/(.*/)?(${ciConfig}|${ciConfigWorktree}|${ciInfo}|${ciInfo}/${ciAttributes})$")`
+            )
+          }
+        }
+
+        sections.push(
+          '(allow file-write*',
+          ...allowGitLines,
+          ')',
+          '(deny file-write*',
+          ...denyGitWriteLines,
+          ')',
+          '(deny file-write-unlink',
+          ...denyGitUnlinkLines,
+          ')'
+        )
+      }
+    }
   }
 
-  const configuredDeniedReadPaths: string[] = []
-  if (options.denyHostCredentialReads !== false) {
-    configuredDeniedReadPaths.push(...resolveDefaultDeniedHostReadPaths())
-  }
-  if (options.deniedReadPaths?.length) {
-    configuredDeniedReadPaths.push(...options.deniedReadPaths)
-  }
-
-  const canonicalHome = canonicalizePath(homedir())
-  const deniedReadTargets = resolveDeniedReadTargets(configuredDeniedReadPaths, canonicalCwd)
   if (deniedReadTargets.length > 0) {
     const denyReadRuleLines: string[] = []
     const moveBlockRuleLines: string[] = []

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
 
-import type { ActiveBashSandbox, BashExecResult } from './types'
+import type { ActiveBashSandbox, BashExecResult, GitWriteScope } from './types'
 
 const SIGTERM_GRACE_MS = 500
 const FORCE_KILL_DEADLINE_MS = 5_000
@@ -137,6 +137,7 @@ type WaitForChildProcessOptions = {
   postExitPipeIdleMs: number
   activeSandbox: ActiveBashSandbox
   canonicalCwd: string
+  gitWriteAccess?: GitWriteScope
   onStdout: (text: string) => void
   onStderr: (text: string) => void
 }
@@ -154,6 +155,7 @@ function waitForChildProcess({
   postExitPipeIdleMs,
   activeSandbox,
   canonicalCwd,
+  gitWriteAccess,
   onStdout,
   onStderr
 }: WaitForChildProcessOptions): Promise<BashExecResult> {
@@ -216,9 +218,19 @@ function waitForChildProcess({
           `\n[Sandbox notice: ${label} runner failed to start or apply the sandbox profile. Do not retry the same command unchanged; report this sandbox environment failure.]\n`
         )
       } else if (sawSandboxDenial) {
-        onStderr(
-          `\n[Sandbox notice: ${label} blocked a write or file access outside the allowed scope. Allowed write scope: ${canonicalCwd} (excluding protected repository/config paths such as .git, .husky, .npmrc, .env*, AGENTS.md) and temporary directories (/tmp). Adjust the command to stay within the allowed scope instead of retrying blocked writes.]\n`
-        )
+        if (gitWriteAccess === 'metadata') {
+          onStderr(
+            `\n[Sandbox notice: ${label} blocked a write, file access, or network operation outside the allowed scope. Allowed write scope: ${canonicalCwd} (with repository Git metadata writes permitted, while .git/hooks, .git/config, other protected paths such as .husky, .npmrc, .env*, host credentials, and network rules remain enforced) and temporary directories (/tmp). Adjust the command to stay within the allowed scope instead of retrying blocked operations.]\n`
+          )
+        } else if (gitWriteAccess === 'config') {
+          onStderr(
+            `\n[Sandbox notice: ${label} blocked a write, file access, or network operation outside the allowed scope. Allowed write scope: ${canonicalCwd} (with repository Git metadata and config writes permitted, while .git/hooks, other protected paths such as .husky, .npmrc, .env*, host credentials, and network rules remain enforced) and temporary directories (/tmp). Adjust the command to stay within the allowed scope instead of retrying blocked operations.]\n`
+          )
+        } else {
+          onStderr(
+            `\n[Sandbox notice: ${label} blocked a write, file access, or network operation outside the allowed scope. Allowed write scope: ${canonicalCwd} (excluding protected repository/config paths such as .git, .husky, .npmrc, .env*) and temporary directories (/tmp); standalone Git write commands require approval in workspace-write mode. Adjust the command to stay within the allowed scope instead of retrying blocked writes.]\n`
+          )
+        }
       }
     }
 
