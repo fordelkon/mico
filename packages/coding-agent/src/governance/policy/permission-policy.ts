@@ -37,6 +37,7 @@ function requiresPerCallApproval(
   hookAskReason?: string
 ): boolean {
   if (hookAskReason !== undefined || operation.kind === 'unknown') return true
+  if (operation.kind === 'command' && operation.gitWriteScope === 'config') return true
   if (options.approvalMode === 'plan') {
     return (
       operation.kind !== 'read-only' &&
@@ -85,7 +86,14 @@ function canAutoApprove(
   if (operation.kind === 'file-write' && (target?.isHardLocked || target?.isSensitiveCredential)) {
     return false
   }
-  if (operation.kind === 'command' && operation.intent === 'dangerous') return false
+  if (
+    operation.kind === 'command' &&
+    (operation.intent === 'dangerous' ||
+      (operation.gitWriteScope !== undefined && operation.gitWriteScope !== 'none') ||
+      operation.gitRemote === true)
+  ) {
+    return false
+  }
   if (
     operation.kind === 'file-read' &&
     options.protectSensitiveReads &&
@@ -152,6 +160,14 @@ function canDelegateToClassifier(
   // Headless callers may inject an explicit reviewer without selecting a mode.
   // An explicitly narrowed mode must take precedence over an inherited reviewer.
   if (options.approvalMode !== undefined && !usesAutomaticReview(mode)) return false
+  if (
+    operation.kind === 'command' &&
+    (operation.intent === 'dangerous' ||
+      operation.gitWriteScope === 'config' ||
+      operation.gitRemote === true)
+  ) {
+    return false
+  }
   if (operation.kind === 'command' && operation.intent === 'workspace_verify') {
     return canReviewVerification(mode, options, operation.requiresSandboxForAutoApproval)
   }
@@ -176,9 +192,6 @@ function canDelegateToClassifier(
   ) {
     return false
   }
-  if (operation.kind === 'command' && operation.intent === 'dangerous') {
-    return false
-  }
   if (operation.kind === 'delegate-writable' && hasTier0OwnedPath(operation.ownedPaths)) {
     return false
   }
@@ -187,7 +200,8 @@ function canDelegateToClassifier(
 
 function formatCommandApprovalReason(
   activeSandbox: ActiveBashSandbox | undefined,
-  riskNotice: string | undefined
+  operation: Extract<ToolOperation, { kind: 'command' }>,
+  sandboxPosture?: SandboxPosture
 ): string {
   const sandbox =
     activeSandbox === 'seatbelt'
@@ -197,10 +211,34 @@ function formatCommandApprovalReason(
         : activeSandbox === 'mxc'
           ? 'Windows MXC (offline)'
           : undefined
-  const base = sandbox
-    ? `Runs in the ${sandbox} sandbox.`
-    : 'Runs without a sandbox and can access files outside this workspace.'
-  return riskNotice ? `${base} ${riskNotice}` : base
+  let base: string
+  if (sandbox) {
+    if (operation.gitWriteScope === 'metadata' || operation.gitWriteScope === 'config') {
+      if (sandboxPosture?.mode === 'read-only') {
+        base = `Runs in the ${sandbox} sandbox in read-only mode; Git repository writes (.git) are blocked until access is switched to Workspace or Full access.`
+      } else if (operation.gitWriteScope === 'metadata') {
+        base = `Runs in the ${sandbox} sandbox with scoped write access to Git metadata (.git; hooks and config remain protected).`
+      } else {
+        base = `Runs in the ${sandbox} sandbox with scoped write access to Git metadata and config (.git; hooks remain protected).`
+      }
+    } else {
+      base = `Runs in the ${sandbox} sandbox.`
+    }
+    if (operation.gitRemote === true) {
+      if (sandboxPosture?.networkPolicy === 'deny') {
+        base +=
+          ' Network access is set to Deny all, so remote Git operations will be blocked by the sandbox.'
+      } else if (sandboxPosture?.networkPolicy === 'allowlist-proxy') {
+        base +=
+          ' Remote Git access is limited to allowed HTTPS domains; SSH keys and host credentials remain isolated.'
+      } else {
+        base += ' Host credentials (~/.ssh, Keychain) remain isolated inside the sandbox.'
+      }
+    }
+  } else {
+    base = 'Runs without a sandbox and can access files outside this workspace.'
+  }
+  return operation.riskNotice ? `${base} ${operation.riskNotice}` : base
 }
 
 function buildApprovalReason(
@@ -218,7 +256,8 @@ function buildApprovalReason(
   if (operation.kind === 'command') {
     const base = formatCommandApprovalReason(
       resolveEffectiveBashSandbox(options),
-      operation.riskNotice
+      operation,
+      options?.sandboxPosture
     )
     return hook ? `${base} ${hook}` : base
   }

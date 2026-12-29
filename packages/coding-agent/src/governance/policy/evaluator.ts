@@ -16,7 +16,11 @@ import type {
 import type { ToolOperation } from '../../ports/tool-contract'
 import { resolveWorkspacePath, type WorkspacePath } from '../../workspace/fs/path-policy'
 import { workspaceBashBlockReason } from '../sandbox/sandbox-posture'
-import { classifyBashCommandIntent, isDestructiveBashCommand } from '../shell'
+import {
+  analyzeGitCommandAccess,
+  classifyBashCommandIntent,
+  isDestructiveBashCommand
+} from '../shell'
 import {
   buildAuditRecord,
   computeToolInputSha256,
@@ -32,6 +36,7 @@ import {
   resolveEffectiveBashSandbox
 } from './permission-policy'
 import {
+  isForbiddenGitBashPrefix,
   isReadOnlyGrantView,
   normalizeBashPrefixGrantValue,
   resolveCanonicalDirectory,
@@ -121,12 +126,21 @@ async function findMatchingDurableGrant(
   let schemaDigest = ''
 
   if (operation.kind === 'command') {
-    if (operation.intent === 'dangerous') return null
+    if (
+      operation.intent === 'dangerous' ||
+      operation.gitWriteScope === 'config' ||
+      operation.gitRemote === true
+    ) {
+      return null
+    }
     const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
     if (!parsedCommand.success) return null
+    const gitAccess = analyzeGitCommandAccess(parsedCommand.data)
     if (
       classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous' ||
-      isDestructiveBashCommand(parsedCommand.data)
+      isDestructiveBashCommand(parsedCommand.data) ||
+      gitAccess.writeScope === 'config' ||
+      gitAccess.isRemote
     ) {
       return null
     }
@@ -181,10 +195,21 @@ async function persistApprovedGrant(
   const store = options.approvalGrants
   if (!store || isReadOnlyGrantView(store)) return undefined
 
+  if (
+    operation.kind === 'command' &&
+    (operation.gitWriteScope === 'config' || operation.gitRemote === true)
+  ) {
+    return undefined
+  }
+
   if (grant.matcherKind === 'bash_prefix') {
+    const gitAccess = analyzeGitCommandAccess(grant.matcherValue)
     if (
       classifyBashCommandIntent(grant.matcherValue).intent === 'dangerous' ||
       isDestructiveBashCommand(grant.matcherValue) ||
+      isForbiddenGitBashPrefix(grant.matcherValue) ||
+      gitAccess.writeScope === 'config' ||
+      gitAccess.isRemote ||
       normalizeBashPrefixGrantValue(grant.matcherValue) === null
     ) {
       return undefined
@@ -325,11 +350,21 @@ async function validateModifiedToolOperation(
     const reclassified = parsedCommand.success
       ? classifyBashCommandIntent(parsedCommand.data)
       : undefined
-    effectiveOperation = {
+    const gitAccess = parsedCommand.success
+      ? analyzeGitCommandAccess(parsedCommand.data)
+      : undefined
+    const gitWriteScope =
+      operation.gitWriteScope ??
+      (gitAccess && gitAccess.writeScope !== 'none' ? gitAccess.writeScope : undefined)
+    const gitRemote = operation.gitRemote ?? (gitAccess?.isRemote ? true : undefined)
+    const commandOp: Extract<ToolOperation, { kind: 'command' }> = {
       kind: 'command',
       intent: operation.intent ?? reclassified?.intent,
       riskNotice: operation.riskNotice ?? reclassified?.riskNotice
     }
+    if (gitWriteScope !== undefined) commandOp.gitWriteScope = gitWriteScope
+    if (gitRemote !== undefined) commandOp.gitRemote = gitRemote
+    effectiveOperation = commandOp
   }
   const reason = toolPolicyBlockReason(call.toolName, effectiveOperation, target, options)
   if (reason) {
@@ -601,7 +636,10 @@ async function authorizeTool(
 
   const eligibleForRuleOrGrant =
     canReuse &&
-    !(operation.kind === 'command' && operation.intent === 'dangerous') &&
+    !(
+      operation.kind === 'command' &&
+      (operation.intent === 'dangerous' || operation.gitRemote === true)
+    ) &&
     !target?.isProtected &&
     !target?.isSensitiveCredential &&
     !target?.isDeniedRead
@@ -649,8 +687,8 @@ export {
   authorizeTool,
   buildToolApprovalRequest,
   getMcpSchemaDigest,
-  reviewToolPermission,
   rememberDenials,
+  reviewToolPermission,
   toolPolicyBlockReason,
   validateModifiedToolOperation
 }

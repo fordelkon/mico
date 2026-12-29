@@ -1,16 +1,15 @@
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
-
-import type { ChatProviderTool, ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
 import {
-  type ToolCall,
   type ToolBatchRequest,
+  type ToolCall,
   type ToolErrorKind,
   type ToolExecution,
   type ToolExecutionCallbacks,
   type ToolExecutionTrace,
   type ToolOutputDelta
 } from '@mico/agent-core'
+import type { ChatProviderTool, ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
 
 import {
   type ApprovalGrantMatcherKind,
@@ -21,59 +20,64 @@ import {
 } from '@mico/protocol'
 import * as z from 'zod'
 import {
-  ToolExecutionFailureError,
-  ToolValidationError,
-  type RegisteredAgentTool,
-  type ToolExecutionContext,
-  type ToolInput,
-  type ToolOperation
-} from './contract'
-import { executeToolBatch } from './execution/batch'
-import {
-  applyAfterToolCall,
-  HOOK_SELECTOR_FIELDS,
-  jsonValuesEqual,
-  preserveHookSelector,
-  resolveBeforeToolCall,
-  snapshotToolCall,
-  type AfterToolCallContext,
-  type AfterToolCallModification,
-  type BeforeToolCallDecision,
-  type ResolvedBeforeToolCall,
-  type ToolHookOptions,
-  type ToolInterceptors
-} from './execution/interceptors'
-import {
+  type AuthorizationDecisionKind,
   authorizeTool,
+  buildToolApprovalRequest,
   canAutoApprove,
   createAttenuatedSessionRules,
   createReadOnlyGrantView,
+  getMcpSchemaDigest,
   normalizeBashPrefixGrantValue,
   rememberDenials,
   requiresPerCallApproval,
   resolveApprovalMode,
   reviewToolPermission,
   SessionApprovalRules,
-  toolPolicyBlockReason,
-  buildToolApprovalRequest,
-  getMcpSchemaDigest,
-  ToolClassifierBlockedError,
-  ToolPermissionDeniedError,
-  validateModifiedToolOperation,
-  type AuthorizationDecisionKind,
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
-  type ToolPermissionOptions
+  ToolClassifierBlockedError,
+  ToolPermissionDeniedError,
+  type ToolPermissionOptions,
+  toolPolicyBlockReason,
+  validateModifiedToolOperation
 } from '../governance/policy'
 import type { SandboxPosture } from '../governance/sandbox'
 import { toCamelCaseMethodName } from '../governance/sandbox/code-mode/sdk-generator'
-import { classifyBashCommandIntent, isDestructiveBashCommand } from '../governance/shell'
+import {
+  analyzeGitCommandAccess,
+  classifyBashCommandIntent,
+  isDestructiveBashCommand
+} from '../governance/shell'
 import type {
   CodeModePreApprovedDecision,
   CodeModeToolDescriptor,
   FindApprovalGrantPortInput
 } from '../ports'
 import { resolveWorkspacePath, type WorkspacePath } from '../workspace/fs/path-policy'
+import {
+  type RegisteredAgentTool,
+  type ToolExecutionContext,
+  ToolExecutionFailureError,
+  type ToolExecutionGrant,
+  type ToolInput,
+  type ToolOperation,
+  ToolValidationError
+} from './contract'
+import { executeToolBatch } from './execution/batch'
+import {
+  type AfterToolCallContext,
+  type AfterToolCallModification,
+  applyAfterToolCall,
+  type BeforeToolCallDecision,
+  HOOK_SELECTOR_FIELDS,
+  jsonValuesEqual,
+  preserveHookSelector,
+  type ResolvedBeforeToolCall,
+  resolveBeforeToolCall,
+  snapshotToolCall,
+  type ToolHookOptions,
+  type ToolInterceptors
+} from './execution/interceptors'
 
 class ToolInterceptorBlockedError extends Error {
   readonly errorKind: ToolErrorKind = 'blocked'
@@ -348,10 +352,25 @@ function formatChildApprovalReason(reason: string, workerId?: string, role?: str
 type ToolPreparation = {
   snapshot: ToolCall
   prepared?: Awaited<ReturnType<RegisteredAgentTool['prepare']>>
+  executionGrant?: ToolExecutionGrant
   result?: ChatProviderToolResultPart
   details?: JsonValue
   errorKind?: ToolErrorKind
   interceptorAskReason?: string
+}
+
+function deriveExecutionGrant(
+  operation: ToolOperation,
+  options: ToolPermissionOptions
+): ToolExecutionGrant | undefined {
+  if (
+    operation.kind === 'command' &&
+    (operation.gitWriteScope === 'metadata' || operation.gitWriteScope === 'config') &&
+    options.sandboxPosture?.mode !== 'read-only'
+  ) {
+    return { gitWriteAccess: operation.gitWriteScope }
+  }
+  return undefined
 }
 
 type ToolExecutionOutcome = {
@@ -429,12 +448,21 @@ async function hasMatchingDurableGrantReadOnly(
   let schemaDigest = ''
 
   if (operation.kind === 'command') {
-    if (operation.intent === 'dangerous') return false
+    if (
+      operation.intent === 'dangerous' ||
+      operation.gitWriteScope === 'config' ||
+      operation.gitRemote === true
+    ) {
+      return false
+    }
     const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
     if (!parsedCommand.success) return false
+    const gitAccess = analyzeGitCommandAccess(parsedCommand.data)
     if (
       classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous' ||
-      isDestructiveBashCommand(parsedCommand.data)
+      isDestructiveBashCommand(parsedCommand.data) ||
+      gitAccess.writeScope === 'config' ||
+      gitAccess.isRemote
     ) {
       return false
     }
@@ -1178,9 +1206,19 @@ class ToolRegistry {
             permissionOptions
           )
           signal.throwIfAborted()
-          return { snapshot: modifiedSnapshot, prepared: rePrepared, interceptorAskReason }
+          const executionGrant = deriveExecutionGrant(rePrepared.operation, permissionOptions)
+          const modifiedPreparation: ToolPreparation = {
+            snapshot: modifiedSnapshot,
+            prepared: rePrepared,
+            interceptorAskReason
+          }
+          if (executionGrant !== undefined) modifiedPreparation.executionGrant = executionGrant
+          return modifiedPreparation
         }
-        return { snapshot, prepared, interceptorAskReason }
+        const executionGrant = deriveExecutionGrant(prepared.operation, permissionOptions)
+        const preparation: ToolPreparation = { snapshot, prepared, interceptorAskReason }
+        if (executionGrant !== undefined) preparation.executionGrant = executionGrant
+        return preparation
       } catch (error) {
         if (signal.aborted) throw error
         return {
@@ -1224,7 +1262,7 @@ class ToolRegistry {
 
     callbacks?.onExecutionStarted?.(preparation.snapshot, Date.now())
     try {
-      const output = await preparation.prepared.execute()
+      const output = await preparation.prepared.execute(preparation.executionGrant)
       const outcome: ToolExecutionOutcome = {
         result: {
           type: 'tool-result',
@@ -1368,20 +1406,6 @@ function classifyError(error: Error | undefined, fallback: ToolErrorKind): ToolE
   return fallback
 }
 
-export {
-  composeRegistryInterceptors,
-  HOOK_SELECTOR_FIELDS,
-  preserveHookSelector,
-  resolveChildApprovalMode,
-  ToolInterceptorBlockedError,
-  ToolRegistry,
-  type AttenuatedChildRegistryOptions,
-  type PreparedToolCallHandle,
-  type ToolPromptDescriptor,
-  type ToolRegistryExecuteOptions,
-  type ToolRegistryOptions,
-  type ToolRegistryPreflightResult
-}
 export type {
   AfterToolCallContext,
   AfterToolCallModification,
@@ -1389,3 +1413,17 @@ export type {
   BeforeToolCallDecision,
   ToolInterceptors
 } from './execution/interceptors'
+export {
+  type AttenuatedChildRegistryOptions,
+  composeRegistryInterceptors,
+  HOOK_SELECTOR_FIELDS,
+  type PreparedToolCallHandle,
+  preserveHookSelector,
+  resolveChildApprovalMode,
+  ToolInterceptorBlockedError,
+  type ToolPromptDescriptor,
+  ToolRegistry,
+  type ToolRegistryExecuteOptions,
+  type ToolRegistryOptions,
+  type ToolRegistryPreflightResult
+}

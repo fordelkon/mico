@@ -1,26 +1,27 @@
 import * as z from 'zod'
-
+import { redactSecrets } from '../governance/sandbox/secret-redactor'
 import {
+  analyzeGitCommandAccess,
+  type BashCommandIntentResult,
+  type BashNetworkDirection,
   classifyBashCommandIntent,
   extractBashNetworkDirection,
-  isReadOnlyBashCommand,
-  type BashCommandIntentResult,
-  type BashNetworkDirection
+  isReadOnlyBashCommand
 } from '../governance/shell'
 import {
+  type AgentTool,
+  type BashCommandClassification,
+  type BashCommandIntent,
   DEFAULT_BASH_TIMEOUT_MS,
   defineAgentTool,
   emitToolOutputDelta,
   MAX_BASH_OUTPUT_BYTES,
-  ToolExecutionFailureError,
-  type AgentTool,
-  type BashCommandClassification,
-  type BashCommandIntent,
   type ToolExecutionContext,
-  type ToolExecutionResult
+  ToolExecutionFailureError,
+  type ToolExecutionResult,
+  type ToolOperation
 } from './contract'
-import { createLocalBashOperations, type BashOperations } from './operations'
-import { redactSecrets } from '../governance/sandbox/secret-redactor'
+import { type BashExecOptions, type BashOperations, createLocalBashOperations } from './operations'
 import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 
 // Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal
@@ -243,12 +244,15 @@ async function executeShell(
     if (delta) emitToolOutputDelta(context, { stream, delta: redactSecrets(delta).text })
   }
 
-  const execResult = await operations.exec(command, context.cwd, {
+  const gitWriteAccess = context.executionGrant?.gitWriteAccess
+  const execOptions: BashExecOptions = {
     timeoutMs,
     signal: context.signal,
     onStdout: (text) => append('stdout', text),
     onStderr: (text) => append('stderr', text)
-  })
+  }
+  if (gitWriteAccess) execOptions.gitWriteAccess = gitWriteAccess
+  const execResult = await operations.exec(command, context.cwd, execOptions)
 
   const durationMs = Math.max(0, Math.round(performance.now() - startedPerf))
   const isError = execResult.timedOut || execResult.exitCode !== 0
@@ -347,7 +351,7 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
     name: 'Bash',
     description:
       operations.shell === 'cmd'
-        ? "Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax and explicit relative paths for workspace executables. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. Git metadata requires read access and cannot be modified. timeout is in milliseconds. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
+        ? "Run a foreground Windows cmd.exe command offline in the workspace. Use Windows syntax and explicit relative paths for workspace executables. Probe tools directly with commands like cargo --version because where.exe can miss sandboxed installations. Git status and diff require Read Git metadata; approved standalone Git write commands can update repository metadata while hooks remain protected. timeout is in milliseconds. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
         : "Execute a foreground shell command starting in the project workspace. timeout is in milliseconds. Background tasks are not supported. Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'.",
     promptSnippet:
       operations.shell === 'cmd'
@@ -356,6 +360,7 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
     promptGuidelines: [
       'Prefer Read, Edit, Write, Glob, and Grep over shell commands for file inspection and edits.',
       'Use Bash for builds, tests, git operations, and CLI tooling.',
+      'Run Git write operations (such as git add or git commit) as standalone git commands rather than chaining arbitrary non-Git commands so the workspace sandbox can grant scoped repository access.',
       "Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
     ],
     isConcurrencySafe: ({ command }) => isReadOnlyBashCommand(command),
@@ -364,12 +369,24 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
     codeMode: { namespace: 'tools', method: 'bash' },
     operation: ({ command }) => {
       const classified = classifyBashCommandIntent(command)
-      if (classified.requiresSandboxForAutoApproval) {
-        return { kind: 'command', intent: classified.intent, requiresSandboxForAutoApproval: true }
+      const gitAccess = analyzeGitCommandAccess(command)
+      const operation: Extract<ToolOperation, { kind: 'command' }> = {
+        kind: 'command',
+        intent: classified.intent
       }
-      return classified.riskNotice
-        ? { kind: 'command', intent: classified.intent, riskNotice: classified.riskNotice }
-        : { kind: 'command', intent: classified.intent }
+      if (classified.requiresSandboxForAutoApproval) {
+        operation.requiresSandboxForAutoApproval = true
+      }
+      if (classified.riskNotice) {
+        operation.riskNotice = classified.riskNotice
+      }
+      if (gitAccess.writeScope !== 'none') {
+        operation.gitWriteScope = gitAccess.writeScope
+      }
+      if (gitAccess.isRemote) {
+        operation.gitRemote = true
+      }
+      return operation
     },
     execute({ command, timeout }, context) {
       return executeShell(
@@ -384,17 +401,17 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
 }
 
 export {
-  classifyBashCommandIntent,
-  createBashTool,
-  extractBashNetworkDirection,
-  isReadOnlyBashCommand,
-  MAX_BASH_CAPTURE_BYTES,
-  MAX_BASH_STRUCTURED_STREAM_BYTES,
   type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,
   type BashFullOutputHook,
   type BashFullOutputMeta,
   type BashNetworkDirection,
-  type BashToolOptions
+  type BashToolOptions,
+  classifyBashCommandIntent,
+  createBashTool,
+  extractBashNetworkDirection,
+  isReadOnlyBashCommand,
+  MAX_BASH_CAPTURE_BYTES,
+  MAX_BASH_STRUCTURED_STREAM_BYTES
 }

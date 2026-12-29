@@ -79,6 +79,10 @@ function formatOperationSummary(operation: ToolOperation): string {
     case 'command': {
       const details: string[] = []
       if (operation.intent !== undefined) details.push(`intent=${operation.intent}`)
+      if (operation.gitWriteScope !== undefined) {
+        details.push(`gitWriteScope=${operation.gitWriteScope}`)
+      }
+      if (operation.gitRemote === true) details.push('gitRemote=true')
       if (operation.riskNotice !== undefined) details.push(`riskNotice=${operation.riskNotice}`)
       return details.length > 0 ? `command (${details.join(', ')})` : 'command'
     }

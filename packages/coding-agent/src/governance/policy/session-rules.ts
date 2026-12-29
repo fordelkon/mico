@@ -20,10 +20,12 @@ import {
   type WorkspacePath
 } from '../../workspace/fs/path-policy'
 import {
+  analyzeGitCommandAccess,
   classifyBashCommandIntent,
   isDestructiveBashProgram,
   isHarmlessRedirection,
   isSafeEnvAssignment,
+  isSafeLiteralHeredocCatSubstitution,
   parseShellProgram
 } from '../shell'
 
@@ -86,6 +88,225 @@ const SUBCOMMAND_CLI_ROOTS = new Set([
   'gh'
 ])
 
+const FORBIDDEN_GIT_PREFIX_SUBCOMMANDS = new Set([
+  'config',
+  'remote',
+  'worktree',
+  'submodule',
+  'init'
+])
+
+const HEREDOC_CAT_HEADER_RE =
+  /^[ \t\r\n]*cat[ \t]+(<<-?)[ \t]*'([A-Za-z_][A-Za-z0-9_-]*)'[ \t]*\r?\n/
+
+const LITERAL_HEREDOC_TOKEN_PLACEHOLDER = '__mico_literal_heredoc__'
+
+function isClosingHeredocLine(line: string, op: '<<' | '<<-', delimiter: string): boolean {
+  return op === '<<-' ? line.replace(/^\t+/, '') === delimiter : line === delimiter
+}
+
+function matchSafeLiteralHeredocCatAt(source: string, openIndex: number): number | undefined {
+  if (source[openIndex] !== '$' || source[openIndex + 1] !== '(' || source[openIndex + 2] === '(') {
+    return undefined
+  }
+  const contentStart = openIndex + 2
+  const headerMatch = HEREDOC_CAT_HEADER_RE.exec(source.slice(contentStart))
+  if (!headerMatch) return undefined
+
+  const op: '<<' | '<<-' = headerMatch[1] === '<<-' ? '<<-' : '<<'
+  const delimiter = headerMatch[2]
+  let pos = contentStart + headerMatch[0].length
+
+  while (pos < source.length) {
+    const nlIdx = source.indexOf('\n', pos)
+    const lineEnd = nlIdx >= 0 ? nlIdx : source.length
+    const rawLine =
+      lineEnd > pos && source[lineEnd - 1] === '\r'
+        ? source.slice(pos, lineEnd - 1)
+        : source.slice(pos, lineEnd)
+    const nextPos = nlIdx >= 0 ? nlIdx + 1 : source.length
+
+    if (isClosingHeredocLine(rawLine, op, delimiter)) {
+      let closePos = nextPos
+      while (closePos < source.length && /[ \t\r\n]/.test(source[closePos])) {
+        closePos += 1
+      }
+      if (source[closePos] === ')') {
+        const substitutionBody = source.slice(contentStart, closePos)
+        if (!isSafeLiteralHeredocCatSubstitution(substitutionBody)) return undefined
+        return closePos + 1
+      }
+      return undefined
+    }
+    pos = nextPos
+  }
+  return undefined
+}
+
+function scanBalancedCommandSubstitution(source: string, openParenIndex: number): number {
+  let depth = 1
+  let index = openParenIndex + 1
+  let quote: "'" | '"' | null = null
+
+  while (index < source.length && depth > 0) {
+    const ch = source[index]
+    if (quote === "'") {
+      if (ch === "'") quote = null
+      index += 1
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '\\' && index + 1 < source.length) {
+        index += 2
+        continue
+      }
+      if (ch === '"') quote = null
+      index += 1
+      continue
+    }
+    if (ch === '\\' && index + 1 < source.length) {
+      index += 2
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      index += 1
+      continue
+    }
+    if (ch === '(') depth += 1
+    else if (ch === ')') depth -= 1
+    index += 1
+  }
+  return index
+}
+
+function scanBacktickVerbatim(source: string, openIndex: number): number {
+  let index = openIndex + 1
+  while (index < source.length) {
+    const ch = source[index]
+    if (ch === '\\' && index + 1 < source.length) {
+      index += 2
+      continue
+    }
+    if (ch === '`') return index + 1
+    index += 1
+  }
+  return index
+}
+
+function stripSafeLiteralHeredocCatSubstitutions(source: string) {
+  let out = ''
+  let index = 0
+  let replacedCount = 0
+
+  while (index < source.length) {
+    const ch = source[index]
+    if (ch === "'") {
+      const end = source.indexOf("'", index + 1)
+      if (end < 0) {
+        out += source.slice(index)
+        break
+      }
+      out += source.slice(index, end + 1)
+      index = end + 1
+      continue
+    }
+    if (ch === '$' && source[index + 1] === "'") {
+      let cursor = index + 2
+      while (cursor < source.length && source[cursor] !== "'") {
+        cursor += source[cursor] === '\\' && cursor + 1 < source.length ? 2 : 1
+      }
+      const end = cursor < source.length ? cursor + 1 : source.length
+      out += source.slice(index, end)
+      index = end
+      continue
+    }
+    if (ch === '"') {
+      out += '"'
+      index += 1
+      while (index < source.length) {
+        const inner = source[index]
+        if (inner === '\\' && index + 1 < source.length) {
+          out += source.slice(index, index + 2)
+          index += 2
+          continue
+        }
+        if (inner === '"') {
+          out += '"'
+          index += 1
+          break
+        }
+        if (inner === '$' && source[index + 1] === '(') {
+          const nextIndex = matchSafeLiteralHeredocCatAt(source, index)
+          if (nextIndex !== undefined) {
+            out += LITERAL_HEREDOC_TOKEN_PLACEHOLDER
+            replacedCount += 1
+            index = nextIndex
+            continue
+          }
+          const end = scanBalancedCommandSubstitution(source, index + 1)
+          out += source.slice(index, end)
+          index = end
+          continue
+        }
+        if (inner === '`') {
+          const end = scanBacktickVerbatim(source, index)
+          out += source.slice(index, end)
+          index = end
+          continue
+        }
+        out += inner
+        index += 1
+      }
+      continue
+    }
+    if (ch === '$' && source[index + 1] === '(') {
+      const nextIndex = matchSafeLiteralHeredocCatAt(source, index)
+      if (nextIndex !== undefined) {
+        out += LITERAL_HEREDOC_TOKEN_PLACEHOLDER
+        replacedCount += 1
+        index = nextIndex
+        continue
+      }
+      const end = scanBalancedCommandSubstitution(source, index + 1)
+      out += source.slice(index, end)
+      index = end
+      continue
+    }
+    if (ch === '`') {
+      const end = scanBacktickVerbatim(source, index)
+      out += source.slice(index, end)
+      index = end
+      continue
+    }
+    if (ch === '\\' && index + 1 < source.length) {
+      out += source.slice(index, index + 2)
+      index += 2
+      continue
+    }
+    if (ch === '#' && (index === 0 || /[ \t\r\n;|&()]/.test(source[index - 1]))) {
+      const nlIdx = source.indexOf('\n', index)
+      const end = nlIdx >= 0 ? nlIdx : source.length
+      out += source.slice(index, end)
+      index = end
+      continue
+    }
+    out += ch
+    index += 1
+  }
+
+  return { text: out, replacedCount }
+}
+
+function isForbiddenGitBashPrefix(command: string, tokens?: readonly string[]): boolean {
+  if (tokens && tokens.length >= 2 && normalizeRootProgram(tokens[0]) === 'git') {
+    if (FORBIDDEN_GIT_PREFIX_SUBCOMMANDS.has(tokens[1].toLowerCase())) return true
+  }
+  const gitAccess = analyzeGitCommandAccess(command)
+  if (gitAccess.writeScope === 'config' || gitAccess.isRemote) return true
+  return gitAccess.subcommands.some((sub) => FORBIDDEN_GIT_PREFIX_SUBCOMMANDS.has(sub))
+}
+
 function normalizeRootProgram(token: string): string {
   return basename(token)
     .replace(/\.exe$/i, '')
@@ -98,19 +319,7 @@ function formatBashGrantToken(token: string): string {
   return `"${token.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`
 }
 
-/**
- * Extracts argv tokens for a single simple, non-destructive shell command using the
- * unified shell AST parser (`parseShellProgram`):
- * - Permits harmless stdout/stderr redirections (`2>&1`, `>/dev/null`) via `isHarmlessRedirection`.
- * - Permits literal benign env overrides (`CI=1`, `NODE_ENV=test`) via `isSafeEnvAssignment`.
- * - Rejects compound operators, pipelines, subshells, expansions, substitutions, unsafe
- *   redirections/env assignments, unclosed quotes, and all destructive commands
- *   (`isDestructiveBashProgram` carve-out).
- */
-function extractSimpleBashTokens(command: string): readonly string[] | null {
-  const trimmed = command.trim()
-  if (!trimmed) return null
-
+function extractStrictSimpleBashTokens(trimmed: string): readonly string[] | null {
   const program = parseShellProgram(trimmed)
   if (
     program.hasControlFlowOrUnparsed ||
@@ -146,6 +355,44 @@ function extractSimpleBashTokens(command: string): readonly string[] | null {
   }
 
   return cmd.words.map((word) => word.value)
+}
+
+/**
+ * Extracts argv tokens for a single simple, non-destructive shell command using the
+ * unified shell AST parser (`parseShellProgram`):
+ * - Permits harmless stdout/stderr redirections (`2>&1`, `>/dev/null`) via `isHarmlessRedirection`.
+ * - Permits literal benign env overrides (`CI=1`, `NODE_ENV=test`) via `isSafeEnvAssignment`.
+ * - Permits validated literal single-quoted `$(cat <<'TAG'\n...\nTAG\n)` message words ONLY inside
+ *   pure non-remote metadata-writing `git` commands (e.g. multi-line `git commit -m "$(cat <<'EOF'...)"`).
+ * - Rejects compound operators, pipelines, subshells, general expansions, substitutions, unsafe
+ *   redirections/env assignments, unclosed quotes, and all destructive commands
+ *   (`isDestructiveBashProgram` carve-out).
+ */
+function extractSimpleBashTokens(command: string): readonly string[] | null {
+  const trimmed = command.trim()
+  if (!trimmed) return null
+
+  const strictTokens = extractStrictSimpleBashTokens(trimmed)
+  if (strictTokens !== null) return strictTokens
+
+  if (!trimmed.includes('$(') || !trimmed.includes('<<')) return null
+  const gitAccess = analyzeGitCommandAccess(trimmed)
+  if (!gitAccess.isPureGitCommand || gitAccess.writeScope !== 'metadata' || gitAccess.isRemote) {
+    return null
+  }
+
+  const stripped = stripSafeLiteralHeredocCatSubstitutions(trimmed)
+  if (stripped.replacedCount === 0) return null
+
+  const normalizedTokens = extractStrictSimpleBashTokens(stripped.text)
+  if (
+    !normalizedTokens ||
+    normalizedTokens.length < 2 ||
+    normalizeRootProgram(normalizedTokens[0]) !== 'git'
+  ) {
+    return null
+  }
+  return normalizedTokens
 }
 
 function normalizeBashPrefixGrantValue(command: string): string | null {
@@ -234,10 +481,11 @@ class SessionApprovalRules {
     if (!trimmedValue) return false
 
     if (rule.scope === 'bash_prefix') {
-      const tokens = extractSimpleBashTokens(trimmedValue)
+      const tokens = extractStrictSimpleBashTokens(trimmedValue)
       if (!tokens || tokens.length === 0) return false
       if (FORBIDDEN_BASH_PREFIX_ROOTS.has(normalizeRootProgram(tokens[0]))) return false
       if (classifyBashCommandIntent(trimmedValue).intent === 'dangerous') return false
+      if (isForbiddenGitBashPrefix(trimmedValue, tokens)) return false
       const canonicalCwd = await resolveCanonicalDirectory(cwd)
       const normalizedValue = tokens.map(formatBashGrantToken).join(' ')
       const exists = this.#rules.some(
@@ -326,10 +574,18 @@ class SessionApprovalRules {
     if (this.#rules.length === 0) return undefined
 
     if (operation.kind === 'command') {
-      if (operation.intent === 'dangerous') return undefined
+      if (
+        operation.intent === 'dangerous' ||
+        operation.gitWriteScope === 'config' ||
+        operation.gitRemote === true
+      ) {
+        return undefined
+      }
       const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
       if (!parsedCommand.success) return undefined
       if (classifyBashCommandIntent(parsedCommand.data).intent === 'dangerous') return undefined
+      const gitAccess = analyzeGitCommandAccess(parsedCommand.data)
+      if (gitAccess.writeScope === 'config' || gitAccess.isRemote) return undefined
       const commandTokens = extractSimpleBashTokens(parsedCommand.data)
       if (!commandTokens) return undefined
       const canonicalCwd = await resolveCanonicalDirectory(cwd)
@@ -582,6 +838,7 @@ function suggestBashPrefixRule(
   if (!tokens || tokens.length === 0) return undefined
   const root = normalizeRootProgram(tokens[0])
   if (FORBIDDEN_BASH_PREFIX_ROOTS.has(root)) return undefined
+  if (isForbiddenGitBashPrefix(command, tokens)) return undefined
 
   let prefixTokens: readonly string[]
   if (SUBCOMMAND_CLI_ROOTS.has(root)) {
@@ -614,6 +871,7 @@ function suggestSessionRule(
   if (hookAskReason !== undefined) return undefined
 
   if (operation.kind === 'command') {
+    if (operation.gitWriteScope === 'config' || operation.gitRemote === true) return undefined
     const parsedCommand = NonEmptyStringSchema.safeParse(call.input.command)
     if (!parsedCommand.success) return undefined
     return suggestBashPrefixRule(parsedCommand.data, operation.intent)
@@ -681,15 +939,16 @@ function suggestApprovalGrant(
 }
 
 export {
+  type AddSessionRuleOptions,
   createAttenuatedSessionRules,
   createReadOnlyGrantView,
   extractSimpleBashTokens,
+  isForbiddenGitBashPrefix,
   isReadOnlyGrantView,
   normalizeBashPrefixGrantValue,
+  type ReadOnlyGrantViewOptions,
   resolveCanonicalDirectory,
   SessionApprovalRules,
   suggestApprovalGrant,
-  suggestSessionRule,
-  type AddSessionRuleOptions,
-  type ReadOnlyGrantViewOptions
+  suggestSessionRule
 }

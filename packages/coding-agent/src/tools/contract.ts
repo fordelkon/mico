@@ -1,5 +1,5 @@
-import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers'
 import type { ToolErrorKind } from '@mico/agent-core'
+import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers'
 import type { CodeModeNamespace } from '@mico/protocol'
 
 import * as z from 'zod'
@@ -7,6 +7,8 @@ import { toToolOutputJsonSchema } from '../governance/sandbox/code-mode/schema-t
 import type {
   BashCommandClassification,
   BashCommandIntent,
+  GitWriteScope,
+  ToolExecutionGrant,
   ToolInput,
   ToolOperation
 } from '../ports/tool-contract'
@@ -29,6 +31,8 @@ type ToolExecutionContext = {
   cwd: string
   signal: AbortSignal
   readonly deniedReadPaths?: readonly string[]
+  /** Authorized execution privileges granted by `ToolRegistry` strictly after permission checks pass. */
+  readonly executionGrant?: ToolExecutionGrant
   /** Account for nested prompts against the current call's clocks and trace. */
   readonly approvalWait?: {
     readonly pauseTimer?: (reason: string) => () => void
@@ -174,7 +178,7 @@ type RegisteredAgentTool = {
     context: ToolExecutionContext
   ) => Promise<{
     operation: ToolOperation
-    execute: () => Promise<ToolExecutionResult>
+    execute: (grant?: ToolExecutionGrant) => Promise<ToolExecutionResult>
   }>
 }
 
@@ -240,7 +244,14 @@ function registerTool<Input, Output = JsonValue>(
         if (context.signal.aborted || error instanceof ToolValidationError) throw error
         // Unknown classifications require approval.
       }
-      return { operation, execute: () => tool.execute(parsed.data, context) }
+      return {
+        operation,
+        execute: (grant) =>
+          tool.execute(
+            parsed.data,
+            grant !== undefined ? { ...context, executionGrant: grant } : context
+          )
+      }
     }
   }
   if (tool.outputJsonSchema !== undefined) {
@@ -255,29 +266,31 @@ function registerTool<Input, Output = JsonValue>(
 }
 
 export {
-  DEFAULT_BASH_TIMEOUT_MS,
-  MAX_BASH_OUTPUT_BYTES,
-  MAX_READ_BYTES,
-  MAX_READ_LINES,
-  MAX_WRITE_BYTES,
-  ToolExecutionFailureError,
-  ToolValidationError,
-  defineAgentTool,
-  emitToolOutputDelta,
-  registerTool,
-  toProviderInputSchema,
-  toToolOutputJsonSchema,
   type AgentTool,
   type AgentToolDefinition,
   type BashCommandClassification,
   type BashCommandIntent,
   type CodeModeToolMetadata,
+  DEFAULT_BASH_TIMEOUT_MS,
+  defineAgentTool,
+  emitToolOutputDelta,
+  type GitWriteScope,
+  MAX_BASH_OUTPUT_BYTES,
+  MAX_READ_BYTES,
+  MAX_READ_LINES,
+  MAX_WRITE_BYTES,
   type RegisteredAgentTool,
+  registerTool,
   type ToolExecutionContext,
+  ToolExecutionFailureError,
   type ToolExecutionFailureOptions,
+  type ToolExecutionGrant,
   type ToolExecutionResult,
   type ToolInput,
   type ToolOperation,
   type ToolOutputDelta,
-  type ToolValidationFailure
+  ToolValidationError,
+  type ToolValidationFailure,
+  toProviderInputSchema,
+  toToolOutputJsonSchema
 }

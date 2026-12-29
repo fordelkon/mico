@@ -200,8 +200,11 @@ export {
   type WorkerQuickJsCodeExecutorOptions
 } from './governance/sandbox/code-mode'
 export {
+  analyzeGitCommandAccess,
   classifyBashCommandIntent,
   extractBashNetworkDirection,
+  type GitCommandAnalysis,
+  type GitWriteScope,
   isDestructiveBashCommand,
   isDestructiveBashProgram,
   isHarmlessRedirection,
@@ -276,6 +279,7 @@ export type {
   SubagentWorktreeDiffFile,
   SubagentWorktreeDiffResult,
   SubagentWorktreeStateUpdate,
+  ToolExecutionGrant,
   ToolProfile,
   TurnExecutionPolicy,
   TurnRunHandle
