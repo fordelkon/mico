@@ -639,4 +639,181 @@ describe('tool permission card', () => {
     )
     expect(details).toHaveAttribute('tabindex', '0')
   })
+
+  it('user reviews a sandboxed Git commit when prompted, then Sandboxed, the scoped reason, and git commit grant appear', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const heredocCommit = [
+      "git commit -m \"$(cat <<'EOF'",
+      'feat(sandbox): allow scoped git writes',
+      '',
+      'Keep .git/hooks write-locked.',
+      'EOF',
+      ')"'
+    ].join('\n')
+    const gitMetadataPermission: ToolPermissionData = {
+      ...permission,
+      approvalId: '00000000-0000-4000-8000-000000000031',
+      toolCallId: 'git-commit-1',
+      input: { command: heredocCommit },
+      intent: 'standard',
+      approvalMode: 'ask',
+      sandboxMode: 'workspace-write',
+      containment: {
+        backend: 'seatbelt',
+        active: true,
+        networkPolicy: 'deny'
+      },
+      reason:
+        'Runs in the macOS Seatbelt sandbox. Unlocks scoped repository Git metadata (.git/index, objects, refs, HEAD, logs) while keeping .git/hooks and .git/config write-locked.',
+      suggestedGrant: {
+        scope: 'session',
+        matcherKind: 'bash_prefix',
+        matcherValue: 'git commit',
+        label: 'Allow "git commit" commands in this workspace'
+      },
+      suggestedSessionRule: {
+        scope: 'bash_prefix',
+        value: 'git commit',
+        label: 'Allow "git commit" commands in this workspace'
+      }
+    }
+
+    render(<ToolPermissionCard permission={gitMetadataPermission} isActive onRespond={respond} />)
+
+    expect(screen.getByText('Sandboxed')).toBeVisible()
+    expect(screen.queryByText('Unsandboxed')).not.toBeInTheDocument()
+    expect(screen.queryByText('High risk')).not.toBeInTheDocument()
+    expect(screen.getByText('Workspace · macOS Seatbelt · Network blocked')).toBeVisible()
+    expect(screen.getByText(/scoped repository Git metadata/i)).toBeVisible()
+    expect(screen.getByText(/\.git\/hooks and \.git\/config write-locked/i)).toBeVisible()
+    expect(screen.getByLabelText('Command')).toHaveTextContent("git commit -m \"$(cat <<'EOF'")
+    expect(screen.getByText('Allow "git commit" commands in this workspace')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Allow once' })).toHaveAttribute(
+      'data-variant',
+      'default'
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Allow in session' }))
+    expect(respond).toHaveBeenCalledExactlyOnceWith({
+      approvalId: gitMetadataPermission.approvalId,
+      decision: 'allow_grant',
+      grant: {
+        scope: 'session',
+        matcherKind: 'bash_prefix',
+        matcherValue: 'git commit'
+      }
+    })
+  })
+
+  it('user reviews config or remote Git commands when prompted, then warnings show without session shortcuts', async () => {
+    const user = userEvent.setup()
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const configPermission: ToolPermissionData = {
+      ...permission,
+      approvalId: '00000000-0000-4000-8000-000000000032',
+      toolCallId: 'git-config-1',
+      input: { command: 'git checkout -b feat/scoped-git' },
+      intent: 'standard',
+      approvalMode: 'turbo',
+      sandboxMode: 'workspace-write',
+      containment: {
+        backend: 'bwrap',
+        active: true,
+        networkPolicy: 'deny'
+      },
+      reason:
+        'Runs in the Linux bubblewrap sandbox. Modifies repository Git configuration (.git/config) while keeping .git/hooks write-locked; requires per-call approval.'
+    }
+
+    const { rerender } = render(
+      <ToolPermissionCard permission={configPermission} isActive onRespond={respond} />
+    )
+
+    expect(screen.getByText('Sandboxed')).toBeVisible()
+    expect(screen.getByText('Workspace · Linux bubblewrap · Network blocked')).toBeVisible()
+    expect(screen.getByText('Turbo')).toBeVisible()
+    expect(
+      screen.getByText(/Modifies repository Git configuration \(\.git\/config\)/i)
+    ).toBeVisible()
+    expect(screen.getByText(/requires per-call approval/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Allow in/i })).not.toBeInTheDocument()
+
+    const remotePermission: ToolPermissionData = {
+      ...permission,
+      approvalId: '00000000-0000-4000-8000-000000000033',
+      toolCallId: 'git-push-1',
+      input: { command: 'git push origin feat/scoped-git' },
+      intent: 'standard',
+      approvalMode: 'auto',
+      sandboxMode: 'workspace-write',
+      containment: {
+        backend: 'seatbelt',
+        active: true,
+        networkPolicy: 'allowlist-proxy'
+      },
+      reason:
+        'Runs in the macOS Seatbelt sandbox. Contacts a remote Git repository subject to sandbox network and credential isolation; requires per-call approval.'
+    }
+
+    rerender(<ToolPermissionCard permission={remotePermission} isActive onRespond={respond} />)
+
+    expect(screen.getByText('Sandboxed')).toBeVisible()
+    expect(screen.getByText('Workspace · macOS Seatbelt · Network allowlist only')).toBeVisible()
+    expect(screen.getByText(/Contacts a remote Git repository/i)).toBeVisible()
+    expect(screen.queryByRole('button', { name: /Allow in/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Allow once' }))
+    expect(respond).toHaveBeenCalledExactlyOnceWith({
+      approvalId: remotePermission.approvalId,
+      decision: 'allow'
+    })
+  })
+
+  it('user reviews a Git config hijack when prompted, then High risk styling and modified-Enter apply', () => {
+    const respond = vi.fn<ChatAPI['respondToPermission']>().mockResolvedValue()
+    const hijackPermission: ToolPermissionData = {
+      ...permission,
+      approvalId: '00000000-0000-4000-8000-000000000034',
+      toolCallId: 'git-hijack-1',
+      input: { command: 'git config core.hooksPath /tmp/evil-hooks' },
+      intent: 'dangerous',
+      approvalMode: 'ask',
+      sandboxMode: 'workspace-write',
+      containment: {
+        backend: 'seatbelt',
+        active: true,
+        networkPolicy: 'deny'
+      },
+      reason:
+        'Runs in the macOS Seatbelt sandbox. Modifies execution-hijacking Git configuration key core.hooksPath via git config.',
+      suggestedSessionRule: {
+        scope: 'bash_prefix',
+        value: 'git config',
+        label: 'Allow "git config" commands in this workspace'
+      }
+    }
+
+    render(<ToolPermissionCard permission={hijackPermission} isActive onRespond={respond} />)
+
+    expect(screen.getByText('Sandboxed')).toBeVisible()
+    expect(screen.getByText('High risk')).toBeVisible()
+    expect(
+      screen.getByText(/execution-hijacking Git configuration key core\.hooksPath/i)
+    ).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Allow in session' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Allow once' })).toHaveAttribute(
+      'data-variant',
+      'destructive'
+    )
+
+    fireEvent.keyDown(window, { key: 'Enter' })
+    expect(respond).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(window, { key: 'Enter', metaKey: true })
+    expect(respond).toHaveBeenCalledExactlyOnceWith({
+      approvalId: hijackPermission.approvalId,
+      decision: 'allow'
+    })
+  })
 })
