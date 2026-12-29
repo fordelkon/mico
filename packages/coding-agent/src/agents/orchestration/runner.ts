@@ -189,9 +189,8 @@ function peerEvidenceMessage(finding: WorkerFinding): ChatProviderMessage {
 /**
  * Unified `SubagentRunner` built directly on `@mico/agent-core` `runModelLoop`:
  * - Streams `output_delta`, `event`, and `run_snapshot` to `SubagentEventSink` + `SubagentRunStorePort`.
- * - Enforces 4-layer soft budget wrap-up (no 512 KiB stream killer): 80% tail warning in
- *   `prepareNextStep`, 100% or `StopAgent({ mode: 'wrap_up' })` 1-shot `toolChoice: 'none'`
- *   wrap-up via `onStepLimit` / `getSteering.disableTools` / `onAfterStep`.
+ * - Projects remaining allowances in `prepareStep`. At 100% or `StopAgent({ mode: 'wrap_up' })`
+ *   the worker gets one tool-free report via `onStepLimit`, steering or `onAfterStep`.
  * - Performs independent mid-run subagent auto-compaction inside `prepareNextStep` (>85% tokens, >=3 steps).
  * - Supports mid-run steering via `getSteering`, 1-shot JSON / `outputSchema` repair turn and
  *   Premise Verdicts follow-up inside `onAfterStep`, transient retries (`maxAttempts: 2`), and
@@ -238,6 +237,8 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   let compactionsPerformed = 0
   let consecutiveCompactionFailures = 0
   let activeLoopElapsedMs = 0
+  let budgetWarningReported = false
+  let remindedAboutEdits = false
   let lastEstimatedInputTokens = 0
   let projectedFindingIds: string[] = []
   // Keep evidence available through synthesis without writing peer text into resumable history.
@@ -436,6 +437,26 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
 
   const buildPreparedStep = (history: readonly ChatProviderMessage[], toolsAllowed: boolean) => {
     const workerBudget = Math.max(1_024, effectiveInputBudget - input.forkPrefixTokens)
+    // Countdown and check reminders describe this request only. Stale instructions must
+    // never accumulate in the next step, a compacted history or a later assignment.
+    const reminders: string[] = []
+    if (toolsAllowed) {
+      const warning = input.budgetGuard.softWarningPrompt(activeLoopElapsedMs)
+      if (warning) {
+        reminders.push(warning)
+        if (!budgetWarningReported) {
+          persistEvent('budget_warning', { message: warning })
+          budgetWarningReported = true
+        }
+      }
+      const pending = input.childDispatcher.hasUnverifiedEdits
+      if (pending && !remindedAboutEdits && workerTools.some((tool) => tool.name === 'Bash')) {
+        reminders.push(
+          'If authorized, run the smallest applicable project check for your latest edit now. If blocked, report the missing check and reason.'
+        )
+      }
+      remindedAboutEdits = pending
+    }
     const { request, measurement } = prepareTurnInput({
       history,
       toolContext,
@@ -443,7 +464,13 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       toolsAllowed: true,
       thinkingEffort: input.thinkingEffort,
       signal: loopSignal,
-      prepareMessages: (projected) => [...projected]
+      prepareMessages: (projected) => {
+        const messages = [...projected]
+        if (reminders.length) {
+          messages.push({ role: 'user', parts: [{ type: 'text', text: reminders.join('\n') }] })
+        }
+        return messages
+      }
     })
     lastEstimatedInputTokens = input.forkPrefixTokens + measurement.estimatedInputTokens
     if (input.forkPrefix.length > 0) {
@@ -581,12 +608,9 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         activeLoopElapsedMs = context.elapsedMs ?? activeLoopElapsedMs
         if (input.budgetGuard.hasStartedWrapUp()) return undefined
 
-        let workingHistory: ChatProviderMessage[] = [...context.history]
-        let changed = false
-
         // Independent mid-run subagent auto-compaction (>85% of maxInputTokens & remainingSteps >= 3).
         const compaction = await maybeCompactSubagentHistory({
-          history: workingHistory,
+          history: context.history,
           tools: activeDefinitions,
           maxInputTokens: Math.max(1_024, effectiveInputBudget - input.forkPrefixTokens),
           remainingSteps: context.remainingSteps ?? Infinity,
@@ -605,10 +629,8 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           }
         })
         if (compaction.compacted) {
-          workingHistory = compaction.messages
           compactionsPerformed += 1
           consecutiveCompactionFailures = 0
-          changed = true
           persistEvent('progress', {
             message: `Compacted subagent history from ${compaction.tokensBefore} to ${compaction.tokensAfter} estimated tokens.`,
             payload: {
@@ -617,27 +639,10 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
               tokensAfter: compaction.tokensAfter
             }
           })
-        } else if (compaction.failed) {
-          consecutiveCompactionFailures += 1
+          latestHistory = [...compaction.messages]
+          return latestHistory
         }
-
-        // Layer 2: >= 80% soft budget warning appended at tail (preserving earlier KV prefix).
-        const warningText = input.budgetGuard.consumeSoftWarningPrompt(activeLoopElapsedMs)
-        if (warningText !== undefined) {
-          workingHistory = [
-            ...workingHistory,
-            { role: 'user', parts: [{ type: 'text', text: warningText }] }
-          ]
-          changed = true
-          persistEvent('budget_warning', {
-            message: warningText
-          })
-        }
-
-        if (changed) {
-          latestHistory = [...workingHistory]
-          return workingHistory
-        }
+        if (compaction.failed) consecutiveCompactionFailures += 1
         return undefined
       },
       prepareStep(history, toolsAllowed, context) {
@@ -977,11 +982,11 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         !input.budgetGuard.hasReachedTimeLimit() &&
         input.coordination?.needsDecision()
       terminalState = needsDecision ? 'needs_decision' : 'partial_budget'
-      finalReport =
-        trimmedReport ||
-        (needsDecision
-          ? 'The worker needs a decision. Resume with SendAgent once the question is resolved.'
-          : `Subagent "${input.profile.id}" reached its budget limit after ${invocationSteps} step(s). Resume via SendAgent to continue.`)
+      const cause = needsDecision
+        ? 'The worker needs a decision. Resume with SendAgent once the question is resolved.'
+        : input.budgetGuard.wrapUpCause()
+      if (!needsDecision) terminalError = cause
+      finalReport = trimmedReport || cause
       if (trimmedReport && (input.outputFormat === 'json' || input.outputValidator !== undefined)) {
         const parsed = validateStructuredReport(trimmedReport)
         if (parsed.ok) {
@@ -1025,7 +1030,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       finalReport = rawReport.trim() || terminalError
     } else if (error instanceof StepLimitError) {
       terminalState = 'partial_budget'
-      terminalError = `Subagent "${input.profile.id}" reached its step limit (${input.budget.maxSteps}).`
+      terminalError = input.budgetGuard.wrapUpCause('step_limit')
       finalReport = rawReport.trim() || terminalError
     } else {
       terminalState = 'failed'
@@ -1041,6 +1046,12 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
     input.budgetGuard.dispose()
   }
 
+  if (
+    (terminalState === 'partial_budget' || terminalState === 'timeout') &&
+    input.childDispatcher.hasUnverifiedEdits
+  ) {
+    terminalError = `${terminalError} No successful verification command was observed after the last file edit. Review the current files before continuing.`
+  }
   const cumulativeUsage = addSubagentUsage(priorUsage, toSubagentUsage(invocationUsage))
   const cumulativeBudget = input.budgetGuard.snapshot(activeLoopElapsedMs)
   const finalBudget: typeof cumulativeBudget = {

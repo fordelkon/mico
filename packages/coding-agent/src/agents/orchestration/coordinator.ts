@@ -272,6 +272,7 @@ function assignmentLimits(
   const counts = [
     budget.maxSteps > 0 && `${budget.maxSteps} steps`,
     budget.maxToolCalls > 0 && `${budget.maxToolCalls} tool calls`,
+    (budget.maxOutputTokens ?? 0) > 0 && `${budget.maxOutputTokens} output tokens`,
     budget.timeoutMs > 0 && `${budget.timeoutMs / 1000}s of active time`
   ].filter(Boolean)
   const limits = [
@@ -1442,24 +1443,37 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const forkPrefix = structuredClone([...historySnapshot.forkPrefix])
     const forkPrefixTokens = estimatePreparedContextTokens(forkPrefix).estimatedInputTokens
 
+    // Managed ceilings come from the current host. A stored smaller value would defeat an
+    // increase made to finish an interrupted assignment. SDK callers retain their own limits.
+    const priorLimits = this.#options.managedDelegation ? undefined : existingRun.budget
     const budget: SubagentBudgetConfig = {
-      ...workerAssignmentLimits(profile, this.#options.turnLimits, undefined, existingRun.budget),
+      ...workerAssignmentLimits(profile, this.#options.turnLimits, undefined, priorLimits),
       maxInputTokens: existingRun.budget.maxInputTokens,
       maxOutputTokens: resolveMaxOutputTokens(profile, this.#options),
       stepStallTimeoutMs: this.#options.stepStallTimeoutMs
     }
 
+    const interrupted = existingRun.state === 'partial_budget' || existingRun.state === 'timeout'
+    const resumeContext = [
+      'New assignment.',
+      interrupted &&
+        'The previous wrap-up applied only to that assignment. Use only currently authorized tools.',
+      assignmentLimits(
+        budget,
+        resumeIsolationMode,
+        existingRun.delegationDepth,
+        allowedTools,
+        ownedPaths
+      ),
+      isWritable &&
+        interrupted &&
+        'Inspect the current files before repeating any work. Use existing project checks when allowed. Fix and recheck failures within your assignment.'
+    ]
+      .filter(Boolean)
+      .join(' ')
     const resumedMessages: ChatProviderMessage[] = [
       ...structuredClone([...historySnapshot.messages]),
-      {
-        role: 'user',
-        parts: [
-          {
-            type: 'text',
-            text: `New assignment. ${assignmentLimits(budget, resumeIsolationMode, existingRun.delegationDepth, allowedTools, ownedPaths)}`
-          }
-        ]
-      },
+      { role: 'user', parts: [{ type: 'text', text: resumeContext }] },
       { role: 'user', parts: [{ type: 'text', text: effectivePrompt }] }
     ]
     // Older histories only identify JSON workers when a structured report survived.
@@ -2771,6 +2785,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       }
     })
 
+    const dispatchBudget = {
+      pauseBudgetClock: () => budgetGuard.pauseClock(),
+      toolAdmissionBlock: () => budgetGuard.toolAdmissionBlock(),
+      getRemainingToolCalls: () => budgetGuard.getRemainingToolCalls(),
+      onToolCallsExecuted: (count: number) => budgetGuard.recordToolCalls(count)
+    }
     const existingObservations = this.#treeState.workerObservationsByRunId.get(params.runId)
     const workerObservations = existingObservations ?? new TurnObservations()
     this.#treeState.workerObservationsByRunId.set(params.runId, workerObservations)
@@ -3137,9 +3157,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
                 resolveMcpToolAnnotations: this.#options.resolveMcpToolAnnotations,
                 getWorkerTaint: () => workerTaint,
                 observeWorkerTaint,
-                pauseBudgetClock: () => budgetGuard.pauseClock(),
-                getRemainingToolCalls: () => budgetGuard.getRemainingToolCalls(),
-                onToolCallsExecuted: (count) => budgetGuard.recordToolCalls(count)
+                ...dispatchBudget
               })
 
               return runUnifiedSubagent({
@@ -3241,9 +3259,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
               resolveMcpToolAnnotations: this.#options.resolveMcpToolAnnotations,
               getWorkerTaint: () => workerTaint,
               observeWorkerTaint,
-              pauseBudgetClock: () => budgetGuard.pauseClock(),
-              getRemainingToolCalls: () => budgetGuard.getRemainingToolCalls(),
-              onToolCallsExecuted: (count) => budgetGuard.recordToolCalls(count)
+              ...dispatchBudget
             })
 
             outcome = await runUnifiedSubagent({
@@ -3323,9 +3339,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             resolveMcpToolAnnotations: this.#options.resolveMcpToolAnnotations,
             getWorkerTaint: () => workerTaint,
             observeWorkerTaint,
-            pauseBudgetClock: () => budgetGuard.pauseClock(),
-            getRemainingToolCalls: () => budgetGuard.getRemainingToolCalls(),
-            onToolCallsExecuted: (count) => budgetGuard.recordToolCalls(count)
+            ...dispatchBudget
           })
 
           outcome = await runUnifiedSubagent({

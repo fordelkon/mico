@@ -90,6 +90,8 @@ type MutableToolPromptDescriptor = {
 
 type ToolRegistryOptions = ToolPermissionOptions &
   ToolHookOptions & {
+    /** Recheck the caller's lifetime after asynchronous review and before starting effects. */
+    executionBlock?: () => string | undefined
     /** Nested calls do not enter the outer model loop's execution journal. */
     onNestedExecutionSettled?: ToolExecutionCallbacks['onExecutionSettled']
     nestedApprovalId?: (toolCallId: string) => string
@@ -101,6 +103,7 @@ type ToolRegistryOptions = ToolPermissionOptions &
   }
 
 type AttenuatedChildRegistryOptions = {
+  readonly executionBlock?: ToolRegistryOptions['executionBlock']
   /** Optional per-worker working directory (e.g., an isolated git worktree). Defaults to parent's cwd. */
   readonly cwd?: string
   /** Requested child approval mode; monotonically attenuated against parent's approvalMode (never widened). */
@@ -706,6 +709,11 @@ class ToolRegistry {
       ...this.#options,
       approvalMode: childApprovalMode
     }
+    if (overrides.executionBlock) {
+      const parentBlock = this.#options.executionBlock
+      const childBlock = overrides.executionBlock
+      childOptions.executionBlock = parentBlock ? () => parentBlock() ?? childBlock() : childBlock
+    }
     if (overrides.workerId || overrides.parentToolCallId) {
       childOptions.nestedApprovalId = (id) =>
         formatChildApprovalToolCallId(id, overrides.parentToolCallId, overrides.workerId)
@@ -1094,6 +1102,10 @@ class ToolRegistry {
       }
     }
 
+    const blocked = this.#options.executionBlock?.()
+    if (blocked !== undefined) {
+      return { result: this.errorResult(call, blocked), errorKind: 'blocked' }
+    }
     callbacks?.onExecutionStarted?.(preparation.snapshot, Date.now())
     try {
       const output = await preparation.prepared.execute(

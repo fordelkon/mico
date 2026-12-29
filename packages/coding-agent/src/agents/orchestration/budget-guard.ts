@@ -203,7 +203,7 @@ function estimateAssistantOutputTokens(step: AgentStep): number {
  * 4-Layer Soft Budget Wrap-Up Guard (with ZERO `JSON.stringify(part)` stream byte killer):
  * - Layer 1: Tracks real output tokens (usage + char/4 fallback), steps, tool calls, and
  *   active wall-clock elapsed time excluding approval pauses via `PausableBudgetTimer`.
- * - Layer 2: At >=80% of any budget dimension, emits one tail soft-warning prompt.
+ * - Layer 2: Refreshes remaining allowances near a limit for each tool-enabled request.
  * - Layer 3: At >=100% (or explicit `StopAgent({ mode: 'wrap_up' })`), transitions into
  *   exactly one tool-free (`toolChoice: 'none'`) cache-preserving synthesis turn.
  * - Layer 4: Exposes structured `SubagentBudgetSnapshot` for durable persistence across all
@@ -220,7 +220,6 @@ class SubagentBudgetGuard {
   #inputTokensUsed = 0
   #outputTokensUsed = 0
   #pauseDepth = 0
-  #softWarningEmitted = false
   #externalWrapUpReason: string | undefined
   #timeLimitReached = false
   #wrapUpReason: WrapUpTriggerReason | undefined
@@ -343,7 +342,18 @@ class SubagentBudgetGuard {
   }
 
   hasReachedTimeLimit(): boolean {
-    return this.#timeLimitReached
+    // A long synchronous response can finish before the expired timer's callback runs.
+    return this.#timeLimitReached || this.#timer?.getRemainingMs() === 0
+  }
+
+  toolAdmissionBlock(): string | undefined {
+    if (this.hasRequestedExternalWrapUp()) {
+      return 'Tool skipped because the coordinator requested wrap-up.'
+    }
+    if (this.hasReachedTimeLimit()) {
+      return 'Tool skipped because the worker reached its active time limit.'
+    }
+    return undefined
   }
 
   getRemainingToolCalls(): number {
@@ -361,10 +371,6 @@ class SubagentBudgetGuard {
 
   getOutputTokensUsed(): number {
     return this.#outputTokensUsed
-  }
-
-  hasEmittedSoftWarning(): boolean {
-    return this.#softWarningEmitted
   }
 
   hasStartedWrapUp(): boolean {
@@ -392,48 +398,36 @@ class SubagentBudgetGuard {
     this.#timer?.pause()
   }
 
-  /**
-   * Detects whether any budget dimension has reached >= 80% (`softWarningRatio`)
-   * while still below wrap-up so we can append one tail soft-warning prompt.
-   */
-  detectSoftWarningReasons(loopElapsedMs?: number): string[] {
-    if (this.#softWarningEmitted || this.#wrapUpStarted) return []
+  softWarningPrompt(loopElapsedMs?: number): string | undefined {
+    if (this.wasWrapUpTriggered()) return undefined
+    const { maxSteps, maxToolCalls, maxOutputTokens = 0, timeoutMs } = this.#config
     const reasons: string[] = []
     const ratio = this.#softWarningRatio
-
-    if (this.#config.maxSteps > 0 && this.#stepsUsed / this.#config.maxSteps >= ratio) {
-      reasons.push(`steps ${this.#stepsUsed}/${this.#config.maxSteps}`)
-    }
-    if (this.#config.maxToolCalls > 0 && this.#toolCallsUsed / this.#config.maxToolCalls >= ratio) {
-      reasons.push(`tool calls ${this.#toolCallsUsed}/${this.#config.maxToolCalls}`)
+    // Small assignments can reach the last usable step before the warning threshold.
+    if (maxSteps > 0 && (this.#stepsUsed / maxSteps >= ratio || maxSteps - this.#stepsUsed === 1)) {
+      reasons.push(`steps ${this.#stepsUsed}/${maxSteps}`)
     }
     if (
-      this.#config.maxOutputTokens !== undefined &&
-      this.#config.maxOutputTokens > 0 &&
-      this.#outputTokensUsed / this.#config.maxOutputTokens >= ratio
+      maxToolCalls > 0 &&
+      (this.#toolCallsUsed / maxToolCalls >= ratio || this.getRemainingToolCalls() === 1)
     ) {
-      reasons.push(`output tokens ${this.#outputTokensUsed}/${this.#config.maxOutputTokens}`)
+      reasons.push(`tool calls ${this.#toolCallsUsed}/${maxToolCalls}`)
+    }
+    if (maxOutputTokens > 0 && this.#outputTokensUsed / maxOutputTokens >= ratio) {
+      reasons.push(`output tokens ${this.#outputTokensUsed}/${maxOutputTokens}`)
     }
     const elapsedMs = this.getActiveElapsedMs(loopElapsedMs)
-    if (this.#timer && elapsedMs / this.#config.timeoutMs >= ratio) {
-      reasons.push(`active time ${elapsedMs}ms/${this.#config.timeoutMs}ms`)
+    if (this.#timer && elapsedMs / timeoutMs >= ratio) {
+      reasons.push(`active time ${elapsedMs}ms/${timeoutMs}ms`)
     }
-    return reasons
-  }
-
-  consumeSoftWarningPrompt(loopElapsedMs?: number): string | undefined {
-    const reasons = this.detectSoftWarningReasons(loopElapsedMs)
     if (reasons.length === 0) return undefined
-    this.#softWarningEmitted = true
     const remaining: string[] = []
-    if (this.#config.maxSteps > 0) {
-      remaining.push(`${Math.max(0, this.#config.maxSteps - this.#stepsUsed)} step(s)`)
-    }
-    if (this.#config.maxToolCalls > 0) {
-      remaining.push(`${this.getRemainingToolCalls()} tool call(s)`)
-    }
-    const allowance = remaining.length ? ` You have ${remaining.join(' and ')} remaining.` : ''
-    return `[Budget warning: >=${Math.round(this.#softWarningRatio * 100)}% used (${reasons.join(', ')})]${allowance} Finish the assigned work now. Prioritize any requested edits and focused verification. Report results and remaining gaps briefly. The final wrap-up cannot use tools.`
+    if (maxSteps > 0) remaining.push(`${Math.max(0, maxSteps - this.#stepsUsed)} step(s)`)
+    if (maxToolCalls > 0) remaining.push(`${this.getRemainingToolCalls()} tool call(s)`)
+    if (maxOutputTokens > 0)
+      remaining.push(`${Math.max(0, maxOutputTokens - this.#outputTokensUsed)} output tokens`)
+    if (this.#timer) remaining.push(`${Math.max(0, timeoutMs - elapsedMs)}ms of active time`)
+    return `[Budget warning (${reasons.join(', ')})] ${remaining.join(', ')} remaining, including this step. Verify existing work now. Avoid changes you cannot check. The final report cannot use tools.`
   }
 
   /**
@@ -443,7 +437,7 @@ class SubagentBudgetGuard {
   detectForcedWrapUpReason(loopElapsedMs?: number): WrapUpTriggerReason | undefined {
     if (this.#wrapUpStarted) return undefined
     if (this.#externalWrapUpReason !== undefined) return 'stop_wrap_up'
-    if (this.#timeLimitReached) return 'time_limit'
+    if (this.hasReachedTimeLimit()) return 'time_limit'
     if (this.getRemainingToolCalls() === 0) return 'tool_call_limit'
     if (
       this.#config.maxOutputTokens !== undefined &&
@@ -457,17 +451,25 @@ class SubagentBudgetGuard {
     return undefined
   }
 
-  buildWrapUpPrompt(reason?: WrapUpTriggerReason): string {
-    const effectiveReason = reason ?? this.#wrapUpReason ?? 'step_limit'
-    const reasonLabels = {
-      step_limit: `step budget (${this.#stepsUsed}/${this.#config.maxSteps} steps)`,
-      tool_call_limit: `tool call budget (${this.#toolCallsUsed}/${this.#config.maxToolCalls} tool calls)`,
-      output_token_limit: `output token budget (${this.#outputTokensUsed}/${this.#config.maxOutputTokens ?? this.#outputTokensUsed} tokens)`,
-      time_limit: `active time budget (${this.#config.timeoutMs}ms)`,
-      stop_wrap_up: this.#externalWrapUpReason ?? 'coordinator wrap-up request'
-    } satisfies Record<WrapUpTriggerReason, string>
+  // The report can consume one extra step. Describe the triggering ceiling, not cumulative usage.
+  wrapUpCause(reason: WrapUpTriggerReason = this.#wrapUpReason ?? 'step_limit'): string {
+    switch (reason) {
+      case 'step_limit':
+        return `Worker reached its step limit (${this.#config.maxSteps}).`
+      case 'tool_call_limit':
+        return `Worker reached its tool call limit (${this.#config.maxToolCalls}).`
+      case 'output_token_limit':
+        return `Worker reached its output token limit (${this.#config.maxOutputTokens}).`
+      case 'time_limit':
+        return `Worker reached its active time limit (${this.#config.timeoutMs}ms).`
+      case 'stop_wrap_up':
+        return 'The coordinator requested wrap-up.'
+    }
+  }
 
-    return `[Final wrap-up — tools disabled] Reached ${reasonLabels[effectiveReason]}. Do not call any tools. Synthesize all verified findings, modified files, evidence citations, and clearly list any remaining open work so the coordinator can seamlessly resume this worker if needed.`
+  buildWrapUpPrompt(reason: WrapUpTriggerReason = this.#wrapUpReason ?? 'step_limit'): string {
+    const cause = reason === 'stop_wrap_up' ? this.#externalWrapUpReason : undefined
+    return `[Final wrap-up — tools disabled] ${cause ?? this.wrapUpCause(reason)} Report verified findings with evidence, modified files, checks run after the last edit, and the next unfinished action. Distinguish failed or skipped checks from passing checks.`
   }
 
   snapshot(loopElapsedMs?: number): SubagentBudgetSnapshot {

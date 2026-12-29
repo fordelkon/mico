@@ -11,6 +11,7 @@ import {
 } from '@mico/protocol'
 import * as z from 'zod'
 import type { TurnObservations } from '../../context/observations'
+import { isVerificationInput } from '../../extensions/builtin/verification-command'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../governance/shell'
 import { createRunCodeTool, createStepApprovalBridge } from '../../tools/code-mode/run-code-tool'
@@ -65,6 +66,7 @@ interface ChildDispatchOptions {
   readonly getWorkerTaint: () => IfcTaintFlags
   readonly observeWorkerTaint: (summary: IfcTaintFlags) => void
   readonly pauseBudgetClock?: () => () => void
+  readonly toolAdmissionBlock?: () => string | undefined
   readonly getRemainingToolCalls?: () => number
   readonly onToolCallsExecuted?: (count: number) => void
 }
@@ -76,6 +78,7 @@ interface ChildDispatcherHandle {
   readonly historyBudgets: ReadonlyMap<string, number>
   readonly effectiveApprovalMode: ApprovalMode
   readonly effectiveSandboxMode: SandboxMode
+  readonly hasUnverifiedEdits: boolean
 }
 
 function lookupMcpAnnotations(
@@ -323,16 +326,30 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
         dontAsk: options.dontAsk,
         disableAutoClassifier: options.disableAutoClassifier
       })
-  // A host-provided registry can still have an interactive approver in plan mode.
-  const initialRegistry =
-    options.createChildRegistry && options.dontAsk
-      ? baseRegistry.createBoundRegistry([], {
-          activeToolNames: options.allowedTools,
-          approvalMode: effectiveApprovalMode,
-          sandboxMode: effectiveSandboxMode,
-          dontAsk: true
-        })
-      : baseRegistry
+  // Keep checks local to this assignment. A sibling's successful build cannot clear our edits.
+  let hasUnverifiedEdits = false
+  // Recheck queued calls after each write barrier and inside RunCode, even with a host registry.
+  const initialRegistry = baseRegistry.createBoundRegistry([], {
+    activeToolNames: options.allowedTools,
+    approvalMode: effectiveApprovalMode,
+    sandboxMode: effectiveSandboxMode,
+    dontAsk: options.dontAsk,
+    executionBlock: options.toolAdmissionBlock,
+    interceptors: {
+      beforeToolCall() {
+        const reason = options.toolAdmissionBlock?.()
+        return reason === undefined ? undefined : { action: 'block', reason }
+      },
+      afterToolCall({ toolName, input, isError }) {
+        if (isError) return
+        if (toolName === 'Write' || toolName === 'Edit' || toolName === 'ApplyEditPlan') {
+          hasUnverifiedEdits = true
+        } else if (hasUnverifiedEdits && toolName === 'Bash' && isVerificationInput(input)) {
+          hasUnverifiedEdits = false
+        }
+      }
+    }
+  })
 
   if (allowedSet.has('ReadToolResult')) {
     workerBoundByName.set(
@@ -465,6 +482,8 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     async executeBatch(request: ToolBatchRequest): Promise<ToolExecution[]> {
       request.signal.throwIfAborted()
       const combinedPauseTimer = composePauseTimer(request.pauseTimer)
+      // The model may have started streaming before the deadline or an explicit wrap-up.
+      const admissionBlock = options.toolAdmissionBlock?.()
 
       // Determine soft remaining tool-call allowance so we never crash the loop on overflow.
       const remainingAllowance =
@@ -479,6 +498,10 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
 
       for (let i = 0; i < request.calls.length; i += 1) {
         const rawCall = request.calls[i]
+        if (admissionBlock !== undefined) {
+          preDenied.set(i, makeDeniedExecution(rawCall, admissionBlock, 'blocked'))
+          continue
+        }
         if (!allowedSet.has(rawCall.toolName)) {
           preDenied.set(
             i,
@@ -542,6 +565,9 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     port,
     definitions,
     historyBudgets,
+    get hasUnverifiedEdits() {
+      return hasUnverifiedEdits
+    },
     effectiveApprovalMode,
     effectiveSandboxMode
   }

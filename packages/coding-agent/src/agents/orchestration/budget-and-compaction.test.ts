@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   providerFinish,
@@ -8,7 +8,7 @@ import {
   type ProviderStreamPart,
   type ProviderUsage
 } from '@mico/ai-providers'
-import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import {
   DEFAULT_SUBAGENT_PROFILES,
   SUBAGENT_SPILL_BYTES,
@@ -18,9 +18,12 @@ import {
 import * as z from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TurnObservations } from '../../context/observations'
+import { createBashTool } from '../../tools/bash-tool'
 import { registerTool } from '../../tools/contract'
+import { createEditTool } from '../../tools/filesystem/edit-tool'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
+import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
@@ -100,10 +103,10 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     guard.recordToolCalls(80)
     guard.recordStepEnd(step, { outputTokens: 50 })
     expect(guard.getRemainingToolCalls()).toBeGreaterThan(0)
-    expect(guard.consumeSoftWarningPrompt()).toBeUndefined()
+    expect(guard.softWarningPrompt()).toBeUndefined()
     expect(guard.detectForcedWrapUpReason()).toBeUndefined()
     guard.recordStepEnd({ ...step, index: 2 }, { outputTokens: 35 })
-    const warning = guard.consumeSoftWarningPrompt()
+    const warning = guard.softWarningPrompt()
     expect(warning).toContain('output tokens 85/100')
     expect(warning).not.toMatch(/Infinity|NaN|0 step|0 tool call|\/0\b/)
     guard.recordStepEnd({ ...step, index: 3 }, { outputTokens: 15 })
@@ -440,6 +443,122 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     expect(resumeRes.summary).toContain('Final resumed report')
     const resumedRequestText = JSON.stringify(seenRequests[6].messages)
     expect(resumedRequestText).toContain('Partial synthesis')
+  })
+
+  it('user raises worker limits when resuming an edit, then the coder can fix and recheck it', async () => {
+    const cwd = await createTemporaryWorkspace('mico-resume-edit-')
+    const file = join(cwd, 'sort.rs')
+    const checks: string[] = []
+    const bash = createBashTool({
+      operations: {
+        async exec(command) {
+          const content = await readFile(file, 'utf8')
+          checks.push(`${command} on ${content}`)
+          return { exitCode: content === 'fixed' ? 0 : 1, timedOut: false }
+        }
+      }
+    })
+    const parentRegistry = new ToolRegistry(
+      cwd,
+      [
+        registerTool(createReadTool()),
+        registerTool(createEditTool()),
+        registerTool(createWriteTool()),
+        registerTool(bash)
+      ],
+      { approvalMode: 'auto', requestApproval: async () => true }
+    )
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { file_path: 'sort.rs' })]),
+        fauxResponse([fauxToolCall('Write', { file_path: 'sort.rs', content: 'draft' })]),
+        fauxResponse('Draft saved.'),
+        fauxResponse([fauxToolCall('Read', { file_path: 'sort.rs' })]),
+        fauxResponse([fauxToolCall('Bash', { command: 'cargo test' })]),
+        fauxResponse([
+          fauxToolCall('Edit', { file_path: 'sort.rs', old_string: 'draft', new_string: 'fixed' })
+        ]),
+        fauxResponse([fauxToolCall('Bash', { command: 'cargo test' })]),
+        fauxResponse('Fixed and tested.')
+      ]
+    })
+    await writeFile(file, 'original')
+    const runStore = new InMemorySubagentRunStore()
+    const options = {
+      sessionId: 'resume-edit',
+      provider,
+      parentRegistry,
+      runStore,
+      managedDelegation: true
+    }
+    const first = new SubagentCoordinator({
+      ...options,
+      turnLimits: { maxSteps: 2, timeoutMs: 5_000 }
+    })
+    const [run] = (
+      await first.spawn({ role: 'coder', task: 'Fix sort.rs.', ownedPaths: ['sort.rs'] })
+    ).runs
+    expect(run.state).toBe('partial_budget')
+    expect(await readFile(file, 'utf8')).toBe('draft')
+    const next = new SubagentCoordinator({
+      ...options,
+      turnLimits: { maxSteps: 5, timeoutMs: 30_000 }
+    })
+    const resumed = await next.send({ runId: run.runId, message: 'Finish verification.' })
+    expect(resumed).toMatchObject({ state: 'completed', summary: 'Fixed and tested.' })
+    expect(checks).toEqual(['cargo test on draft', 'cargo test on fixed'])
+    expect(runStore.getRun(run.runId)?.budget).toMatchObject({ maxSteps: 5, timeoutMs: 30_000 })
+    expect(run.error).toMatch(/step limit.*\(2\).*last file edit/i)
+    const { requests } = provider.getState()
+    expect(JSON.stringify(requests[1].messages.at(-1))).toContain('1 step')
+    expect(requests[2].toolChoice).toBe('none')
+    expect(JSON.stringify(requests[3].messages)).toMatch(/inspect the current files/i)
+    expect(JSON.stringify(requests[6].messages.at(-1))).toContain('check for your latest edit')
+    expect(JSON.stringify(requests[7].messages)).not.toContain('check for your latest edit')
+  })
+
+  it('user nears the active time limit when editing, then each request shows only the current allowance', async () => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-worker-clock-')
+    const provider = createFauxChatProvider({
+      responses: [
+        () => {
+          vi.advanceTimersByTime(8_000)
+          return fauxResponse([fauxToolCall('Write', { file_path: 'sort.rs', content: 'draft' })])
+        },
+        () => {
+          vi.advanceTimersByTime(1_000)
+          return fauxResponse([fauxToolCall('Read', { file_path: 'sort.rs' })])
+        },
+        fauxResponse('Ready for review.')
+      ]
+    })
+    const runStore = new InMemorySubagentRunStore()
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'worker-clock',
+      parentRegistry: new ToolRegistry(
+        cwd,
+        [registerTool(createReadTool()), registerTool(createWriteTool())],
+        {
+          approvalMode: 'auto'
+        }
+      ),
+      provider,
+      runStore,
+      turnLimits: { unlimitedCoderSteps: true, timeoutMs: 10_000 }
+    })
+    const [run] = (await coordinator.spawn({ role: 'coder', task: 'Update sort.rs.' })).runs
+    expect(run.state).toBe('completed')
+    const { requests } = provider.getState()
+    expect(JSON.stringify(requests[1].messages.at(-1))).toContain('2000ms of active time')
+    expect(JSON.stringify(requests[2].messages.at(-1))).toContain('1000ms of active time')
+    expect(JSON.stringify(requests[2].messages)).not.toContain('2000ms of active time')
+    expect(
+      runStore.listEvents(run.runId).filter((event) => event.kind === 'budget_warning')
+    ).toHaveLength(1)
+    expect(JSON.stringify(runStore.loadWorkerHistory(run.runId)?.messages)).not.toContain(
+      'Budget warning'
+    )
   })
 
   it('user sends StopAgent wrap_up when worker is active, then worker runs one final tool-free turn and settles as partial_budget', async () => {

@@ -1,11 +1,196 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { DEFAULT_SUBAGENT_PROFILES } from '@mico/protocol'
-import { expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { TurnObservations } from '../../context/observations'
+import { createWorkspaceTools } from '../../runtime/workspace-tools'
 import { createBashTool } from '../../tools/bash-tool'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { ToolRegistry } from '../../tools/registry'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { createParallelChildDispatcher } from './child-dispatch'
+import { SubagentCoordinator } from './coordinator'
+
+afterEach(() => {
+  vi.useRealTimers()
+  return removeTemporaryPaths()
+})
+
+it.each(['fired', 'pending'])(
+  'user sets a deadline when a late write arrives with the timer callback %s, then the file stays intact',
+  async (timer) => {
+    vi.useFakeTimers()
+    const cwd = await createTemporaryWorkspace('mico-late-write-')
+    const file = join(cwd, 'result.txt')
+    await writeFile(file, 'verified')
+    const provider = createFauxChatProvider({
+      responses: [
+        () => {
+          if (timer === 'fired') vi.advanceTimersByTime(2_100)
+          else vi.setSystemTime(Date.now() + 2_100)
+          return fauxResponse([fauxToolCall('Write', { file_path: 'result.txt', content: 'late' })])
+        },
+        fauxResponse('Stopped.')
+      ]
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'late-write',
+      parentRegistry: createWorkspaceTools(cwd, { approvalMode: 'auto' }),
+      provider
+    })
+    const { runs } = await coordinator.spawn({
+      role: 'coder',
+      task: 'Update result.txt.',
+      timeoutMs: 2_000
+    })
+    expect(await readFile(file, 'utf8')).toBe('verified')
+    expect(runs[0]).toMatchObject({
+      state: 'partial_budget',
+      summary: 'Stopped.',
+      error: expect.stringMatching(/active time limit.*2000ms/i)
+    })
+    expect(runs[0].error).not.toContain('last file edit')
+    const finalRequest = provider.getState().requests[1]
+    expect(finalRequest.toolChoice).toBe('none')
+    expect(finalRequest.messages.find((message) => message.role === 'tool')?.parts).toMatchObject([
+      {
+        type: 'tool-result',
+        toolName: 'Write',
+        isError: true,
+        output: expect.stringMatching(/time limit/i)
+      }
+    ])
+    expect((await coordinator.runStore.getRun(runs[0].runId))?.budget.toolCallsUsed).toBe(0)
+  }
+)
+
+it.each(['batch', 'RunCode', 'approval'])(
+  'user requests wrap-up during %s when a write is pending, then the file stays intact',
+  async (source) => {
+    const cwd = await createTemporaryWorkspace('mico-stop-write-')
+    const file = join(cwd, 'result.txt')
+    await writeFile(file, 'verified')
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const parentRegistry = createWorkspaceTools(cwd, {
+      approvalMode: source === 'approval' ? 'ask' : 'auto',
+      requestApproval: async () => {
+        if (source === 'approval') {
+          started.resolve()
+          await release.promise
+        }
+        return true
+      },
+      operations: {
+        bash: {
+          async exec() {
+            started.resolve()
+            await release.promise
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      }
+    })
+    const write = fauxToolCall('Write', { file_path: 'result.txt', content: 'late' })
+    const calls =
+      source === 'approval'
+        ? [write]
+        : source === 'batch'
+          ? [fauxToolCall('Bash', { command: 'cargo test' }), write]
+          : [
+              fauxToolCall('RunCode', {
+                code: `
+                await tools.bash({ command: 'cargo test' })
+                await tools.write({ file_path: 'result.txt', content: 'late' })
+              `
+              })
+            ]
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse(calls), fauxResponse('Stopped.')]
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'stop-write',
+      parentRegistry,
+      provider
+    })
+    const { runs } = await coordinator.spawn({
+      role: 'coder',
+      task: 'Check the project and update result.txt.',
+      background: true
+    })
+    await started.promise
+    const stopped = coordinator.stop({ runId: runs[0].runId, mode: 'wrap_up' })
+    release.resolve()
+    await expect(stopped).resolves.toMatchObject({ state: 'partial_budget', summary: 'Stopped.' })
+    expect(await readFile(file, 'utf8')).toBe('verified')
+    const finalRequest = provider.getState().requests[1]
+    const results = finalRequest.messages.find((message) => message.role === 'tool')?.parts
+    expect(results?.at(-1)).toMatchObject({
+      isError: true,
+      output: expect.stringMatching(/wrap-up/i)
+    })
+  }
+)
+
+it.each([
+  { command: 'cargo test', exitCode: 0, pending: false },
+  { command: 'cargo test', exitCode: 1, pending: true },
+  { command: 'cargo test || true', exitCode: 0, pending: true }
+])(
+  'user joins a worker when RunCode runs $command with exit $exitCode, then pending checks are reported accurately',
+  async ({ command, exitCode, pending }) => {
+    const cwd = await createTemporaryWorkspace('mico-nested-check-')
+    const executed: string[] = []
+    const parentRegistry = createWorkspaceTools(cwd, {
+      approvalMode: 'auto',
+      requestApproval: async () => true,
+      operations: {
+        bash: {
+          async exec(input) {
+            executed.push(input)
+            return { exitCode, timedOut: false }
+          }
+        }
+      }
+    })
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('RunCode', {
+            code: `await tools.write({ file_path: 'sort.rs', content: 'draft' })
+            return await tools.bash({ command: ${JSON.stringify(command)} })`
+          })
+        ]),
+        fauxResponse('{"file":"sort.rs"}')
+      ]
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'nested-check',
+      parentRegistry,
+      provider
+    })
+    const [run] = (
+      await coordinator.spawn({
+        role: 'coder',
+        background: true,
+        task: 'Update sort.rs.',
+        maxSteps: 1,
+        outputFormat: 'json'
+      })
+    ).runs
+    const { completed } = await coordinator.wait({ runIds: [run.runId] })
+    expect(executed).toEqual([command])
+    expect(await readFile(join(cwd, 'sort.rs'), 'utf8')).toBe('draft')
+    expect(completed[0]).toMatchObject({
+      state: 'partial_budget',
+      structuredOutput: { file: 'sort.rs' },
+      error: expect.stringMatching(/step limit/i)
+    })
+    expect(completed[0].error?.includes('last file edit')).toBe(pending)
+  }
+)
 
 it.each(['default', 'custom'])(
   'user disables prompts when a %s planner works, then only inspection runs',
