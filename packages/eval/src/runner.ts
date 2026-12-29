@@ -495,6 +495,7 @@ function trialMetrics(
     cacheWriteRatio: computeCacheWriteRatio(telemetry.usage),
     estimatedCostUsd: computeEstimatedCostUsd(telemetry.usage, pricing),
     ...(run.delegation && { delegation: run.delegation }),
+    ...(run.coordination && { coordination: run.coordination }),
     activeSandbox: run.activeSandbox,
     networkIsolated: run.networkIsolated,
     ...(run.contextBuckets !== null && { contextBuckets: run.contextBuckets }),
@@ -1679,9 +1680,22 @@ function pairedOutcome(trial: EvalTrialResult): string {
     ? `${trial.failureCategory} (lucky)`
     : trial.failureCategory
   const delegation = trial.metrics.delegation
-  const result = delegation
+  const workers = delegation
     ? `${outcome} (workers=${delegation.runs}, peak=${delegation.peakActive})`
     : outcome
+  const messages = trial.metrics.coordination
+  let result = workers
+  if (messages) {
+    const counts = [
+      `peerIncluded=${messages.peerFindingsIncluded}/${messages.peerFindingsQueued}`,
+      `parentIncluded=${messages.parentMessagesIncluded}/${messages.parentMessages}`,
+      `answersIncluded=${messages.answersIncluded}/${messages.questions}`,
+      `asksAnswered=${messages.parentAsksAnswered}/${messages.parentAsks}`,
+      `deferred=${messages.deferredDecisions}`,
+      `resumed=${messages.resumedAssignments}`
+    ]
+    result += ` (${counts.join(', ')})`
+  }
   const c = trial.collaboration
   if (!c) return result
   const joint = c.verifiedSuccess === null ? 'n/a' : c.verifiedSuccess ? 'pass' : 'fail'

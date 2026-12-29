@@ -2,20 +2,20 @@ import { spawnSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { defineExtension, resolveActiveBashSandbox, type Extension } from '@mico/coding-agent'
+import { defineExtension, type Extension, resolveActiveBashSandbox } from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CORE_EVAL_SCENARIOS } from './scenarios/core'
-import { MULTI_AGENT_DELEGATING_LEAD_PROFILE } from './scenarios/multi-agent'
-import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import {
   buildEvalDisclosureManifest,
   captureHostEnvironmentFingerprint,
   discloseEvalArm,
   ETCSOVG_LAYERS,
-  formatEvalManifestMarkdown,
   type EtcsovgLayerName,
-  type EvalHostEnvironmentFingerprint
+  type EvalHostEnvironmentFingerprint,
+  formatEvalManifestMarkdown
 } from './manifest'
+import { CORE_EVAL_SCENARIOS } from './scenarios/core'
+import { MULTI_AGENT_DELEGATING_LEAD_PROFILE } from './scenarios/multi-agent'
+import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 import type { EvalArm, EvalCostPricing } from './types'
 
 const SAMPLE_PRICING: EvalCostPricing = {
@@ -231,6 +231,22 @@ describe('ETCSOVG eval disclosure manifest', () => {
     expect(manifest.changedLayers).toEqual(['scheduling'])
     expect(manifest.singleVariableIsolated).toBe(false)
     expect(formatEvalManifestMarkdown(manifest)).toContain('stepStallTimeoutMs=27000')
+  })
+
+  it('user compares worker messaging when only coordination changes, then the tool layer identifies it', () => {
+    const subagents = { enabled: true, managedDelegation: true }
+    const manifest = buildEvalDisclosureManifest({
+      armA: makeBaseArm({ subagents }),
+      armB: makeBaseArm({ id: 'candidate', subagents: { ...subagents, coordination: true } }),
+      protocolLabel: 'offline',
+      modelId: 'faux',
+      hostFingerprint: FIXED_HOST_FINGERPRINT
+    })
+    expect(manifest.changedLayers).toEqual(['tool'])
+    expect(manifest.singleVariableIsolated).toBe(true)
+    expect(formatEvalManifestMarkdown(manifest)).toContain(
+      'managedDelegation=true,coordination=true'
+    )
   })
 
   it('user changes worker instructions when comparing arms, then hashes differ without exposing text', () => {

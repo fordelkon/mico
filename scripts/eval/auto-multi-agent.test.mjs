@@ -2,8 +2,39 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import * as codingMod from '@mico/coding-agent'
 import * as evalMod from '@mico/eval'
 import { expect, it } from 'vitest'
+import { runCoordinationOffline } from './coordination-offline.mjs'
 import { runHarnessOffline, solutions } from './harness-offline.mjs'
 import { buildPairedArms } from './paired-arms.mjs'
+
+it('user shares a finding when a sibling asks for help, then only the subscriber sees it and receives the answer', {
+  timeout: 30_000
+}, async () => {
+  const report = await runCoordinationOffline(evalMod, {
+    createFauxChatProvider,
+    fauxResponse,
+    fauxToolCall
+  })
+  expect(report).toMatchObject({
+    passed: true,
+    checks: {
+      taskVerified: true,
+      independentControl: true,
+      directedFinding: true,
+      answeredQuestion: true
+    },
+    metrics: {
+      workerMessages: 2,
+      parentMessages: 1,
+      parentMessagesIncluded: 1,
+      peerFindingsQueued: 1,
+      peerFindingsIncluded: 1,
+      questions: 1,
+      questionsAnswered: 1,
+      answersIncluded: 1,
+      deferredDecisions: 0
+    }
+  })
+})
 
 function scriptedProvider({ scenarioId, armId }) {
   const responses = []
@@ -83,6 +114,7 @@ it('user compares automatic routing when only one task delegates, then both arms
     )
     const expected = trial.armId === 'auto' && trial.scenarioId === 'auto-checkout-policies' ? 2 : 0
     expect(trial.metrics.delegation).toEqual({ runs: expected, peakActive: expected })
+    expect(trial.metrics.coordination).toBeUndefined()
   }
   expect(evalMod.formatPairedEvalMarkdown(report)).toContain('workers=2, peak=2')
 })

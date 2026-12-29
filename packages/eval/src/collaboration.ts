@@ -48,6 +48,7 @@ function checkBatch(criteria: Criteria, workers: Worker[]): Batch {
 
 /** Keep bounded facts from summaries. Tool events expose success but omit file paths. */
 export function createCollaborationTracker(criteria: Criteria) {
+  const assignments = new Map<string, string>()
   const completed = new Map<string, Worker>()
   const usedWorkspace = new Set<string>()
   const executing = new Set<string>()
@@ -63,27 +64,36 @@ export function createCollaborationTracker(criteria: Criteria) {
           payload?.phase === 'end' &&
           payload.isError === false
         ) {
-          usedWorkspace.add(runId)
+          usedWorkspace.add(assignments.get(runId) ?? runId)
         }
         return
       }
       if (event.type !== 'run_snapshot') return
-      const { runId, state, summary, role, contextMode, effectiveContextMode } = event.run
+      const { runId, assignmentId, state, summary, role, contextMode, effectiveContextMode } =
+        event.run
+      // A resume reuses runId. Its report cannot inherit earlier reads or overlap.
+      const current = assignmentId ? JSON.stringify([runId, assignmentId]) : runId
+      const previous = assignments.get(runId)
+      if (previous && previous !== current) {
+        executing.delete(previous)
+        completed.delete(previous)
+      }
+      assignments.set(runId, current)
       if (state === 'completed' && summary?.trim()) {
         const words = criteria.requiredReportCodes && new Set(summary.match(/[\w-]+/g))
         const codes = criteria.requiredReportCodes?.filter((code) => words?.has(code))
-        completed.set(runId, {
+        completed.set(current, {
           role,
           contextMode,
           effectiveContextMode,
           batchId: event.run.delegationDepth === 1 ? event.run.parentToolCallId : undefined,
           reportCode: codes?.length === 1 ? codes[0] : undefined
         })
-      } else completed.delete(runId)
+      } else completed.delete(current)
       if (state !== 'running' && state !== 'wrapping_up') {
-        executing.delete(runId)
-      } else if (!executing.has(runId)) {
-        executing.add(runId)
+        executing.delete(current)
+      } else if (!executing.has(current)) {
+        executing.add(current)
         starts.push([...executing])
       }
     },

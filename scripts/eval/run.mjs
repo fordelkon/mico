@@ -6,6 +6,7 @@ import { runCodeModeOffline } from './code-mode-offline.mjs'
 import { runContextLive } from './context-live.mjs'
 import { planContextMatrix, planContextRetries, runContextMatrix } from './context-matrix.mjs'
 import { runContextOffline } from './context-offline.mjs'
+import { runCoordinationOffline } from './coordination-offline.mjs'
 import { runHarnessOffline } from './harness-offline.mjs'
 import { runMcpOffline } from './mcp-offline.mjs'
 import { runMemoryPlanfenceOffline } from './memory-planfence-offline.mjs'
@@ -563,6 +564,20 @@ async function main() {
       }
       return
     }
+    if (args.suite === 'coordination-offline') {
+      const testing = await server.ssrLoadModule('/packages/ai-providers/src/faux-provider.ts')
+      const report = await runCoordinationOffline(evalMod, testing)
+      console.log(JSON.stringify(report, null, 2))
+      if (args.outDir) {
+        await mkdir(resolve(args.outDir), { recursive: true })
+        await writeFile(
+          resolve(args.outDir, 'coordination-offline.json'),
+          JSON.stringify(report, null, 2) + '\n'
+        )
+      }
+      if (!report.passed) process.exitCode = 1
+      return
+    }
     if (args.suite === 'code-mode-offline') {
       const report = await runCodeModeOffline(codingMod)
       console.log(JSON.stringify(report, null, 2))
@@ -753,6 +768,9 @@ async function main() {
                 `[delegation] ${c.route} reports=${c.completed} grounded=${c.grounded} peak=${c.peakGrounded} verifiedSuccess=${c.verifiedSuccess ?? 'n/a'}`
               )
               if (c.batch && !c.batch.passed) console.log('[batch]', JSON.stringify(c.batch))
+            }
+            if (trial.metrics.coordination) {
+              console.log('[coordination]', JSON.stringify(trial.metrics.coordination))
             }
             const u = trial.metrics.usage
             console.log(

@@ -12,7 +12,6 @@ import {
 import type { ChatProvider } from '@mico/ai-providers'
 import {
   type AgentSessionCompactionResult,
-  type SessionOptions,
   createAgentSession,
   createLocalBashOperations,
   type Extension,
@@ -21,12 +20,14 @@ import {
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection,
   resolveSandboxPosture,
+  type SessionOptions,
   type WorkspaceOperations,
   WorktreePool
 } from '@mico/coding-agent'
 import type { CodeModeExecutionEvent, CodeModeMetrics, ContextMeasurement } from '@mico/protocol'
 import * as z from 'zod'
 import { createCollaborationTracker } from './collaboration'
+import { createCoordinationTracker } from './coordination'
 import { createFaultProbe, type FaultProbe, type FaultProbeReport } from './fault-probe'
 import { captureEditableFilesSnapshot } from './grader'
 import { type EvalContextBucketSummary, summarizeContextWaterfall } from './profiler'
@@ -333,6 +334,7 @@ function trialSessionOptions(
   }
   const delegation = { runs: 0, peakActive: 0 }
   const collaboration = scenario.collaboration && createCollaborationTracker(scenario.collaboration)
+  const coordination = subagentConfig?.coordination ? createCoordinationTracker() : undefined
   if (subagentConfig !== undefined) {
     const runs = new Set<string>()
     const active = new Set<string>()
@@ -341,6 +343,7 @@ function trialSessionOptions(
       eventSink: {
         emit(event) {
           collaboration?.observe(event)
+          coordination?.observe(event)
           if (event.type !== 'run_snapshot') return
           const { runId, state } = event.run
           runs.add(runId)
@@ -362,6 +365,7 @@ function trialSessionOptions(
     networkIsolated,
     faultProbe,
     collaboration,
+    coordination,
     delegation
   }
 }
@@ -423,6 +427,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     networkIsolated,
     faultProbe,
     collaboration,
+    coordination,
     delegation
   } = trialSessionOptions(
     input,
@@ -522,6 +527,7 @@ async function executeTrial(input: TrialExecutionOptions, workspaceDir: string) 
     networkIsolated,
     contextBuckets,
     ...(collaboration && { workerEvidence: collaboration.snapshot() }),
+    coordination: coordination?.snapshot(),
     ...(subagentConfig !== undefined && { delegation }),
     ...(faultProbeReport !== undefined && { faultProbeReport }),
     ...recorder.snapshot()

@@ -43,6 +43,8 @@ type EtcsovgSubagentDisclosure = {
   readonly enabled: boolean
   readonly profilesSha256?: string
   readonly foregroundOnly?: boolean
+  readonly managedDelegation?: boolean
+  readonly coordination?: boolean
   readonly turnLimits?: SubagentWiringOptions['turnLimits']
   readonly maxDelegationDepth: number | null
   readonly maxActiveWorkers: number | null

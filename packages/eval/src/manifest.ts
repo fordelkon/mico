@@ -219,6 +219,10 @@ function normalizeSubagentOptions(
       profilesSha256: fingerprintEvalConfig({ profiles: options.profiles })
     }),
     ...(options.foregroundOnly !== undefined && { foregroundOnly: options.foregroundOnly }),
+    ...(options.managedDelegation !== undefined && {
+      managedDelegation: options.managedDelegation
+    }),
+    ...(options.coordination !== undefined && { coordination: options.coordination }),
     ...(options.turnLimits !== undefined && { turnLimits: options.turnLimits }),
     maxDelegationDepth: options.maxDelegationDepth ?? null,
     maxActiveWorkers: options.maxActiveWorkers ?? null,
@@ -716,6 +720,12 @@ function summarizeLayer(arm: EtcsovgArmDisclosure, layer: EtcsovgLayerName): str
       }
       if (arm.tool.subagents.foregroundOnly !== undefined) {
         subParts.push(`foregroundOnly=${String(arm.tool.subagents.foregroundOnly)}`)
+      }
+      if (arm.tool.subagents.managedDelegation !== undefined) {
+        subParts.push(`managedDelegation=${String(arm.tool.subagents.managedDelegation)}`)
+      }
+      if (arm.tool.subagents.coordination !== undefined) {
+        subParts.push(`coordination=${String(arm.tool.subagents.coordination)}`)
       }
       if (arm.tool.subagents.turnLimits !== undefined) {
         subParts.push(`turnLimits=${JSON.stringify(arm.tool.subagents.turnLimits)}`)

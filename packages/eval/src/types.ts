@@ -72,6 +72,8 @@ interface EvalTrajectoryCheckResult {
 interface EvalSubagentOptions {
   readonly enabled: boolean
   readonly foregroundOnly?: boolean
+  readonly managedDelegation?: boolean
+  readonly coordination?: boolean
   readonly turnLimits?: SubagentWiringOptions['turnLimits']
   readonly maxDelegationDepth?: number
   readonly maxActiveWorkers?: number
@@ -239,6 +241,21 @@ interface EvalGradingResult {
 interface EvalTrialMetrics {
   /** Unique worker runs and peak overlapping active runs, including Code Mode delegation. */
   readonly delegation?: { readonly runs: number; readonly peakActive: number }
+  /** Distinct messages per recipient and assignment. Inclusion records model input, never adoption. */
+  readonly coordination?: {
+    readonly workerMessages: number
+    readonly questions: number
+    readonly questionsAnswered: number
+    readonly answersIncluded: number
+    readonly parentAsks: number
+    readonly parentAsksAnswered: number
+    readonly parentMessages: number
+    readonly parentMessagesIncluded: number
+    readonly peerFindingsQueued: number
+    readonly peerFindingsIncluded: number
+    readonly deferredDecisions: number
+    readonly resumedAssignments: number
+  }
   readonly durationMs: number
   readonly ttftMs: number | null
   readonly steps: number
