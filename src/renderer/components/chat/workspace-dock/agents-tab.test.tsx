@@ -1442,4 +1442,74 @@ describe('AgentsTab', () => {
       expect(returnedButton).toHaveFocus()
     })
   })
+
+  it('user inspects a streaming worker when siblings exist, then sibling tree rows do not rerender on deltas', async () => {
+    const selected = createRun({
+      runId: 'stream-sel',
+      title: 'Selected streamer',
+      state: 'running'
+    })
+    let siblingTitleReads = 0
+    const rawSibling = createRun({
+      runId: 'stream-sib',
+      title: 'Quiet sibling',
+      state: 'running',
+      updatedAt: 900
+    })
+    const trackedSibling = {
+      ...rawSibling,
+      get title() {
+        siblingTitleReads += 1
+        return 'Quiet sibling'
+      }
+    }
+
+    stubWindowApi({
+      agents: {
+        listRuns: vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([selected, trackedSibling]),
+        getRunDetail: vi.fn<AgentsAPI['getRunDetail']>(async ({ runId }) => ({
+          run: runId === selected.runId ? selected : trackedSibling,
+          events: [],
+          transcript: [],
+          hasHistory: true
+        }))
+      }
+    })
+
+    render(<AgentsTab dockWidth={680} sessionId="session-1" />)
+    expect(await screen.findByRole('button', { name: /Quiet sibling/ })).toBeVisible()
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+
+    // First delta flips hasLiveText from false -> true; subsequent deltas stay strictly inside AgentsConversation.
+    act(() => {
+      applySubagentEvent({
+        type: 'subagent.delta',
+        sessionId: 'session-1',
+        subagentRunId: selected.runId,
+        stream: 'text',
+        step: 1,
+        delta: 'Start ',
+        timestamp: 2_000
+      })
+    })
+    expect(await chat.findByText(/Start/)).toBeVisible()
+    const readsBeforeBurst = siblingTitleReads
+
+    act(() => {
+      for (let i = 1; i <= 25; i += 1) {
+        applySubagentEvent({
+          type: 'subagent.delta',
+          sessionId: 'session-1',
+          subagentRunId: selected.runId,
+          stream: 'text',
+          step: 1,
+          delta: `chunk-${i} `,
+          timestamp: 2_000 + i
+        })
+      }
+    })
+
+    expect(await chat.findByText(/chunk-25/)).toBeVisible()
+    expect(siblingTitleReads).toBe(readsBeforeBurst)
+  })
 })

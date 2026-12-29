@@ -34,6 +34,7 @@ import { readTaskProgress, TaskProgressDetails } from './task-progress-details'
 import type { ToolActivityPart, ToolActivityState, ToolOutputDelta } from './tool-trace'
 
 const INITIAL_RESEARCH_TASKS = 5
+const MAX_RESEARCH_RESULTS_CACHE = 32
 const RESEARCH_INPUT_KEYS = new Set([
   'tasks',
   'mode',
@@ -45,7 +46,15 @@ const RESEARCH_INPUT_KEYS = new Set([
 ])
 const PREMISE_KEYS = new Set(['kind', 'source', 'claim'])
 
-function decodeResearchInput<T>(raw: T): ResearchInput | undefined {
+const researchInputCache = new WeakMap<object, { readonly result: ResearchInput | undefined }>()
+const researchResultsCache = new Map<string, ResearchResult[] | undefined>()
+
+function isObjectWeakKey<T>(value: T): value is T & object {
+  if (!value) return false
+  return Array.isArray(value) || Object.prototype.toString.call(value) === '[object Object]'
+}
+
+function decodeResearchInputUncached<T>(raw: T): ResearchInput | undefined {
   const record = decodeJsonObject(raw)
   if (!record || !hasOnlyKeys(record, RESEARCH_INPUT_KEYS)) return undefined
   const tasks = readStringArray(record.tasks, {
@@ -114,7 +123,18 @@ function decodeResearchInput<T>(raw: T): ResearchInput | undefined {
   return result
 }
 
-function parseResearchResults(content: string): ResearchResult[] | undefined {
+function decodeResearchInput<T>(raw: T): ResearchInput | undefined {
+  if (isObjectWeakKey(raw)) {
+    const cached = researchInputCache.get(raw)
+    if (cached) return cached.result
+    const result = decodeResearchInputUncached(raw)
+    researchInputCache.set(raw, { result })
+    return result
+  }
+  return decodeResearchInputUncached(raw)
+}
+
+function parseResearchResultsUncached(content: string): ResearchResult[] | undefined {
   const parsed = parseJsonText(content)
   if (!isJsonArray(parsed) || parsed.length < 1 || parsed.length > MAX_TASKS_PER_BATCH) {
     return undefined
@@ -171,6 +191,19 @@ function parseResearchResults(content: string): ResearchResult[] | undefined {
       return undefined
     }
   }
+  return results
+}
+
+function parseResearchResults(content: string): ResearchResult[] | undefined {
+  if (researchResultsCache.has(content)) {
+    return researchResultsCache.get(content)
+  }
+  const results = parseResearchResultsUncached(content)
+  if (researchResultsCache.size >= MAX_RESEARCH_RESULTS_CACHE) {
+    const oldestKey = researchResultsCache.keys().next().value
+    if (oldestKey !== undefined) researchResultsCache.delete(oldestKey)
+  }
+  researchResultsCache.set(content, results)
   return results
 }
 

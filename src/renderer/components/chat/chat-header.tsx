@@ -70,43 +70,47 @@ function estimateTextWidth(text: string, maxWidth: number): number {
   return Math.ceil(width)
 }
 
-const ConversationWorkspaceControls = React.memo(function ConversationWorkspaceControls({
+interface ConversationWorkspacePanelStripProps {
+  readonly sessionId: string | null
+  readonly activeProject: WorkspaceProject | null
+  readonly branchName?: string
+  readonly branchMaxWidth: number
+  readonly headerWidth: number
+  readonly externalApps: WorkspaceExternalAppsController
+  readonly showDesktopDock: boolean
+  readonly dockOpen: boolean
+  readonly activeTab: WorkspaceDockTab
+  readonly terminalRunningCount: number
+  readonly subagentSummary: ReturnType<typeof useSessionSubagentSummary>
+  readonly hasMessages: boolean
+  readonly hasContextMeasurement: boolean
+  readonly editedCount: number
+  readonly blockerCount: number
+  readonly contextBudgetPct: number | null
+  readonly onOpenTab: (tab: WorkspaceDockTab) => void
+  readonly onRegisterTrigger: (key: WorkspaceDockTab, node: HTMLButtonElement | null) => void
+}
+
+const ConversationWorkspacePanelStrip = React.memo(function ConversationWorkspacePanelStrip({
   sessionId,
-  source,
   activeProject,
   branchName,
-  branchMaxWidth = 112,
+  branchMaxWidth,
   headerWidth,
   externalApps,
-  contextMeasurement,
   showDesktopDock,
   dockOpen,
   activeTab,
   terminalRunningCount,
+  subagentSummary,
+  hasMessages,
+  hasContextMeasurement,
+  editedCount,
+  blockerCount,
+  contextBudgetPct,
   onOpenTab,
   onRegisterTrigger
-}: ConversationWorkspaceControlsProps): React.JSX.Element {
-  const { messages } = useConversationTranscript(showDesktopDock ? null : source, {
-    throttleMs: 250
-  })
-  const subagentSummary = useSessionSubagentSummary(showDesktopDock ? null : sessionId)
-  const storeContextMeasurement = useSessionContextMeasurement(showDesktopDock ? null : sessionId)
-  const effectiveContextMeasurement = storeContextMeasurement ?? contextMeasurement
-  const hasMessages = messages.length > 0
-  const editedCount = React.useMemo(
-    () =>
-      showDesktopDock ? 0 : extractChatEditedFileCount(messages, activeProject?.rootPath ?? null),
-    [activeProject?.rootPath, messages, showDesktopDock]
-  )
-  const blockerCount = React.useMemo(
-    () => (showDesktopDock ? 0 : (extractLatestTaskProgress(messages)?.blockers.length ?? 0)),
-    [messages, showDesktopDock]
-  )
-
-  const contextBudgetPct = showDesktopDock
-    ? null
-    : computeContextBudgetPct(effectiveContextMeasurement)
-
+}: ConversationWorkspacePanelStripProps): React.JSX.Element {
   const prefix = isMacPlatform() ? '⌘⌥' : 'Ctrl+Alt+'
   const items = showDesktopDock
     ? []
@@ -114,7 +118,7 @@ const ConversationWorkspaceControls = React.memo(function ConversationWorkspaceC
         if (id === 'files' || id === 'terminal') return Boolean(activeProject)
         if (!sessionId) return false
         if (id === 'plan') return hasMessages || blockerCount > 0
-        if (id === 'context') return hasMessages || Boolean(effectiveContextMeasurement)
+        if (id === 'context') return hasMessages || hasContextMeasurement
         return true
       }).map(({ id, label }) =>
         getPanelItem(
@@ -251,6 +255,67 @@ const ConversationWorkspaceControls = React.memo(function ConversationWorkspaceC
         )}
       </div>
     </EnsureTooltipProvider>
+  )
+})
+
+const ConversationWorkspaceControls = React.memo(function ConversationWorkspaceControls({
+  sessionId,
+  source,
+  activeProject,
+  branchName,
+  branchMaxWidth = 112,
+  headerWidth,
+  externalApps,
+  contextMeasurement,
+  showDesktopDock,
+  dockOpen,
+  activeTab,
+  terminalRunningCount,
+  onOpenTab,
+  onRegisterTrigger
+}: ConversationWorkspaceControlsProps): React.JSX.Element {
+  const { messages } = useConversationTranscript(showDesktopDock ? null : source, {
+    throttleMs: 250
+  })
+  const subagentSummary = useSessionSubagentSummary(showDesktopDock ? null : sessionId)
+  const storeContextMeasurement = useSessionContextMeasurement(showDesktopDock ? null : sessionId)
+  const effectiveContextMeasurement = storeContextMeasurement ?? contextMeasurement
+  const hasMessages = messages.length > 0
+  const editedCount = React.useMemo(
+    () =>
+      showDesktopDock ? 0 : extractChatEditedFileCount(messages, activeProject?.rootPath ?? null),
+    [activeProject?.rootPath, messages, showDesktopDock]
+  )
+  const blockerCount = React.useMemo(
+    () => (showDesktopDock ? 0 : (extractLatestTaskProgress(messages)?.blockers.length ?? 0)),
+    [messages, showDesktopDock]
+  )
+
+  const contextBudgetPct = showDesktopDock
+    ? null
+    : computeContextBudgetPct(effectiveContextMeasurement)
+
+  return (
+    <ConversationWorkspacePanelStrip
+      activeProject={activeProject}
+      activeTab={activeTab}
+      blockerCount={blockerCount}
+      branchMaxWidth={branchMaxWidth}
+      branchName={branchName}
+      contextBudgetPct={contextBudgetPct}
+      dockOpen={dockOpen}
+      editedCount={editedCount}
+      externalApps={externalApps}
+      hasContextMeasurement={Boolean(effectiveContextMeasurement)}
+      hasMessages={hasMessages}
+      headerWidth={headerWidth}
+      sessionId={sessionId}
+      showDesktopDock={showDesktopDock}
+      subagentSummary={subagentSummary}
+      terminalRunningCount={terminalRunningCount}
+      onOpenTab={onOpenTab}
+      onRegisterTrigger={onRegisterTrigger}
+    />
   )
 })
 

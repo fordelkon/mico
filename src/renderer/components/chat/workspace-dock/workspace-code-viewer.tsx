@@ -61,21 +61,23 @@ function getRowGridClass(lineCount: number): string {
   return 'grid grid-cols-[2.75rem_minmax(0,1fr)]'
 }
 
-function collectLineMatches(lines: readonly string[], rawQuery: string): CollectedLineMatches {
-  const query = rawQuery.trim().toLowerCase()
-  if (!query) {
+function collectLineMatches(
+  lowerLines: readonly string[],
+  normalizedQuery: string
+): CollectedLineMatches {
+  if (!normalizedQuery) {
     return { allMatches: [], byLine: EMPTY_LINE_MATCHES_MAP }
   }
 
   const allMatches: LineMatchOccurrence[] = []
   const byLine = new Map<number, LineMatchOccurrence[]>()
-  const queryLen = query.length
+  const queryLen = normalizedQuery.length
 
-  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
-    const lowerLine = lines[lineIndex].toLowerCase()
+  for (let lineIndex = 0; lineIndex < lowerLines.length; lineIndex += 1) {
+    const lowerLine = lowerLines[lineIndex]
     let searchFrom = 0
     while (searchFrom <= lowerLine.length - queryLen) {
-      const foundAt = lowerLine.indexOf(query, searchFrom)
+      const foundAt = lowerLine.indexOf(normalizedQuery, searchFrom)
       if (foundAt === -1) break
       const occurrence: LineMatchOccurrence = {
         lineIndex,
@@ -264,7 +266,8 @@ const WorkspaceCodeViewer = React.memo(function WorkspaceCodeViewer({
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
     code: normalizedCode,
     isStreaming: false,
-    language: normalizedLanguage
+    language: normalizedLanguage,
+    viewportRef: scrollContainerRef
   })
 
   const activeTokenLines = React.useMemo(
@@ -278,12 +281,22 @@ const WorkspaceCodeViewer = React.memo(function WorkspaceCodeViewer({
   const lines = React.useMemo(() => normalizedCode.split('\n'), [normalizedCode])
   const rowClassName = getRowGridClass(lines.length)
 
+  const deferredFindQuery = React.useDeferredValue(findQuery)
+  const effectiveFindQuery =
+    lines.length > LARGE_FILE_LINE_THRESHOLD ? deferredFindQuery : findQuery
+  const normalizedFindQuery = isFindOpen ? effectiveFindQuery.trim().toLowerCase() : ''
+  const hasActiveFindSearch = normalizedFindQuery.length > 0
+  const lowerLines = React.useMemo(
+    () => (hasActiveFindSearch ? lines.map((line) => line.toLowerCase()) : null),
+    [hasActiveFindSearch, lines]
+  )
+
   const { allMatches, byLine } = React.useMemo(
     () =>
-      isFindOpen
-        ? collectLineMatches(lines, findQuery)
+      lowerLines && normalizedFindQuery
+        ? collectLineMatches(lowerLines, normalizedFindQuery)
         : { allMatches: [], byLine: EMPTY_LINE_MATCHES_MAP },
-    [findQuery, isFindOpen, lines]
+    [lowerLines, normalizedFindQuery]
   )
 
   const chunkedMatches = React.useMemo(() => {

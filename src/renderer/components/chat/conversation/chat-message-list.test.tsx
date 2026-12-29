@@ -1,4 +1,5 @@
 import type { MicoUIMessage } from '@renderer/types/chat'
+import type { SteeringReceipt } from '@mico/protocol'
 import type { RenderResult } from '@testing-library/react'
 import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -333,5 +334,97 @@ describe('ChatMessageList', () => {
     const settledJump = screen.getByRole('button', { name: 'Jump to latest', hidden: true })
     expect(settledJump).not.toHaveAttribute('data-streaming')
     expect(settledJump.querySelector('[data-slot="streaming-indicator"]')).toBeNull()
+  })
+
+  it('user streams a tail reply when 100 settled turns and corrections exist, then history rows do not rerender', () => {
+    const partReadsByMessageId = new Map<string, number>()
+    const historicalMessages: MicoUIMessage[] = []
+    for (let turn = 0; turn < 50; turn += 1) {
+      const userId = `u-${turn}`
+      const assistantId = `a-${turn}`
+      const userParts: MicoUIMessage['parts'] = [
+        { type: 'text', text: `Prompt ${turn}`, state: 'done' }
+      ]
+      const assistantParts: MicoUIMessage['parts'] = [
+        { type: 'text', text: `Answer ${turn}`, state: 'done' }
+      ]
+      historicalMessages.push(
+        {
+          id: userId,
+          role: 'user',
+          get parts() {
+            partReadsByMessageId.set(userId, (partReadsByMessageId.get(userId) ?? 0) + 1)
+            return userParts
+          }
+        },
+        {
+          id: assistantId,
+          role: 'assistant',
+          get parts() {
+            partReadsByMessageId.set(assistantId, (partReadsByMessageId.get(assistantId) ?? 0) + 1)
+            return assistantParts
+          }
+        }
+      )
+    }
+
+    const activeUser: MicoUIMessage = {
+      id: 'u-live',
+      role: 'user',
+      parts: [{ type: 'text', text: 'Stream now', state: 'done' }]
+    }
+    const receipts: readonly SteeringReceipt[] = [
+      {
+        id: 'steer-turn-2',
+        sessionId: 'conversation-1',
+        requestId: 'req-2',
+        turnId: 'turn-2',
+        turnOrdinal: 2,
+        text: 'Keep it concise',
+        status: 'applied'
+      }
+    ]
+
+    const { rerender } = renderMessageList({
+      isResponding: true,
+      receipts,
+      messages: [
+        ...historicalMessages,
+        activeUser,
+        {
+          id: 'a-live',
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'Token 1', state: 'streaming' }]
+        }
+      ]
+    })
+
+    const baselineReads = new Map(partReadsByMessageId)
+
+    for (let step = 2; step <= 10; step += 1) {
+      rerender(
+        <ChatMessageList
+          conversationId="conversation-1"
+          isResponding
+          receipts={receipts}
+          messages={[
+            ...historicalMessages,
+            activeUser,
+            {
+              id: 'a-live',
+              role: 'assistant',
+              parts: [{ type: 'text', text: `Token ${step}`, state: 'streaming' }]
+            }
+          ]}
+        />
+      )
+    }
+
+    // Settled historical messages (including turn 2 with steering receipts) never re-read parts across 9 streaming frames.
+    for (const [id, beforeCount] of baselineReads.entries()) {
+      expect(partReadsByMessageId.get(id)).toBe(beforeCount)
+    }
+    expect(screen.getByText('Keep it concise')).toBeVisible()
+    expect(screen.getAllByTestId('answer-content').at(-1)).toHaveTextContent('Token 10')
   })
 })

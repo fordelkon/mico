@@ -14,16 +14,25 @@ function normalizeTerminalChunk(text: string): string {
 
 const normalizedChunkCache = new WeakMap<
   ToolOutputStreamChunk,
-  { readonly clean: string; readonly raw: string }
+  { readonly raw: string; readonly segment: ToolOutputStreamChunk | null }
 >()
 
-function getNormalizedChunkText(chunk: ToolOutputStreamChunk): string {
+function getNormalizedChunkSegment(chunk: ToolOutputStreamChunk): ToolOutputStreamChunk | null {
   const cached = normalizedChunkCache.get(chunk)
-  if (cached && cached.raw === chunk.text) return cached.clean
+  if (cached && cached.raw === chunk.text) return cached.segment
   const clean = normalizeTerminalChunk(chunk.text)
-  normalizedChunkCache.set(chunk, { clean, raw: chunk.text })
-  return clean
+  const segment = clean ? Object.freeze({ stream: chunk.stream, text: clean }) : null
+  normalizedChunkCache.set(chunk, { raw: chunk.text, segment })
+  return segment
 }
+
+const BashOutputSegment = React.memo(function BashOutputSegment({
+  segment
+}: {
+  readonly segment: ToolOutputStreamChunk
+}): React.JSX.Element {
+  return <span data-stream={segment.stream}>{segment.text}</span>
+})
 
 const BashToolTrace = React.memo(function BashToolTrace({
   chunks,
@@ -55,14 +64,8 @@ const BashToolTrace = React.memo(function BashToolTrace({
     if (chunks?.length) {
       const cleaned: ToolOutputStreamChunk[] = []
       for (const chunk of chunks) {
-        const text = getNormalizedChunkText(chunk)
-        if (!text) continue
-        const previous = cleaned.at(-1)
-        if (previous && previous.stream === chunk.stream) {
-          previous.text += text
-        } else {
-          cleaned.push({ stream: chunk.stream, text })
-        }
+        const segment = getNormalizedChunkSegment(chunk)
+        if (segment) cleaned.push(segment)
       }
       return cleaned
     }
@@ -81,17 +84,16 @@ const BashToolTrace = React.memo(function BashToolTrace({
     return result
   }, [chunks, output, stderr])
 
-  const copyableOutput = React.useMemo(
-    () => segments.map((segment) => segment.text).join(''),
-    [segments]
-  )
-  const copyableOutputRef = React.useRef(copyableOutput)
+  const segmentsRef = React.useRef(segments)
   React.useLayoutEffect(() => {
-    copyableOutputRef.current = copyableOutput
-  }, [copyableOutput])
+    segmentsRef.current = segments
+  }, [segments])
 
-  const hasOutput = copyableOutput.length > 0
-  const scrollKey = isStreaming ? copyableOutput : undefined
+  const hasOutput = segments.length > 0
+  const lastSegment = segments.at(-1)
+  const scrollKey = isStreaming
+    ? `${segments.length}:${lastSegment?.stream ?? ''}:${lastSegment?.text ?? ''}`
+    : undefined
   const { contentRef, viewportRef, onScroll } = useTraceScroll(isStreaming, scrollKey)
 
   React.useEffect(
@@ -111,8 +113,11 @@ const BashToolTrace = React.memo(function BashToolTrace({
   }, [command])
 
   const copyOutput = React.useCallback(async () => {
-    if (!copyableOutputRef.current) return
-    await navigator.clipboard?.writeText(copyableOutputRef.current)
+    const currentSegments = segmentsRef.current
+    if (currentSegments.length === 0) return
+    const copyableOutput = currentSegments.map((segment) => segment.text).join('')
+    if (!copyableOutput) return
+    await navigator.clipboard?.writeText(copyableOutput)
     setCopiedOutput(true)
     if (copyOutputTimerRef.current) window.clearTimeout(copyOutputTimerRef.current)
     copyOutputTimerRef.current = window.setTimeout(() => setCopiedOutput(false), 1800)
@@ -246,9 +251,7 @@ const BashToolTrace = React.memo(function BashToolTrace({
             >
               <code>
                 {segments.map((segment, index) => (
-                  <span data-stream={segment.stream} key={index}>
-                    {segment.text}
-                  </span>
+                  <BashOutputSegment key={index} segment={segment} />
                 ))}
               </code>
             </pre>

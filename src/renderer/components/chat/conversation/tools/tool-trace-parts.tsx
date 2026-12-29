@@ -1,4 +1,5 @@
 import { getToolPresentation } from '@mico/protocol'
+import { getClockNow, useSharedClockNow } from '@renderer/stores'
 import {
   BookOpenIcon,
   FilePenLineIcon,
@@ -117,18 +118,18 @@ function ToolSummaryLine({ summary }: { summary: ToolSummary }): React.JSX.Eleme
 }
 
 function useElapsedSeconds(active: boolean): number {
-  const [elapsedSeconds, setElapsedSeconds] = React.useState(0)
-
-  React.useEffect(() => {
-    if (!active) return
-    const startedAt = Date.now()
-    const intervalId = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - startedAt) / 1_000))
-    }, 1_000)
-    return () => window.clearInterval(intervalId)
-  }, [active])
-
-  return active ? elapsedSeconds : 0
+  const now = useSharedClockNow(active)
+  const [anchor, setAnchor] = React.useState<{
+    readonly active: boolean
+    readonly startedAt: number
+  }>(() => ({ active, startedAt: getClockNow() }))
+  let startedAt = anchor.startedAt
+  if (anchor.active !== active) {
+    startedAt = now
+    setAnchor({ active, startedAt: now })
+  }
+  if (!active) return 0
+  return Math.max(0, Math.floor((now - startedAt) / 1_000))
 }
 
 const ElapsedSecondsLabel = React.memo(function ElapsedSecondsLabel({

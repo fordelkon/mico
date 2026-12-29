@@ -19,6 +19,7 @@ type ScopedDirOverrides = {
 }
 
 const SPLIT_VIEW_WIDTH_THRESHOLD = 600
+const DEFERRED_TREE_FILTER_THRESHOLD = 250
 const EMPTY_FILE_ENTRIES: readonly WorkspaceFileEntry[] = []
 const EMPTY_DIR_OVERRIDES: ReadonlyMap<string, boolean> = new Map()
 const IDLE_COPY_FEEDBACK: CopyFeedback = { key: '', active: false }
@@ -180,6 +181,10 @@ function useFilesTab({
   const entries =
     activeTreeState.status === 'ready' ? activeTreeState.data.entries : EMPTY_FILE_ENTRIES
 
+  const deferredTrimmedQuery = React.useDeferredValue(trimmedQuery)
+  const localFilterQuery =
+    entries.length > DEFERRED_TREE_FILTER_THRESHOLD ? deferredTrimmedQuery : trimmedQuery
+
   const touchedMatchCount = React.useMemo((): number => {
     let count = 0
     for (const entry of entries) {
@@ -187,14 +192,6 @@ function useFilesTab({
     }
     return count
   }, [entries, normalizedTouchedMap])
-
-  const dirEntryByPath = React.useMemo((): ReadonlyMap<string, WorkspaceFileEntry> => {
-    const map = new Map<string, WorkspaceFileEntry>()
-    for (const entry of entries) {
-      if (entry.kind === 'directory') map.set(entry.path, entry)
-    }
-    return map
-  }, [entries])
 
   const selectedAncestors = React.useMemo((): ReadonlySet<string> => {
     if (!normalizedSelectedPath) return new Set<string>()
@@ -210,31 +207,77 @@ function useFilesTab({
     [dirOverrides, selectedAncestors]
   )
 
+  const collapsedDirSet = React.useMemo((): ReadonlySet<string> => {
+    if (isFlatListMode) return new Set<string>()
+    const collapsed = new Set<string>()
+    for (const entry of entries) {
+      if (entry.kind === 'directory' && !isDirectoryExpanded(entry)) {
+        collapsed.add(entry.path)
+      }
+    }
+    return collapsed
+  }, [entries, isDirectoryExpanded, isFlatListMode])
+
+  const hasFlatQuery = isFlatListMode && localFilterQuery.length > 0
+  const lowerEntryPaths = React.useMemo(
+    () => (hasFlatQuery ? entries.map((entry) => entry.path.toLowerCase()) : null),
+    [entries, hasFlatQuery]
+  )
+
   const visibleEntries = React.useMemo((): readonly WorkspaceFileEntry[] => {
     if (isFlatListMode) {
-      return entries.filter((entry) => {
-        if (entry.kind !== 'file') return false
-        if (filterMode === 'touched' && !normalizedTouchedMap.has(entry.path)) return false
-        if (trimmedQuery && !entry.path.toLowerCase().includes(trimmedQuery)) return false
-        return true
-      })
+      const filtered: WorkspaceFileEntry[] = []
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index]
+        if (entry.kind !== 'file') continue
+        if (filterMode === 'touched' && !normalizedTouchedMap.has(entry.path)) continue
+        if (localFilterQuery) {
+          const lowerPath = lowerEntryPaths ? lowerEntryPaths[index] : entry.path.toLowerCase()
+          if (!lowerPath.includes(localFilterQuery)) continue
+        }
+        filtered.push(entry)
+      }
+      return filtered
     }
 
-    return entries.filter((entry) => {
-      for (const ancestorPath of getAncestorDirectories(entry.path)) {
-        const ancestorDir = dirEntryByPath.get(ancestorPath)
-        if (ancestorDir && !isDirectoryExpanded(ancestorDir)) return false
+    if (collapsedDirSet.size === 0) return entries
+
+    const visible: WorkspaceFileEntry[] = []
+    let collapsedPrefix = ''
+    for (const entry of entries) {
+      if (collapsedPrefix) {
+        if (entry.path.startsWith(collapsedPrefix)) {
+          continue
+        }
+        collapsedPrefix = ''
       }
-      return true
-    })
+
+      let hiddenByAncestor = false
+      let slashIndex = entry.path.indexOf('/')
+      while (slashIndex > 0) {
+        if (collapsedDirSet.has(entry.path.slice(0, slashIndex))) {
+          collapsedPrefix = entry.path.slice(0, slashIndex + 1)
+          hiddenByAncestor = true
+          break
+        }
+        slashIndex = entry.path.indexOf('/', slashIndex + 1)
+      }
+      if (hiddenByAncestor) continue
+
+      visible.push(entry)
+      if (entry.kind === 'directory' && collapsedDirSet.has(entry.path)) {
+        collapsedPrefix = `${entry.path}/`
+      }
+    }
+    return visible
   }, [
-    dirEntryByPath,
+    collapsedDirSet,
     entries,
     filterMode,
-    isDirectoryExpanded,
     isFlatListMode,
-    normalizedTouchedMap,
-    trimmedQuery
+    localFilterQuery,
+    lowerEntryPaths,
+    normalizedTouchedMap
   ])
 
   const setDirectoryExpanded = React.useCallback(
@@ -414,6 +457,7 @@ function useFilesTab({
     touchedMatchCount,
     isFlatListMode,
     isDirectoryExpanded,
+    focusedTreePath,
     setFocusedTreePath,
     handleToggleDirectory,
     handleTreeKeyDown,

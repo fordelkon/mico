@@ -1,6 +1,6 @@
 import type { SubagentRunRecord, SubagentRunState } from '@mico/protocol'
 import { cn } from '@mico/ui/lib/utils'
-import type { SubagentLivePhase } from '@renderer/stores'
+import { type SubagentLivePhase, useSharedClockNow } from '@renderer/stores'
 import {
   AlertTriangleIcon,
   BanIcon,
@@ -174,13 +174,7 @@ const SubagentLiveDuration = React.memo(function SubagentLiveDuration({
   const isRunning = run.state === 'running' || run.state === 'wrapping_up'
   const isQueuedWait = showQueuedWait && run.state === 'queued'
   const ticking = isRunning || isQueuedWait
-  const [now, setNow] = React.useState(() => Date.now())
-
-  React.useEffect(() => {
-    if (!ticking) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1_000)
-    return () => window.clearInterval(timer)
-  }, [ticking])
+  const now = useSharedClockNow(ticking)
 
   if (run.state === 'queued' && !showQueuedWait) return null
 

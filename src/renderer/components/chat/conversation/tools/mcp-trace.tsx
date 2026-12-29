@@ -368,6 +368,32 @@ type McpTrace = {
   readonly renderDetails: () => React.JSX.Element
 }
 
+type CachedMcpTraceEntry = {
+  readonly state: ToolActivityPart['state']
+  readonly toolName: string
+  readonly input: ToolActivityPart['input']
+  readonly errorText: string | undefined
+  readonly presentation: ChatToolTracePresentation | undefined
+  readonly trace: McpTrace | null
+}
+
+const MAX_MCP_PARSED_CONTENT_CACHE = 32
+const mcpTraceByPartCache = new WeakMap<ToolActivityPart, CachedMcpTraceEntry>()
+const mcpParsedContentCache = new Map<string, JsonValue | undefined>()
+
+function parseMcpContentCached(content: string): JsonValue | undefined {
+  if (mcpParsedContentCache.has(content)) {
+    return mcpParsedContentCache.get(content)
+  }
+  const parsed = parseJsonText(content)
+  if (mcpParsedContentCache.size >= MAX_MCP_PARSED_CONTENT_CACHE) {
+    const oldestKey = mcpParsedContentCache.keys().next().value
+    if (oldestKey !== undefined) mcpParsedContentCache.delete(oldestKey)
+  }
+  mcpParsedContentCache.set(content, parsed)
+  return parsed
+}
+
 // Display external text literally. It must not introduce clickable links or
 // executable markup, even if a server describes its response as Markdown.
 function getMcpTrace(
@@ -375,20 +401,43 @@ function getMcpTrace(
   presentation?: ChatToolTracePresentation
 ): McpTrace | null {
   if (part.state !== 'output-available' && part.state !== 'output-error') return null
+  const errorText = part.state === 'output-error' ? part.errorText : undefined
+  const cached = mcpTraceByPartCache.get(part)
+  if (
+    cached &&
+    cached.state === part.state &&
+    cached.toolName === part.toolName &&
+    cached.input === part.input &&
+    cached.errorText === errorText &&
+    cached.presentation === presentation
+  ) {
+    return cached.trace
+  }
+
   const failed = part.state === 'output-error'
   const content = presentation?.type === 'read' ? presentation.content : part.errorText
-  if (content === undefined) return null
+  if (content === undefined) {
+    mcpTraceByPartCache.set(part, {
+      state: part.state,
+      toolName: part.toolName,
+      input: part.input,
+      errorText,
+      presentation,
+      trace: null
+    })
+    return null
+  }
   const call = part.toolName === 'CallMcpTool'
   let text = firstNonEmptyLine(content)
   let result = content
   let truncated = presentation?.isTruncated
   if (!failed) {
-    const data = parseJsonText(content)
+    const data = parseMcpContentCached(content)
     if (!call) {
       const parsedSearch = decodeMcpSearchResults(data)
       if (parsedSearch) {
         const count = parsedSearch.tools.length
-        return {
+        const trace: McpTrace = {
           text: `${count} ${count === 1 ? 'tool' : 'tools'}${parsedSearch.nextOffset ? ' (more available)' : ''}`,
           isError: false,
           renderDetails: () =>
@@ -398,6 +447,15 @@ function getMcpTrace(
               <p>No enabled tools matched this search.</p>
             )
         }
+        mcpTraceByPartCache.set(part, {
+          state: part.state,
+          toolName: part.toolName,
+          input: part.input,
+          errorText,
+          presentation,
+          trace
+        })
+        return trace
       }
     } else {
       const reply = decodeMcpCallResult(data)
@@ -409,7 +467,7 @@ function getMcpTrace(
     }
   }
   const summaryText = truncated ? (text ? `${text} (truncated)` : 'Truncated') : text
-  return {
+  const trace: McpTrace = {
     text: summaryText,
     isError: failed,
     renderDetails: () => {
@@ -427,6 +485,15 @@ function getMcpTrace(
       )
     }
   }
+  mcpTraceByPartCache.set(part, {
+    state: part.state,
+    toolName: part.toolName,
+    input: part.input,
+    errorText,
+    presentation,
+    trace
+  })
+  return trace
 }
 
 export { getMcpTrace, type McpTrace }

@@ -6,6 +6,34 @@ import * as React from 'react'
 
 const EMPTY_RECEIPT_GROUPS: ReadonlyMap<string, SteeringReceipt[]> = new Map()
 const EMPTY_EMBEDDED_IDS: readonly string[] = Object.freeze([])
+const MAX_CACHED_RECEIPT_GROUPS = 256
+const receiptArrayCacheByMessageId = new Map<string, SteeringReceipt[]>()
+
+function areReceiptArraysEqual(
+  left: readonly SteeringReceipt[],
+  right: readonly SteeringReceipt[]
+): boolean {
+  if (left.length !== right.length) return false
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false
+  }
+  return true
+}
+
+function stabilizeReceiptGroup(messageId: string, group: SteeringReceipt[]): SteeringReceipt[] {
+  const cached = receiptArrayCacheByMessageId.get(messageId)
+  if (cached && areReceiptArraysEqual(cached, group)) {
+    return cached
+  }
+  if (receiptArrayCacheByMessageId.size >= MAX_CACHED_RECEIPT_GROUPS) {
+    const oldestKey = receiptArrayCacheByMessageId.keys().next().value
+    if (oldestKey !== undefined) {
+      receiptArrayCacheByMessageId.delete(oldestKey)
+    }
+  }
+  receiptArrayCacheByMessageId.set(messageId, group)
+  return group
+}
 
 type CachedEmbeddedSteeringIds = {
   readonly ids: readonly string[]
@@ -50,6 +78,26 @@ function getEmbeddedSteeringIds(message: MicoUIMessage, isTailMessage: boolean):
   return resolved
 }
 
+type CachedReceiptPrefix = {
+  readonly prefixMessages: readonly MicoUIMessage[]
+  readonly tails: readonly string[]
+  readonly embedded: ReadonlySet<string>
+}
+
+let lastReceiptPrefixCache: CachedReceiptPrefix | null = null
+
+function matchesCachedPrefix(
+  messages: readonly MicoUIMessage[],
+  prefixLength: number,
+  cached: CachedReceiptPrefix | null
+): cached is CachedReceiptPrefix {
+  if (!cached || cached.prefixMessages.length !== prefixLength) return false
+  for (let index = 0; index < prefixLength; index += 1) {
+    if (cached.prefixMessages[index] !== messages[index]) return false
+  }
+  return true
+}
+
 // A turn may end before an assistant bubble exists. Keep receipts next to the
 // last message of their own turn without inserting synthetic SDK messages.
 function groupReceipts(
@@ -58,22 +106,47 @@ function groupReceipts(
 ): ReadonlyMap<string, SteeringReceipt[]> {
   if (!receipts?.length) return EMPTY_RECEIPT_GROUPS
   const groups = new Map<string, SteeringReceipt[]>()
-  const tails: string[] = []
-  const embedded = new Set<string>()
   const tailIndex = messages.length - 1
-  for (let index = 0; index <= tailIndex; index += 1) {
-    const message = messages[index]
-    const embeddedIds = getEmbeddedSteeringIds(message, index === tailIndex)
-    for (const id of embeddedIds) embedded.add(id)
-    if (message.role === 'user') tails.push(message.id)
-    else if (tails.length) tails[tails.length - 1] = message.id
+  if (tailIndex < 0) return EMPTY_RECEIPT_GROUPS
+
+  let tails: string[]
+  let prefixEmbedded: ReadonlySet<string>
+  if (matchesCachedPrefix(messages, tailIndex, lastReceiptPrefixCache)) {
+    tails = [...lastReceiptPrefixCache.tails]
+    prefixEmbedded = lastReceiptPrefixCache.embedded
+  } else {
+    const computedTails: string[] = []
+    const computedEmbedded = new Set<string>()
+    for (let index = 0; index < tailIndex; index += 1) {
+      const message = messages[index]
+      const embeddedIds = getEmbeddedSteeringIds(message, false)
+      for (const id of embeddedIds) computedEmbedded.add(id)
+      if (message.role === 'user') computedTails.push(message.id)
+      else if (computedTails.length) computedTails[computedTails.length - 1] = message.id
+    }
+    lastReceiptPrefixCache = {
+      prefixMessages: messages.slice(0, tailIndex),
+      tails: computedTails,
+      embedded: computedEmbedded
+    }
+    tails = [...computedTails]
+    prefixEmbedded = computedEmbedded
   }
+
+  const tailMessage = messages[tailIndex]
+  const tailEmbeddedIds = getEmbeddedSteeringIds(tailMessage, true)
+  if (tailMessage.role === 'user') tails.push(tailMessage.id)
+  else if (tails.length) tails[tails.length - 1] = tailMessage.id
+
   for (const receipt of receipts) {
     const id = tails[receipt.turnOrdinal - 1]
-    if (!id || embedded.has(receipt.id)) continue
+    if (!id || prefixEmbedded.has(receipt.id) || tailEmbeddedIds.includes(receipt.id)) continue
     const group = groups.get(id)
     if (group) group.push(receipt)
     else groups.set(id, [receipt])
+  }
+  for (const [id, group] of groups.entries()) {
+    groups.set(id, stabilizeReceiptGroup(id, group))
   }
   return groups
 }

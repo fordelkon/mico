@@ -71,6 +71,30 @@ const SubscribedWorkspaceDock = React.memo(function SubscribedWorkspaceDock({
     () => extractLatestTaskProgress(messages)?.blockers.length ?? 0,
     [messages]
   )
+  // Only `changes` and `plan` read `messages` directly. Hold the previous array reference
+  // (updating only when message count changes) while viewing `agents`, `files`, `terminal`,
+  // or `context` so `WorkspaceDock` bails out of 250ms streaming ticks completely.
+  const tabNeedsLiveTranscript = activeTab === 'changes' || activeTab === 'plan'
+  const [cachedDockMessages, setCachedDockMessages] = React.useState<{
+    readonly sessionId: string
+    readonly messages: readonly (typeof messages)[number][]
+  }>(() => ({ sessionId, messages }))
+  let dockMessages = messages
+  if (!tabNeedsLiveTranscript) {
+    if (
+      cachedDockMessages.sessionId === sessionId &&
+      cachedDockMessages.messages.length === messages.length
+    ) {
+      dockMessages = cachedDockMessages.messages
+    } else {
+      setCachedDockMessages({ sessionId, messages })
+    }
+  } else if (
+    cachedDockMessages.sessionId !== sessionId ||
+    cachedDockMessages.messages !== messages
+  ) {
+    setCachedDockMessages({ sessionId, messages })
+  }
 
   return (
     <WorkspaceDock
@@ -86,7 +110,7 @@ const SubscribedWorkspaceDock = React.memo(function SubscribedWorkspaceDock({
       fileActivity={fileActivity}
       isNarrowViewport={isNarrowViewport}
       isResponding={isResponding}
-      messages={messages}
+      messages={dockMessages}
       open={open}
       projectId={projectId}
       projectRootPath={projectRootPath}

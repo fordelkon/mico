@@ -24,7 +24,7 @@ import {
   useSessionBubbledApprovals,
   useSessionSubagentSummary,
   useSessionSubagentTree,
-  useSubagentDetail,
+  useSubagentDetailMeta,
   useSubagentRun,
   wrapUpSubagent
 } from '@renderer/stores'
@@ -163,6 +163,22 @@ function matchesAgentFilter(run: SubagentRunRecord, filter: AgentsFilterMode): b
   return isRunNeedsAttention(run)
 }
 
+const flattenedTreeItemCache = new WeakMap<SubagentTreeNode, Map<number, FlattenedAgentTreeItem>>()
+
+function getFlattenedTreeItem(node: SubagentTreeNode, depth: number): FlattenedAgentTreeItem {
+  let byDepth = flattenedTreeItemCache.get(node)
+  if (!byDepth) {
+    byDepth = new Map()
+    flattenedTreeItemCache.set(node, byDepth)
+  }
+  let item = byDepth.get(depth)
+  if (!item) {
+    item = Object.freeze({ node, run: node.run, depth })
+    byDepth.set(depth, item)
+  }
+  return item
+}
+
 function flattenFilteredTree(
   nodes: readonly SubagentTreeNode[],
   filter: AgentsFilterMode
@@ -172,7 +188,7 @@ function flattenFilteredTree(
   const visit = (node: SubagentTreeNode, displayDepth: number): void => {
     const selfMatches = matchesAgentFilter(node.run, filter)
     if (selfMatches) {
-      result.push({ node, run: node.run, depth: displayDepth })
+      result.push(getFlattenedTreeItem(node, displayDepth))
     }
     const nextDepth = selfMatches ? displayDepth + 1 : displayDepth
     for (const child of node.children) {
@@ -283,7 +299,7 @@ function useAgentsTab({
     return null
   }, [allFlatItems, isSplitLayout, selectedRunId, visibleItems])
 
-  const detail = useSubagentDetail(sessionId || null, effectiveSelectedRunId)
+  const detail = useSubagentDetailMeta(sessionId || null, effectiveSelectedRunId)
   const selectedRun = useSubagentRun(sessionId, effectiveSelectedRunId) ?? detail?.run ?? null
   const parentRun = useSubagentRun(sessionId || null, selectedRun?.parentRunId ?? null)
 

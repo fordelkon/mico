@@ -147,6 +147,7 @@ const UnifiedGitDiffView = React.memo(function UnifiedGitDiffView({
   readonly filePath: string
   readonly wrapLines: boolean
 }): React.JSX.Element {
+  const scrollViewportRef = React.useRef<HTMLDivElement | null>(null)
   const lines = React.useMemo(() => parseUnifiedDiffLines(diff.diff), [diff.diff])
   const stats = React.useMemo(() => countUnifiedDiffLines(lines), [lines])
   const language = React.useMemo(() => getToolCodeLanguage(filePath), [filePath])
@@ -160,7 +161,8 @@ const UnifiedGitDiffView = React.memo(function UnifiedGitDiffView({
   const { isFallback, source, tokenLines } = useStreamingCodeHighlight({
     code: highlightCode,
     isStreaming: false,
-    language
+    language,
+    viewportRef: scrollViewportRef
   })
   const activeTokenLines = React.useMemo(
     () =>
@@ -197,6 +199,7 @@ const UnifiedGitDiffView = React.memo(function UnifiedGitDiffView({
       ) : null}
 
       <div
+        ref={scrollViewportRef}
         aria-label={`Git diff for ${filePath}`}
         className="max-h-80 overflow-auto overscroll-x-contain bg-code-body focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
         data-diff-added={stats.added}

@@ -43,6 +43,14 @@ const FilesTab = React.memo(function FilesTab({
     treeListRef
   })
 
+  const { setFilterMode, setWrapLines } = controller
+  const handleToggleTouchedFilter = React.useCallback((): void => {
+    setFilterMode((prev) => (prev === 'touched' ? 'all' : 'touched'))
+  }, [setFilterMode])
+  const handleToggleWrapLines = React.useCallback((): void => {
+    setWrapLines((prev) => !prev)
+  }, [setWrapLines])
+
   if (!projectId) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center">
@@ -65,6 +73,7 @@ const FilesTab = React.memo(function FilesTab({
       className={className}
       entriesCount={controller.entries.length}
       filterMode={controller.filterMode}
+      focusedTreePath={controller.focusedTreePath}
       isDirectoryExpanded={controller.isDirectoryExpanded}
       isFlatListMode={controller.isFlatListMode}
       isTreeBusy={isTreeBusy}
@@ -75,9 +84,7 @@ const FilesTab = React.memo(function FilesTab({
       onSearchQueryChange={controller.setSearchQuery}
       onSelectFilePath={onSelectFilePath}
       onToggleDirectory={controller.handleToggleDirectory}
-      onToggleTouchedFilter={() =>
-        controller.setFilterMode((prev) => (prev === 'touched' ? 'all' : 'touched'))
-      }
+      onToggleTouchedFilter={handleToggleTouchedFilter}
       onTreeKeyDown={controller.handleTreeKeyDown}
       searchQuery={controller.searchQuery}
       touchedMatchCount={controller.touchedMatchCount}
@@ -101,7 +108,7 @@ const FilesTab = React.memo(function FilesTab({
       onFindOpenChange={controller.handleFindOpenChange}
       onOpenExternalFile={onOpenExternalFile}
       onRetryPreview={controller.handleRetryPreview}
-      onToggleWrapLines={() => controller.setWrapLines((prev) => !prev)}
+      onToggleWrapLines={handleToggleWrapLines}
       pathCopyFeedback={controller.pathCopyFeedback}
       showBackButton={showBackButton}
       wrapLines={controller.wrapLines}

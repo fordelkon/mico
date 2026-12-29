@@ -20,12 +20,48 @@ import {
   readString
 } from './json-decode'
 
-const textEncoder = new TextEncoder()
 const TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,128}$/
 const MAX_COMMAND_CHARS = 64 * 1024
 const MAX_PATH_CHARS = 4_096
 const MAX_ADDITIONAL_EDITS = 19
 const MAX_PRESENTATION_EDITS = 100
+
+const parsedToolTraceInputCache = new WeakMap<
+  object,
+  { readonly result: ToolTraceInput | undefined }
+>()
+
+function isObjectWeakKey<T>(value: T): value is T & object {
+  if (!value) return false
+  return Array.isArray(value) || Object.prototype.toString.call(value) === '[object Object]'
+}
+
+function isBoundedUtf8ByteLength(text: string, maxBytes: number): boolean {
+  if (text.length * 3 <= maxBytes) return true
+  if (text.length > maxBytes) return false
+
+  let bytes = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index)
+    if (code <= 0x7f) {
+      bytes += 1
+    } else if (code <= 0x7ff) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4
+        index += 1
+      } else {
+        bytes += 3
+      }
+    } else {
+      bytes += 3
+    }
+    if (bytes > maxBytes) return false
+  }
+  return true
+}
 
 const TRACE_MODES = [
   'files',
@@ -43,7 +79,7 @@ const WRITE_OPERATIONS = ['created', 'replaced', 'unknown'] as const
 const SINGLE_EDIT_HUNK_KEYS = new Set(['old_string', 'new_string', 'replace_all'])
 
 const isBoundedToolPresentationText = (text: string): boolean =>
-  textEncoder.encode(text).byteLength <= TOOL_TRACE_PRESENTATION_MAX_BYTES
+  isBoundedUtf8ByteLength(text, TOOL_TRACE_PRESENTATION_MAX_BYTES)
 
 function decodeSingleEditHunk(value: JsonValue | undefined): SingleEditHunk | undefined {
   if (!isJsonObject(value) || !hasOnlyKeys(value, SINGLE_EDIT_HUNK_KEYS)) return undefined
@@ -173,8 +209,7 @@ function readOptionalString(
   return value === undefined ? { ok: false } : { ok: true, value }
 }
 
-/** Local zero-Zod renderer decoder for untyped AI SDK tool part inputs, typed against `@mico/protocol`. */
-function parseToolTraceInput<T>(raw: T): ToolTraceInput | undefined {
+function parseToolTraceInputUncached<T>(raw: T): ToolTraceInput | undefined {
   const decoded = decodeJsonObject(raw)
   if (!decoded) return undefined
   const record = prepareTraceInput(decoded)
@@ -269,7 +304,7 @@ function parseToolTraceInput<T>(raw: T): ToolTraceInput | undefined {
         })
       : undefined
 
-  return {
+  return Object.freeze({
     query: pattern.value ?? query.value,
     mode,
     glob: glob.value,
@@ -292,7 +327,19 @@ function parseToolTraceInput<T>(raw: T): ToolTraceInput | undefined {
     tool: tool.value,
     __micoPresentation: presentation,
     edits
+  })
+}
+
+/** Local zero-Zod renderer decoder for untyped AI SDK tool part inputs, typed against `@mico/protocol`. */
+function parseToolTraceInput<T>(raw: T): ToolTraceInput | undefined {
+  if (isObjectWeakKey(raw)) {
+    const cached = parsedToolTraceInputCache.get(raw)
+    if (cached) return cached.result
+    const result = parseToolTraceInputUncached(raw)
+    parsedToolTraceInputCache.set(raw, { result })
+    return result
   }
+  return parseToolTraceInputUncached(raw)
 }
 
 export { parseToolTraceInput }

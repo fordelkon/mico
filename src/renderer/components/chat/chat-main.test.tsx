@@ -1645,4 +1645,47 @@ describe('ChatMain', () => {
     expect(within(statusBar).getByRole('button', { name: '1 merge conflict' })).toBeVisible()
     expect(within(statusBar).queryByText('1 worktree ready')).not.toBeInTheDocument()
   })
+
+  it('user views an active chat when a background chat starts responding, then active chat skips rerendering', async () => {
+    let activeProjectReads = 0
+    const baseSession = createSessionSlice()
+    const trackedSession: ChatActiveSessionSlice = {
+      ...baseSession,
+      get activeProject() {
+        activeProjectReads += 1
+        return baseSession.activeProject
+      },
+      transcript: await createTranscript({ id: 'conversation-1', messages: [] })
+    }
+    const initialResponses = {
+      ...idleResponses(),
+      respondingConversationIds: new Set<string>()
+    }
+
+    const { rerenderChatMain } = renderChatMain({
+      session: trackedSession,
+      responses: initialResponses
+    })
+
+    expect(await screen.findByRole('textbox', { name: 'Message' })).toBeVisible()
+    const readsAfterInitialRender = activeProjectReads
+
+    // A background conversation starts and finishes responding without changing any active-conversation fields.
+    rerenderChatMain({
+      session: trackedSession,
+      responses: {
+        ...initialResponses,
+        respondingConversationIds: new Set(['background-conversation-99'])
+      }
+    })
+    rerenderChatMain({
+      session: trackedSession,
+      responses: {
+        ...initialResponses,
+        respondingConversationIds: new Set()
+      }
+    })
+
+    expect(activeProjectReads).toBe(readsAfterInitialRender)
+  })
 })

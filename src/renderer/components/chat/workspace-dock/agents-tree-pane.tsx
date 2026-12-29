@@ -188,7 +188,7 @@ interface AgentsTreePaneProps {
   readonly onRefresh: () => void
 }
 
-function AgentsTreePane({
+const AgentsTreePane = React.memo(function AgentsTreePane({
   className,
   filterMode,
   totalCount,
@@ -301,6 +301,6 @@ function AgentsTreePane({
       )}
     </div>
   )
-}
+})
 
 export { AgentsTreePane, type AgentsTreePaneProps }

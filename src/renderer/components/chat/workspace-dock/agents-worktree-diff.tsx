@@ -123,9 +123,15 @@ const AgentsWorktreeDiff = React.memo(function AgentsWorktreeDiff({
     }
     return map
   }, [diffText, files])
+  const needsFallbackStats =
+    (diff?.diffStat.insertions === undefined && worktree?.diffStat?.insertions === undefined) ||
+    (diff?.diffStat.deletions === undefined && worktree?.diffStat?.deletions === undefined)
   const totalParsedStats = React.useMemo(
-    () => (diffText ? countUnifiedDiffLines(parseUnifiedDiffLines(diffText)) : null),
-    [diffText]
+    () =>
+      needsFallbackStats && diffText
+        ? countUnifiedDiffLines(parseUnifiedDiffLines(diffText))
+        : null,
+    [diffText, needsFallbackStats]
   )
 
   const confirmingDiscard = confirmingDiscardRunId === run.runId

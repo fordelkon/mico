@@ -5,7 +5,8 @@ import {
   isRunActive,
   useSessionActiveSubagents,
   useSessionSubagentSummary,
-  useSubagentLiveActivity
+  useSubagentLiveActivity,
+  useSubagentTailPreview
 } from '@renderer/stores'
 import {
   AlertTriangleIcon,
@@ -94,15 +95,14 @@ function ActiveSubagentPopoverRow({
   readonly onClose: () => void
 }): React.JSX.Element {
   const liveActivity = useSubagentLiveActivity(conversationId, run.runId)
+  const rawTailPreview = useSubagentTailPreview(conversationId, run.runId)
   const [stopping, setStopping] = React.useState(false)
   const headline = run.title?.trim() || run.task.trim() || run.workerId || run.runId
   const roleLabel = formatRoleLabel(run.role)
   const statusDetail = liveActivity.headline ?? fallbackHeadlineForState(run.state)
   const tailPreview =
-    liveActivity.tailPreview &&
-    liveActivity.tailPreview !== headline &&
-    liveActivity.tailPreview !== statusDetail
-      ? liveActivity.tailPreview
+    rawTailPreview && rawTailPreview !== headline && rawTailPreview !== statusDetail
+      ? rawTailPreview
       : null
   const showQueuedWait =
     liveActivity.phase === 'preparing_worktree' || liveActivity.phase === 'stagger_wait'

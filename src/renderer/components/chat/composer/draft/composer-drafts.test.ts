@@ -105,4 +105,25 @@ describe('composer draft acceptance', () => {
     expect(result.current[0].documents).toEqual([document])
     expect(result.current[0].isSending).toBe(false)
   })
+
+  it('user types in one composer when another draft exists, then unrelated draft subscribers do not rerender', () => {
+    const otherKey = composerDraftKey('other-conversation')
+    let otherRenders = 0
+    const otherHook = renderHook(() => {
+      otherRenders += 1
+      return useChatComposerDraft(otherKey)
+    })
+    const activeHook = renderHook(() => useChatComposerDraft(key))
+    expect(otherRenders).toBe(1)
+
+    act(() => {
+      activeHook.result.current[1].observe('typing fast in main composer')
+      activeHook.result.current[1].observe('typing even faster')
+    })
+
+    expect(activeHook.result.current[0].text).toBe('typing even faster')
+    expect(otherHook.result.current[0].text).toBe('')
+    expect(otherRenders).toBe(1)
+    act(() => chatComposerDrafts.clearDraft(otherKey))
+  })
 })

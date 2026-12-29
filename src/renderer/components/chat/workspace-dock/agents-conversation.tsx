@@ -3,7 +3,14 @@ import {
   type SubagentEventRecord,
   type SubagentRunRecord
 } from '@mico/protocol'
-import type { SubagentDetailEntry } from '@renderer/stores'
+import {
+  type SubagentDetailDeltas,
+  type SubagentDetailEntry,
+  type SubagentDetailMeta,
+  type SubagentLiveActivity,
+  useSubagentDeltas,
+  useSubagentLiveActivity
+} from '@renderer/stores'
 import type { MicoUIMessage } from '@renderer/types/chat'
 import * as React from 'react'
 import { TranscriptSkeleton } from '../chat-status-rows'
@@ -123,9 +130,13 @@ function useThrottledValue<T>(
   return !enabled || committed.key !== resetKey ? value : committed.value
 }
 
-function getPendingLabel(run: SubagentRunRecord, detail: SubagentDetailEntry | null): string {
-  const activity = detail?.liveActivity
-  switch (activity?.phase) {
+function getPendingLabel(
+  run: SubagentRunRecord,
+  detail: SubagentDetailMeta | SubagentDetailEntry | null,
+  liveActivity: SubagentLiveActivity
+): string {
+  const activity = detail && 'liveActivity' in detail ? detail.liveActivity : liveActivity
+  switch (activity.phase) {
     case 'retrying':
       return activity.headline ?? 'Retrying model request'
     case 'compacting':
@@ -145,7 +156,88 @@ function getPendingLabel(run: SubagentRunRecord, detail: SubagentDetailEntry | n
   if (run.state === 'wrapping_up') return 'Writing report'
   if (run.state === 'waiting_approval') return 'Waiting for your approval'
   if (run.state === 'queued') return 'Queued'
-  return activity?.headline ?? 'Working'
+  return activity.headline ?? 'Working'
+}
+
+const exchangeMessageCache = new WeakMap<SubagentEventRecord, AgentMessage>()
+
+function getCachedExchangeMessage(
+  event: SubagentEventRecord,
+  incoming: boolean,
+  label: string,
+  text: string
+): AgentMessage {
+  const cached = exchangeMessageCache.get(event)
+  if (cached) return cached
+  const created: AgentMessage = {
+    id: event.id,
+    role: incoming ? 'user' : 'assistant',
+    label,
+    metadata: { completionState: 'complete' },
+    parts: [{ type: 'text', text }]
+  }
+  exchangeMessageCache.set(event, created)
+  return created
+}
+
+function areAgentMessagesEquivalent(left: AgentMessage, right: AgentMessage): boolean {
+  if (left === right) return true
+  if (
+    left.id !== right.id ||
+    left.role !== right.role ||
+    left.label !== right.label ||
+    left.parts.length !== right.parts.length
+  ) {
+    return false
+  }
+  for (let index = 0; index < left.parts.length; index += 1) {
+    const a = left.parts[index]
+    const b = right.parts[index]
+    if (a.type !== b.type) return false
+    if (a.type === 'text' && b.type === 'text') {
+      if (a.text !== b.text || a.state !== b.state) return false
+    } else if (a.type === 'reasoning' && b.type === 'reasoning') {
+      if (a.text !== b.text || a.state !== b.state) return false
+    } else if (a.type === 'dynamic-tool' && b.type === 'dynamic-tool') {
+      if (a.toolCallId !== b.toolCallId || a.toolName !== b.toolName || a.state !== b.state) {
+        return false
+      }
+      if ('output' in a && 'output' in b && a.output !== b.output) return false
+      if ('errorText' in a && 'errorText' in b && a.errorText !== b.errorText) return false
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+const MAX_HISTORY_CACHE_RUNS = 32
+const historyCacheByRunId = new Map<string, readonly AgentMessage[]>()
+
+function stabilizeAgentHistory(runId: string, messages: AgentMessage[]): readonly AgentMessage[] {
+  const prevHistory = historyCacheByRunId.get(runId)
+  let result: readonly AgentMessage[] = messages
+  if (prevHistory) {
+    let allUnchanged = prevHistory.length === messages.length
+    const stabilized = messages.map((candidate, index) => {
+      const prev = prevHistory[index]
+      if (prev && areAgentMessagesEquivalent(prev, candidate)) {
+        return prev
+      }
+      allUnchanged = false
+      return candidate
+    })
+    result = allUnchanged ? prevHistory : stabilized
+  }
+  historyCacheByRunId.delete(runId)
+  historyCacheByRunId.set(runId, result)
+  if (historyCacheByRunId.size > MAX_HISTORY_CACHE_RUNS) {
+    const oldestKey = historyCacheByRunId.keys().next().value
+    if (oldestKey !== undefined) {
+      historyCacheByRunId.delete(oldestKey)
+    }
+  }
+  return result
 }
 
 // A worker's saved transcript contains tool names and bounded tool previews. The event stream is
@@ -182,13 +274,7 @@ function agentExchanges(events: readonly SubagentEventRecord[]) {
       : isParentQuestion(event)
         ? 'Question for parent'
         : 'To parent'
-    messages.set(event.id, {
-      id: event.id,
-      role: incoming ? 'user' : 'assistant',
-      label,
-      metadata: { completionState: 'complete' },
-      parts: [{ type: 'text', text: event.message }]
-    })
+    messages.set(event.id, getCachedExchangeMessage(event, incoming, label, event.message))
   }
   return { messages, byText, byTool, milestones }
 }
@@ -202,7 +288,7 @@ const AgentsConversation = React.memo(function AgentsConversation({
   scrollToEndRef
 }: {
   run: SubagentRunRecord
-  detail: SubagentDetailEntry | null
+  detail: SubagentDetailMeta | SubagentDetailEntry | null
   active: boolean
   exchanges: ReturnType<typeof agentExchanges>
   children: React.ReactNode
@@ -212,11 +298,16 @@ const AgentsConversation = React.memo(function AgentsConversation({
   const events = detail?.events
   // While waiting, the question itself is the last message and can be copied.
   const streaming = active && run.state !== 'waiting_parent'
-  const deltas = useThrottledValue(detail?.deltas, STREAMING_DELTA_THROTTLE_MS, {
+  const storeDeltas = useSubagentDeltas(run.sessionId, streaming ? run.runId : null)
+  const liveActivity = useSubagentLiveActivity(run.sessionId, run.runId)
+  const inlineDeltas = detail && 'deltas' in detail ? detail.deltas : undefined
+  const rawDeltas: SubagentDetailDeltas =
+    inlineDeltas && inlineDeltas.updatedAt > storeDeltas.updatedAt ? inlineDeltas : storeDeltas
+  const deltas = useThrottledValue(rawDeltas, STREAMING_DELTA_THROTTLE_MS, {
     enabled: streaming,
     resetKey: run.runId
   })
-  const liveToolDeltas = deltas?.byToolCallId
+  const liveToolDeltas = deltas.byToolCallId
 
   const transcriptToolCallIds = React.useMemo(() => {
     const ids = new Set<string>()
@@ -264,7 +355,7 @@ const AgentsConversation = React.memo(function AgentsConversation({
         const previous = messages.at(-1)
         const block =
           part.kind === 'tool'
-            ? transcriptToolPart(run.runId, part, index, liveToolDeltas)
+            ? transcriptToolPart(run.runId, part, index)
             : { type: part.kind, text: part.text, state: 'done' as const }
         if (previous?.role === 'assistant' && !previous.label) {
           previous.parts.push(block)
@@ -310,12 +401,11 @@ const AgentsConversation = React.memo(function AgentsConversation({
         parts: [{ type: 'text', text: settledText }]
       })
     }
-    return messages
+    return stabilizeAgentHistory(run.runId, messages)
   }, [
     active,
     detail?.settledDeltasFallback,
     exchanges,
-    liveToolDeltas,
     run.artifactHandle,
     run.error,
     run.runId,
@@ -343,14 +433,14 @@ const AgentsConversation = React.memo(function AgentsConversation({
       liveToolDeltas
     ]
   )
-  const text = [deltas?.text, deltas?.output].join('')
+  const text = [deltas.text, deltas.output].join('')
   // Match the reply slot ID used once transcript parts hydrate so step checkpoints never remount the tail message.
   const live: MicoUIMessage = {
     id: `${run.runId}-reply-${history.length}`,
     role: 'assistant',
     parts: []
   }
-  if (deltas?.reasoning)
+  if (deltas.reasoning)
     live.parts.push({
       type: 'reasoning',
       text: deltas.reasoning,
@@ -358,7 +448,7 @@ const AgentsConversation = React.memo(function AgentsConversation({
     })
   if (text) live.parts.push({ type: 'text', text, state: tools.length ? 'done' : 'streaming' })
   live.parts.push(...tools)
-  const pendingLabel = getPendingLabel(run, detail)
+  const pendingLabel = getPendingLabel(run, detail, liveActivity)
   const tail = history.at(-1)
   const extendTail =
     streaming &&

@@ -39,6 +39,11 @@ const AgentsTab = React.memo(function AgentsTab({
     treeListRef
   })
 
+  const { handleSelectRun } = controller
+  const handleBack = React.useCallback((): void => {
+    handleSelectRun(null)
+  }, [handleSelectRun])
+
   if (!sessionId) {
     return (
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10 text-center">
@@ -118,7 +123,7 @@ const AgentsTab = React.memo(function AgentsTab({
       onFilterChange={controller.setFilterMode}
       onFocusRun={controller.setFocusedRunId}
       onRefresh={controller.handleRefresh}
-      onSelectRun={(runId) => controller.handleSelectRun(runId)}
+      onSelectRun={controller.handleSelectRun}
       onTreeKeyDown={controller.handleTreeKeyDown}
     />
   )
@@ -144,14 +149,14 @@ const AgentsTab = React.memo(function AgentsTab({
       siblingCount={controller.siblingCount}
       siblingIndex={controller.siblingIndex}
       onAbort={controller.handleAbort}
-      onBack={() => controller.handleSelectRun(null)}
+      onBack={handleBack}
       onDiscardWorktree={controller.handleDiscardWorktree}
       onMergeWorktree={controller.handleMergeWorktree}
       onRefreshWorktreeDiff={controller.handleRefreshWorktreeDiff}
       onRespondApproval={onRespondApproval}
       onMessage={controller.handleMessage}
       onRefresh={controller.handleRefresh}
-      onSelectRun={(runId) => controller.handleSelectRun(runId)}
+      onSelectRun={controller.handleSelectRun}
       onSelectSibling={controller.handleSelectSibling}
       onSubTabChange={controller.setActiveInspectorTab}
       onWrapUp={controller.handleWrapUp}

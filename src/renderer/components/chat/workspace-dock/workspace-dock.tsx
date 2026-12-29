@@ -133,7 +133,7 @@ interface ScopedSelectedFile {
   readonly path: string | null
 }
 
-function WorkspaceDock({
+const WorkspaceDock = React.memo(function WorkspaceDock({
   agentChat,
   sessionId,
   projectId,
@@ -605,7 +605,7 @@ function WorkspaceDock({
       </SheetContent>
     </Sheet>
   )
-}
+})
 
 export type { WorkspaceDockProps, WorkspaceDockTab }
 export {

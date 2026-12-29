@@ -11,7 +11,7 @@ import {
   SearchIcon,
   XIcon
 } from 'lucide-react'
-import type * as React from 'react'
+import * as React from 'react'
 import { type ChatFileTouchKind, splitDisplayPath } from './chat-file-activity'
 import { FileTypeIcon } from './file-type-icon'
 import type { FilesFilterMode, TreeState } from './use-files-tab'
@@ -56,6 +56,151 @@ function TreeLoadingSkeleton(): React.JSX.Element {
   )
 }
 
+const LARGE_TREE_ROW_THRESHOLD = 200
+
+const FileTreeDirectoryRow = React.memo(function FileTreeDirectoryRow({
+  entry,
+  expanded,
+  isFlatListMode,
+  useContentVisibility,
+  onToggleDirectory,
+  onFocusTreePath
+}: {
+  readonly entry: WorkspaceFileEntry
+  readonly expanded: boolean
+  readonly isFlatListMode: boolean
+  readonly useContentVisibility: boolean
+  readonly onToggleDirectory: (entry: WorkspaceFileEntry) => void
+  readonly onFocusTreePath: (path: string) => void
+}): React.JSX.Element {
+  return (
+    <li
+      aria-expanded={expanded}
+      aria-level={isFlatListMode ? 1 : entry.depth + 1}
+      className={
+        useContentVisibility
+          ? '[content-visibility:auto] [contain-intrinsic-size:auto_28px]'
+          : undefined
+      }
+      role="treeitem"
+    >
+      <button
+        aria-expanded={expanded}
+        className="relative flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
+        data-tree-path={entry.path}
+        onClick={() => onToggleDirectory(entry)}
+        onFocus={() => onFocusTreePath(entry.path)}
+        style={{ paddingLeft: `${entry.depth * 12 + 6}px` }}
+        type="button"
+      >
+        {renderIndentGuides(entry.depth)}
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn(
+            'size-3 shrink-0 text-text-tertiary transition-transform duration-150 motion-reduce:transition-none',
+            expanded && 'rotate-90'
+          )}
+        />
+        {expanded ? (
+          <FolderOpenIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+        ) : (
+          <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 text-text-tertiary" />
+        )}
+        <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
+      </button>
+    </li>
+  )
+})
+
+const FileTreeFileRow = React.memo(function FileTreeFileRow({
+  entry,
+  isSelectedFile,
+  isFlatListMode,
+  touchKind,
+  useContentVisibility,
+  onSelectFilePath,
+  onFocusTreePath
+}: {
+  readonly entry: WorkspaceFileEntry
+  readonly isSelectedFile: boolean
+  readonly isFlatListMode: boolean
+  readonly touchKind: ChatFileTouchKind | undefined
+  readonly useContentVisibility: boolean
+  readonly onSelectFilePath: (path: string) => void
+  readonly onFocusTreePath: (path: string) => void
+}): React.JSX.Element {
+  const touchMeta = touchKind ? TOUCH_KIND_META[touchKind] : null
+  const split = isFlatListMode ? splitDisplayPath(entry.path) : null
+
+  return (
+    <li
+      aria-level={isFlatListMode ? 1 : entry.depth + 1}
+      aria-selected={isSelectedFile}
+      className={
+        useContentVisibility
+          ? '[content-visibility:auto] [contain-intrinsic-size:auto_28px]'
+          : undefined
+      }
+      role="treeitem"
+    >
+      <button
+        aria-current={isSelectedFile ? 'true' : undefined}
+        className={cn(
+          'relative flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
+          isSelectedFile
+            ? 'bg-surface-active text-text-primary'
+            : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
+        )}
+        data-tree-path={entry.path}
+        onClick={() => onSelectFilePath(entry.path)}
+        onFocus={() => onFocusTreePath(entry.path)}
+        style={{
+          paddingLeft: isFlatListMode ? '8px' : `${entry.depth * 12 + 24}px`
+        }}
+        type="button"
+      >
+        {isFlatListMode ? null : renderIndentGuides(entry.depth)}
+        <FileTypeIcon fileName={split ? split.fileName : entry.name} />
+        {split && split.directory ? (
+          <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+            <span
+              className="max-w-[65%] shrink-0 truncate font-medium text-text-primary"
+              title={entry.path}
+            >
+              {split.fileName}
+            </span>
+            <span
+              className="min-w-0 flex-1 truncate text-[11px] text-text-tertiary"
+              title={split.directory}
+            >
+              {split.directory}
+            </span>
+          </span>
+        ) : (
+          <span
+            className="min-w-0 flex-1 truncate font-medium text-text-primary"
+            title={entry.path}
+          >
+            {split ? split.fileName : entry.name}
+          </span>
+        )}
+        {touchMeta ? (
+          <span
+            aria-label={touchMeta.label}
+            className={cn(
+              'shrink-0 px-1 font-mono text-[11px] font-medium tabular-nums',
+              touchMeta.colorClass
+            )}
+            title={touchMeta.label}
+          >
+            {touchMeta.glyph}
+          </span>
+        ) : null}
+      </button>
+    </li>
+  )
+})
+
 type FilesTreePaneProps = {
   className?: string
   treeListRef: React.RefObject<HTMLUListElement | null>
@@ -68,6 +213,7 @@ type FilesTreePaneProps = {
   activeTreeState: TreeState
   entriesCount: number
   visibleEntries: readonly WorkspaceFileEntry[]
+  focusedTreePath?: string | null
   normalizedSelectedPath: string | null
   normalizedTouchedMap: ReadonlyMap<string, ChatFileTouchKind>
   isDirectoryExpanded: (entry: WorkspaceFileEntry) => boolean
@@ -80,7 +226,7 @@ type FilesTreePaneProps = {
   onFocusTreePath: (path: string) => void
 }
 
-function FilesTreePane({
+const FilesTreePane = React.memo(function FilesTreePane({
   className,
   treeListRef,
   searchQuery,
@@ -92,6 +238,7 @@ function FilesTreePane({
   activeTreeState,
   entriesCount,
   visibleEntries,
+  focusedTreePath,
   normalizedSelectedPath,
   normalizedTouchedMap,
   isDirectoryExpanded,
@@ -216,116 +363,36 @@ function FilesTreePane({
         ) : (
           <ul ref={treeListRef} aria-label="Workspace files" role="tree" onKeyDown={onTreeKeyDown}>
             {visibleEntries.map((entry) => {
+              const isLargeTree = visibleEntries.length > LARGE_TREE_ROW_THRESHOLD
+              const isPinnedRow =
+                entry.path === normalizedSelectedPath || entry.path === focusedTreePath
+              const useContentVisibility = isLargeTree && !isPinnedRow
+
               if (entry.kind === 'directory') {
-                const expanded = isDirectoryExpanded(entry)
                 return (
-                  <li
-                    aria-expanded={expanded}
-                    aria-level={isFlatListMode ? 1 : entry.depth + 1}
+                  <FileTreeDirectoryRow
+                    entry={entry}
+                    expanded={isDirectoryExpanded(entry)}
+                    isFlatListMode={isFlatListMode}
                     key={entry.path}
-                    role="treeitem"
-                  >
-                    <button
-                      aria-expanded={expanded}
-                      className="relative flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none"
-                      data-tree-path={entry.path}
-                      onClick={() => onToggleDirectory(entry)}
-                      onFocus={() => onFocusTreePath(entry.path)}
-                      style={{ paddingLeft: `${entry.depth * 12 + 6}px` }}
-                      type="button"
-                    >
-                      {renderIndentGuides(entry.depth)}
-                      <ChevronRightIcon
-                        aria-hidden="true"
-                        className={cn(
-                          'size-3 shrink-0 text-text-tertiary transition-transform duration-150 motion-reduce:transition-none',
-                          expanded && 'rotate-90'
-                        )}
-                      />
-                      {expanded ? (
-                        <FolderOpenIcon
-                          aria-hidden="true"
-                          className="size-3.5 shrink-0 text-text-tertiary"
-                        />
-                      ) : (
-                        <FolderIcon
-                          aria-hidden="true"
-                          className="size-3.5 shrink-0 text-text-tertiary"
-                        />
-                      )}
-                      <span className="min-w-0 flex-1 truncate font-medium">{entry.name}</span>
-                    </button>
-                  </li>
+                    useContentVisibility={useContentVisibility}
+                    onFocusTreePath={onFocusTreePath}
+                    onToggleDirectory={onToggleDirectory}
+                  />
                 )
               }
 
-              const touchKind = normalizedTouchedMap.get(entry.path)
-              const touchMeta = touchKind ? TOUCH_KIND_META[touchKind] : null
-              const split = isFlatListMode ? splitDisplayPath(entry.path) : null
-              const isSelectedFile = entry.path === normalizedSelectedPath
-
               return (
-                <li
-                  aria-level={isFlatListMode ? 1 : entry.depth + 1}
-                  aria-selected={isSelectedFile}
+                <FileTreeFileRow
+                  entry={entry}
+                  isFlatListMode={isFlatListMode}
+                  isSelectedFile={entry.path === normalizedSelectedPath}
                   key={entry.path}
-                  role="treeitem"
-                >
-                  <button
-                    aria-current={isSelectedFile ? 'true' : undefined}
-                    className={cn(
-                      'relative flex h-7 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md pr-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 motion-reduce:transition-none',
-                      isSelectedFile
-                        ? 'bg-surface-active text-text-primary'
-                        : 'text-text-secondary hover:bg-surface-hover hover:text-text-primary'
-                    )}
-                    data-tree-path={entry.path}
-                    onClick={() => onSelectFilePath(entry.path)}
-                    onFocus={() => onFocusTreePath(entry.path)}
-                    style={{
-                      paddingLeft: isFlatListMode ? '8px' : `${entry.depth * 12 + 24}px`
-                    }}
-                    type="button"
-                  >
-                    {isFlatListMode ? null : renderIndentGuides(entry.depth)}
-                    <FileTypeIcon fileName={split ? split.fileName : entry.name} />
-                    {split && split.directory ? (
-                      <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                        <span
-                          className="max-w-[65%] shrink-0 truncate font-medium text-text-primary"
-                          title={entry.path}
-                        >
-                          {split.fileName}
-                        </span>
-                        <span
-                          className="min-w-0 flex-1 truncate text-[11px] text-text-tertiary"
-                          title={split.directory}
-                        >
-                          {split.directory}
-                        </span>
-                      </span>
-                    ) : (
-                      <span
-                        className="min-w-0 flex-1 truncate font-medium text-text-primary"
-                        title={entry.path}
-                      >
-                        {split ? split.fileName : entry.name}
-                      </span>
-                    )}
-                    {touchMeta ? (
-                      <span
-                        aria-label={touchMeta.label}
-                        className={cn(
-                          'shrink-0 px-1 font-mono text-[11px] font-medium tabular-nums',
-                          touchMeta.colorClass
-                        )}
-                        title={touchMeta.label}
-                      >
-                        {touchMeta.glyph}
-                      </span>
-                    ) : null}
-                  </button>
-                </li>
+                  touchKind={normalizedTouchedMap.get(entry.path)}
+                  useContentVisibility={useContentVisibility}
+                  onFocusTreePath={onFocusTreePath}
+                  onSelectFilePath={onSelectFilePath}
+                />
               )
             })}
           </ul>
@@ -333,6 +400,6 @@ function FilesTreePane({
       </div>
     </div>
   )
-}
+})
 
 export { FilesTreePane }

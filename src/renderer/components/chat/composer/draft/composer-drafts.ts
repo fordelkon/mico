@@ -15,11 +15,42 @@ const EMPTY_DRAFT: ChatComposerDraft = {
 }
 const drafts = new Map<string, ChatComposerDraft>()
 const listeners = new Set<() => void>()
+const listenersByKey = new Map<string, Set<() => void>>()
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
+  }
+}
+
+function subscribeDraftKey(key: string, listener: () => void): () => void {
+  let bucket = listenersByKey.get(key)
+  if (!bucket) {
+    bucket = new Set()
+    listenersByKey.set(key, bucket)
+  }
+  bucket.add(listener)
+  return () => {
+    const current = listenersByKey.get(key)
+    if (current) {
+      current.delete(listener)
+      if (current.size === 0) {
+        listenersByKey.delete(key)
+      }
+    }
+  }
+}
+
+function emitDraftKey(key: string): void {
+  const bucket = listenersByKey.get(key)
+  if (bucket) {
+    for (const listener of Array.from(bucket)) {
+      if (bucket.has(listener)) listener()
+    }
+  }
+  for (const listener of Array.from(listeners)) {
+    if (listeners.has(listener)) listener()
   }
 }
 
@@ -32,12 +63,12 @@ function updateDraft(key: string, update: (draft: ChatComposerDraft) => ChatComp
   const next = update(current)
   if (next === current) return
   drafts.set(key, next)
-  for (const listener of listeners) listener()
+  emitDraftKey(key)
 }
 
 function clearDraft(key: string): void {
   if (!drafts.delete(key)) return
-  for (const listener of listeners) listener()
+  emitDraftKey(key)
 }
 
 // A rejected first message belongs to its newly created chat, even after navigation.
@@ -180,8 +211,12 @@ type ComposerDraftActions = ReturnType<typeof createComposerDraftEditor> & {
 
 /** Drafts and every action remain bound to their conversation key across navigation. */
 function useChatComposerDraft(key: string): readonly [ChatComposerDraft, ComposerDraftActions] {
+  const subscribeForKey = React.useCallback(
+    (listener: () => void) => subscribeDraftKey(key, listener),
+    [key]
+  )
   const getSnapshot = React.useCallback((): ChatComposerDraft => getDraft(key), [key])
-  const draft = React.useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const draft = React.useSyncExternalStore(subscribeForKey, getSnapshot, getSnapshot)
   const actions = React.useMemo<ComposerDraftActions>(
     () => ({
       ...createComposerDraftEditor({

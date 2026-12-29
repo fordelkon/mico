@@ -1,5 +1,6 @@
 import type {
   ContextProjectionArtifactPreview,
+  SubagentEventRecord,
   SubagentRunRecord,
   SubagentRunState
 } from '@mico/protocol'
@@ -20,7 +21,10 @@ import { ACCESS_LABELS, approvalModeLabel } from '@renderer/lib/permission-modes
 import {
   type BubbledSubagentApproval,
   isRunActive,
+  type SubagentDetailDeltas,
   type SubagentDetailEntry,
+  type SubagentDetailMeta,
+  useSubagentDeltas,
   useSubagentLiveActivity
 } from '@renderer/stores'
 import type { ChatAPI } from '@shared/ipc/contracts'
@@ -113,8 +117,25 @@ function getStateBadgeVariant(
   }
 }
 
+const EVENT_TIME_FORMATTER = (() => {
+  try {
+    return new Intl.DateTimeFormat([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    })
+  } catch {
+    return null
+  }
+})()
+
+const formattedEventTimeCache = new WeakMap<SubagentEventRecord, string>()
+
 function formatEventTime(timestamp: number): string {
   try {
+    if (EVENT_TIME_FORMATTER) {
+      return EVENT_TIME_FORMATTER.format(timestamp)
+    }
     return new Date(timestamp).toLocaleTimeString([], {
       hour: '2-digit',
       minute: '2-digit',
@@ -125,7 +146,51 @@ function formatEventTime(timestamp: number): string {
   }
 }
 
-function formatWrapUp(run: SubagentRunRecord, detail: SubagentDetailEntry | null): string {
+function formatMilestoneEventTime(event: SubagentEventRecord): string {
+  const cached = formattedEventTimeCache.get(event)
+  if (cached !== undefined) return cached
+  const formatted = formatEventTime(event.timestamp)
+  formattedEventTimeCache.set(event, formatted)
+  return formatted
+}
+
+function readInlineDetailDeltas(
+  detail: SubagentDetailMeta | SubagentDetailEntry | null
+): SubagentDetailDeltas | undefined {
+  return detail && 'deltas' in detail ? detail.deltas : undefined
+}
+
+const AgentLiveTerminalFallback = React.memo(function AgentLiveTerminalFallback({
+  sessionId,
+  runId,
+  active,
+  fallbackDeltas
+}: {
+  readonly sessionId: string
+  readonly runId: string
+  readonly active: boolean
+  readonly fallbackDeltas?: SubagentDetailDeltas
+}): React.JSX.Element | null {
+  const storeDeltas = useSubagentDeltas(sessionId, active ? runId : null)
+  const deltas =
+    fallbackDeltas && fallbackDeltas.updatedAt > storeDeltas.updatedAt
+      ? fallbackDeltas
+      : storeDeltas
+  const hasToolScopedTerminal = Object.keys(deltas.byToolCallId).length > 0
+  if (hasToolScopedTerminal) return null
+  const liveTerminalText = [deltas.stdout, deltas.stderr].filter(Boolean).join('\n')
+  if (!liveTerminalText) return null
+  return (
+    <pre className="max-h-40 overflow-auto rounded-md bg-code-body p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">
+      {liveTerminalText}
+    </pre>
+  )
+})
+
+function formatWrapUp(
+  run: SubagentRunRecord,
+  detail: SubagentDetailMeta | SubagentDetailEntry | null
+): string {
   const transition = detail?.events.findLast((event) => event.kind === 'state_changed')
   const reason = transition?.state === 'wrapping_up' ? transition.payload?.reason : undefined
   const { maxSteps, maxToolCalls } = run.budget
@@ -158,7 +223,7 @@ interface AgentsInspectorPaneProps {
   readonly sessionId: string
   readonly run: SubagentRunRecord | null
   readonly parentRun: SubagentRunRecord | null
-  readonly detail: SubagentDetailEntry | null
+  readonly detail: SubagentDetailMeta | SubagentDetailEntry | null
   readonly bubbledApproval: BubbledSubagentApproval | null
   readonly activeSubTab: AgentsInspectorSubTab
   readonly showBackButton: boolean
@@ -299,7 +364,7 @@ const AgentComposerBar = React.memo(function AgentComposerBar({
   )
 })
 
-function AgentsInspectorPane({
+const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
   expanded = false,
   onMainChat,
   sessionId,
@@ -379,16 +444,15 @@ function AgentsInspectorPane({
   const composerDisabled =
     actionBusy || sendingMessage || isWrappingUp || (!active && !canResume) || (waiting && !replyTo)
 
-  const deltas = detail?.deltas
-  const hasToolScopedTerminal = Boolean(
-    deltas?.byToolCallId && Object.keys(deltas.byToolCallId).length > 0
-  )
-  const liveTerminalText = hasToolScopedTerminal
-    ? ''
-    : [deltas?.stdout, deltas?.stderr].filter(Boolean).join('\n')
+  const inlineDeltas = readInlineDetailDeltas(detail)
+  const metaHasLiveText = detail && 'hasLiveText' in detail ? detail.hasLiveText : false
+  const metaHasLiveReasoning =
+    detail && 'hasLiveReasoning' in detail ? detail.hasLiveReasoning : false
+  const hasLiveText = Boolean(metaHasLiveText || inlineDeltas?.text || inlineDeltas?.output)
+  const hasLiveReasoning = Boolean(metaHasLiveReasoning || inlineDeltas?.reasoning)
   const events = exchanges.milestones
   const hasConversationContent = Boolean(
-    detail?.transcript?.length || exchanges.messages.size || deltas?.text
+    detail?.transcript?.length || exchanges.messages.size || hasLiveText
   )
   const showTimeline = timelineOpen ?? !hasConversationContent
   const isSpecialLifecyclePhase =
@@ -398,7 +462,7 @@ function AgentsInspectorPane({
     liveActivity.phase === 'stagger_wait' ||
     liveActivity.phase === 'verifying_merge'
   const hasLiveMessageParts = Boolean(
-    deltas?.text || deltas?.output || deltas?.reasoning || liveActivity.activeToolCount > 0
+    hasLiveText || hasLiveReasoning || liveActivity.activeToolCount > 0
   )
   const showHeaderPhasePill =
     active &&
@@ -780,11 +844,12 @@ function AgentsInspectorPane({
                 </Alert>
               ) : null}
 
-              {liveTerminalText ? (
-                <pre className="max-h-40 overflow-auto rounded-md bg-code-body p-2 font-mono text-[11px] whitespace-pre-wrap text-text-secondary">
-                  {liveTerminalText}
-                </pre>
-              ) : null}
+              <AgentLiveTerminalFallback
+                active={active}
+                fallbackDeltas={inlineDeltas}
+                runId={run.runId}
+                sessionId={sessionId}
+              />
 
               {run.artifactHandle ? (
                 <section
@@ -862,7 +927,7 @@ function AgentsInspectorPane({
                       return (
                         <li className="flex items-start gap-2 py-1" key={event.id}>
                           <span className="shrink-0 font-mono text-[10px] text-text-tertiary tabular-nums">
-                            {formatEventTime(event.timestamp)}
+                            {formatMilestoneEventTime(event)}
                           </span>
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -927,6 +992,6 @@ function AgentsInspectorPane({
       </div>
     </div>
   )
-}
+})
 
 export { AgentsInspectorPane, type AgentsInspectorPaneProps }

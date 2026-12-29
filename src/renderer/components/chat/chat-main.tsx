@@ -73,6 +73,40 @@ function MainChatColumn({
   )
 }
 
+function areResponseSlicesEqualForActiveChat(
+  left: ChatResponseSlice,
+  right: ChatResponseSlice
+): boolean {
+  if (left === right) return true
+  return (
+    left.steering === right.steering &&
+    left.followUps === right.followUps &&
+    left.response === right.response &&
+    left.contextMeasurement === right.contextMeasurement &&
+    left.isTurnActive === right.isTurnActive &&
+    left.composerMode === right.composerMode &&
+    left.errorMessage === right.errorMessage &&
+    left.failureCode === right.failureCode &&
+    left.retry === right.retry &&
+    left.canRetry === right.canRetry &&
+    left.toolRecovery === right.toolRecovery &&
+    left.sendMessage === right.sendMessage &&
+    left.retryResponse === right.retryResponse &&
+    left.stopResponse === right.stopResponse
+  )
+}
+
+function areChatMainPropsEqual(prev: ChatMainProps, next: ChatMainProps): boolean {
+  return (
+    prev.onConfigureProvider === next.onConfigureProvider &&
+    prev.loadingTitle === next.loadingTitle &&
+    prev.reloadConversation === next.reloadConversation &&
+    prev.session === next.session &&
+    prev.compactions === next.compactions &&
+    areResponseSlicesEqualForActiveChat(prev.responses, next.responses)
+  )
+}
+
 const ChatMain = React.memo(function ChatMain({
   onConfigureProvider,
   loadingTitle,
@@ -303,22 +337,28 @@ const ChatMain = React.memo(function ChatMain({
     setContextRequest((current) => ({ branchKey, revision: (current?.revision ?? 0) + 1 }))
   }, [branchKey])
 
+  const agentsTabOpen = workspaceDockOpen && workspaceDockTab === 'agents'
+  const activeTranscript = session.transcript
+  const approvalNode = React.useMemo(
+    () =>
+      conversationId && activeTranscript ? (
+        <ChatApproval
+          key={conversationId}
+          agentsTabOpen={agentsTabOpen}
+          isActive={isActiveResponse}
+          isNarrowViewport={isNarrowViewport}
+          sessionId={conversationId}
+          source={activeTranscript}
+          onOpenAgent={openAgent}
+        />
+      ) : undefined,
+    [activeTranscript, agentsTabOpen, conversationId, isActiveResponse, isNarrowViewport, openAgent]
+  )
+
   const composer = (
     <ChatComposer
       key={draftBranchId ?? 'main'}
-      approval={
-        session.activeConversation && session.transcript ? (
-          <ChatApproval
-            key={session.activeConversation.id}
-            agentsTabOpen={workspaceDockOpen && workspaceDockTab === 'agents'}
-            isActive={isActiveResponse}
-            isNarrowViewport={isNarrowViewport}
-            sessionId={session.activeConversation.id}
-            source={session.transcript}
-            onOpenAgent={openAgent}
-          />
-        ) : undefined
-      }
+      approval={approvalNode}
       canAddProject={!session.activeConversation}
       onConfigureProvider={onConfigureProvider}
       projectUnavailable={!session.activeConversation && session.activeProject?.available === false}
@@ -556,6 +596,6 @@ const ChatMain = React.memo(function ChatMain({
       )}
     </div>
   )
-})
+}, areChatMainPropsEqual)
 
 export { ChatMain, COMPACT_SIDEBAR_BREAKPOINT_QUERY, MIN_CHAT_COLUMN_WIDTH }

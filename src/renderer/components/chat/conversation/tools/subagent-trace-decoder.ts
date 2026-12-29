@@ -105,6 +105,41 @@ type DecodeSubagentTraceOptions = {
   readonly isStreamingInput?: boolean
 }
 
+const MAX_STRING_OUTPUT_CACHE_LEN = 65_536
+
+const settledTraceByObjectOutputCache = new WeakMap<
+  object,
+  WeakMap<object, Map<SubagentCardToolName, DecodedSubagentTrace>>
+>()
+const settledTraceByPrimitiveOutputCache = new WeakMap<object, Map<string, DecodedSubagentTrace>>()
+const inputDescriptionCache = new WeakMap<object, Map<string, SubagentInputDescription>>()
+
+let lastPartialAgentsScan: {
+  readonly rawPrefix: string
+  readonly closedEntries: readonly DecodedSubagentEntry[]
+  readonly nextScanIndex: number
+} | null = null
+
+function isObjectWeakKey<T>(value: T): value is T & object {
+  if (!value) return false
+  return Array.isArray(value) || Object.prototype.toString.call(value) === '[object Object]'
+}
+
+function getPrimitiveOutputCacheKey<T>(
+  toolName: SubagentCardToolName,
+  rawOutput: T
+): string | null {
+  if (rawOutput === undefined) return `${toolName}\0u`
+  if (rawOutput === null) return `${toolName}\0n`
+  if (Object.prototype.toString.call(rawOutput) === '[object String]') {
+    const str = String(rawOutput)
+    if (str.length <= MAX_STRING_OUTPUT_CACHE_LEN) {
+      return `${toolName}\0s:${str}`
+    }
+  }
+  return null
+}
+
 function isSubagentCardTool(toolName: string): toolName is SubagentCardToolName {
   return SUBAGENT_CARD_TOOL_NAMES.has(toolName)
 }
@@ -359,13 +394,21 @@ function extractFieldsFromPartialObjectChunk(chunk: string): DecodedSubagentEntr
 }
 
 function extractPartialAgentsFromJsonString(raw: string): readonly DecodedSubagentEntry[] {
-  const entries: DecodedSubagentEntry[] = []
+  const canResumePrefix =
+    lastPartialAgentsScan !== null &&
+    lastPartialAgentsScan.rawPrefix.length > 0 &&
+    raw.startsWith(lastPartialAgentsScan.rawPrefix)
+
+  const closedEntries: DecodedSubagentEntry[] = canResumePrefix
+    ? [...lastPartialAgentsScan!.closedEntries]
+    : []
+  let scanStart = canResumePrefix ? lastPartialAgentsScan!.nextScanIndex : 0
   let inString = false
   let escaped = false
   let objectDepth = 0
   let chunkStart = -1
 
-  for (let index = 0; index < raw.length; index += 1) {
+  for (let index = scanStart; index < raw.length; index += 1) {
     const ch = raw.charAt(index)
     if (inString) {
       if (escaped) {
@@ -388,18 +431,29 @@ function extractPartialAgentsFromJsonString(raw: string): readonly DecodedSubage
       objectDepth -= 1
       if (objectDepth === 0 && chunkStart >= 0) {
         const entry = extractFieldsFromPartialObjectChunk(raw.slice(chunkStart, index + 1))
-        if (entry) entries.push(entry)
+        if (entry) closedEntries.push(entry)
         chunkStart = -1
+        scanStart = index + 1
       }
+    }
+  }
+
+  if (scanStart > 0) {
+    lastPartialAgentsScan = {
+      rawPrefix: raw.slice(0, scanStart),
+      closedEntries: Object.freeze([...closedEntries]),
+      nextScanIndex: scanStart
     }
   }
 
   if (objectDepth > 0 && chunkStart >= 0) {
     const trailing = extractFieldsFromPartialObjectChunk(raw.slice(chunkStart))
-    if (trailing) entries.push(trailing)
+    if (trailing) {
+      return [...closedEntries, trailing]
+    }
   }
 
-  return entries
+  return closedEntries
 }
 
 type StreamingSpawnDecodeResult = {
@@ -570,7 +624,7 @@ function mergeSpawnEntriesWithRuns(
   return merged
 }
 
-function decodeSubagentTrace<TInput, TOutput>(
+function decodeSubagentTraceUncached<TInput, TOutput>(
   toolName: SubagentCardToolName,
   rawInput: TInput,
   rawOutput: TOutput,
@@ -759,7 +813,53 @@ function decodeSubagentTrace<TInput, TOutput>(
   }
 }
 
-function describeSubagentToolInput<TInput>(
+function decodeSubagentTrace<TInput, TOutput>(
+  toolName: SubagentCardToolName,
+  rawInput: TInput,
+  rawOutput: TOutput,
+  options?: DecodeSubagentTraceOptions
+): DecodedSubagentTrace {
+  if (!options?.isStreamingInput && isObjectWeakKey(rawInput)) {
+    if (isObjectWeakKey(rawOutput)) {
+      let byOutput = settledTraceByObjectOutputCache.get(rawInput)
+      const byTool = byOutput?.get(rawOutput)
+      const cached = byTool?.get(toolName)
+      if (cached) return cached
+
+      const computed = decodeSubagentTraceUncached(toolName, rawInput, rawOutput, options)
+      if (!byOutput) {
+        byOutput = new WeakMap()
+        settledTraceByObjectOutputCache.set(rawInput, byOutput)
+      }
+      let nextByTool = byOutput.get(rawOutput)
+      if (!nextByTool) {
+        nextByTool = new Map()
+        byOutput.set(rawOutput, nextByTool)
+      }
+      nextByTool.set(toolName, computed)
+      return computed
+    }
+
+    const primitiveKey = getPrimitiveOutputCacheKey(toolName, rawOutput)
+    if (primitiveKey !== null) {
+      let byKey = settledTraceByPrimitiveOutputCache.get(rawInput)
+      const cached = byKey?.get(primitiveKey)
+      if (cached) return cached
+
+      const computed = decodeSubagentTraceUncached(toolName, rawInput, rawOutput, options)
+      if (!byKey) {
+        byKey = new Map()
+        settledTraceByPrimitiveOutputCache.set(rawInput, byKey)
+      }
+      byKey.set(primitiveKey, computed)
+      return computed
+    }
+  }
+
+  return decodeSubagentTraceUncached(toolName, rawInput, rawOutput, options)
+}
+
+function describeSubagentToolInputUncached<TInput>(
   toolName: string,
   rawInput: TInput
 ): SubagentInputDescription {
@@ -815,6 +915,26 @@ function describeSubagentToolInput<TInput>(
   }
 
   return { detail: null }
+}
+
+function describeSubagentToolInput<TInput>(
+  toolName: string,
+  rawInput: TInput
+): SubagentInputDescription {
+  if (isObjectWeakKey(rawInput)) {
+    let byTool = inputDescriptionCache.get(rawInput)
+    const cached = byTool?.get(toolName)
+    if (cached) return cached
+
+    const computed = describeSubagentToolInputUncached(toolName, rawInput)
+    if (!byTool) {
+      byTool = new Map()
+      inputDescriptionCache.set(rawInput, byTool)
+    }
+    byTool.set(toolName, computed)
+    return computed
+  }
+  return describeSubagentToolInputUncached(toolName, rawInput)
 }
 
 export {
