@@ -149,15 +149,17 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 任务结束即释放并发名额。可选的[轮次预算](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)统一统计批量、嵌套与 Code Mode 的启动和续跑。向运行中的子代理发送引导不占启动次数。上报 token 或连续失败次数达到配置上限后停止新派发。[运行器](../../packages/coding-agent/src/agents/orchestration/runner.ts)在下一次模型请求前保存每组完整工具调用与返回。
 
-在 **Settings → Agents** 中，未保存偏好的新聊天默认开启 **Automatic delegation**。已保存的关闭设置继续生效。交互式子代理默认在验证工作完成后结束，由宿主执行用户配置的子代理限额和 token 预算。较长的任务可能消耗更多 token。恢复任务时按当前策略开始新分派。累计用量包括之前的尝试和最后一步无工具报告。
+在 **Settings → Agents** 中，未保存偏好的新聊天默认开启 **Automatic delegation**。已保存的关闭设置继续生效。交互式子代理通常在返回报告时结束，父代理负责核对整合后的结果。较长的任务可能消耗更多 token。托管任务恢复时，按宿主当前策略重新计算步数、工具调用次数和活动时间上限，调高限额也会生效。已保存的访问和审批限制仍然有效。累计步数包括之前的尝试和最后一步无工具报告。
 
-**Worker limits** 可分别限制每轮启动次数、Coder 的步数与工具调用次数、只读角色的步数与工具调用次数以及活动时间。四个开关默认关闭，升级时保留自定义的只读角色步数及活动时间限制。关闭开关会保留已保存的数值。开启后，每轮启动和恢复合计可设为 1–500 次。两个步数开关共用已保存的步数限制（默认 24 步，最多 64 步），并应用各角色的工具调用上限。Coder 最多调用 64 次工具。内置只读角色最多 12 步（Planner 为 10 步）。活动时间初始值为 600 秒，最多可调至 1,800 秒，内置只读角色最多 300 秒。等待审批时暂停计时。自动报告仍独立限制为最多 2 个子代理、5 步、120 秒。
+**Worker limits** 可分别限制每轮启动次数、Coder 的步数与工具调用次数、只读角色的步数与工具调用次数以及活动时间。四个开关默认关闭。关闭开关会保留已保存的数值。开启后，每轮启动和恢复合计可设为 1–500 次。两个步数开关共用已保存的步数限制（默认 24 步，最多 200 步），并应用各角色的工具调用上限。Coder 最多调用 64 次工具。内置只读角色最多 12 步（Planner 为 10 步）。活动时间默认 600 秒，最多可调至 14,400 秒，内置只读角色最多 300 秒。等待审批或父代理答复时暂停计时。自动报告仍独立限制为最多 2 个子代理、5 步、120 秒。
 
 [任务图](../../packages/protocol/src/types/task-graph.ts)用 `readyNodeIds` 展示计划就绪项，用 [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/task-graph-tool.ts) 展示无人值守候选项。验收条件、范围、尝试或依赖变化时，相关下游旧证据失效。宿主没有可信的节点凭证验证器时，只有无前置条件的待办可进入无人值守候选。交互分派仍由主代理决定，更新任务图本身不会启动工作者。
 
 #### 启动和等待一批任务
 
 `SpawnAgent` 并行运行 `agents` 中的任务，通常一次返回整批结果。各项分别指定角色、任务和可选的 `ownedPaths`。[输入模式](../../packages/protocol/src/schemas/subagent.ts)也接受单个 `task`。父代理有独立工作可做时可设置 `background: true`。仅当用户明确要求提前返回时才设置 `detached: true`。桌面聊天管理步数和时长限额，忽略旧模型请求中的这两项限制。程序化调用时仍可显式指定限额。
+
+让每个 coder 负责一项改动，使用项目已有命令做针对性验证。即使父代理在等待，前台并行任务仍可能争用构建目录。遇到冲突时协调构建顺序。性能对比由父代理使用同一套基准程序和输入统一执行。各子代理只清理自己创建的临时文件。
 
 在下面的批次中，verifier 能在 explorer 结束调查之前接收其发现。
 
@@ -205,7 +207,9 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 异步审查结束后，协调器再次检查取消信号、回合配额和共享并发槽位，再统一预留整批任务。ID 冲突时释放本批已取得的槽位。若有工作者建档失败，只退还失败成员的配额。关停时停止准入，先等待建档中的工作者完成注册或退出，再等待已注册的工作者结束。
 
-[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)扣除等待审批的时间，达到 80% 时警告，触及上限时可请求一次禁用工具的最终答复。`partial_budget` 保留部分结果供审核或恢复。
+[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。任一限额用到 80%，或只剩一步或一次工具调用时，[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)会在每个仍可使用工具的步骤刷新剩余额度。提醒不会写入保存的历史。达到活动时间上限或收到明确的收尾请求后，系统会阻止启动新调用，包括队列中的调用和 `RunCode` 内部调用。子代理可在剩余宽限时间内完成已经开始的调用并提交一次无工具报告。
+
+父代理需要检查每个已结算任务的 `state`，包括 `WaitAgents.completed` 中的条目。`partial_budget` 表示工作尚未完成，`error` 会标明触发的限额或明确的收尾请求。[子代理工具调度器](../../packages/coding-agent/src/agents/orchestration/child-dispatch.ts)分别记录每项任务成功执行的文件编辑，并提醒有 Bash 工具的子代理进行验证。若最后一次编辑后未观察到成功的[可识别验证命令](../../packages/coding-agent/src/extensions/builtin/verification-command.ts)，中断详情会指出这一缺口。命令成功本身无法证明测试覆盖范围。应尊重明确的停止要求。对仍获授权的未完工作，先核对当前文件，再由父代理补验或通过 `SendAgent` 续派给原子代理。
 
 只读角色包括 explorer、planner、verifier 和 adversary。可写的 coder 通常直接编辑共享工作区。给并发写入者指定互不重叠的 `ownedPaths`，为各自的范围获取文件租约。启用工作树池后，写入范围冲突的任务可转入隔离工作树，等待手动审查。显式指定 `isolationMode: "worktree"` 需要 `ownedPaths`。[隔离子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)通过[补丁事务](../../packages/coding-agent/src/agents/isolation/patch-transaction/)自动合并。手动合并时，任务停留在 `waiting_merge` 等待[审查](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts)。
 
