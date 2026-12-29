@@ -210,8 +210,8 @@ function delegationGuidance(
       Boolean(context?.writableWorkers) &&
       (!context?.workerRoles || context.workerRoles.includes('coder'))
     lines.push(
-      `Use ${spawn} with agents: [{ role, task, title? }] (or agents: [...] for parallel work). Give each worker a distinct scope and acceptance check. Foreground batches normally return results directly. Check each run state and retry only unstarted zero-based indexes in launchErrors.`,
-      'Pass required report fields to each worker. Count delegation from the main agent at depth 0 and use the returned delegationDepth to check any nested handoff.',
+      `Use ${spawn} with agents: [{ role, task, title? }] (or agents: [...] for parallel work). Give each worker one deliverable, a distinct scope and a focused acceptance check. Foreground batches normally return results directly. Check each run state and retry only unstarted zero-based indexes in launchErrors.`,
+      'Request only essential report fields. Count the main agent at depth 0 and check nested handoffs against delegationDepth.',
       'Resolve conflicting evidence, verify the integrated result against the latest user request and report remaining gaps. Check each affected output of the existing interface, including fields the tests do not exercise.'
     )
     if (context?.workerRoles?.length) {
@@ -239,7 +239,8 @@ function delegationGuidance(
       )
     if (allowCoder) {
       lines.push(
-        'Coder workers edit the shared local workspace directly by default (immediate edits, no merge step). For concurrent coder workers, provide disjoint ownedPaths (workspace-relative) to guard scopes, or set isolationMode: "worktree" (with mergePolicy: "manual" or verifyCommand) when isolated patch review is desired; Mico manages isolated worktrees automatically (even in non-git workspaces, applying .worktreeinclude while excluding .env) so never create git worktrees manually in Bash. Keep shared interfaces with one owner and verify the integrated result.'
+        'Coders edit the shared local workspace directly by default. Give concurrent writers disjoint ownedPaths relative to the workspace and keep shared interfaces with one owner. For isolation use isolationMode: "worktree" with mergePolicy: "manual" or verifyCommand. Mico manages worktrees even outside Git, applying .worktreeinclude while excluding .env, so never create git worktrees manually in Bash.',
+        'Point coders to existing build and test commands. Check whether workarounds in source comments still apply. Coordinate shared builds on observed contention. For requested performance comparisons, run the same benchmark harness yourself with identical inputs.'
       )
     } else if (canEdit) {
       lines.push(
@@ -270,6 +271,12 @@ function delegationGuidance(
         )
       }
     }
+  }
+  if (names.has('SpawnAgent') || names.has('WaitAgents') || names.has('SendAgent')) {
+    const next = names.has('SendAgent') ? 'resume the same runId or take over' : 'take over'
+    lines.push(
+      `partial_budget means unfinished work. Honor explicit stops. If work remains authorized under current approval and sandbox rules, inspect current files first. Then ${next} to finish the task and verify the latest changes.`
+    )
   }
   if (names.has('WaitAgents')) {
     const targets = managed && !bridge ? '{} or runIds' : 'runIds from runs[].runId'

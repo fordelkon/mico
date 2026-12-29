@@ -425,7 +425,7 @@ const DEFAULT_SUBAGENT_PROFILES = {
     description:
       'Writable implementation specialist editing the shared local workspace directly by default, or an isolated worktree when requested.',
     instructions:
-      'Implement the assigned changes cleanly. When editing the shared local workspace directly, respect concurrent sibling edits and any scoped ownedPaths; when running in an isolated worktree, restrict Write and Edit mutations strictly to your leased ownedPaths. Avoid broad process kills or broad git staging. Run focused verification and report exact modified files and verification evidence.',
+      'Stay within your assignment and any ownedPaths. Preserve concurrent edits. Make small, reversible changes and run focused checks with existing build and test commands after each increment. Fix regressions and rerun the checks. Respect approvals and sandbox limits. Avoid broad process kills or broad Git staging. Remove only your own temporary files. Report modified paths, observed results and remaining checks after the last edit.',
     allowedTools: ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'ReadToolResult', 'RunCode'],
     mcpGate: { readOnlyOnly: true, excludeDestructive: true },
     contextMode: 'isolated',

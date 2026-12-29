@@ -418,7 +418,8 @@ describe('buildSystemPrompt', () => {
       expect(prompt).toContain('Proactively delegate independent investigations')
       expect(prompt).toContain('At most 2 worker starts')
       expect(prompt).toContain('foreground workers only')
-      expect(prompt).not.toMatch(/WaitAgents|SendAgent|StopAgent|ownedPaths/)
+      expect(prompt).toContain('partial_budget means unfinished work')
+      expect(prompt).not.toMatch(/WaitAgents|SendAgent|StopAgent|ownedPaths|resume the same runId/)
       const explicit = buildSystemPrompt({
         preset,
         tools,
@@ -439,7 +440,7 @@ describe('buildSystemPrompt', () => {
     const local = buildSystemPrompt({ tools, codeMode: { workerRoles: ['explorer'] } })
     expect(local).toContain('Apply authorized edits yourself')
     const readonly = buildSystemPrompt({ tools, codeMode: { parentReadOnly: true } })
-    expect(readonly).not.toMatch(/disjoint ownedPaths|Apply authorized edits yourself/)
+    expect(readonly).not.toMatch(/disjoint ownedPaths|Apply authorized edits yourself|benchmark/)
     const bridge = buildSystemPrompt({
       tools: [{ name: 'RunCode' }],
       codeMode: {
@@ -636,20 +637,29 @@ describe('buildSystemPrompt', () => {
   })
 
   it.each(['direct', 'code-only'] as const)(
-    'user coordinates workers when using %s tools, then the prompt scopes sharing and distinguishes answers from steering',
+    'user delegates edits when using %s tools, then the prompt covers coordination and recovery',
     (mode) => {
-      const operations = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent']
+      const operations = ['Edit', 'SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent']
       const bridge = mode === 'code-only'
       const prompt = buildSystemPrompt({
         tools: (bridge ? ['RunCode'] : operations).map((name) => ({ name })),
         codeMode: {
           managedDelegation: true,
           coordination: true,
+          writableWorkers: true,
           delegationMode: 'explicit',
           ...(bridge && { loadout: 'code-only', hasAgents: true, codeModeAgentTools: operations })
         }
       })
       expect(prompt).toContain('only when the user explicitly requests')
+      expect(prompt).toContain('one deliverable')
+      expect(prompt).toContain('existing build and test commands')
+      expect(prompt).toContain('observed contention')
+      expect(prompt).toContain('same benchmark harness')
+      expect(prompt).toContain('partial_budget means unfinished work')
+      expect(prompt).toContain('resume the same runId or take over')
+      expect(prompt).toContain('Honor explicit stops')
+      expect(prompt).toContain('current approval and sandbox rules')
       expect(prompt).toContain('shareFrom: [key]')
       expect(prompt).toContain('Keep independent reviewers isolated')
       expect(prompt).toContain('verify the integrated result')
