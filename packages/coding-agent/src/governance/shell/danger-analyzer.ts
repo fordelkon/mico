@@ -206,6 +206,159 @@ function checkDestructiveFind(args: readonly ShellWord[]): BashCommandIntentResu
   return undefined
 }
 
+const GIT_TRANSPORT_RCE_SUBCOMMANDS = new Set<string>([
+  'clone',
+  'fetch',
+  'pull',
+  'push',
+  'ls-remote',
+  'archive'
+])
+
+const GIT_CONFIG_QUERY_FLAGS = new Set<string>([
+  '--get',
+  '--get-all',
+  '--get-regexp',
+  '--get-urlmatch',
+  '--get-color',
+  '--get-colorbool',
+  '--list',
+  '-l'
+])
+
+const GIT_CONFIG_MUTATION_FLAGS = new Set<string>([
+  '--add',
+  '--replace-all',
+  '--unset',
+  '--unset-all'
+])
+
+const GIT_CONFIG_VALUE_FLAGS = new Set<string>([
+  '-f',
+  '--file',
+  '--blob',
+  '--type',
+  '--default',
+  '--value',
+  '--comment',
+  '--url'
+])
+
+function checkHijackingGit(parsed: ParsedGitCommand): BashCommandIntentResult | undefined {
+  const { subcommand, subArgs } = parsed
+  if (!subcommand) return undefined
+
+  if (GIT_TRANSPORT_RCE_SUBCOMMANDS.has(subcommand)) {
+    for (const arg of subArgs) {
+      const v = arg.value
+      if (v === '--') break
+      if (
+        v === '--upload-pack' ||
+        v.startsWith('--upload-pack=') ||
+        v === '--receive-pack' ||
+        v.startsWith('--receive-pack=') ||
+        v === '--exec' ||
+        v.startsWith('--exec=')
+      ) {
+        const flagName = v.split('=')[0]
+        return buildDangerResult(
+          'env_binary_hijack',
+          `Overrides Git transport executable via ${flagName}, which can execute arbitrary commands.`,
+          'Run the Git transport command without overriding --upload-pack, --receive-pack, or --exec.'
+        )
+      }
+    }
+  }
+
+  if (subcommand === 'config') {
+    let hasQueryFlag = false
+    let hasShowOriginFlag = false
+    let hasMutationFlag = false
+    let hasReadVerb = false
+    let hasMutationVerb = false
+    let sawSubVerb = false
+    let endOfOptions = false
+    const positionals: string[] = []
+
+    for (let i = 0; i < subArgs.length; i += 1) {
+      const v = subArgs[i].value
+      if (!endOfOptions && v === '--') {
+        endOfOptions = true
+        continue
+      }
+      if (!endOfOptions && v.startsWith('-')) {
+        if (GIT_CONFIG_QUERY_FLAGS.has(v)) {
+          hasQueryFlag = true
+          continue
+        }
+        if (v === '--show-origin' || v === '--show-scope') {
+          hasShowOriginFlag = true
+          continue
+        }
+        if (GIT_CONFIG_MUTATION_FLAGS.has(v)) {
+          hasMutationFlag = true
+          continue
+        }
+        if (GIT_CONFIG_VALUE_FLAGS.has(v)) {
+          i += 1
+          continue
+        }
+        continue
+      }
+      // Git 2.46+ subcommand verbs (`git config set|unset|get|list ...`) precede key/value.
+      if (!endOfOptions && !sawSubVerb && positionals.length === 0) {
+        if (v === 'set' || v === 'unset') {
+          hasMutationVerb = true
+          sawSubVerb = true
+          continue
+        }
+        if (v === 'get' || v === 'list') {
+          hasReadVerb = true
+          sawSubVerb = true
+          continue
+        }
+      }
+      positionals.push(v)
+    }
+
+    const isReadOnlyQuery =
+      !hasMutationFlag &&
+      !hasMutationVerb &&
+      (hasQueryFlag || hasReadVerb || (hasShowOriginFlag && positionals.length <= 1))
+
+    if (!isReadOnlyQuery && positionals.length > 0) {
+      const key = positionals[0]
+      const val = positionals[1] ?? ''
+      const badKey = isDangerousGitConfigEntry(`${key}=${val}`)
+      if (badKey) {
+        return buildDangerResult(
+          'env_binary_hijack',
+          `Modifies execution-hijacking Git configuration key ${badKey} via git config.`,
+          'Avoid modifying hook, pager, editor, sshCommand, fsmonitor, filter, merge driver, credential.helper, or shell alias Git config entries.'
+        )
+      }
+    }
+  }
+
+  return undefined
+}
+
+function isBulkDestructiveGitRmTarget(target: string): boolean {
+  if (!target) return false
+  const normalized = target.replace(/\/+$/, '')
+  if (
+    normalized === '.' ||
+    normalized === '*' ||
+    normalized === './*' ||
+    normalized === '..' ||
+    normalized.startsWith('../')
+  ) {
+    return true
+  }
+  const segments = normalized.split(/[\\/]/).filter(Boolean)
+  return segments.some((segment) => segment === '.git' || segment === '..')
+}
+
 function checkDestructiveGit(parsed: ParsedGitCommand): BashCommandIntentResult | undefined {
   const { subcommand, subArgs } = parsed
   if (!subcommand) return undefined
@@ -346,6 +499,39 @@ function checkDestructiveGit(parsed: ParsedGitCommand): BashCommandIntentResult 
         'destructive_git_history',
         'Runs `git stash clear`, permanently erasing every saved stash entry.',
         'Inspect entries with `git stash list` and drop only verified entries individually.'
+      )
+    }
+    return undefined
+  }
+
+  if (subcommand === 'rm') {
+    let hasRecursive = false
+    let endOfOptions = false
+    const targets: string[] = []
+
+    for (let i = 0; i < subArgs.length; i += 1) {
+      const v = subArgs[i].value
+      if (!endOfOptions && v === '--') {
+        endOfOptions = true
+        continue
+      }
+      if (!endOfOptions && v.startsWith('-')) {
+        if (v === '-r' || (/^-[A-Za-z]+$/.test(v) && v.slice(1).includes('r'))) {
+          hasRecursive = true
+        }
+        if (v === '--pathspec-from-file') {
+          i += 1
+        }
+        continue
+      }
+      targets.push(v)
+    }
+
+    if (hasRecursive && targets.some(isBulkDestructiveGitRmTarget)) {
+      return buildDangerResult(
+        'destructive_git_history',
+        'Runs recursive `git rm` on workspace root, wildcard, parent traversal, or `.git` targets.',
+        'Target a specific file or subdirectory explicitly (for example: `git rm src/old-file.ts`).'
       )
     }
     return undefined
@@ -493,7 +679,8 @@ function detectDangerousProgram(
         }
       }
 
-      // 2b & 4. Git config hijack (`git -c core.sshCommand=...`) and destructive git history.
+      // 2b & 4. Git config/transport hijack (`git -c core.sshCommand=...`, `git config core.hooksPath ...`,
+      // `--upload-pack`/`--receive-pack`/`--exec`) and destructive git history.
       if (unwrapped.program === 'git') {
         const parsedGit = parseGitCommand(unwrapped.args)
         for (const entry of parsedGit.configEntries) {
@@ -506,6 +693,8 @@ function detectDangerousProgram(
             )
           }
         }
+        const gitHijack = checkHijackingGit(parsedGit)
+        if (gitHijack) envHijackHit ??= gitHijack
         const gitDanger = checkDestructiveGit(parsedGit)
         if (gitDanger) gitHistoryHit ??= gitDanger
       }

@@ -5,6 +5,17 @@ type ActiveBashSandbox = OsSandboxBackend
 
 type BashCommandIntent = 'read_only' | 'workspace_verify' | 'standard' | 'dangerous'
 
+/**
+ * Scoped Git repository write access required by an approved pure-Git command
+ * inside a `workspace-write` OS sandbox:
+ * - `'none'`: `.git` stays completely read-only inside the sandbox.
+ * - `'metadata'`: allows writing repository Git metadata (`.git/index`, `objects`, `refs`,
+ *   `HEAD`, `logs`) while keeping `.git/hooks`, `.git/config`, and all other Tier-0 paths locked.
+ * - `'config'`: additionally allows writing `.git/config` (and initializing `.git`) while
+ *   keeping `.git/hooks` and all other Tier-0 paths locked.
+ */
+type GitWriteScope = 'none' | 'metadata' | 'config'
+
 type BashCommandClassification = {
   intent: BashCommandIntent
   riskNotice?: string
@@ -12,6 +23,11 @@ type BashCommandClassification = {
 }
 
 type ToolInput = JsonObject
+
+/** Authorized execution privileges granted by `ToolRegistry` strictly after permission checks pass. */
+type ToolExecutionGrant = {
+  readonly gitWriteAccess?: GitWriteScope
+}
 
 /** Effects derived from schema-validated input, independent of provider tool names. */
 type ToolOperation =
@@ -23,6 +39,8 @@ type ToolOperation =
       intent?: BashCommandIntent
       riskNotice?: string
       requiresSandboxForAutoApproval?: boolean
+      gitWriteScope?: GitWriteScope
+      gitRemote?: boolean
     }
   | { kind: 'mcp'; server: NonNullable<ToolPermissionData['mcp']>; schemaDigest?: string }
   | { kind: 'memory-write'; scope: 'user' | 'project' }
@@ -33,6 +51,8 @@ export type {
   ActiveBashSandbox,
   BashCommandClassification,
   BashCommandIntent,
+  GitWriteScope,
+  ToolExecutionGrant,
   ToolInput,
   ToolOperation
 }

@@ -52,7 +52,15 @@ const BASH_GIT_READ_SUBCOMMANDS = new Set([
   'cat-file',
   'rev-list',
   'diff-tree',
-  'name-rev'
+  'name-rev',
+  'check-ignore',
+  'count-objects',
+  'diff-index',
+  'diff-files',
+  'for-each-ref',
+  'show-ref',
+  'show-branch',
+  'whatchanged'
 ])
 const SAFE_VERIFY_PIPE_FILTERS = new Set([
   'head',

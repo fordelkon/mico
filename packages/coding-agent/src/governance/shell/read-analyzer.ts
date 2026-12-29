@@ -517,25 +517,102 @@ function isSafeReadOnlyGitConfig(subArgs: readonly ShellWord[]): boolean {
   return true
 }
 
-function isSafeReadOnlyGitCommand(parsedGit: ParsedGitCommand): boolean {
-  if (parsedGit.hasGlobalDirOrConfigOverride || parsedGit.subcommand === undefined) {
-    return false
+const GIT_SYMBOLIC_REF_READ_FLAGS = new Set<string>([
+  '-q',
+  '--quiet',
+  '--no-quiet',
+  '--short',
+  '--no-short',
+  '--recurse',
+  '--no-recurse'
+])
+
+function isSafeReadOnlyGitStash(subArgs: readonly ShellWord[]): boolean {
+  const action = subArgs[0]?.value
+  return action === 'list' || action === 'show'
+}
+
+function isSafeReadOnlyGitWorktree(subArgs: readonly ShellWord[]): boolean {
+  return subArgs[0]?.value === 'list'
+}
+
+function isSafeReadOnlyGitSubmodule(subArgs: readonly ShellWord[]): boolean {
+  let cursor = 0
+  while (
+    cursor < subArgs.length &&
+    (subArgs[cursor].value === '--quiet' || subArgs[cursor].value === '-q')
+  ) {
+    cursor += 1
   }
-  const sub = parsedGit.subcommand
-  if (BASH_GIT_READ_SUBCOMMANDS.has(sub)) return true
-  if (sub === 'reflog') {
+  return subArgs[cursor]?.value === 'status'
+}
+
+function isSafeReadOnlyGitNotes(subArgs: readonly ShellWord[]): boolean {
+  let cursor = 0
+  while (cursor < subArgs.length) {
+    const v = subArgs[cursor].value
+    if (v === '--ref') {
+      if (cursor + 1 >= subArgs.length) return false
+      cursor += 2
+      continue
+    }
+    if (v.startsWith('--ref=') || v === '--no-ref') {
+      cursor += 1
+      continue
+    }
+    break
+  }
+  const action = subArgs[cursor]?.value
+  return action === undefined || action === 'list' || action === 'show'
+}
+
+function isSafeReadOnlyGitSymbolicRef(subArgs: readonly ShellWord[]): boolean {
+  let positionalCount = 0
+  let endOfOptions = false
+
+  for (const arg of subArgs) {
+    const v = arg.value
+    if (!endOfOptions && v === '--') {
+      endOfOptions = true
+      continue
+    }
+    if (!endOfOptions && v.startsWith('-')) {
+      if (!GIT_SYMBOLIC_REF_READ_FLAGS.has(v)) return false
+      continue
+    }
+    positionalCount += 1
+    if (positionalCount > 1) return false
+  }
+  return true
+}
+
+function isSafeReadOnlyGitSubcommand(subcommand: string, subArgs: readonly ShellWord[]): boolean {
+  if (BASH_GIT_READ_SUBCOMMANDS.has(subcommand)) return true
+  if (subcommand === 'reflog') {
     // An omitted action defaults to show. Keep new mutation verbs out of the read path.
-    const action = parsedGit.subArgs.find(
+    const action = subArgs.find(
       (arg, index, args) =>
         !arg.value.startsWith('-') && !(args[index - 1]?.value === '-n' && /^\d+$/.test(arg.value))
     )?.value
     return action === undefined || ['show', 'list', 'exists', 'HEAD'].includes(action)
   }
-  if (sub === 'branch') return isSafeReadOnlyGitBranch(parsedGit.subArgs)
-  if (sub === 'tag') return isSafeReadOnlyGitTag(parsedGit.subArgs)
-  if (sub === 'remote') return isSafeReadOnlyGitRemote(parsedGit.subArgs)
-  if (sub === 'config') return isSafeReadOnlyGitConfig(parsedGit.subArgs)
+  if (subcommand === 'branch') return isSafeReadOnlyGitBranch(subArgs)
+  if (subcommand === 'tag') return isSafeReadOnlyGitTag(subArgs)
+  if (subcommand === 'remote') return isSafeReadOnlyGitRemote(subArgs)
+  if (subcommand === 'config') return isSafeReadOnlyGitConfig(subArgs)
+  if (subcommand === 'stash') return isSafeReadOnlyGitStash(subArgs)
+  if (subcommand === 'worktree') return isSafeReadOnlyGitWorktree(subArgs)
+  if (subcommand === 'submodule') return isSafeReadOnlyGitSubmodule(subArgs)
+  if (subcommand === 'notes') return isSafeReadOnlyGitNotes(subArgs)
+  if (subcommand === 'symbolic-ref') return isSafeReadOnlyGitSymbolicRef(subArgs)
   return false
+}
+
+function isSafeReadOnlyGitCommand(parsedGit: ParsedGitCommand): boolean {
+  if (parsedGit.hasGlobalDirOrConfigOverride || parsedGit.subcommand === undefined) {
+    return false
+  }
+  return isSafeReadOnlyGitSubcommand(parsedGit.subcommand, parsedGit.subArgs)
 }
 
 function isReadOnlyPipeline(pipeline: ShellPipeline): boolean {
@@ -667,6 +744,8 @@ export {
   hasDisallowedReadSegmentFlag,
   isReadOnlyPipeline,
   isReadOnlyProgram,
+  isSafeReadOnlyGitCommand,
+  isSafeReadOnlyGitSubcommand,
   isSafeReadOnlySearchCommand,
   isZeroLocalReadBashCommand,
   targetsSensitiveReadPath

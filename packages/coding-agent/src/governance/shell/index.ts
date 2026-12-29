@@ -1,3 +1,4 @@
+export { analyzeGitCommandAccess, isSafeLiteralHeredocCatSubstitution } from './git-analyzer'
 export { classifyBashCommandIntent, isReadOnlyBashCommand } from './intent-classifier'
 export { extractBashNetworkDirection } from './network-direction'
 export { parseShellProgram } from './parser'
@@ -14,6 +15,8 @@ export type {
   BashCommandIntent,
   BashCommandIntentResult,
   BashNetworkDirection,
+  GitCommandAnalysis,
+  GitWriteScope,
   ShellAssignment,
   ShellListOperator,
   ShellProgram,

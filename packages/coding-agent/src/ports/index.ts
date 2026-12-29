@@ -69,6 +69,8 @@ export type {
   ActiveBashSandbox,
   BashCommandClassification,
   BashCommandIntent,
+  GitWriteScope,
+  ToolExecutionGrant,
   ToolInput,
   ToolOperation
 } from './tool-contract'

@@ -1,4 +1,21 @@
-import type { BashCommandClassification, BashCommandIntent } from '../../ports/tool-contract'
+import type {
+  BashCommandClassification,
+  BashCommandIntent,
+  GitWriteScope
+} from '../../ports/tool-contract'
+
+type GitCommandAnalysis = {
+  /** True iff every executable pipeline in the command is pure Git (plus harmless read-only pipes / literal single-quoted heredoc data inputs). */
+  readonly isPureGitCommand: boolean
+  /** Minimum scoped `.git` write access needed in a `workspace-write` OS sandbox (`'none' | 'metadata' | 'config'`). */
+  readonly writeScope: GitWriteScope
+  /** True when any Git command in the program contacts a remote repository (`push`, `pull`, `fetch`, `clone`, `ls-remote`, `send-email`, `submodule` add/update/init). */
+  readonly isRemote: boolean
+  /** True when any Git command uses an external path override (`--git-dir`, `--work-tree`, or `-C <non-dot>`). */
+  readonly hasPathOverride: boolean
+  /** Recognized Git subcommands in execution order (lowercased). */
+  readonly subcommands: readonly string[]
+}
 
 type BashCommandIntentResult = BashCommandClassification & {
   requiresSandboxForAutoApproval?: boolean
@@ -84,6 +101,8 @@ export {
   type BashCommandIntent,
   type BashCommandIntentResult,
   type BashNetworkDirection,
+  type GitCommandAnalysis,
+  type GitWriteScope,
   type ParsedGitCommand,
   type ShellAssignment,
   type ShellListOperator,
