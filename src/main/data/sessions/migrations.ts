@@ -17,6 +17,7 @@ type SessionMigrationId =
   | '0011_subagent_notices'
   | '0012_subagent_parent_wait'
   | '0013_subagent_workspace_and_task_nodes'
+  | '0014_subagent_assignments'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -1465,6 +1466,37 @@ const sessionMigrations: readonly SessionMigration[] = [
         }
       ])
     }
+  },
+  {
+    id: '0014_subagent_assignments',
+    // Keep historical runs unassigned and replace only the constrained columns, preserving CAS triggers.
+    sql: `
+      ALTER TABLE subagent_runs ADD COLUMN assignment_id TEXT;
+      DROP INDEX subagent_runs_active;
+      ALTER TABLE subagent_runs RENAME COLUMN state TO previous_state;
+      ALTER TABLE subagent_runs ADD COLUMN state TEXT NOT NULL DEFAULT 'queued' CHECK(state IN (
+        'queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up', 'needs_decision',
+        'partial_budget', 'waiting_merge', 'completed', 'failed', 'timeout', 'aborted', 'merged', 'discarded'
+      ));
+      UPDATE subagent_runs SET state = previous_state WHERE previous_state <> 'queued';
+      ALTER TABLE subagent_runs DROP COLUMN previous_state;
+      CREATE INDEX subagent_runs_active ON subagent_runs(session_id, state)
+        WHERE state IN ('queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up', 'waiting_merge');
+
+      ALTER TABLE subagent_events RENAME COLUMN state TO previous_state;
+      ALTER TABLE subagent_events ADD COLUMN state TEXT CHECK(state IS NULL OR state IN (
+        'queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up', 'needs_decision',
+        'partial_budget', 'waiting_merge', 'completed', 'failed', 'timeout', 'aborted', 'merged', 'discarded'
+      ));
+      UPDATE subagent_events SET state = previous_state WHERE previous_state IS NOT NULL;
+      ALTER TABLE subagent_events DROP COLUMN previous_state;
+
+      UPDATE subagent_steering SET status = 'expired'
+        WHERE status = 'pending' AND subagent_run_id IN (
+          SELECT id FROM subagent_runs
+          WHERE state NOT IN ('queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up')
+        );
+    `
   }
 ]
 

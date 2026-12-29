@@ -31,6 +31,7 @@ interface SubagentWorkerHistorySnapshot {
 }
 
 interface SubagentRunProgressUpdate {
+  readonly assignmentId?: string
   readonly state?: SubagentRunState
   readonly approvalMode?: ApprovalMode
   readonly sandboxMode?: SandboxMode
@@ -120,10 +121,14 @@ interface SubagentRunStorePort {
   ): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
   appendEvent(event: SubagentEventRecord): void | Promise<void>
   enqueueSteering(entry: SubagentSteeringEntry): void | Promise<void>
+  /** Apply only messages included in the worker's snapshot. Omit ids to drain the queue. */
   consumePendingSteering(
-    runId: string
+    runId: string,
+    ids?: readonly string[]
   ): readonly SubagentSteeringEntry[] | Promise<readonly SubagentSteeringEntry[]>
   getRun(runId: string): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  /** Check the active branch and, if supplied, the host parent run's session, branch and profile. */
+  canCoordinate?(runId: string, parentRunId?: string): boolean | Promise<boolean>
   getRunsByIds?(
     runIds: readonly string[]
   ): ReadonlyMap<string, SubagentRunRecord> | Promise<ReadonlyMap<string, SubagentRunRecord>>

@@ -26,6 +26,9 @@ const SUBAGENT_CONTEXT_MODES = ['fresh', 'isolated', 'fork'] as const
 const SUBAGENT_ISOLATION_MODES = ['shared-readonly', 'shared-workspace', 'worktree'] as const
 const SUBAGENT_MERGE_MODES = ['auto', 'manual'] as const
 const SUBAGENT_OUTPUT_FORMATS = ['markdown', 'json'] as const
+const SUBAGENT_SEND_INTENTS = ['inform', 'steer', 'ask', 'reply', 'resume'] as const
+const SUBAGENT_MESSAGE_KINDS = ['note', 'finding', 'coordinate', 'question', 'blocked'] as const
+const SUBAGENT_KEY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const ACTIVE_SUBAGENT_RUN_STATES = [
   'queued',
   'running',
@@ -35,6 +38,7 @@ const ACTIVE_SUBAGENT_RUN_STATES = [
 ] as const
 const SUBAGENT_RUN_STATES = [
   ...ACTIVE_SUBAGENT_RUN_STATES,
+  'needs_decision',
   'partial_budget',
   'waiting_merge',
   'completed',
@@ -88,6 +92,8 @@ type SubagentContextMode = (typeof SUBAGENT_CONTEXT_MODES)[number]
 type SubagentIsolationMode = (typeof SUBAGENT_ISOLATION_MODES)[number]
 type SubagentMergeMode = (typeof SUBAGENT_MERGE_MODES)[number]
 type SubagentOutputFormat = (typeof SUBAGENT_OUTPUT_FORMATS)[number]
+type SubagentSendIntent = (typeof SUBAGENT_SEND_INTENTS)[number]
+type SubagentMessageKind = (typeof SUBAGENT_MESSAGE_KINDS)[number]
 type SubagentRunState = (typeof SUBAGENT_RUN_STATES)[number]
 type SubagentWorktreeState = (typeof SUBAGENT_WORKTREE_STATES)[number]
 type SubagentEventKind = (typeof SUBAGENT_EVENT_KINDS)[number]
@@ -173,6 +179,8 @@ type SubagentWorktreeInfo = {
 
 type SubagentRunRecord = {
   runId: string
+  /** Identifies the current assignment within a resumable run. Absent on older records. */
+  assignmentId?: string
   sessionId: string
   parentRunId?: string
   parentToolCallId?: string
@@ -241,6 +249,8 @@ type SubagentStreamEvent =
     }
 
 type SpawnAgentSpec = {
+  key?: string
+  shareFrom?: string[]
   role?: SubagentRoleId
   title?: string
   taskNodeId?: string
@@ -259,6 +269,8 @@ type SpawnAgentSpec = {
 }
 
 type SpawnAgentInput = {
+  key?: string
+  shareFrom?: string[]
   role?: SubagentRoleId
   title?: string
   taskNodeId?: string
@@ -283,6 +295,11 @@ type SpawnAgentInput = {
 type SendAgentInput = {
   runId: string
   message: string
+  intent?: SubagentSendIntent
+  /** Reject a message if this run has since started another assignment. */
+  assignmentId?: string
+  /** Request a correlated update when the condition in an ask is met. */
+  followUp?: boolean
   /** Bind an answer to a specific outstanding worker question. */
   replyTo?: string
   wait?: boolean
@@ -303,6 +320,8 @@ type StopAgentInput = {
 
 type SubagentLaunchResult = {
   runId: string
+  assignmentId?: string
+  key?: string
   workerId: string
   role: SubagentRoleId
   taskNodeId?: string
@@ -448,6 +467,41 @@ function isActiveSubagentState(state: SubagentRunState): boolean {
   return ACTIVE_SUBAGENT_RUN_STATES.some((active) => active === state)
 }
 
+type SubagentSharingIssue = {
+  index: number
+  field: 'key' | 'shareFrom'
+  message: string
+}
+
+/** Resolve aliases within one batch, including forward references. */
+function getSubagentSharingIssues(
+  agents: readonly Pick<SpawnAgentSpec, 'key' | 'shareFrom'>[]
+): SubagentSharingIssue[] {
+  const issues: SubagentSharingIssue[] = []
+  const keys = new Set<string>()
+  for (const [index, { key }] of agents.entries()) {
+    if (key === undefined) continue
+    if (!SUBAGENT_KEY_PATTERN.test(key)) {
+      issues.push({ index, field: 'key', message: 'Invalid worker key.' })
+    } else if (keys.has(key)) {
+      issues.push({ index, field: 'key', message: `Duplicate worker key "${key}".` })
+    }
+    keys.add(key)
+  }
+  for (const [index, { key, shareFrom }] of agents.entries()) {
+    const seen = new Set<string>()
+    for (const source of shareFrom ?? []) {
+      let message: string | undefined
+      if (source === key) message = 'A worker cannot share with itself.'
+      else if (!keys.has(source)) message = `Unknown worker key "${source}" in this batch.`
+      else if (seen.has(source)) message = `Duplicate source "${source}" in shareFrom.`
+      if (message) issues.push({ index, field: 'shareFrom', message })
+      seen.add(source)
+    }
+  }
+  return issues
+}
+
 function hasMutatingSubagentTool(allowedTools: readonly string[]): boolean {
   return allowedTools.some((tool) => MUTATING_SUBAGENT_TOOLS.includes(tool))
 }
@@ -518,6 +572,7 @@ export type {
   SubagentLaunchResult,
   SubagentMcpGate,
   SubagentMergeMode,
+  SubagentMessageKind,
   SubagentOutputFormat,
   SubagentPremise,
   SubagentPremiseKind,
@@ -525,6 +580,8 @@ export type {
   SubagentRoleId,
   SubagentRunRecord,
   SubagentRunState,
+  SubagentSendIntent,
+  SubagentSharingIssue,
   SubagentStreamDeltaKind,
   SubagentStreamEvent,
   SubagentUsage,
@@ -540,6 +597,7 @@ export {
   canDelegateAtDepth,
   DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
   DEFAULT_SUBAGENT_PROFILES,
+  getSubagentSharingIssues,
   hasMutatingSubagentTool,
   intersectAllowedTools,
   isActiveSubagentState,
@@ -556,11 +614,14 @@ export {
   SUBAGENT_EVENT_KINDS,
   SUBAGENT_FORK_FALLBACK_REASONS,
   SUBAGENT_ISOLATION_MODES,
+  SUBAGENT_KEY_PATTERN,
   SUBAGENT_MERGE_MODES,
+  SUBAGENT_MESSAGE_KINDS,
   SUBAGENT_OUTPUT_FORMATS,
   SUBAGENT_PREMISE_KINDS,
   SUBAGENT_PREVIEW_CHARS,
   SUBAGENT_RUN_STATES,
+  SUBAGENT_SEND_INTENTS,
   SUBAGENT_SPILL_BYTES,
   SUBAGENT_STREAM_DELTA_KINDS,
   SUBAGENT_WORKTREE_STATES

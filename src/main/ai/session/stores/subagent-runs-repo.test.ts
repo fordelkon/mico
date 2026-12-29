@@ -221,6 +221,60 @@ describe('SubagentRunsRepo', () => {
     ])
   })
 
+  it('user switches branches when a worker pauses, then only a matching parent can continue it', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database)
+    seedSessionAndParentRun(database, 'other-session', 'other-parent')
+    const db = database.connection
+    db.exec(`
+      UPDATE runs SET profile_digest = 'profile';
+      INSERT INTO turns (id, session_id, branch_id, ordinal, created_tx, created_at)
+        VALUES ('next-turn', 'session-1', 'main', 2, 2, 2000),
+               ('fork-turn', 'session-1', 'fork', 3, 3, 3000),
+               ('changed-turn', 'session-1', 'main', 4, 4, 4000);
+      INSERT INTO runs (id, session_id, branch_id, turn_id, attempt, request_id, status, started_at, profile_digest)
+        VALUES ('next', 'session-1', 'main', 'next-turn', 1, 'req-next', 'completed', 2000, 'profile'),
+               ('fork', 'session-1', 'fork', 'fork-turn', 1, 'req-fork', 'completed', 3000, 'profile'),
+               ('changed', 'session-1', 'main', 'changed-turn', 1, 'req-changed', 'completed', 4000, 'different');
+    `)
+    const { repo } = createRepoFixture(database)
+    const run = buildRunRecord({ assignmentId: 'first' })
+    const { runId, usage, budget } = run
+    const bound = repo.bindBackgroundNotices(() => ({
+      key: 'first',
+      text: 'Choose a format.',
+      policyKey: 'policy'
+    }))
+    bound.createRun(run)
+    bound.settleRun(runId, {
+      state: 'needs_decision',
+      usage,
+      budget,
+      history: buildHistorySnapshot(),
+      updatedAt: 11_000,
+      finishedAt: 11_000
+    })
+    expect(bound.canCoordinate(runId)).toBe(true)
+    expect(bound.canCoordinate(runId, 'next')).toBe(true)
+    expect(bound.canCoordinate(runId, 'changed')).toBe(false)
+    expect(bound.canCoordinate(runId, 'fork')).toBe(false)
+    expect(bound.canCoordinate(runId, 'other-parent')).toBe(false)
+    expect(bound.canCoordinate(runId, 'missing-parent')).toBe(false)
+    expect(bound.canCoordinate('missing-worker')).toBe(false)
+
+    const activate = db.prepare("UPDATE sessions SET active_branch_id = ? WHERE id = 'session-1'")
+    activate.run('fork')
+    expect(bound.canCoordinate(runId)).toBe(false)
+    expect(bound.canCoordinate(runId, 'run-parent-1')).toBe(false)
+    expect(bound.canCoordinate(runId, 'fork')).toBe(false)
+    expect(bound.pendingNotices('run-parent-1', 'policy')).toEqual([])
+    activate.run('main')
+    expect(bound.canCoordinate(runId, 'next')).toBe(true)
+    expect(bound.pendingNotices('run-parent-1', 'policy')).toEqual([
+      { key: 'first', text: 'Choose a format.' }
+    ])
+  })
+
   it('user updates progress and settles a subagent run when reopening the database, then CAS history survives restart with exact ref counts', async () => {
     const dir = await createTemporaryWorkspace('mico-subagent-reopen-')
     const firstDb = await openSessionDatabase(dir)
@@ -371,6 +425,79 @@ describe('SubagentRunsRepo', () => {
     repo.updateRunProgress(run.runId, { state: 'queued', updatedAt: 12_000 })
     expect(repo.getRun(run.runId)).toEqual({ ...run, updatedAt: 12_000 })
     expect(repo.loadWorkerHistory(run.runId)).toEqual(history)
+  })
+
+  it('user restarts when a decision is pending, then the question survives and the reply starts a distinct assignment', async () => {
+    const dir = await createTemporaryWorkspace('mico-worker-question-')
+    const first = await openSessionDatabase(dir)
+    seedSessionAndParentRun(first)
+    first.connection.prepare("UPDATE runs SET profile_digest = 'profile'").run()
+    const { repo } = createRepoFixture(first)
+    const run = buildRunRecord({ assignmentId: 'assignment-1', state: 'running' })
+    const history = buildHistorySnapshot()
+    const question: SubagentEventRecord = {
+      id: 'question',
+      runId: run.runId,
+      sessionId: run.sessionId,
+      workerId: run.workerId,
+      role: run.role,
+      kind: 'message_sent',
+      state: 'needs_decision',
+      message: 'Should the parser allow empty input?',
+      payload: { assignmentId: 'assignment-1', messageId: 'ask-1', status: 'pending' },
+      timestamp: 11_000
+    }
+    const receipt: SubagentEventRecord = {
+      ...question,
+      id: 'receipt',
+      kind: 'progress',
+      message: 'Delivered earlier instructions.',
+      payload: { assignmentId: 'assignment-1', messageIds: ['m1', 'm2'], status: 'applied' }
+    }
+    repo.createRun(run, history)
+    repo.appendEvent(receipt)
+    repo.appendEvent(question)
+    repo.appendEvent(question)
+    const bound = repo.bindBackgroundNotices((worker) => ({
+      key: worker.assignmentId ?? worker.runId,
+      text: worker.summary ?? '',
+      policyKey: 'policy'
+    }))
+    bound.settleRun(run.runId, {
+      state: 'needs_decision',
+      usage: run.usage,
+      budget: run.budget,
+      summary: question.message,
+      finishedAt: 11_000,
+      updatedAt: 11_000,
+      history
+    })
+    first.close()
+
+    const reopened = await openSessionDatabase(dir)
+    const { repo: restored } = createRepoFixture(reopened)
+    expect(restored.recoverInterrupted(run.sessionId)).toEqual([])
+    expect(SubagentRunRecordSchema.parse(restored.getRun(run.runId))).toMatchObject({
+      assignmentId: 'assignment-1',
+      state: 'needs_decision',
+      summary: question.message
+    })
+    expect(restored.pendingNotices('run-parent-1', 'other-policy')).toEqual([])
+    expect(restored.pendingNotices('run-parent-1', 'policy')).toEqual([
+      { key: 'assignment-1', text: question.message }
+    ])
+    restored.updateRunProgress(run.runId, {
+      state: 'queued',
+      assignmentId: 'assignment-2',
+      updatedAt: 12_000
+    })
+    expect(restored.updateRunProgress(run.runId, { state: 'running', updatedAt: 12_100 })).toEqual({
+      ...run,
+      assignmentId: 'assignment-2',
+      updatedAt: 12_100
+    })
+    expect(restored.loadWorkerHistory(run.runId)).toEqual(history)
+    expect(restored.listEvents(run.runId)).toEqual([receipt, question])
   })
 
   it('user transitions worktree states through conflict, merge, and discard when reviewing edits, then merge and discard are audited', async () => {
@@ -601,6 +728,47 @@ describe('SubagentRunsRepo', () => {
       .all()
     expect(statuses).toHaveLength(2)
     expect(statuses.every((row) => row.status === 'applied' && row.applied_tx !== null)).toBe(true)
+  })
+
+  it('user sends late guidance when a worker accepts a snapshot, then only included messages are applied', async () => {
+    const database = await openSessionDatabase()
+    seedSessionAndParentRun(database)
+    const { repo } = createRepoFixture(database)
+    const run = buildRunRecord({ state: 'running', assignmentId: 'assignment-1' })
+    const { runId } = run
+    repo.createRun(run)
+    repo.createRun(buildRunRecord({ runId: 'other', state: 'running' }))
+    for (const id of ['m1', 'm2', 'late']) {
+      repo.enqueueSteering({ id, runId, message: id, createdAt: 10_100 })
+    }
+    repo.enqueueSteering({ id: 'peer', runId: 'other', message: 'Peer', createdAt: 10_100 })
+    const ids = ['m2', 'm1', 'm2', 'peer']
+    expect(repo.consumePendingSteering(runId, [])).toEqual([])
+    expect(repo.consumePendingSteering(runId, ids).map((entry) => entry.id)).toEqual(['m1', 'm2'])
+    expect(repo.consumePendingSteering(runId, ids)).toEqual([])
+    repo.settleRun(runId, {
+      state: 'completed',
+      budget: run.budget,
+      usage: run.usage,
+      history: buildHistorySnapshot(),
+      updatedAt: 11_000,
+      finishedAt: 11_000
+    })
+    expect(
+      database.connection
+        .prepare("SELECT status, applied_tx FROM subagent_steering WHERE id = 'late'")
+        .get()
+    ).toEqual({ status: 'expired', applied_tx: null })
+    expect(() =>
+      repo.enqueueSteering({ id: 'stale', runId, message: 'Stale', createdAt: 11_100 })
+    ).toThrow(/no longer active/)
+    repo.updateRunProgress(runId, {
+      state: 'queued',
+      assignmentId: 'assignment-2',
+      updatedAt: 12_000
+    })
+    expect(repo.consumePendingSteering(runId)).toEqual([])
+    expect(repo.consumePendingSteering('other')).toMatchObject([{ id: 'peer' }])
   })
 
   it('user restarts when worker recovery failed after parent settlement, then both recover exactly once', async () => {

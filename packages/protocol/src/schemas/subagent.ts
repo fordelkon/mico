@@ -1,6 +1,7 @@
 import * as z from 'zod'
 import {
   BUILTIN_SUBAGENT_ROLES,
+  getSubagentSharingIssues,
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   MAX_SUBAGENT_STEPS,
@@ -14,10 +15,12 @@ import {
   SUBAGENT_EVENT_KINDS,
   SUBAGENT_FORK_FALLBACK_REASONS,
   SUBAGENT_ISOLATION_MODES,
+  SUBAGENT_KEY_PATTERN,
   SUBAGENT_MERGE_MODES,
   SUBAGENT_OUTPUT_FORMATS,
   SUBAGENT_PREMISE_KINDS,
   SUBAGENT_RUN_STATES,
+  SUBAGENT_SEND_INTENTS,
   SUBAGENT_STREAM_DELTA_KINDS,
   SUBAGENT_WORKTREE_STATES,
   type SubagentBudgetSnapshot,
@@ -40,6 +43,8 @@ import { TaskGraphNodeIdSchema } from './task-graph'
 
 const SubagentRoleIdSchema = z.string().trim().min(1).max(64)
 const SubagentRunIdSchema = z.string().trim().min(1).max(128)
+const SubagentAssignmentIdSchema = z.string().trim().min(1).max(128)
+const SubagentKeySchema = z.string().regex(SUBAGENT_KEY_PATTERN)
 const SubagentWorkerIdSchema = z.string().trim().min(1).max(128)
 const SubagentSessionIdSchema = z.string().trim().min(1)
 const workerSteps = z.number().int().min(1).max(MAX_SUBAGENT_STEPS)
@@ -162,6 +167,7 @@ const SubagentWorktreeInfoSchema = z.strictObject({
 
 const SubagentRunRecordSchema = z.strictObject({
   runId: SubagentRunIdSchema,
+  assignmentId: SubagentAssignmentIdSchema.optional(),
   sessionId: SubagentSessionIdSchema,
   parentRunId: SubagentRunIdSchema.optional(),
   parentToolCallId: z.string().trim().min(1).max(200).optional(),
@@ -231,7 +237,17 @@ const SubagentStreamEventSchema = z.discriminatedUnion('type', [
 ]) satisfies z.ZodType<SubagentStreamEvent>
 
 const workerTask = z.string().trim().min(1).max(4_096)
+const maxBatchSize = 8
+const workerSharing = {
+  key: SubagentKeySchema.optional().describe('Unique alias for this worker in the batch.'),
+  shareFrom: z
+    .array(SubagentKeySchema)
+    .max(maxBatchSize - 1)
+    .optional()
+    .describe('Other worker keys in this batch whose findings this worker should receive.')
+}
 const workerOptions = {
+  ...workerSharing,
   role: SubagentRoleIdSchema.optional().describe('Available worker role. Defaults to explorer.'),
   title: z.string().trim().min(1).max(160).optional(),
   taskNodeId: TaskGraphNodeIdSchema.optional().describe(
@@ -277,6 +293,18 @@ type SpawnAgentDeclarationOptions = {
   readonly managedDelegation?: boolean
   readonly writableWorkers?: boolean
   readonly includePremises?: boolean
+  readonly coordination?: boolean
+}
+
+const legacySpawnSpec = SpawnAgentSpecSchema.omit({ key: true, shareFrom: true })
+const legacyManagedSpawnSpec = ManagedSpawnAgentSpecSchema.omit({ key: true, shareFrom: true })
+
+/** Code Mode describes the assignment separately from the batch controls. */
+function getSpawnAgentSpecDeclarationSchema(options: SpawnAgentDeclarationOptions = {}) {
+  if (options.foregroundOnly || options.coordination === false) {
+    return options.managedDelegation ? legacyManagedSpawnSpec : legacySpawnSpec
+  }
+  return options.managedDelegation ? ManagedSpawnAgentSpecSchema : SpawnAgentSpecSchema
 }
 
 /**
@@ -299,6 +327,10 @@ function buildSpawnAgentDeclarationSchema(options: SpawnAgentDeclarationOptions 
     contextMode: SubagentContextModeSchema.optional(),
     outputFormat: SubagentOutputFormatSchema.optional()
   })
+
+  if (!foregroundOnly && options.coordination !== false) {
+    assignmentSchema = assignmentSchema.extend(workerSharing)
+  }
 
   if (includePremises) {
     assignmentSchema = assignmentSchema.extend({
@@ -332,7 +364,11 @@ function buildSpawnAgentDeclarationSchema(options: SpawnAgentDeclarationOptions 
   }
 
   let declarationSchema: z.ZodObject = z.strictObject({
-    agents: z.array(assignmentSchema).min(1).max(8).describe('One or more worker assignments.')
+    agents: z
+      .array(assignmentSchema)
+      .min(1)
+      .max(maxBatchSize)
+      .describe('One or more worker assignments.')
   })
 
   if (!foregroundOnly) {
@@ -373,7 +409,7 @@ const SpawnAgentInputSchema = z
     agents: z
       .array(SpawnAgentSpecSchema)
       .min(1)
-      .max(8)
+      .max(maxBatchSize)
       .optional()
       .describe(
         'For a batch, put each task and its worker options inside agents. Only background, detached, sandboxMode, approvalMode, maxSteps and timeoutMs can apply to the whole batch.'
@@ -423,11 +459,26 @@ const SpawnAgentInputSchema = z
         })
       }
     }
+    for (const { index, field, message } of getSubagentSharingIssues(value.agents ?? [value])) {
+      ctx.addIssue({
+        code: 'custom',
+        path: hasBatch ? ['agents', index, field] : [field],
+        message
+      })
+    }
   }) satisfies z.ZodType<SpawnAgentInput>
 
-const SendAgentInputSchema = z.strictObject({
+const sendTimeout = workerTimeoutMs
+  .optional()
+  .describe(
+    'Limit how long to wait for the reply in milliseconds. The worker keeps its execution budget.'
+  )
+const steerFields = z.strictObject({
   runId: SubagentRunIdSchema,
   message: z.string().trim().min(1).max(4_096),
+  assignmentId: SubagentAssignmentIdSchema.optional().describe(
+    'Use the latest assignmentId to prevent delivery to a newer assignment.'
+  ),
   replyTo: z
     .string()
     .trim()
@@ -435,13 +486,53 @@ const SendAgentInputSchema = z.strictObject({
     .max(128)
     .optional()
     .describe('The messageId of the unanswered question. A stale reply cannot reopen a worker.'),
-  wait: z.boolean().optional(),
-  timeoutMs: workerTimeoutMs
-    .optional()
-    .describe(
-      'Limit how long to wait for the reply in milliseconds. The worker keeps its execution budget.'
-    )
+  wait: z.boolean().optional()
+})
+
+const SteerAgentInputSchema = steerFields.extend({ timeoutMs: sendTimeout })
+const ManagedSendAgentInputSchema = steerFields
+  .extend({
+    intent: z.enum(SUBAGENT_SEND_INTENTS).optional(),
+    followUp: z
+      .boolean()
+      .optional()
+      .describe('With ask, request an update when a condition is met.')
+  })
+  .superRefine(({ intent, replyTo, followUp }, ctx) => {
+    if (intent === 'reply' && replyTo === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['replyTo'], message: 'A reply requires replyTo.' })
+    }
+    if (replyTo !== undefined && intent !== undefined && intent !== 'reply') {
+      ctx.addIssue({ code: 'custom', path: ['replyTo'], message: 'Use replyTo only with a reply.' })
+    }
+    if (followUp && intent !== 'ask') {
+      ctx.addIssue({ code: 'custom', path: ['followUp'], message: 'Use followUp only with ask.' })
+    }
+  })
+
+const SendAgentInputSchema = ManagedSendAgentInputSchema.extend({
+  timeoutMs: sendTimeout
 }) satisfies z.ZodType<SendAgentInput>
+
+const ResumeAgentInputSchema = SteerAgentInputSchema.omit({ replyTo: true })
+
+const ForegroundSendAgentDeclarationSchema = ResumeAgentInputSchema.omit({
+  wait: true,
+  timeoutMs: true
+}).extend({ intent: z.literal('resume').optional() })
+
+const legacySend = SteerAgentInputSchema.omit({ assignmentId: true })
+const legacyManagedSend = legacySend.omit({ timeoutMs: true })
+const legacyForegroundSend = legacySend.pick({ runId: true, message: true })
+
+function getSendAgentDeclarationSchema(options: SpawnAgentDeclarationOptions = {}) {
+  if (options.coordination === false) {
+    if (options.foregroundOnly) return legacyForegroundSend
+    return options.managedDelegation ? legacyManagedSend : legacySend
+  }
+  if (options.foregroundOnly) return ForegroundSendAgentDeclarationSchema
+  return options.managedDelegation ? ManagedSendAgentInputSchema : SendAgentInputSchema
+}
 
 const waitTargets = z.array(SubagentRunIdSchema).min(1).max(16)
 const waitMode = z.enum(['all', 'any']).optional()
@@ -455,11 +546,6 @@ const ManagedWaitAgentsInputSchema = z.strictObject({
   runIds: waitTargets.optional(),
   mode: waitMode
 })
-const ManagedSendAgentInputSchema = SendAgentInputSchema.omit({ timeoutMs: true })
-const ForegroundSendAgentDeclarationSchema = SendAgentInputSchema.pick({
-  runId: true,
-  message: true
-})
 
 const StopAgentInputSchema = z.strictObject({
   runId: SubagentRunIdSchema,
@@ -469,6 +555,8 @@ const StopAgentInputSchema = z.strictObject({
 
 const SubagentLaunchResultSchema = z.strictObject({
   runId: SubagentRunIdSchema,
+  assignmentId: SubagentAssignmentIdSchema.optional(),
+  key: SubagentKeySchema.optional(),
   workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
   taskNodeId: TaskGraphNodeIdSchema.optional(),
@@ -485,14 +573,18 @@ export {
   BuiltInSubagentRoleSchema,
   buildSpawnAgentDeclarationSchema,
   ForegroundSendAgentDeclarationSchema,
+  getSendAgentDeclarationSchema,
+  getSpawnAgentSpecDeclarationSchema,
   ManagedSendAgentInputSchema,
   ManagedSpawnAgentDeclarationSchema,
   ManagedSpawnAgentSpecSchema,
   ManagedWaitAgentsInputSchema,
+  ResumeAgentInputSchema,
   SendAgentInputSchema,
   type SpawnAgentDeclarationOptions,
   SpawnAgentInputSchema,
   SpawnAgentSpecSchema,
+  SteerAgentInputSchema,
   StopAgentInputSchema,
   SubagentBudgetSnapshotSchema,
   SubagentContextModeSchema,

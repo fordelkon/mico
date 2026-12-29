@@ -1,7 +1,8 @@
 import {
   MAX_VERIFY_COMMAND_CHARS,
-  SendAgentInputSchema,
+  ResumeAgentInputSchema,
   SessionIdSchema,
+  SteerAgentInputSchema,
   SubagentEventRecordSchema,
   SubagentOwnedPathSchema,
   SubagentRoleIdSchema,
@@ -54,7 +55,7 @@ const AgentsGetRunDetailResponseSchema = z.strictObject({
   resumeUnavailableReason: z.string().trim().min(1).max(MAX_AGENT_REASON_CHARS).optional()
 })
 
-const AgentsSteerRequestSchema = SendAgentInputSchema.extend({ sessionId: SessionIdSchema })
+const AgentsSteerRequestSchema = SteerAgentInputSchema.extend({ sessionId: SessionIdSchema })
 
 const AgentsSteerResponseSchema = z.strictObject({
   runId: SubagentRunIdSchema,
@@ -89,7 +90,7 @@ const AgentsStopResponseSchema = z.strictObject({
   worktreeDiscarded: z.boolean().optional()
 })
 
-const AgentsResumeRequestSchema = AgentsSteerRequestSchema.omit({ replyTo: true })
+const AgentsResumeRequestSchema = ResumeAgentInputSchema.extend({ sessionId: SessionIdSchema })
 
 const AgentsWorktreeDiffRequestSchema = z.strictObject({
   sessionId: SessionIdSchema,

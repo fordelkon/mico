@@ -5,6 +5,7 @@ import type {
   StopAgentInput,
   SubagentContextMode,
   SubagentForkFallbackReason,
+  SubagentMessageKind,
   SubagentRoleId,
   SubagentRunRecord,
   SubagentRunState,
@@ -18,6 +19,8 @@ import type { ToolOperation } from './tool-contract'
 
 interface AgentCallContext {
   readonly parentToolCallId?: string
+  /** The trusted caller supplies authorship independently of model arguments. */
+  readonly source?: 'user' | 'parent'
   readonly signal?: AbortSignal
   /** Model spawns and waits may yield to worker updates. Host calls wait for settlement. */
   readonly receiveMessages?: boolean
@@ -39,6 +42,8 @@ interface StopAgentRequest extends StopAgentInput {
 
 interface SubagentSpawnEntryResult {
   readonly runId: string
+  readonly assignmentId?: string
+  readonly key?: string
   readonly workerId: string
   readonly role: SubagentRoleId
   readonly taskNodeId?: string
@@ -74,6 +79,8 @@ interface SubagentSpawnResult {
 
 interface SubagentSendResult {
   readonly runId: string
+  readonly assignmentId?: string
+  readonly messageId?: string
   readonly workerId: string
   readonly role: SubagentRoleId
   readonly delivery: 'steered' | 'resumed'
@@ -94,6 +101,10 @@ interface SubagentWaitResult {
     readonly runId: string
     readonly message: string
     readonly messageId?: string
+    readonly assignmentId?: string
+    readonly kind?: SubagentMessageKind
+    readonly replyTo?: string
+    readonly references?: string[]
     readonly waitForReply?: boolean
   }[]
   readonly completed: readonly SubagentRunRecord[]

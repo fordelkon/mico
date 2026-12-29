@@ -24,7 +24,9 @@ import { isActiveSubagentState } from './types'
 class InMemorySubagentRunStore implements SubagentRunStorePort {
   readonly #runs = new Map<string, SubagentRunRecord>()
   readonly #eventsByRun = new Map<string, SubagentEventRecord[]>()
+  readonly #eventIds = new Set<string>()
   readonly #steeringByRun = new Map<string, SubagentSteeringEntry[]>()
+  readonly #steeringIds = new Set<string>()
   readonly #historyByRun = new Map<string, SubagentWorkerHistorySnapshot>()
 
   createRun(run: SubagentRunRecord, initialHistory?: SubagentWorkerHistorySnapshot): void {
@@ -47,8 +49,10 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
       sandboxMode: attenuateSandboxMode(existing.sandboxMode, update.sandboxMode),
       updatedAt: update.updatedAt
     }
+    if (update.assignmentId !== undefined) next.assignmentId = update.assignmentId
     if (update.state !== undefined) next.state = update.state
     if (update.state === 'queued') {
+      this.#steeringByRun.delete(runId)
       delete next.summary
       delete next.error
       delete next.artifactHandle
@@ -119,6 +123,7 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
 
     this.#runs.set(runId, next)
     this.#historyByRun.set(runId, structuredClone(settlement.history))
+    this.#steeringByRun.delete(runId)
     return structuredClone(next)
   }
 
@@ -145,8 +150,10 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
   }
 
   appendEvent(event: SubagentEventRecord): void {
+    if (this.#eventIds.has(event.id)) return
     const list = this.#eventsByRun.get(event.runId)
     const cloned = structuredClone(event)
+    this.#eventIds.add(event.id)
     if (list) {
       list.push(cloned)
     } else {
@@ -155,8 +162,15 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
   }
 
   enqueueSteering(entry: SubagentSteeringEntry): void {
+    if (this.#steeringIds.has(entry.id)) return
+    const run = this.#runs.get(entry.runId)
+    if (!run) throw new Error(`Unknown subagent run "${entry.runId}".`)
+    if (!isActiveSubagentState(run.state)) {
+      throw new Error(`Subagent run "${entry.runId}" is no longer active.`)
+    }
     const queue = this.#steeringByRun.get(entry.runId)
     const cloned = structuredClone(entry)
+    this.#steeringIds.add(entry.id)
     if (queue) {
       queue.push(cloned)
     } else {
@@ -164,11 +178,23 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
     }
   }
 
-  consumePendingSteering(runId: string): readonly SubagentSteeringEntry[] {
+  consumePendingSteering(runId: string, ids?: readonly string[]): readonly SubagentSteeringEntry[] {
     const queue = this.#steeringByRun.get(runId)
-    if (!queue || queue.length === 0) return []
-    this.#steeringByRun.set(runId, [])
-    return queue.map((entry) => structuredClone(entry))
+    if (!queue?.length || ids?.length === 0) return []
+    if (ids === undefined) {
+      this.#steeringByRun.delete(runId)
+      return queue
+    }
+    const selected = new Set(ids)
+    const applied: SubagentSteeringEntry[] = []
+    const pending: SubagentSteeringEntry[] = []
+    for (const entry of queue) {
+      if (selected.has(entry.id)) applied.push(entry)
+      else pending.push(entry)
+    }
+    if (pending.length) this.#steeringByRun.set(runId, pending)
+    else this.#steeringByRun.delete(runId)
+    return applied
   }
 
   getRun(runId: string): SubagentRunRecord | null {
@@ -224,6 +250,7 @@ class InMemorySubagentRunStore implements SubagentRunStorePort {
         updatedAt: now
       }
       delete next.pendingApprovalId
+      this.#steeringByRun.delete(runId)
       this.#runs.set(runId, next)
       recovered.push(structuredClone(next))
     }

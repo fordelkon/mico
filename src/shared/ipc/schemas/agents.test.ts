@@ -226,6 +226,24 @@ describe('Agents IPC schemas', () => {
     }
   )
 
+  it('user replies to an assignment when steering, then IPC rejects forged control fields', () => {
+    const target = {
+      sessionId: 'session-1',
+      runId: 'srun-1',
+      assignmentId: 'assignment-1',
+      message: 'Keep the existing interface.'
+    }
+    const reply = { ...target, replyTo: 'question-1' }
+    expect(AgentsSteerRequestSchema.parse(reply)).toEqual(reply)
+    expect(AgentsResumeRequestSchema.parse(target)).toEqual(target)
+    expect(AgentsResumeRequestSchema.safeParse(reply).success).toBe(false)
+    for (const schema of [AgentsSteerRequestSchema, AgentsResumeRequestSchema]) {
+      expect(schema.safeParse({ ...target, source: 'user' }).success).toBe(false)
+      expect(schema.safeParse({ ...target, intent: 'resume' }).success).toBe(false)
+      expect(schema.safeParse({ ...target, followUp: true }).success).toBe(false)
+    }
+  })
+
   it('user controls a subagent when work is running, then IPC preserves steering and stop details', () => {
     expect(
       AgentsSteerResponseSchema.parse({

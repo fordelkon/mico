@@ -6,22 +6,29 @@ import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
 import type {
+  ListSubagentEventsOptions,
+  ListSubagentRunsFilter,
+  SubagentRunProgressUpdate,
+  SubagentRunSettlement,
+  SubagentRunStorePort,
+  SubagentSteeringEntry,
+  SubagentWorkerHistorySnapshot,
+  SubagentWorktreeStateUpdate
+} from '@mico/coding-agent'
+import type {
   ApprovalMode,
   JsonObject,
   SandboxMode,
-  SubagentBudgetSnapshot,
   SubagentContextMode,
   SubagentEventKind,
   SubagentEventRecord,
   SubagentForkFallbackReason,
   SubagentIsolationMode,
   SubagentMergeMode,
-  SubagentOutputFormat,
   SubagentPremise,
   SubagentRoleId,
   SubagentRunRecord,
   SubagentRunState,
-  SubagentUsage,
   SubagentWorktreeDiffStat,
   SubagentWorktreeInfo,
   SubagentWorktreeState
@@ -29,7 +36,8 @@ import type {
 import {
   ACTIVE_SUBAGENT_RUN_STATES,
   attenuateApprovalMode,
-  attenuateSandboxMode
+  attenuateSandboxMode,
+  isActiveSubagentState
 } from '@mico/protocol'
 import {
   SubagentContextModeSchema,
@@ -86,82 +94,6 @@ const SubagentWorkerHistoryEnvelopeV2Schema = z.strictObject({
   updatedAt: z.number().int().nonnegative()
 })
 
-interface SubagentWorkerHistorySnapshot {
-  readonly runId: string
-  readonly workerId: string
-  readonly role: SubagentRoleId
-  readonly outputFormat?: SubagentOutputFormat
-  readonly effectiveContextMode: SubagentContextMode
-  readonly forkPrefix: readonly ChatProviderMessage[]
-  readonly forkTools?: readonly ChatProviderTool[]
-  readonly forkSessionId?: string
-  readonly forkInputBudgetTokens?: number
-  readonly ownedPaths?: readonly string[]
-  readonly verifyCommand?: string
-  readonly messages: readonly ChatProviderMessage[]
-  readonly updatedAt: number
-}
-
-interface SubagentRunProgressUpdate {
-  readonly state?: SubagentRunState
-  readonly approvalMode?: ApprovalMode
-  readonly sandboxMode?: SandboxMode
-  readonly effectiveContextMode?: SubagentContextMode
-  readonly forkFallbackReason?: SubagentForkFallbackReason
-  readonly budget?: SubagentBudgetSnapshot
-  readonly usage?: SubagentUsage
-  readonly worktree?: SubagentWorktreeInfo
-  readonly pendingApprovalId?: string | null
-  readonly summary?: string
-  readonly startedAt?: number
-  readonly updatedAt: number
-  readonly history?: SubagentWorkerHistorySnapshot
-}
-
-interface SubagentRunSettlement {
-  readonly state: SubagentRunState
-  readonly effectiveContextMode?: SubagentContextMode
-  readonly forkFallbackReason?: SubagentForkFallbackReason
-  readonly budget: SubagentBudgetSnapshot
-  readonly usage: SubagentUsage
-  readonly worktree?: SubagentWorktreeInfo
-  readonly summary?: string
-  readonly artifactHandle?: string
-  readonly structuredOutput?: JsonValue
-  readonly error?: string
-  readonly finishedAt: number
-  readonly updatedAt: number
-  readonly history: SubagentWorkerHistorySnapshot
-}
-
-interface SubagentWorktreeStateUpdate {
-  readonly state?: SubagentRunState
-  readonly worktree: SubagentWorktreeInfo
-  readonly summary?: string
-  readonly error?: string
-  readonly finishedAt?: number
-  readonly updatedAt: number
-}
-
-interface SubagentSteeringEntry {
-  readonly id: string
-  readonly runId: string
-  readonly message: string
-  readonly disableTools?: boolean
-  readonly createdAt: number
-}
-
-interface ListSubagentRunsFilter {
-  readonly sessionId?: string
-  readonly parentRunId?: string
-  readonly states?: readonly SubagentRunState[]
-}
-
-interface ListSubagentEventsOptions {
-  readonly limit?: number
-  readonly afterTimestamp?: number
-}
-
 interface SubagentRunsRepoDependencies {
   readonly database: SessionDatabase
   readonly createId: () => string
@@ -175,6 +107,7 @@ interface SubagentRunsRepoDependencies {
 
 type SubagentRunRow = {
   id: string
+  assignment_id: string | null
   session_id: string
   branch_id: string
   parent_run_id: string | null
@@ -460,6 +393,7 @@ function toSubagentRunRecord(row: SubagentRunRow): SubagentRunRecord {
   }
 
   const parentRunId = row.parent_subagent_run_id ?? row.parent_run_id
+  if (row.assignment_id !== null) record.assignmentId = row.assignment_id
   if (parentRunId !== null) record.parentRunId = parentRunId
   if (row.parent_tool_call_id !== null) record.parentToolCallId = row.parent_tool_call_id
   if (row.role_name !== null) record.title = row.role_name
@@ -501,7 +435,7 @@ const MAX_MEMOIZED_FORK_RUNS = 256
  * and `subagent_steering`, matching `SubagentRunStorePort` for full-history
  * worker resumption, worktree merge/discard auditing, and crash recovery.
  */
-class SubagentRunsRepo {
+class SubagentRunsRepo implements SubagentRunStorePort {
   private readonly forkSlicesByRunId = new Map<
     string,
     {
@@ -763,7 +697,7 @@ class SubagentRunsRepo {
       prepareCached(
         db,
         `INSERT INTO subagent_runs (
-           id, session_id, branch_id, parent_run_id, parent_subagent_run_id, parent_tool_call_id,
+           id, assignment_id, session_id, branch_id, parent_run_id, parent_subagent_run_id, parent_tool_call_id,
            worker_id, role, role_name, task_node_id, task, premises_json, state, delegation_depth,
            context_mode, effective_context_mode, fork_fallback_reason, isolation_mode,
            sandbox_mode, approval_mode, model_key, provider_id, model_id, thinking_effort,
@@ -778,7 +712,7 @@ class SubagentRunsRepo {
            diff_stat_json, conflict_files_json, history_blob_digest, pending_approval_id,
            last_event_seq, created_tx, updated_tx, created_at, started_at, updated_at, finished_at
          ) VALUES (
-           ?, ?, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?, ?, ?,
            ?, ?, ?, ?, ?, ?, ?, ?,
            ?, ?, ?, ?,
            ?, ?, ?, ?, ?, NULL,
@@ -795,6 +729,7 @@ class SubagentRunsRepo {
          )`
       ).run(
         run.runId,
+        run.assignmentId ?? null,
         run.sessionId,
         branchId,
         parentRunId,
@@ -875,6 +810,7 @@ class SubagentRunsRepo {
         targetId: run.runId,
         details: {
           workerId: run.workerId,
+          assignmentId: run.assignmentId ?? null,
           role: run.role,
           state: run.state,
           delegationDepth: run.delegationDepth,
@@ -919,6 +855,7 @@ class SubagentRunsRepo {
       }
 
       const requeued = update.state === 'queued'
+      if (requeued) this.expirePendingSteering(runId)
       const nextPendingApprovalId =
         update.pendingApprovalId === null
           ? null
@@ -946,6 +883,7 @@ class SubagentRunsRepo {
         db,
         `UPDATE subagent_runs
          SET state = ?,
+             assignment_id = ?,
              approval_mode = ?,
              sandbox_mode = ?,
              effective_context_mode = ?,
@@ -990,6 +928,7 @@ class SubagentRunsRepo {
          RETURNING *`
       ).get(
         update.state ?? existing.state,
+        update.assignmentId ?? existing.assignment_id,
         attenuateApprovalMode(existing.approval_mode, update.approvalMode),
         attenuateSandboxMode(existing.sandbox_mode, update.sandboxMode),
         update.effectiveContextMode ?? existing.effective_context_mode,
@@ -1166,6 +1105,7 @@ class SubagentRunsRepo {
         settlement.finishedAt,
         runId
       )
+      this.expirePendingSteering(runId)
 
       prepareCached<[number, number, string]>(
         db,
@@ -1183,6 +1123,7 @@ class SubagentRunsRepo {
         targetId: runId,
         details: {
           workerId: existing.worker_id,
+          assignmentId: existing.assignment_id,
           role: existing.role,
           previousState: existing.state,
           state: settlement.state,
@@ -1398,12 +1339,15 @@ class SubagentRunsRepo {
       if (existing) return
 
       const run = db
-        .prepare<[string], { session_id: string }>(
-          'SELECT session_id FROM subagent_runs WHERE id = ?'
+        .prepare<[string], { session_id: string; state: SubagentRunState }>(
+          'SELECT session_id, state FROM subagent_runs WHERE id = ?'
         )
         .get(entry.runId)
       if (!run) {
         throw new Error(`Unknown subagent run "${entry.runId}".`)
+      }
+      if (!isActiveSubagentState(run.state)) {
+        throw new Error(`Subagent run "${entry.runId}" is no longer active.`)
       }
 
       const txId = beginTx(db, {
@@ -1430,17 +1374,28 @@ class SubagentRunsRepo {
     })
   }
 
-  consumePendingSteering(runId: string): readonly SubagentSteeringEntry[] {
+  private expirePendingSteering(runId: string): void {
+    prepareCached<[string]>(
+      this.deps.database.connection,
+      `UPDATE subagent_steering
+       SET status = 'expired'
+       WHERE subagent_run_id = ? AND status = 'pending'`
+    ).run(runId)
+  }
+
+  consumePendingSteering(runId: string, ids?: readonly string[]): readonly SubagentSteeringEntry[] {
+    if (ids?.length === 0) return []
     return this.deps.database.transaction(() => {
       const db = this.deps.database.connection
+      const selected = ids ? `AND id IN (${ids.map(() => '?').join(', ')})` : ''
       const pending = db
-        .prepare<[string], SubagentSteeringRow>(
+        .prepare<string[], SubagentSteeringRow>(
           `SELECT id, subagent_run_id, session_id, text, disable_tools, created_at
            FROM subagent_steering
-           WHERE subagent_run_id = ? AND status = 'pending'
+           WHERE subagent_run_id = ? AND status = 'pending' ${selected}
            ORDER BY created_at ASC, rowid ASC`
         )
-        .all(runId)
+        .all(runId, ...(ids ?? []))
       if (pending.length === 0) return []
 
       const first = pending[0]
@@ -1478,6 +1433,27 @@ class SubagentRunsRepo {
       'SELECT * FROM subagent_runs WHERE id = ?'
     ).get(runId)
     return row ? toSubagentRunRecord(row) : null
+  }
+
+  canCoordinate(runId: string, parentRunId?: string): boolean {
+    // A later turn may resume the worker, but must not redirect its notices to another branch.
+    const parent = parentRunId ?? null
+    return Boolean(
+      prepareCached<[string, string | null, string | null]>(
+        this.deps.database.connection,
+        `SELECT 1 FROM subagent_runs AS w
+         JOIN sessions AS s ON s.id = w.session_id AND s.active_branch_id = w.branch_id
+         WHERE w.id = ? AND (? IS NULL OR EXISTS (
+           SELECT 1 FROM runs AS p
+           LEFT JOIN runs AS origin ON origin.id = w.parent_run_id
+           WHERE p.id = ? AND p.session_id = w.session_id AND p.branch_id = w.branch_id
+             AND (w.parent_run_id IS NULL OR (
+               origin.session_id = p.session_id AND origin.branch_id = p.branch_id
+               AND origin.profile_digest IS p.profile_digest
+             ))
+         ))`
+      ).get(runId, parent, parent)
+    )
   }
 
   listRuns(filter: ListSubagentRunsFilter = {}): readonly SubagentRunRecord[] {
@@ -1656,11 +1632,7 @@ class SubagentRunsRepo {
            WHERE id = ?`
         ).run(INTERRUPTED_RECOVERY_ERROR, effectiveNow, txId, effectiveNow, row.id)
 
-        db.prepare(
-          `UPDATE subagent_steering
-           SET status = 'expired'
-           WHERE subagent_run_id = ? AND status = 'pending'`
-        ).run(row.id)
+        this.expirePendingSteering(row.id)
 
         this.deps.eventLog.recordAudit({
           txId,
@@ -1673,6 +1645,7 @@ class SubagentRunsRepo {
           targetId: row.id,
           details: {
             workerId: row.worker_id,
+            assignmentId: row.assignment_id,
             role: row.role,
             previousState: row.state,
             state: 'aborted',

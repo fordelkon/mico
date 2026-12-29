@@ -19,6 +19,7 @@ import {
   DEFAULT_AGENT_SETTINGS,
   DEFAULT_SUBAGENT_PROFILES,
   EXCLUDABLE_TOOL_NAMES,
+  isActiveSubagentState,
   type McpCallInput,
   type McpCallResult,
   type McpErrorEnvelope,
@@ -82,6 +83,7 @@ import {
   ContextMeasurementSchema,
   ContextProjectionSnapshotSchema,
   ForegroundSendAgentDeclarationSchema,
+  ManagedSendAgentInputSchema,
   ManagedSpawnAgentDeclarationSchema,
   McpCallInputSchema,
   McpCallResultSchema,
@@ -110,6 +112,7 @@ import {
   SubagentPremiseSchema,
   SubagentProfileSchema,
   SubagentRunRecordSchema,
+  SubagentRunStateSchema,
   SubagentStreamDeltaKindSchema,
   SubagentStreamEventSchema,
   SubagentWorktreeDiffStatSchema,
@@ -518,6 +521,47 @@ describe('Shared protocol contracts', () => {
     expect(SpawnAgentInputSchema.parse(single)).toEqual(single)
   })
 
+  it('user shares findings when spawning, then only distinct siblings can be sources', () => {
+    const inspect = { task: 'Inspect the contract', key: 'api' }
+    const verify = { task: 'Verify usage', key: 'review', shareFrom: ['api'] }
+    const batch = { agents: [verify, inspect] }
+    expect(SpawnAgentInputSchema.parse(batch)).toEqual(batch)
+    expect(SpawnAgentInputSchema.safeParse(verify).error?.issues[0]?.path).toEqual(['shareFrom'])
+    for (const [change, field] of [
+      [{ key: 'api' }, 'key'],
+      [{ key: '../invalid' }, 'key'],
+      [{ shareFrom: ['missing'] }, 'shareFrom'],
+      [{ shareFrom: ['review'] }, 'shareFrom'],
+      [{ shareFrom: ['api', 'api'] }, 'shareFrom']
+    ] as const) {
+      const result = SpawnAgentInputSchema.safeParse({
+        agents: [inspect, { ...verify, ...change }]
+      })
+      expect(result.error?.issues[0]?.path).toEqual(['agents', 1, field])
+    }
+  })
+
+  it('user replies when a worker pauses, then only a correlated answer is accepted', () => {
+    const base = { runId: 'run', message: 'Use the stable API.' }
+    const reply = { ...base, intent: 'reply', assignmentId: 'assignment' }
+    for (const schema of [SendAgentInputSchema, ManagedSendAgentInputSchema]) {
+      expect(schema.parse(base)).toEqual(base)
+      const legacy = { ...base, replyTo: 'question' }
+      expect(schema.parse(legacy)).toEqual(legacy)
+      expect(schema.safeParse(reply).error?.issues[0]?.path).toEqual(['replyTo'])
+      const answer = { ...reply, replyTo: 'question' }
+      expect(schema.parse(answer)).toEqual(answer)
+      const watch = { ...base, intent: 'ask', followUp: true }
+      expect(schema.parse(watch)).toEqual(watch)
+      expect(schema.safeParse({ ...watch, intent: 'resume' }).success).toBe(false)
+    }
+  })
+
+  it('user lists workers when a decision is deferred, then only live waits count as active', () => {
+    expect(isActiveSubagentState(SubagentRunStateSchema.parse('needs_decision'))).toBe(false)
+    expect(isActiveSubagentState(SubagentRunStateSchema.parse('waiting_parent'))).toBe(true)
+  })
+
   it('user inspects an uncapped worker when it reports progress, then only its snapshot accepts zero limits', () => {
     const budget = {
       stepsUsed: 37,
@@ -601,6 +645,8 @@ describe('Shared protocol contracts', () => {
     expect(fullWritableText).not.toContain('$defs')
     for (const field of [
       'agents',
+      'key',
+      'shareFrom',
       'background',
       'detached',
       'ownedPaths',

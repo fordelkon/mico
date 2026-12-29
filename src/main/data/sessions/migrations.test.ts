@@ -32,7 +32,8 @@ const EXPECTED_MIGRATIONS = [
   '0010_turbo_approval',
   '0011_subagent_notices',
   '0012_subagent_parent_wait',
-  '0013_subagent_workspace_and_task_nodes'
+  '0013_subagent_workspace_and_task_nodes',
+  '0014_subagent_assignments'
 ] as const satisfies readonly SessionMigrationId[]
 
 // The two 0005 migrations also shipped independently.
@@ -442,6 +443,47 @@ describe('Session migrations', () => {
       db.exec(`UPDATE ${table} SET state = 'waiting_parent'`)
       expect(() => db.exec(`UPDATE ${table} SET state = 'unknown'`)).toThrow(/CHECK/i)
     }
+    expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+  })
+
+  it('user upgrades when workers have pending instructions, then only active assignments keep them', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-worker-assignments-'))
+    paths.push(directory)
+    const legacy = new Database(join(directory, 'sessions.db'))
+    try {
+      createLegacySchema(legacy, '0013_subagent_workspace_and_task_nodes')
+      legacy.exec(`
+        INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at)
+          VALUES ('s', 'Existing session', 1, 1, 1);
+        INSERT INTO subagent_runs (
+          id, session_id, worker_id, role, task, state, context_mode,
+          max_steps, max_tool_calls, max_input_tokens, timeout_ms, created_tx, updated_tx, updated_at
+        ) VALUES ('a', 's', 'w1', 'explorer', 'Inspect', 'waiting_parent', 'isolated', 8, 24, 48000, 120000, 1, 1, 10),
+                 ('b', 's', 'w2', 'coder', 'Patch', 'waiting_merge', 'isolated', 8, 24, 48000, 120000, 1, 1, 10);
+        INSERT INTO subagent_steering (id, subagent_run_id, session_id, text, status, created_tx, created_at)
+          VALUES ('m1', 'a', 's', 'Continue', 'pending', 1, 10),
+                 ('m2', 'b', 's', 'Review', 'pending', 1, 10),
+                 ('m3', 'b', 's', 'Check', 'applied', 1, 10);
+        INSERT INTO subagent_events (id, subagent_run_id, session_id, seq, kind, state, created_at)
+          VALUES ('e', 'a', 's', 1, 'message_sent', 'waiting_parent', 10);
+      `)
+    } finally {
+      legacy.close()
+    }
+    const upgraded = new SessionDatabase({ getUserDataPath: () => directory })
+    databases.push(upgraded)
+    await upgraded.initialize()
+    const db = upgraded.connection
+    expect(db.prepare('SELECT state, assignment_id FROM subagent_runs ORDER BY id').all()).toEqual([
+      { state: 'waiting_parent', assignment_id: null },
+      { state: 'waiting_merge', assignment_id: null }
+    ])
+    expect(db.prepare('SELECT status FROM subagent_steering ORDER BY id').pluck().all()).toEqual([
+      'pending',
+      'expired',
+      'applied'
+    ])
+    expect(db.prepare('SELECT state FROM subagent_events').pluck().get()).toBe('waiting_parent')
     expect(db.prepare('PRAGMA foreign_key_check').all()).toEqual([])
   })
 
