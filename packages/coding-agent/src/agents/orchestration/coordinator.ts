@@ -39,7 +39,7 @@ import {
 } from '@mico/protocol'
 import { SendAgentInputSchema, SubagentOwnedPathSchema } from '@mico/protocol/schemas'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
-import { TurnObservations } from '../../context/observations'
+import { LOCAL_OBSERVATIONS, TurnObservations } from '../../context/observations'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import { redactSecrets } from '../../governance/sandbox/secret-redactor'
 import type { SubagentEventSink } from '../../ports/subagent-events'
@@ -2216,6 +2216,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       {
         readonly prefix: ChatProviderMessage[]
         readonly tokens: number
+        readonly hasWorkspaceObservations: boolean
         readonly toolNameSet?: ReadonlySet<string>
         readonly digestsByToolset: Map<string, string>
       }
@@ -2311,6 +2312,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       const forkResolution = this.resolveForkContext(requestedContextMode, workerModelKey)
       let effectiveContextMode: SubagentContextMode = 'isolated'
       let forkPrefix: readonly ChatProviderMessage[] = []
+      let inheritedWorkspaceObservations = false
       let forkPrefixTokens = 0
       let forkPrefixDigest: string | undefined
       let prefixCacheWarm: boolean | undefined
@@ -2330,6 +2332,14 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           const settledPrefix = buildSettledForkPrefix(fc.messages)
           memo = {
             prefix: settledPrefix,
+            hasWorkspaceObservations: settledPrefix.some(
+              (message) =>
+                message.role === 'tool' &&
+                message.parts.some(
+                  ({ isError, toolName }) =>
+                    !isError && (LOCAL_OBSERVATIONS.has(toolName) || toolName === 'ReadToolResult')
+                )
+            ),
             // The worker measures its active tool declarations when preparing each request.
             tokens: estimatePreparedContextTokens(settledPrefix).estimatedInputTokens,
             toolNameSet: fc.tools ? new Set(fc.tools.map((tool) => tool.name)) : undefined,
@@ -2338,6 +2348,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
           forkBatchMemo.set(fc.messages, memo)
         }
         forkPrefix = memo.prefix
+        inheritedWorkspaceObservations = memo.hasWorkspaceObservations
         forkPrefixTokens = memo.tokens
 
         const attachesMessageParent =
@@ -2400,6 +2411,9 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         item.profile.instructions,
         forked &&
           `Authorized tools for this worker: ${item.allowedTools.join(', ')}. If MessageParent is offered, you may also send a brief update to the parent. Other calls will be denied.`,
+        inheritedWorkspaceObservations &&
+          item.allowedTools.some((name) => LOCAL_OBSERVATIONS.has(name)) &&
+          'Earlier tool results belong to the parent. For workspace inspection or verification, start with your own authorized tool call on the assigned target even if the answer appears above. If blocked, report the gap. For summary-only tasks, attribute inherited findings.',
         buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
       ]
         .filter(Boolean)

@@ -208,7 +208,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 异步审查结束后，协调器再次检查取消信号、回合配额和共享并发槽位，再统一预留整批任务。ID 冲突时释放本批已取得的槽位。若有工作者建档失败，只退还失败成员的配额。关停时停止准入，先等待建档中的工作者完成注册或退出，再等待已注册的工作者结束。
 
-[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。任一限额用到 80%，或只剩一步或一次工具调用时，[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)会在每个仍可使用工具的步骤刷新剩余额度。提醒不会写入保存的历史。达到活动时间上限或收到明确的收尾请求后，系统会阻止启动新调用，包括队列中的调用和 `RunCode` 内部调用。子代理可在剩余宽限时间内完成已经开始的调用并提交一次无工具报告。
+[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。若 fork 继承了成功的工作区工具结果且具备检查工具，任务说明会要求子代理使用已授权的工具独立核验所分派的目标，并说明受阻的检查。仅需汇总的任务可注明继承结论的来源。提示追加在共享前缀之后，不增加权限。任一限额用到 80%，或只剩一步或一次工具调用时，[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)会在每个仍可使用工具的步骤刷新剩余额度。提醒不会写入保存的历史。达到活动时间上限或收到明确的收尾请求后，系统会阻止启动新调用，包括队列中的调用和 `RunCode` 内部调用。子代理可在剩余宽限时间内完成已经开始的调用并提交一次无工具报告。
 
 父代理需要检查每个已结算任务的 `state`，包括 `WaitAgents.completed` 中的条目。`partial_budget` 表示工作尚未完成，`error` 会标明触发的限额或明确的收尾请求。[子代理工具调度器](../../packages/coding-agent/src/agents/orchestration/child-dispatch.ts)分别记录每项任务成功执行的文件编辑，并提醒有 Bash 工具的子代理进行验证。若最后一次编辑后未观察到成功的[可识别验证命令](../../packages/coding-agent/src/extensions/builtin/verification-command.ts)，中断详情会指出这一缺口。命令成功本身无法证明测试覆盖范围。应尊重明确的停止要求。对仍获授权的未完工作，先核对当前文件，再由父代理补验或通过 `SendAgent` 续派给原子代理。
 

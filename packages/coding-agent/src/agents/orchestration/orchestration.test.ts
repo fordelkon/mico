@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import {
   type ChatProvider,
+  type ChatProviderMessage,
   type ChatProviderStreamInput,
   type JsonObject,
   type ProviderStreamPart,
@@ -753,6 +754,59 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       state: 'completed',
       startedAt: follower.createdAt
     })
+  })
+
+  it('user delegates a check when a fork inherits a read, then only the assignment asks for independent inspection', async () => {
+    const cwd = await createTemporaryWorkspace('mico-orch-inherited-read-')
+    const { registry } = buildParentRegistry(cwd)
+    await writeFile(join(cwd, 'input.txt'), 'Parent observation')
+    const call = { toolName: 'Read', toolCallId: 'parent-read', input: { file_path: 'input.txt' } }
+    const { result } = await registry.execute(call, new AbortController().signal)
+    expect(result.output).toContain('Parent observation')
+    const prefix: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Check the file independently.' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            argumentsJson: JSON.stringify(call.input)
+          }
+        ]
+      },
+      { role: 'tool', parts: [result] }
+    ]
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Inherited summary'),
+        fauxResponse('Independent task'),
+        fauxResponse('Plain fork')
+      ]
+    })
+    let parentMessages = prefix
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'inherited-read',
+      parentRegistry: registry,
+      provider,
+      getForkContext: () => ({ messages: parentMessages })
+    })
+    const task = 'Inspect input.txt.'
+    await coordinator.spawn({ task, contextMode: 'fork' })
+    await coordinator.spawn({ task, contextMode: 'fresh' })
+    parentMessages = prefix.slice(0, 1)
+    await coordinator.spawn({ task, contextMode: 'fork' })
+    const [fork, fresh, plainFork] = provider.getState().requests
+    expect(fork.messages.slice(0, prefix.length)).toEqual(prefix)
+    const assignment = fork.messages.at(-1)?.parts[0]
+    if (assignment?.type !== 'text') throw new Error('Missing fork assignment')
+    expect(assignment.text).toContain('belong to the parent')
+    expect(assignment.text).toContain('your own authorized tool')
+    expect(assignment.text).toContain(task)
+    expect(collectTextFromRequest(fresh)).not.toContain('belong to the parent')
+    expect(fresh.messages).not.toContainEqual(prefix.at(-1))
+    expect(collectTextFromRequest(plainFork)).not.toContain('belong to the parent')
   })
 
   it('user spawns a fork batch when leader step 1 is slow, then worker 0 starts immediately and followers wait for 5s stagger', async () => {
