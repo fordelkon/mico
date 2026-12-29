@@ -77,7 +77,7 @@ const PlanTab = React.memo(function PlanTab({
     }))
 
   const subagentSummary = useSessionSubagentSummary(sessionId || null)
-  const subagentFingerprint = `${subagentSummary.totalCount}:${subagentSummary.queuedCount}:${subagentSummary.runningCount}:${subagentSummary.wrappingUpCount}:${subagentSummary.waitingApprovalCount}:${subagentSummary.waitingParentCount}:${subagentSummary.waitingMergeCount}:${subagentSummary.mergeConflictCount}:${subagentSummary.failedOrPartialCount}`
+  const subagentFingerprint = `${subagentSummary.totalCount}:${subagentSummary.queuedCount}:${subagentSummary.runningCount}:${subagentSummary.wrappingUpCount}:${subagentSummary.waitingApprovalCount}:${subagentSummary.waitingParentCount}:${subagentSummary.needsDecisionCount}:${subagentSummary.waitingMergeCount}:${subagentSummary.mergeConflictCount}:${subagentSummary.failedOrPartialCount}`
 
   const requestIdRef = React.useRef(0)
   const standaloneDiagRequestIdRef = React.useRef(0)

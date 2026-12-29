@@ -44,6 +44,7 @@ function toneForRunState(state: SubagentRunState): SubagentGlyphTone {
       return 'active'
     case 'waiting_approval':
     case 'waiting_parent':
+    case 'needs_decision':
     case 'waiting_merge':
     case 'partial_budget':
     case 'timeout':
@@ -70,6 +71,8 @@ function fallbackHeadlineForState(state: SubagentRunState): string {
       return 'Waiting approval'
     case 'waiting_parent':
       return 'Waiting for reply'
+    case 'needs_decision':
+      return 'Needs a decision'
     case 'waiting_merge':
       return 'Ready to merge'
     case 'partial_budget':
@@ -204,7 +207,7 @@ function ActiveSubagentsPopoverBody({
   readonly onOpenAgentsTab: () => void
   readonly onClose: () => void
 }): React.JSX.Element {
-  const runs = useSessionActiveSubagents(conversationId)
+  const runs = useSessionActiveSubagents(conversationId).filter((run) => isRunActive(run.state))
 
   return (
     <div className="flex min-w-0 flex-col">
@@ -315,6 +318,7 @@ const SubagentsStatusBar = React.memo(function SubagentsStatusBar({
     Boolean(conversationId) &&
     (summary.waitingApprovalCount > 0 ||
       summary.waitingParentCount > 0 ||
+      summary.needsDecisionCount > 0 ||
       activeCount > 0 ||
       summary.queuedCount > 0 ||
       summary.mergeConflictCount > 0 ||
@@ -453,6 +457,25 @@ const SubagentsStatusBar = React.memo(function SubagentsStatusBar({
               <span className="tabular-nums">
                 {summary.waitingParentCount} {summary.waitingParentCount === 1 ? 'agent' : 'agents'}{' '}
                 waiting for reply
+              </span>
+            </Button>
+          ) : null}
+
+          {summary.needsDecisionCount > 0 ? (
+            <Button
+              className="h-6 shrink-0 gap-1.5 rounded-full border border-warning/35 bg-warning-surface px-2 text-xs font-medium text-warning hover:bg-warning-surface/85"
+              ink={false}
+              size="xs"
+              type="button"
+              variant="ghost"
+              onClick={() => openTarget(summary.firstDecisionRunId)}
+            >
+              <MessagesSquareIcon aria-hidden="true" className="size-3.5 shrink-0" />
+              <span className="tabular-nums">
+                {summary.needsDecisionCount}{' '}
+                {summary.needsDecisionCount === 1
+                  ? 'agent needs a decision'
+                  : 'agents need a decision'}
               </span>
             </Button>
           ) : null}

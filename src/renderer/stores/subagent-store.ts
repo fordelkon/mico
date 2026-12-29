@@ -186,6 +186,8 @@ type SubagentSessionSummary = {
   readonly waitingApprovalCount: number
   readonly waitingParentCount: number
   readonly firstWaitingParentRunId: string | null
+  readonly needsDecisionCount: number
+  readonly firstDecisionRunId: string | null
   readonly failedOrPartialCount: number
   readonly waitingMergeCount: number
   readonly mergeConflictCount: number
@@ -236,6 +238,8 @@ const EMPTY_SUBAGENT_SUMMARY: SubagentSessionSummary = Object.freeze({
   waitingApprovalCount: 0,
   waitingParentCount: 0,
   firstWaitingParentRunId: null,
+  needsDecisionCount: 0,
+  firstDecisionRunId: null,
   failedOrPartialCount: 0,
   waitingMergeCount: 0,
   mergeConflictCount: 0,
@@ -392,13 +396,14 @@ function subscribeKeyed(
 
 function isRunWaitingMerge(run: SubagentRunRecord): boolean {
   if (run.state === 'waiting_merge') return true
-  if (run.state === 'merged' || run.state === 'discarded') return false
+  if (run.state === 'merged' || run.state === 'discarded' || run.state === 'needs_decision')
+    return false
   return run.worktree?.state === 'ready_for_merge' || run.worktree?.state === 'conflict'
 }
 
 function getRunTriagePriority(run: SubagentRunRecord): number {
   if (run.state === 'waiting_approval') return 0
-  if (run.state === 'waiting_parent') return 1
+  if (run.state === 'waiting_parent' || run.state === 'needs_decision') return 1
   if (isRunActive(run.state)) return 2
   if (isRunWaitingMerge(run)) return 3
   if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 4
@@ -407,7 +412,7 @@ function getRunTriagePriority(run: SubagentRunRecord): number {
 
 function getRunAttentionTier(run: SubagentRunRecord): number | null {
   if (run.state === 'waiting_approval') return 0
-  if (run.state === 'waiting_parent') return 1
+  if (run.state === 'waiting_parent' || run.state === 'needs_decision') return 1
   if (isRunWaitingMerge(run)) return 2
   if (run.state === 'partial_budget' || run.state === 'failed' || run.state === 'timeout') return 3
   return null
@@ -424,6 +429,8 @@ function computeSessionSummary(
   let waitingApprovalCount = 0
   let waitingParentCount = 0
   let firstWaitingParentRun: SubagentRunRecord | null = null
+  let needsDecisionCount = 0
+  let firstDecisionRun: SubagentRunRecord | null = null
   let failedOrPartialCount = 0
   let waitingMergeCount = 0
   let mergeConflictCount = 0
@@ -454,6 +461,9 @@ function computeSessionSummary(
       if (!firstWaitingParentRun || compareRecency(run, firstWaitingParentRun) < 0) {
         firstWaitingParentRun = run
       }
+    } else if (run.state === 'needs_decision') {
+      needsDecisionCount += 1
+      if (!firstDecisionRun || compareRecency(run, firstDecisionRun) < 0) firstDecisionRun = run
     } else if (
       run.state === 'partial_budget' ||
       run.state === 'failed' ||
@@ -495,6 +505,8 @@ function computeSessionSummary(
     waitingApprovalCount,
     waitingParentCount,
     firstWaitingParentRunId: firstWaitingParentRun?.runId ?? null,
+    needsDecisionCount,
+    firstDecisionRunId: firstDecisionRun?.runId ?? null,
     failedOrPartialCount,
     waitingMergeCount,
     mergeConflictCount,
@@ -515,6 +527,8 @@ function areSummariesEqual(left: SubagentSessionSummary, right: SubagentSessionS
     left.waitingApprovalCount === right.waitingApprovalCount &&
     left.waitingParentCount === right.waitingParentCount &&
     left.firstWaitingParentRunId === right.firstWaitingParentRunId &&
+    left.needsDecisionCount === right.needsDecisionCount &&
+    left.firstDecisionRunId === right.firstDecisionRunId &&
     left.failedOrPartialCount === right.failedOrPartialCount &&
     left.waitingMergeCount === right.waitingMergeCount &&
     left.mergeConflictCount === right.mergeConflictCount &&
@@ -2122,7 +2136,7 @@ function loadSessionSubagents(sessionId: string): Promise<readonly SubagentRunRe
       // A reloaded window can miss the original question. Fetch only blocked workers
       // and reuse the normal checkpoint request if the inspector is already open.
       for (const run of nextMap.values()) {
-        if (run.state !== 'waiting_parent') continue
+        if (run.state !== 'waiting_parent' && run.state !== 'needs_decision') continue
         const previous = previousMap?.get(run.runId)
         void hydrateSubagentDetail(sessionId, run.runId, {
           force: previous?.state !== run.state || previous.updatedAt !== run.updatedAt
@@ -2295,14 +2309,21 @@ async function steerSubagent(
   sessionId: string,
   runId: string,
   message: string,
-  replyTo?: string
+  replyTo?: string,
+  assignmentId?: string
 ): Promise<AgentsSteerResponse> {
   const steerApi = getDesktopApi()?.agents?.steer
   if (!steerApi) {
     throw new Error('Subagent steering is unavailable.')
   }
   const previous = getSubagentRun(sessionId, runId)
-  const response = await steerApi({ sessionId, runId, message, ...(replyTo && { replyTo }) })
+  const response = await steerApi({
+    sessionId,
+    runId,
+    message,
+    ...(replyTo && { replyTo }),
+    ...(assignmentId && { assignmentId })
+  })
   return reconcileMessageReceipt(sessionId, previous, response)
 }
 
@@ -2375,7 +2396,8 @@ async function abortSubagent(
 async function resumeSubagent(
   sessionId: string,
   runId: string,
-  message: string
+  message: string,
+  assignmentId?: string
 ): Promise<AgentsSteerResponse> {
   const resumeApi = getDesktopApi()?.agents?.resume
   if (!resumeApi) {
@@ -2383,7 +2405,13 @@ async function resumeSubagent(
   }
   // The dock follows progress over agents:event and must stay available for cancellation.
   const previous = getSubagentRun(sessionId, runId)
-  const response = await resumeApi({ sessionId, runId, message, wait: false })
+  const response = await resumeApi({
+    sessionId,
+    runId,
+    message,
+    wait: false,
+    ...(assignmentId && { assignmentId })
+  })
   return reconcileMessageReceipt(sessionId, previous, response)
 }
 

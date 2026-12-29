@@ -178,6 +178,7 @@ const AgentsWorktreeDiff = React.memo(function AgentsWorktreeDiff({
     worktree.state === 'active' ||
     run.state === 'waiting_merge'
   const isActivelyRunning = isActiveSubagentState(run.state)
+  const needsDecision = run.state === 'needs_decision'
   const insertions =
     diff?.diffStat.insertions ?? worktree.diffStat?.insertions ?? totalParsedStats?.added ?? 0
   const deletions =
@@ -200,7 +201,7 @@ const AgentsWorktreeDiff = React.memo(function AgentsWorktreeDiff({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <Badge ink={false} size="sm" variant={worktreeBadgeVariant}>
-              {formatWorktreeStateLabel(worktree.state)}
+              {needsDecision ? 'Unmerged changes' : formatWorktreeStateLabel(worktree.state)}
             </Badge>
             <Badge ink={false} size="sm" variant="outline">
               {worktree.mergePolicy === 'manual' ? 'Manual merge' : 'Auto merge'}
@@ -248,6 +249,11 @@ const AgentsWorktreeDiff = React.memo(function AgentsWorktreeDiff({
           </div>
         </div>
 
+        {needsDecision ? (
+          <p className="text-xs text-text-secondary">
+            Resume with a decision before merging, or discard the isolated changes.
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-text-secondary">
           {worktree.branchName ? (
             <span className="inline-flex min-w-0 items-center gap-1 font-mono text-text-primary">
@@ -448,7 +454,7 @@ const AgentsWorktreeDiff = React.memo(function AgentsWorktreeDiff({
                 Discard
               </Button>
               <Button
-                disabled={actionBusy || isActivelyRunning}
+                disabled={actionBusy || isActivelyRunning || needsDecision}
                 ink={true}
                 seed={`merge-${run.runId}`}
                 size="sm"

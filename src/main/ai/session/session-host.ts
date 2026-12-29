@@ -31,6 +31,7 @@ import {
   type ApprovalGrant,
   type ApprovalMode,
   IpcError,
+  isActiveSubagentState,
   type PermissionResponse,
   type SandboxContainmentStatus,
   type SandboxMode,
@@ -879,7 +880,7 @@ class SessionHost {
         transcript: cached.transcript,
         hasHistory: cached.hasHistory,
         resumeUnavailableReason: cached.hasHistory
-          ? this.resumeUnavailableReason(input.sessionId)
+          ? this.agentMessageUnavailableReason(run)
           : undefined
       }
     }
@@ -924,18 +925,17 @@ class SessionHost {
       events: redactedEvents,
       transcript,
       hasHistory,
-      resumeUnavailableReason: hasHistory
-        ? this.resumeUnavailableReason(input.sessionId)
-        : undefined
+      resumeUnavailableReason: hasHistory ? this.agentMessageUnavailableReason(run) : undefined
     }
   }
 
   async steerSubagent(input: AgentsSteerRequest): Promise<AgentsSteerResponse> {
-    await this.requireOwnedSubagentRun(input.sessionId, input.runId)
+    const run = await this.requireAgentMessageTarget(input, 'steer')
     const outcome = await this.agent.controlSubagent({
       action: 'steer',
       sessionId: input.sessionId,
       runId: input.runId,
+      assignmentId: run.assignmentId,
       replyTo: input.replyTo,
       message: input.message,
       wait: input.wait,
@@ -1013,13 +1013,12 @@ class SessionHost {
   }
 
   async resumeSubagent(input: AgentsResumeRequest): Promise<AgentsSteerResponse> {
-    await this.requireOwnedSubagentRun(input.sessionId, input.runId)
-    const reason = this.resumeUnavailableReason(input.sessionId)
-    if (reason) throw new IpcError('UNAVAILABLE', reason)
+    const run = await this.requireAgentMessageTarget(input, 'resume')
     const outcome = await this.agent.controlSubagent({
       action: 'resume',
       sessionId: input.sessionId,
       runId: input.runId,
+      assignmentId: run.assignmentId,
       message: input.message,
       wait: input.wait,
       timeoutMs: input.timeoutMs
@@ -1589,13 +1588,44 @@ class SessionHost {
     return run
   }
 
-  private resumeUnavailableReason(sessionId: string): string | undefined {
+  private async requireAgentMessageTarget(
+    input: AgentsSteerRequest | AgentsResumeRequest,
+    action: 'steer' | 'resume'
+  ): Promise<SubagentRunRecord> {
+    const run = await this.requireOwnedSubagentRun(input.sessionId, input.runId)
+    const reason = this.agentMessageUnavailableReason(run)
+    if (reason) throw new IpcError('UNAVAILABLE', reason)
+    if (input.assignmentId !== undefined && input.assignmentId !== run.assignmentId) {
+      throw new IpcError('CONFLICT', 'This assignment has changed. Check the latest agent report.')
+    }
+    if (isActiveSubagentState(run.state) !== (action === 'steer') || run.state === 'wrapping_up') {
+      throw new IpcError('CONFLICT', 'The agent state changed. Check its status and try again.')
+    }
+    return run
+  }
+
+  private agentMessageUnavailableReason(run: SubagentRunRecord): string | undefined {
+    const { sessionId, worktree } = run
+    if (this.scheduledReadonlySessions.has(sessionId)) {
+      return 'Agent messages are unavailable during a scheduled read-only task.'
+    }
+    if (
+      !isActiveSubagentState(run.state) &&
+      run.isolationMode === 'worktree' &&
+      (worktree?.state === 'ready_for_merge' || worktree?.state === 'conflict')
+    ) {
+      const cwd = this.readSessionMeta(sessionId)?.cwd
+      const lease = cwd && this.worktrees.forWorkspace(cwd).worktreePool.get(run.workerId)
+      if (!lease || lease.worktreePath !== worktree.worktreePath) {
+        return 'The original worktree for this draft is unavailable. Start a new agent to check the current files.'
+      }
+    }
     const settings = this.getAgentSettings()
     if (!settings.research.enabled || settings.toolAccess !== 'default') {
-      return 'Enable delegation and set available tools to Default to resume this agent.'
+      return 'Enable delegation and set available tools to Default to message this agent.'
     }
     if (!this.agent.getSubagentCoordinator(sessionId)) {
-      return 'Send a message in the main chat to reconnect agents before resuming.'
+      return 'Send a message in the main chat to reconnect agents.'
     }
     return undefined
   }
@@ -1649,13 +1679,17 @@ class SessionHost {
                 assignedRunId: run.runId,
                 evidenceReceiptId: `subagent:${run.runId}`
               }
-            : run.state === 'waiting_merge' && run.worktree?.state === 'conflict'
+            : run.state === 'needs_decision' ||
+                (run.state === 'waiting_merge' && run.worktree?.state === 'conflict')
               ? {
                   nodeId: node.nodeId,
                   title: node.title,
                   status: 'blocked' as const,
                   assignedRunId: run.runId,
-                  notes: 'Worktree merge conflict requires resolution.'
+                  notes:
+                    run.state === 'needs_decision'
+                      ? 'The agent needs a decision before work can continue.'
+                      : 'Worktree merge conflict requires resolution.'
                 }
               : run.state === 'discarded'
                 ? {

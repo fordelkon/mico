@@ -101,7 +101,7 @@ const SubagentStateGlyph = React.memo(function SubagentStateGlyph({
       />
     )
   }
-  if (state === 'waiting_parent') {
+  if (state === 'waiting_parent' || state === 'needs_decision') {
     return (
       <MessagesSquareIcon
         aria-hidden="true"

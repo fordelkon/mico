@@ -14,7 +14,7 @@ import {
 import type { MicoUIMessage } from '@renderer/types/chat'
 import * as React from 'react'
 import { TranscriptSkeleton } from '../chat-status-rows'
-import { readString } from '../conversation/tools/json-decode'
+import { readString, readStringArray } from '../conversation/tools/json-decode'
 import { currentTools, isParentQuestion, transcriptToolPart } from '../subagent-tools'
 
 const STREAMING_DELTA_THROTTLE_MS = 50
@@ -24,7 +24,7 @@ const ChatMessageList = React.lazy(async () => {
   return { default: module.ChatMessageList }
 })
 
-type AgentMessage = MicoUIMessage & { label?: string }
+type AgentMessage = MicoUIMessage & { label?: React.ReactNode }
 
 type KeyedSnapshot<T> = {
   readonly key: string
@@ -159,24 +159,84 @@ function getPendingLabel(
   return activity.headline ?? 'Working'
 }
 
-const exchangeMessageCache = new WeakMap<SubagentEventRecord, AgentMessage>()
+function exchangeTitle(event: SubagentEventRecord): string {
+  const payload = event.payload
+  if (event.kind === 'message_sent') {
+    const from = payload?.source === 'user' ? 'you' : 'parent'
+    switch (payload?.intent) {
+      case 'inform':
+        return `Update from ${from}`
+      case 'steer':
+        return `Instruction from ${from}`
+      case 'ask':
+        return payload.followUp ? `Follow-up requested by ${from}` : `Question from ${from}`
+      case 'reply':
+        return `Reply from ${from}`
+      case 'resume':
+        return `New assignment from ${from}`
+      default:
+        return payload?.replyTo ? 'Reply' : 'Instruction'
+    }
+  }
+  if (payload?.source === 'AgentCoordination') {
+    const sender = readString(payload.fromKey) || readString(payload.fromRunId) || 'another agent'
+    return `Finding from ${sender}`
+  }
+  if (payload?.kind === 'blocked') return 'Blocked on a decision'
+  if (payload?.kind === 'question' || isParentQuestion(event)) return 'Question for parent'
+  if (payload?.replyTo) return 'Follow-up to parent'
+  if (payload?.kind === 'finding') return 'Finding for parent'
+  if (payload?.kind === 'coordinate') return 'Coordination request'
+  return 'To parent'
+}
+
+const exchangeMessageCache = new WeakMap<
+  SubagentEventRecord,
+  { message: AgentMessage; receipt?: string; reply?: string }
+>()
 
 function getCachedExchangeMessage(
   event: SubagentEventRecord,
   incoming: boolean,
-  label: string,
-  text: string
+  receipt?: string,
+  reply?: string
 ): AgentMessage {
   const cached = exchangeMessageCache.get(event)
-  if (cached) return cached
+  if (cached && cached.receipt === receipt && cached.reply === reply) return cached.message
+  const title = exchangeTitle(event)
+  const references = readStringArray(event.payload?.references, { trim: true, min: 1 })
+  const label =
+    receipt || reply || references?.length ? (
+      <span
+        className={`flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 wrap-anywhere ${incoming ? 'justify-end text-right' : ''}`}
+      >
+        <span className="text-text-secondary">{title}</span>
+        {receipt && <span className="font-normal tracking-normal normal-case">{receipt}</span>}
+        {reply && (
+          <span className="line-clamp-2 w-full font-normal tracking-normal normal-case">
+            In reply to “{reply}”
+          </span>
+        )}
+        {[...new Set(references)].map((reference) => (
+          <code
+            className="font-mono tracking-normal normal-case text-text-secondary"
+            key={reference}
+          >
+            {reference}
+          </code>
+        ))}
+      </span>
+    ) : (
+      title
+    )
   const created: AgentMessage = {
     id: event.id,
     role: incoming ? 'user' : 'assistant',
     label,
     metadata: { completionState: 'complete' },
-    parts: [{ type: 'text', text }]
+    parts: [{ type: 'text', text: event.message ?? '' }]
   }
-  exchangeMessageCache.set(event, created)
+  exchangeMessageCache.set(event, { message: created, receipt, reply })
   return created
 }
 
@@ -242,41 +302,85 @@ function stabilizeAgentHistory(runId: string, messages: AgentMessage[]): readonl
 
 // A worker's saved transcript contains tool names and bounded tool previews. The event stream is
 // the source of public messages, including sends still awaiting a checkpoint.
-function agentExchanges(events: readonly SubagentEventRecord[]) {
+function agentExchanges(
+  events: readonly SubagentEventRecord[],
+  assignmentId: string | undefined,
+  active: boolean
+) {
   const messages = new Map<string, AgentMessage>()
   const byTool = new Map<string, string[]>()
   const byText = new Map<string, string[]>()
-  const milestones: SubagentEventRecord[] = []
+  const timelineLabels = new Map<string, string>()
+  const eventOnly = new Set<string>()
+  const included = new Set<string>()
+  const expired = new Set<string>()
+  const originals = new Map<string, string>()
+  const keyFor = (event: SubagentEventRecord, id: string) =>
+    JSON.stringify([event.payload?.assignmentId, id])
+  for (const event of events) {
+    if (
+      event.kind === 'progress' &&
+      event.payload?.source === 'AgentCoordination' &&
+      (event.payload.status === 'included' || event.payload.status === 'expired')
+    ) {
+      const target = event.payload.status === 'included' ? included : expired
+      const ids = readStringArray(event.payload.messageIds) ?? []
+      for (const id of ids) target.add(keyFor(event, id))
+      const action = event.payload.status === 'included' ? 'included in model input' : 'expired'
+      if (ids.length > 0)
+        timelineLabels.set(
+          event.id,
+          `${ids.length} ${ids.length === 1 ? 'message' : 'messages'} ${action}`
+        )
+    }
+  }
   let legacyCall: string | undefined
   for (const event of events) {
     if (event.kind === 'tool_call' && event.toolName === 'MessageParent') {
       legacyCall = event.payload?.phase === 'start' ? event.toolCallId : undefined
     }
-    const incoming = event.kind === 'message_sent'
+    const payload = event.payload
+    const fromSibling =
+      event.kind === 'progress' &&
+      payload?.source === 'AgentCoordination' &&
+      payload.kind === 'finding'
+    const incoming = event.kind === 'message_sent' || fromSibling
     const toParent =
       event.kind === 'progress' &&
       (event.payload?.source === 'MessageParent' || (legacyCall && !event.payload && !event.state))
-    if (!event.message || (!incoming && !toParent)) {
-      milestones.push(event)
-      continue
-    }
+    if (!event.message || (!incoming && !toParent)) continue
+    timelineLabels.set(event.id, exchangeTitle(event))
+    const messageId = readString(payload?.messageId, { min: 1 })
+    const identity = keyFor(event, messageId ?? event.id)
+    const replyTo = readString(payload?.replyTo, { min: 1 })
+    const reply =
+      replyTo && replyTo !== messageId ? originals.get(keyFor(event, replyTo)) : undefined
+    originals.set(identity, event.message)
     const index = incoming ? byText : byTool
-    const key = incoming ? event.message : (event.toolCallId ?? legacyCall)
+    // Peer findings stay outside history. Ask and inform use private wrappers.
+    const transient = fromSibling || payload?.intent === 'ask' || payload?.intent === 'inform'
+    if (transient) eventOnly.add(identity)
+    const key = transient ? undefined : incoming ? event.message : (event.toolCallId ?? legacyCall)
     if (key) {
       const ids = index.get(key) ?? []
-      ids.push(event.id)
+      ids.push(identity)
       index.set(key, ids)
     }
-    const label = incoming
-      ? readString(event.payload?.replyTo, { min: 1 })
-        ? 'Reply'
-        : 'Instruction'
-      : isParentQuestion(event)
-        ? 'Question for parent'
-        : 'To parent'
-    messages.set(event.id, getCachedExchangeMessage(event, incoming, label, event.message))
+    let receipt: string | undefined
+    if (incoming && messageId) {
+      if (expired.has(identity) && included.has(identity) && payload?.intent === 'ask')
+        receipt = 'Follow-up expired'
+      else if (included.has(identity) || payload?.status === 'included')
+        receipt = 'Included in model input'
+      else if (expired.has(identity) || payload?.status === 'expired') receipt = 'Expired'
+      else if (active && (!assignmentId || payload?.assignmentId === assignmentId))
+        receipt = 'Queued'
+      else receipt = 'Inclusion unconfirmed'
+    }
+    // Escalation updates the original question in place, even across a checkpoint.
+    messages.set(identity, getCachedExchangeMessage(event, incoming, receipt, reply))
   }
-  return { messages, byText, byTool, milestones }
+  return { messages, byText, byTool, timelineLabels, eventOnly }
 }
 
 const AgentsConversation = React.memo(function AgentsConversation({
@@ -325,15 +429,27 @@ const AgentsConversation = React.memo(function AgentsConversation({
       { id: run.runId, role: 'user', parts: [{ type: 'text', text: run.task }] }
     ]
     const pending = new Map(exchanges.messages)
+    // Replay public observations before the next matching instruction, update or final report.
+    const flushObservations = (before?: string) => {
+      for (const [id, message] of pending) {
+        if (id === before) break
+        if (!exchanges.eventOnly.has(id)) continue
+        messages.push(message)
+        pending.delete(id)
+      }
+    }
     // Text and tool call IDs can both repeat across worker steps.
     const consume = (ids?: readonly string[]) => {
       const id = ids?.find((candidate) => pending.has(candidate))
       if (!id) return
+      flushObservations(id)
       const message = pending.get(id)
       pending.delete(id)
       return message
     }
     for (const [index, part] of (transcript ?? []).entries()) {
+      if (!active && part.kind === 'text' && index === (transcript?.length ?? 0) - 1)
+        flushObservations()
       const id = `${run.runId}-reply-${messages.length}`
       if (part.kind === 'instruction') {
         const sent = consume(exchanges.byText.get(part.text))
@@ -346,11 +462,19 @@ const AgentsConversation = React.memo(function AgentsConversation({
           }
         )
       } else {
-        const update =
-          part.kind === 'tool' && part.toolCallId && consume(exchanges.byTool.get(part.toolCallId))
-        if (update) {
-          messages.push(update)
-          continue
+        if (
+          part.kind === 'tool' &&
+          part.text === 'MessageParent' &&
+          part.toolCallId &&
+          !part.isError
+        ) {
+          const targets = exchanges.byTool.get(part.toolCallId)
+          if (targets) {
+            // A question and its later escalation can point at the same public message.
+            const update = consume(targets)
+            if (update) messages.push(update)
+            continue
+          }
         }
         const previous = messages.at(-1)
         const block =

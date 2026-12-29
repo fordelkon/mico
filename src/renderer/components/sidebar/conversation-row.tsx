@@ -204,7 +204,12 @@ function ConversationRowComponent({
   const rowError = actionError ?? deleteError
   // The open chat already shows its agents. Keep its always-visible menu and approval priority.
   const agents = useSessionSubagentSummary(selected || awaitingApproval ? null : conversation.id)
-  const waitingForReply = agents.waitingParentCount > 0
+  const decisionLabel =
+    agents.waitingParentCount > 0
+      ? 'Agent waiting for reply'
+      : agents.needsDecisionCount > 0
+        ? 'Agent needs a decision'
+        : undefined
   const workerRunning = !isResponding && agents.runningCount + agents.wrappingUpCount > 0
   const shortcutLabel = shortcutNumber !== undefined && !isMacPlatform() ? 'Alt' : '⌘'
   const relativeTime =
@@ -225,7 +230,7 @@ function ConversationRowComponent({
     !deleting &&
     shortcutNumber === undefined &&
     !awaitingApproval &&
-    (isResponding || workerRunning || waitingForReply || relativeTime !== null)
+    (isResponding || workerRunning || decisionLabel || relativeTime !== null)
   const rightPaddingClass =
     shortcutNumber !== undefined && !isMacPlatform()
       ? 'pr-12'
@@ -354,11 +359,11 @@ function ConversationRowComponent({
           )}
           {showTrailingMeta && (
             <div className="conversation-row__meta">
-              {waitingForReply ? (
+              {decisionLabel ? (
                 <span
                   role="status"
-                  aria-label={`Agent waiting for reply in ${conversation.title}`}
-                  title="Agent waiting for reply"
+                  aria-label={`${decisionLabel} in ${conversation.title}`}
+                  title={decisionLabel}
                 >
                   <MessagesSquareIcon aria-hidden="true" className="size-3.5 text-warning" />
                 </span>

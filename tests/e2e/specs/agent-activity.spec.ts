@@ -30,7 +30,12 @@ test('user replies when a worker asks for direction, then the answer reaches tha
       type: 'tool',
       name: 'MessageParent',
       id: 'ask-release',
-      input: { message: question, waitForReply: true }
+      input: {
+        message: question,
+        kind: 'blocked',
+        references: ['release-notes.md:8'],
+        waitForReply: true
+      }
     },
     'MessageParent'
   )
@@ -55,6 +60,8 @@ test('user replies when a worker asks for direction, then the answer reaches tha
     await expect(page.getByRole('button', { name: '1 agent waiting for reply' })).toBeVisible()
     await card.getByRole('button', { name: 'Reply' }).press('Enter')
     await expect(conversation.getByText(question)).toBeVisible()
+    await expect(conversation.getByText('Blocked on a decision')).toBeVisible()
+    await expect(conversation.getByText('release-notes.md:8')).toBeVisible()
     const input = inspector.getByRole('textbox', { name: 'Reply to agent' })
     await input.fill(answer)
     await page.screenshot({ path: testInfo.outputPath('agent-question.png'), scale: 'css' })
@@ -66,6 +73,8 @@ test('user replies when a worker asks for direction, then the answer reaches tha
     ).toHaveLength(1)
     await expect(card.getByText(question)).toBeHidden()
     await expect(conversation.getByText(answer)).toHaveCount(1)
+    await expect(conversation.getByText('Reply from you')).toBeVisible()
+    await expect(conversation.getByText('Included in model input')).toBeVisible()
     await expect(conversation.getByText('Compatible with stable.')).toBeVisible()
     await inspector.getByRole('button', { name: 'Main chat' }).click()
   } finally {
@@ -85,6 +94,10 @@ test('user replies when a worker asks for direction, then the answer reaches tha
   const saved = app.window.getByRole('region', { name: 'Spawn agent subagent activity' })
   await saved.getByRole('button', { name: 'Inspect' }).click()
   const replay = app.window.getByRole('region', { name: 'Agent conversation' })
+  await expect(replay.getByText('Reply from you')).toBeVisible()
+  await expect(replay.getByText('Included in model input')).toHaveCount(1)
+  await expect(replay.getByText('release-notes.md:8')).toBeVisible()
+  expect(await replay.evaluate((panel) => panel.scrollWidth <= panel.clientWidth)).toBe(true)
   await expect(replay.getByTestId('answer-content')).toHaveText([
     'Review compatibility',
     question,
@@ -92,6 +105,144 @@ test('user replies when a worker asks for direction, then the answer reaches tha
     'Compatible with stable.'
   ])
   await app.window.screenshot({ path: testInfo.outputPath('agent-reply-dark.png'), scale: 'css' })
+})
+
+test('user watches linked workers when one shares a finding, then sees when it reaches the reviewer', async ({
+  app,
+  provider
+}, testInfo) => {
+  const page = app.window
+  await selectWorkspace(app)
+  await writeFile(join(app.workspaceDir, 'notes.txt'), 'Revision 4')
+  const finding = 'The revision changed after the previous release.'
+  provider.enqueue({
+    type: 'tool',
+    name: 'SpawnAgent',
+    id: 'linked',
+    input: {
+      background: true,
+      agents: [
+        { key: 'source', task: 'Trace the revision', role: 'explorer', contextMode: 'isolated' },
+        {
+          key: 'review',
+          task: 'Verify the finding',
+          role: 'verifier',
+          contextMode: 'isolated',
+          shareFrom: ['source']
+        }
+      ]
+    }
+  })
+  // Match the parent first. Only the verifier among these workers can read task progress.
+  const parent = provider.enqueue(
+    { type: 'text', text: 'Review in progress.', hold: true },
+    'SpawnAgent'
+  )
+  const read = provider.enqueue(
+    {
+      type: 'tool',
+      name: 'Read',
+      id: 'read-notes',
+      input: { file_path: 'notes.txt' },
+      holdArguments: true
+    },
+    'ReadTaskProgress'
+  )
+  const source = provider.enqueue(
+    {
+      type: 'tool',
+      name: 'MessageParent',
+      id: 'publish',
+      input: { kind: 'finding', message: finding, references: ['notes.txt:1'] },
+      holdArguments: true
+    },
+    'MessageParent'
+  )
+  provider.enqueue({ type: 'text', text: 'Revision traced.' }, 'MessageParent')
+  const review = provider.enqueue({ type: 'text', text: 'Revision verified.' }, 'MessageParent')
+  provider.enqueue({ type: 'text', text: 'Review complete.' }, 'SpawnAgent')
+  await composer(page).fill('Delegate the revision check to two linked agents.')
+  await page.getByRole('button', { name: 'Send message' }).click()
+  await expect.poll(() => provider.requests.length).toBe(4)
+  const card = page.getByRole('region', { name: 'Spawn agent subagent activity' })
+  const inspector = page.getByRole('complementary', { name: 'Workspace inspector' })
+  const chat = inspector.getByRole('region', { name: 'Agent conversation' })
+  source.finishArguments()
+  try {
+    try {
+      await card.getByTitle('Open conversation · Verify the finding').press('Enter')
+      await expect(chat.getByText('Finding from source')).toBeVisible()
+      await expect(chat.getByText('Queued', { exact: true })).toBeVisible()
+      await expect(chat.getByText('notes.txt:1', { exact: true })).toBeVisible()
+      await expect(card.getByText('Completed', { exact: true })).toBeVisible()
+    } finally {
+      read.finishArguments()
+    }
+    await expect(chat.getByText('Revision verified.')).toBeVisible()
+    await expect(chat.getByText('Included in model input')).toBeVisible()
+    await expect(chat.getByTestId('answer-content')).toHaveText([
+      'Verify the finding',
+      finding,
+      'Revision verified.'
+    ])
+    expect(
+      (await review.received).messages.filter(({ content }) => content?.includes(finding))
+    ).toHaveLength(1)
+    await page.screenshot({ path: testInfo.outputPath('agent-finding.png'), scale: 'css' })
+    await inspector.getByRole('button', { name: 'Main chat' }).click()
+  } finally {
+    parent.finish()
+  }
+  await waitForReply(page, assistantMessages(page).last())
+})
+
+test('user returns when a decision is pending, then can resume the same review', async ({
+  app,
+  provider
+}, testInfo) => {
+  const page = app.window
+  await selectWorkspace(app)
+  const question = 'Which release needs a compatibility review?'
+  provider.enqueue({
+    type: 'tool',
+    name: 'SpawnAgent',
+    id: 'review',
+    input: { task: 'Review release compatibility' }
+  })
+  provider.enqueue(
+    {
+      type: 'tool',
+      name: 'MessageParent',
+      id: 'ask',
+      input: { kind: 'blocked', message: question }
+    },
+    'MessageParent'
+  )
+  provider.enqueue({ type: 'tool', name: 'WaitAgents', id: 'wait', input: {} }, 'SpawnAgent')
+  provider.enqueue({ type: 'text', text: 'Review pending.' }, 'SpawnAgent')
+  provider.enqueue({ type: 'text', text: 'Release not selected.' })
+  provider.enqueue({ type: 'text', text: 'Please choose a release.' })
+  await sendUserMessage(page, 'Delegate the compatibility review.')
+  const decision = page.getByRole('button', { name: '1 agent needs a decision' })
+  await decision.press('Enter')
+  const inspector = page.getByRole('complementary', { name: 'Workspace inspector' })
+  const chat = inspector.getByRole('region', { name: 'Agent conversation' })
+  await expect(chat.getByText(question)).toBeVisible()
+  await expect(inspector.getByRole('textbox', { name: 'Reply to agent' })).toBeHidden()
+  const input = inspector.getByRole('textbox', { name: 'Resume agent with follow-up' })
+  await input.fill('Review release 4.')
+  await page.screenshot({ path: testInfo.outputPath('agent-decision.png'), scale: 'css' })
+  const resumed = provider.enqueue({ type: 'text', text: 'Verified release 4.' })
+  await input.press('Enter')
+  await expect(chat.getByText('Verified release 4.')).toBeVisible()
+  await expect(chat.getByText('New assignment from you')).toBeVisible()
+  await expect(decision).toBeHidden()
+  const request = await resumed.received
+  expect(
+    request.messages.filter(
+      ({ role, content }) => role === 'user' && content === 'Review release 4.'
+    )
+  ).toHaveLength(1)
 })
 
 test('user reopens a delegated report when it exceeds the inline limit, then the saved text remains readable', async ({

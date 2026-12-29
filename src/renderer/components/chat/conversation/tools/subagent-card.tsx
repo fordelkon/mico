@@ -74,6 +74,8 @@ function formatCardState(
         return { label: 'Waiting approval', tone: 'warning' }
       case 'waiting_parent':
         return { label: 'Waiting for reply', tone: 'warning' }
+      case 'needs_decision':
+        return { label: 'Needs a decision', tone: 'warning' }
       case 'running':
         return { label: 'Running', tone: 'active' }
       case 'queued':
@@ -168,6 +170,7 @@ function needsEntryAttentionOrActive(
     if (
       state === 'waiting_approval' ||
       state === 'waiting_parent' ||
+      state === 'needs_decision' ||
       state === 'waiting_merge' ||
       state === 'partial_budget' ||
       state === 'timeout' ||
@@ -221,6 +224,7 @@ function summarizeBatchEntries(
   let hasActiveOrAttention = false
   let hasFailureOrTimeout = false
   let hasWaitingParent = false
+  let needsDecision = false
   let hasActiveUpdates = false
   let hasWaitingApproval = false
   let hasWaitingMerge = false
@@ -237,6 +241,7 @@ function summarizeBatchEntries(
       hasActiveOrAttention = true
     }
     if (state === 'waiting_parent') hasWaitingParent = true
+    if (state === 'needs_decision') needsDecision = true
     if (state === 'waiting_approval') hasWaitingApproval = true
     if (state === 'waiting_merge') hasWaitingMerge = true
     if (state === 'queued') queuedCount += 1
@@ -280,6 +285,9 @@ function summarizeBatchEntries(
   } else if (hasWaitingParent) {
     dominantState = 'waiting_parent'
     dominantTone = 'warning'
+  } else if (needsDecision) {
+    dominantState = 'needs_decision'
+    dominantTone = 'warning'
   } else if (failedCount > 0) {
     dominantTone = 'error'
   } else if (warningCount > 0 || stillPendingCount > 0) {
@@ -318,10 +326,12 @@ interface SubagentCardProps {
 
 function AgentQuestionReplyForm({
   questionId,
+  assignmentId,
   runId,
   sessionId
 }: {
   questionId: string
+  assignmentId?: string
   runId: string
   sessionId: string
 }): React.JSX.Element {
@@ -345,7 +355,7 @@ function AgentQuestionReplyForm({
     setSubmitting(true)
     setSubmitError(null)
     try {
-      const response = await steerSubagent(sessionId, runId, trimmed, questionId)
+      const response = await steerSubagent(sessionId, runId, trimmed, questionId, assignmentId)
       if (!mountedRef.current) return
       if (response.error) {
         setSubmitError(response.error)
@@ -410,7 +420,10 @@ function AgentQuestion({
   sessionId?: string
 }): React.JSX.Element | null {
   const events = useSubagentEvents(run.sessionId, run.runId)
-  const question = React.useMemo(() => pendingParentQuestion(events), [events])
+  const question = React.useMemo(
+    () => pendingParentQuestion(events, run.assignmentId),
+    [events, run.assignmentId]
+  )
 
   if (!question) return null
 
@@ -421,7 +434,8 @@ function AgentQuestion({
       </p>
       {sessionId ? (
         <AgentQuestionReplyForm
-          key={question.id}
+          key={JSON.stringify([run.assignmentId, question.id])}
+          assignmentId={run.assignmentId}
           questionId={question.id}
           runId={run.runId}
           sessionId={sessionId}
@@ -612,7 +626,9 @@ function SubagentInlineRow({
             variant="ghost"
             onClick={() => onOpenAgent(runId)}
           >
-            <span>{waitingForReply ? 'Reply' : 'Inspect'}</span>
+            <span>
+              {waitingForReply ? 'Reply' : state === 'needs_decision' ? 'Review' : 'Inspect'}
+            </span>
             <ArrowUpRightIcon aria-hidden="true" className="size-3" />
           </Button>
         ) : null}
@@ -816,6 +832,7 @@ function WaitAgentsTrace({
       metrics.hasActiveUpdates ||
       metrics.hasFailureOrTimeout ||
       metrics.hasWaitingParent ||
+      metrics.dominantState === 'needs_decision' ||
       Boolean(failureReason))
   const isExpanded = hasExpandableTargets && (userExpanded ?? autoOpen)
 
@@ -838,7 +855,7 @@ function WaitAgentsTrace({
           ? 'warning'
           : activityState === 'incomplete'
             ? 'muted'
-            : metrics.hasFailureOrTimeout
+            : metrics.hasFailureOrTimeout || metrics.dominantState === 'needs_decision'
               ? metrics.failedCount > 0
                 ? 'error'
                 : 'warning'

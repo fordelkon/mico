@@ -105,6 +105,10 @@ describe('createAgentPolicy', () => {
     const settings = AgentSettingsSchema.parse({ research: { steps: 64, timeout: 1_800 } })
     expect(reportWorkers(settings, 5, 180_000).enabled).toBe(false)
     const report = reportWorkers(settings, 6, 180_000)
+    expect(report.coordination).toBe(false)
+    expect(
+      report.profiles?.some(({ allowedTools }) => allowedTools.includes('MessageParent'))
+    ).toBe(false)
     expect(report.turnLimits?.unlimitedCoderSteps).toBeUndefined()
     expect(report.turnLimits?.unlimitedReaderSteps).toBeUndefined()
     expect(report.turnLimits?.unlimitedWorkerTime).toBeUndefined()
@@ -388,6 +392,7 @@ describe('createAgentPolicy', () => {
     })
     expect(policy.subagents?.delegationMode).toBe('auto')
     expect(policy.subagents?.managedDelegation).toBe(true)
+    expect(policy.subagents?.coordination).toBe(true)
     expect(policy.subagents?.turnLimits).toMatchObject({
       unlimitedCoderSteps: true,
       unlimitedReaderSteps: true,

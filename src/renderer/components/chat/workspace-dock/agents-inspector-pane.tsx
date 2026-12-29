@@ -76,6 +76,7 @@ function getInspectorRunTone(state: SubagentRunState): SubagentGlyphTone {
       return 'active'
     case 'waiting_approval':
     case 'waiting_parent':
+    case 'needs_decision':
     case 'waiting_merge':
     case 'partial_budget':
     case 'timeout':
@@ -98,6 +99,7 @@ function getStateBadgeVariant(
   switch (state) {
     case 'waiting_approval':
     case 'waiting_parent':
+    case 'needs_decision':
     case 'partial_budget':
     case 'timeout':
     case 'waiting_merge':
@@ -395,11 +397,23 @@ const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
   onMergeWorktree,
   onDiscardWorktree
 }: AgentsInspectorPaneProps): React.JSX.Element {
-  const waiting = run?.state === 'waiting_parent'
-  const replyTo = waiting ? pendingParentQuestion(detail?.events)?.id : undefined
-  const draftKey = `agent:${JSON.stringify([sessionId, run?.runId, replyTo])}`
+  const active = Boolean(run && isRunActive(run.state))
+  const blocked = run?.state === 'waiting_parent'
+  const question =
+    blocked || run?.state === 'running'
+      ? pendingParentQuestion(detail?.events, run?.assignmentId)
+      : undefined
+  const [selectedQuestion, setSelectedQuestion] = React.useState<string>()
+  const questionKey =
+    question && JSON.stringify([sessionId, run?.runId, run?.assignmentId, question.id])
+  const waiting = blocked || (questionKey !== undefined && questionKey === selectedQuestion)
+  const replyTo = waiting ? question?.id : undefined
+  const draftKey = `agent:${JSON.stringify([sessionId, run?.runId, run?.assignmentId, replyTo])}`
   const scrollToEndRef = React.useRef<(() => void) | null>(null)
-  const exchanges = React.useMemo(() => agentExchanges(detail?.events ?? []), [detail?.events])
+  const exchanges = React.useMemo(
+    () => agentExchanges(detail?.events ?? [], run?.assignmentId, active),
+    [detail?.events, run?.assignmentId, active]
+  )
   const liveActivity = useSubagentLiveActivity(sessionId, run?.runId)
   const [timelineOpen, setTimelineOpen] = React.useState<boolean>()
   const [artifactState, setArtifactState] = React.useState<ArtifactPreviewState>({
@@ -433,7 +447,6 @@ const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
     )
   }
 
-  const active = isRunActive(run.state)
   const isWrappingUp = run.state === 'wrapping_up' || (active && requestingWrapUp)
   const hasWorktree = Boolean(run.worktree && run.worktree.state !== 'none')
   const worktreeFileCount =
@@ -450,7 +463,7 @@ const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
     detail && 'hasLiveReasoning' in detail ? detail.hasLiveReasoning : false
   const hasLiveText = Boolean(metaHasLiveText || inlineDeltas?.text || inlineDeltas?.output)
   const hasLiveReasoning = Boolean(metaHasLiveReasoning || inlineDeltas?.reasoning)
-  const events = exchanges.milestones
+  const events = detail?.events ?? []
   const hasConversationContent = Boolean(
     detail?.transcript?.length || exchanges.messages.size || hasLiveText
   )
@@ -769,20 +782,26 @@ const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
                 </p>
               ) : null}
 
-              {run.state === 'timeout' || run.state === 'partial_budget' ? (
+              {run.state === 'timeout' ||
+              run.state === 'partial_budget' ||
+              run.state === 'needs_decision' ? (
                 <div className="space-y-1 rounded-lg bg-warning-surface/40 px-3 py-2 text-[13px] leading-relaxed text-text-primary">
                   <p>
                     {run.state === 'timeout'
                       ? `The agent reached its ${formatElapsedDuration(run.budget.timeoutMs)} active time limit.`
-                      : formatWrapUp(run, detail)}
+                      : run.state === 'needs_decision'
+                        ? 'The agent needs a decision to continue.'
+                        : formatWrapUp(run, detail)}
                     {run.worktree?.diffStat?.filesChanged === 0
                       ? ' No file changes were recorded.'
                       : run.worktree?.state === 'discarded' && worktreeFileCount > 0
                         ? ' Changes in the discarded worktree were not kept.'
                         : null}
-                    {canResume ? ' Send a follow-up to continue.' : null}
+                    {canResume ? ' Send a follow-up to resume.' : null}
                     {run.worktree?.state === 'ready_for_merge'
-                      ? ' Review and merge any changes you want to keep before quitting Mico. Quitting deletes the isolated worktree.'
+                      ? run.state === 'needs_decision'
+                        ? ' Resume or discard the isolated changes before quitting Mico. Quitting deletes the isolated worktree.'
+                        : ' Review and merge any changes you want to keep before quitting Mico. Quitting deletes the isolated worktree.'
                       : null}
                   </p>
                   {run.worktree?.state === 'ready_for_merge' ? (
@@ -932,7 +951,8 @@ const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium text-text-primary">
-                                {formatEventKindLabel(event.kind)}
+                                {exchanges.timelineLabels.get(event.id) ??
+                                  formatEventKindLabel(event.kind)}
                               </span>
                               {event.toolName ? (
                                 <span className="rounded bg-surface-well px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
@@ -977,6 +997,29 @@ const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
           </AgentsConversation>
         )}
 
+        {question && !blocked && !isWrappingUp ? (
+          <div className="mx-auto flex w-full max-w-[calc(var(--chat-column-max-width,48rem)+3rem)] items-center gap-2 px-4 pt-2 sm:px-6">
+            <span
+              className="min-w-0 flex-1 truncate text-xs text-text-secondary"
+              title={question.message}
+            >
+              {waiting
+                ? 'Replying to this question'
+                : 'The agent can keep working while you decide.'}
+            </span>
+            <Button
+              className="shrink-0 text-xs"
+              type="button"
+              size="xs"
+              ink={false}
+              disabled={sendingMessage}
+              variant="ghost"
+              onClick={() => setSelectedQuestion(waiting ? undefined : questionKey)}
+            >
+              {waiting ? 'Cancel reply' : 'Reply to question'}
+            </Button>
+          </div>
+        ) : null}
         <AgentComposerBar
           active={active}
           canResume={canResume}

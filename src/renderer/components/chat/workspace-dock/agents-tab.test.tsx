@@ -357,6 +357,335 @@ describe('AgentsTab', () => {
     expect(chat.getByText('Question for parent')).toBeVisible()
   })
 
+  it('user replies when a worker blocks, then only the current assignment receives it', async () => {
+    const user = userEvent.setup()
+    const assignmentId = 'second'
+    const run = createRun({ runId: 'choice', assignmentId, state: 'waiting_parent' })
+    const { runId, sessionId } = run
+    const question = createEvent({
+      id: 'question-event',
+      runId,
+      kind: 'progress',
+      message: 'Which build?',
+      payload: { source: 'MessageParent', kind: 'question', assignmentId, messageId: 'build' }
+    })
+    const blocked = createEvent({
+      ...question,
+      id: 'blocked-event',
+      payload: { ...question.payload, kind: 'blocked', waitForReply: true }
+    })
+    const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
+      runId,
+      workerId: run.workerId,
+      role: run.role,
+      delivery: 'steered',
+      state: 'running'
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run, hasHistory: true, events: [question, blocked] }),
+        steer
+      }
+    })
+    render(<AgentsTab sessionId={sessionId} dockWidth={680} />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    expect(await chat.findByText('Blocked on a decision')).toBeVisible()
+    expect(chat.getAllByText('Which build?')).toHaveLength(1)
+    act(() =>
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId,
+        event: {
+          ...blocked,
+          id: 'previous',
+          payload: { ...blocked.payload, assignmentId: 'first', messageId: 'previous' }
+        }
+      })
+    )
+    await user.type(screen.getByRole('textbox', { name: 'Reply to agent' }), 'Release{Enter}')
+    expect(steer).toHaveBeenCalledWith({
+      sessionId,
+      runId,
+      assignmentId,
+      replyTo: 'build',
+      message: 'Release'
+    })
+    expect(await screen.findByText('Reply queued.')).toBeVisible()
+  })
+
+  it('user opens a handoff when receipts arrive, then sees the source and delivery state', async () => {
+    const assignmentId = 'check'
+    const run = createRun({ runId: 'review', assignmentId })
+    const { runId, sessionId } = run
+    const handoff = createEvent({
+      id: 'inbound',
+      runId,
+      kind: 'progress',
+      message: 'The regression starts in the parser.',
+      payload: {
+        source: 'AgentCoordination',
+        kind: 'finding',
+        status: 'queued',
+        fromKey: 'investigator',
+        fromRunId: 'investigation',
+        messageId: 'finding',
+        references: ['parser.ts:18'],
+        assignmentId
+      }
+    })
+    const followUp = createEvent({
+      id: 'ask',
+      runId,
+      kind: 'message_sent',
+      message: 'Does this affect old projects?',
+      payload: { source: 'parent', intent: 'ask', messageId: 'old-projects', assignmentId }
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({
+          run,
+          hasHistory: true,
+          events: [handoff, followUp]
+        })
+      }
+    })
+    render(<AgentsTab sessionId={sessionId} dockWidth={680} />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    expect(await chat.findByText('Finding from investigator')).toBeVisible()
+    expect(chat.getByText('parser.ts:18')).toBeVisible()
+    expect(chat.getByText('Question from parent')).toBeVisible()
+    expect(chat.getAllByText('Queued')).toHaveLength(2)
+    act(() => {
+      for (const target of ['previous', assignmentId]) {
+        applySubagentEvent({
+          type: 'subagent.event',
+          sessionId,
+          event: createEvent({
+            id: 'receipt-' + target,
+            runId,
+            kind: 'progress',
+            payload: {
+              source: 'AgentCoordination',
+              status: 'included',
+              assignmentId: target,
+              messageIds: target === 'previous' ? ['old-projects'] : ['finding']
+            }
+          })
+        })
+      }
+    })
+    expect(chat.getByText('Included in model input')).toBeVisible()
+    expect(chat.getByText('Queued')).toBeVisible()
+    expect(chat.getAllByText(handoff.message!)).toHaveLength(1)
+    act(() =>
+      applySubagentEvent({
+        type: 'subagent.event',
+        sessionId,
+        event: createEvent({
+          id: 'expiry',
+          runId,
+          kind: 'progress',
+          payload: {
+            source: 'AgentCoordination',
+            status: 'expired',
+            assignmentId,
+            messageIds: ['old-projects']
+          }
+        })
+      })
+    )
+    expect(chat.getByText('Expired')).toBeVisible()
+    expect(chat.queryByText('Queued')).not.toBeInTheDocument()
+    const timeline = chat.getByLabelText('Agent timeline')
+    await userEvent.setup().click(within(timeline).getByText(/^Timeline/))
+    expect(await within(timeline).findByText('1 message expired')).toBeVisible()
+    expect(within(timeline).getByText('Finding from investigator')).toBeVisible()
+  })
+
+  it('user reopens a worker when peers shared evidence, then sees the exchange before its report', async () => {
+    const assignmentId = 'archived'
+    const run = createRun({ runId: 'archived', state: 'completed', assignmentId, summary: 'Done.' })
+    const { runId, sessionId } = run
+    const events = [
+      createEvent({
+        id: 'request',
+        runId,
+        kind: 'message_sent',
+        message: 'Report after verification.',
+        payload: { assignmentId, messageId: 'ask', intent: 'ask', followUp: true, source: 'parent' }
+      }),
+      createEvent({
+        id: 'finding',
+        runId,
+        kind: 'progress',
+        message: 'One legacy reader remains.',
+        payload: {
+          assignmentId,
+          messageId: 'found',
+          source: 'AgentCoordination',
+          kind: 'finding',
+          fromKey: 'reader',
+          status: 'queued'
+        }
+      }),
+      createEvent({
+        id: 'included',
+        runId,
+        kind: 'progress',
+        payload: {
+          assignmentId,
+          source: 'AgentCoordination',
+          status: 'included',
+          messageIds: ['ask', 'found']
+        }
+      }),
+      createEvent({
+        id: 'answer',
+        runId,
+        kind: 'progress',
+        message: 'Verified compatibility.',
+        toolCallId: 'reply',
+        payload: {
+          assignmentId,
+          messageId: 'answer',
+          source: 'MessageParent',
+          kind: 'finding',
+          replyTo: 'ask'
+        }
+      })
+    ]
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({
+          run,
+          hasHistory: true,
+          events,
+          transcript: [
+            { kind: 'tool', text: 'MessageParent', toolCallId: 'reply' },
+            { kind: 'text', text: 'Done.' }
+          ]
+        })
+      }
+    })
+    render(<AgentsTab sessionId={sessionId} dockWidth={680} />)
+    const chat = within(await screen.findByRole('region', { name: 'Agent conversation' }))
+    expect(await chat.findByText('Follow-up to parent')).toBeVisible()
+    expect(chat.getByText('Follow-up requested by parent')).toBeVisible()
+    expect(chat.getByText('In reply to “Report after verification.”')).toBeVisible()
+    expect(chat.getAllByTestId('answer-content').map((item) => item.textContent)).toEqual([
+      run.task,
+      'Report after verification.',
+      'One legacy reader remains.',
+      'Verified compatibility.',
+      'Done.'
+    ])
+  })
+
+  it('user redirects a worker when it asks in passing, then can answer separately', async () => {
+    const user = userEvent.setup()
+    const assignmentId = 'review-windows'
+    const run = createRun({ runId: 'working', assignmentId })
+    const { runId, sessionId } = run
+    const question = createEvent({
+      id: 'prompt',
+      runId,
+      kind: 'progress',
+      message: 'Which Windows release?',
+      payload: { source: 'MessageParent', kind: 'question', assignmentId, messageId: 'version' }
+    })
+    const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
+      runId,
+      workerId: run.workerId,
+      role: run.role,
+      delivery: 'steered',
+      state: 'running'
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run, hasHistory: true, events: [question] }),
+        steer
+      }
+    })
+    render(<AgentsTab sessionId={sessionId} dockWidth={680} />)
+    await screen.findByText(question.message!)
+    await user.type(screen.getByRole('textbox', { name: 'Steer agent' }), 'Skip Linux.{Enter}')
+    expect(steer).toHaveBeenNthCalledWith(1, {
+      runId,
+      sessionId,
+      assignmentId,
+      message: 'Skip Linux.'
+    })
+    await user.click(screen.getByRole('button', { name: 'Reply to question' }))
+    const input = screen.getByRole('textbox', { name: 'Reply to agent' })
+    expect(input).toHaveValue('')
+    await user.type(input, 'Windows 11.{Enter}')
+    expect(steer).toHaveBeenNthCalledWith(2, {
+      runId,
+      sessionId,
+      assignmentId,
+      message: 'Windows 11.',
+      replyTo: 'version'
+    })
+  })
+
+  it('user opens an agent when a decision is needed, then can resume with a follow-up', async () => {
+    const user = userEvent.setup()
+    const run = createRun({
+      runId: 'paused',
+      state: 'needs_decision',
+      assignmentId: 'initial',
+      role: 'coder',
+      isolationMode: 'worktree',
+      worktree: { state: 'ready_for_merge', mergePolicy: 'manual' }
+    })
+    const { runId, sessionId, assignmentId } = run
+    const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
+      runId,
+      workerId: run.workerId,
+      role: run.role,
+      delivery: 'resumed',
+      state: 'running'
+    })
+    stubWindowApi({
+      agents: {
+        listRuns: async () => [run],
+        getRunDetail: async () => ({ run, hasHistory: true, events: [] }),
+        resume
+      }
+    })
+    render(
+      <>
+        <SubagentsStatusBar
+          conversationId={sessionId}
+          onOpenAgent={(id) => selectSubagent(sessionId, id)}
+          onOpenAgentsTab={vi.fn<() => void>()}
+        />
+        <AgentsTab sessionId={sessionId} dockWidth={420} />
+      </>
+    )
+    await user.click(await screen.findByRole('button', { name: '1 agent needs a decision' }))
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Reply to agent' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '1 worktree ready' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('tab', { name: /Changes/ }))
+    expect(screen.getByRole('button', { name: 'Merge worktree' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled()
+    const input = await screen.findByRole('textbox', { name: 'Resume agent with follow-up' })
+    await waitFor(() => expect(input).toBeEnabled())
+    await user.type(input, 'Use stable.{Enter}')
+    expect(resume).toHaveBeenCalledWith({
+      runId,
+      sessionId,
+      assignmentId,
+      message: 'Use stable.',
+      wait: false
+    })
+  })
+
   it('user drafts a reply when the parent answers first, then the next question starts empty', async () => {
     const user = userEvent.setup()
     const run = createRun({ runId: 'changing', state: 'waiting_parent' })

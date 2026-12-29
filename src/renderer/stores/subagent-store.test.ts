@@ -429,6 +429,8 @@ describe('subagent-store', () => {
       waitingApprovalCount: 1,
       waitingParentCount: 1,
       firstWaitingParentRunId: 'question',
+      needsDecisionCount: 0,
+      firstDecisionRunId: null,
       failedOrPartialCount: 1,
       waitingMergeCount: 1,
       mergeConflictCount: 0,

@@ -62,7 +62,7 @@ const MessageText = React.memo(function MessageText({
 
 type ChatMessageProps = {
   message: MicoUIMessage
-  label?: string
+  label?: React.ReactNode
   sessionId?: string
   isStreaming: boolean
   feedback?: React.ReactNode

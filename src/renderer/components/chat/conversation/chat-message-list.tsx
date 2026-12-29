@@ -46,7 +46,7 @@ type ChatMessageListProps = {
   errorMessage?: string
   failureCode?: TurnFailureCode
   isThinkingEnabled?: boolean
-  messages: readonly (MicoUIMessage & { label?: string })[]
+  messages: readonly (MicoUIMessage & { label?: React.ReactNode })[]
   pendingLabel?: string
   isResponding: boolean
   onInspectContext?: () => void
@@ -208,7 +208,7 @@ type ChatMessageRowProps = {
   isLatestAssistant: boolean
   isMessageStreaming: boolean
   isNearTail: boolean
-  message: MicoUIMessage & { label?: string }
+  message: MicoUIMessage & { label?: React.ReactNode }
   onInspectContext?: () => void
   onOpenAgent?: (runId: string) => void
   pendingLabel?: string

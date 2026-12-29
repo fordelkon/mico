@@ -34,24 +34,37 @@ function isParentQuestion(event: SubagentEventRecord): boolean {
   return (
     event.kind === 'progress' &&
     event.payload?.source === 'MessageParent' &&
-    event.payload.waitForReply === true
+    (event.payload.waitForReply === true ||
+      event.payload.kind === 'blocked' ||
+      event.payload.kind === 'question')
   )
 }
 
-// Replies can race a newer question. Only the matching event ID closes it.
-function pendingParentQuestion(events: readonly SubagentEventRecord[] | undefined) {
+// A blocked question can reuse its original message ID across multiple events.
+function pendingParentQuestion(
+  events: readonly SubagentEventRecord[] | undefined,
+  assignmentId?: string
+) {
   if (!events) return
+  const matchesAssignment = (event: SubagentEventRecord) =>
+    !assignmentId || event.payload?.assignmentId === assignmentId
   const latest = events.findLast(
     (event) =>
-      isParentQuestion(event) ||
+      (isParentQuestion(event) && matchesAssignment(event)) ||
       event.kind === 'completed' ||
       event.kind === 'failed' ||
       event.kind === 'aborted'
   )
   if (!latest?.message || !isParentQuestion(latest)) return
-  if (events.some((event) => event.kind === 'message_sent' && event.payload?.replyTo === latest.id))
+  const id = readString(latest.payload?.messageId, { min: 1 }) ?? latest.id
+  if (
+    events.some(
+      (event) =>
+        event.kind === 'message_sent' && matchesAssignment(event) && event.payload?.replyTo === id
+    )
+  )
     return
-  return latest
+  return { id, message: latest.message }
 }
 
 function toolMilestone(

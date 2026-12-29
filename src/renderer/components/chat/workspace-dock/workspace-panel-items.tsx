@@ -99,6 +99,7 @@ function getPanelItem(
       const {
         waitingApprovalCount,
         waitingParentCount,
+        needsDecisionCount,
         failedOrPartialCount,
         waitingMergeCount,
         mergeConflictCount,
@@ -118,6 +119,12 @@ function getPanelItem(
           count: waitingParentCount,
           text: 'waiting for reply',
           short: 'waiting',
+          dot: 'bg-warning'
+        },
+        {
+          count: needsDecisionCount,
+          text: needsDecisionCount === 1 ? 'needs a decision' : 'need a decision',
+          short: needsDecisionCount === 1 ? 'decision' : 'decisions',
           dot: 'bg-warning'
         },
         {

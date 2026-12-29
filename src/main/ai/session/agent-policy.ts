@@ -142,6 +142,7 @@ function reportWorkers(
   return {
     enabled: true,
     foregroundOnly: true,
+    coordination: false,
     allowFork: false,
     maxDelegationDepth: 1,
     replaceBuiltInProfiles: true,
@@ -315,6 +316,7 @@ function buildSubagentPolicy(
     maxDelegationDepth: context.maxDelegationDepth ?? DEFAULT_SUBAGENT_MAX_DELEGATION_DEPTH,
     maxActiveWorkers: DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
     managedDelegation: true,
+    coordination: true,
     delegationMode: settings.delegateTask ? 'auto' : 'explicit',
     turnLimits: {
       ...workerLimits(research),

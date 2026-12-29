@@ -34,6 +34,7 @@ function getSubagentGlyphTone(state: SubagentRunState): SubagentGlyphTone {
       return 'active'
     case 'waiting_approval':
     case 'waiting_parent':
+    case 'needs_decision':
     case 'waiting_merge':
     case 'partial_budget':
     case 'timeout':

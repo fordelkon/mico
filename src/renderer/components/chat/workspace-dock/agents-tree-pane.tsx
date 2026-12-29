@@ -26,6 +26,7 @@ function getTreeRunTone(state: SubagentRunState): SubagentGlyphTone {
       return 'active'
     case 'waiting_approval':
     case 'waiting_parent':
+    case 'needs_decision':
     case 'waiting_merge':
     case 'partial_budget':
     case 'timeout':
@@ -61,6 +62,7 @@ const AgentTreeRow = React.memo(function AgentTreeRow({
   const attention =
     run.state === 'waiting_approval' ||
     run.state === 'waiting_parent' ||
+    run.state === 'needs_decision' ||
     run.worktree?.state === 'conflict'
   const settled =
     run.state === 'completed' ||
@@ -115,11 +117,7 @@ const AgentTreeRow = React.memo(function AgentTreeRow({
               className="h-4.5 px-1.5 text-[10px]"
               ink={false}
               size="sm"
-              variant={
-                run.state === 'waiting_approval' || run.state === 'waiting_parent'
-                  ? 'warning'
-                  : 'secondary'
-              }
+              variant={attention ? 'warning' : 'secondary'}
             >
               {formatRoleLabel(run.role)}
             </Badge>
@@ -161,7 +159,11 @@ const AgentTreeRow = React.memo(function AgentTreeRow({
                 )}
               >
                 <GitBranchIcon aria-hidden="true" className="size-2.5" />
-                <span>{formatWorktreeStateLabel(run.worktree.state)}</span>
+                <span>
+                  {run.state === 'needs_decision'
+                    ? 'Unmerged changes'
+                    : formatWorktreeStateLabel(run.worktree.state)}
+                </span>
               </span>
             ) : null}
           </div>

@@ -21,7 +21,10 @@ import {
   TurnStreamEventSchema
 } from '@mico/protocol/schemas'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
-import { AgentsGetRunDetailResponseSchema } from '@shared/ipc/schemas/agents'
+import {
+  AgentsGetRunDetailResponseSchema,
+  AgentsSteerRequestSchema
+} from '@shared/ipc/schemas/agents'
 import { DEFAULT_TIMEOUTS } from '@shared/ipc/schemas/system-settings'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -1388,7 +1391,9 @@ describe('SessionHost', () => {
             fauxResponse([fauxToolCall('SpawnAgent', { task: `Check module ${i + 1}.` })])
           ),
           ...['Check the tests.', 'Verify the docs.'].map((message) =>
-            fauxResponse([fauxToolCall('SendAgent', { runId: 'run_1', message, wait: true })])
+            fauxResponse([
+              fauxToolCall('SendAgent', { runId: 'run_1', intent: 'resume', message, wait: true })
+            ])
           ),
           fauxResponse('Done.')
         ]
@@ -1444,7 +1449,20 @@ describe('SessionHost', () => {
           ask.resolve()
           return fauxResponse([wait])
         },
-        fauxResponse([fauxToolCall('SendAgent', { runId, message: reply, wait: false })]),
+        (input) => {
+          const result = input.messages.findLast((item) => item.role === 'tool')
+          const [request] = JSON.parse(result?.parts[0]?.output ?? '{}').messages
+          return fauxResponse([
+            fauxToolCall('SendAgent', {
+              runId,
+              intent: 'reply',
+              assignmentId: request.assignmentId,
+              replyTo: request.messageId,
+              message: reply,
+              wait: false
+            })
+          ])
+        },
         () => {
           release.resolve()
           return fauxResponse([wait])
@@ -1454,7 +1472,7 @@ describe('SessionHost', () => {
     })
     const worker = createFauxChatProvider({
       responses: [
-        fauxResponse([fauxToolCall('MessageParent', { message: question })]),
+        fauxResponse([fauxToolCall('MessageParent', { kind: 'question', message: question })]),
         fauxResponse([fauxToolCall('Read', { file_path: 'notes.txt' })]),
         fauxResponse('Found two entries.')
       ]
@@ -1493,7 +1511,15 @@ describe('SessionHost', () => {
       const results = parentHistory.flatMap((item) => (item.role === 'tool' ? item.parts : []))
       const waits = results.filter((part) => part.toolName === 'WaitAgents')
       expect(JSON.parse(waits[0].output)).toMatchObject({
-        messages: [{ runId, message: question }],
+        messages: [
+          {
+            runId,
+            message: question,
+            kind: 'question',
+            assignmentId: expect.any(String),
+            messageId: expect.any(String)
+          }
+        ],
         pending: [{ runId, state: 'running' }],
         completed: [],
         timedOut: false
@@ -1517,6 +1543,86 @@ describe('SessionHost', () => {
       ask.resolve()
       release.resolve()
       await host.agent.drain()
+      await host.dispose()
+    }
+  })
+
+  it('user replies when the parent is busy, then the paused agent receives one answer', async () => {
+    const { database } = await createSessionStore()
+    const gate = Promise.withResolvers<void>()
+    const paused = Promise.withResolvers<string>()
+    const parent = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('SpawnAgent', { task: 'Review the release notes.' })]),
+        fauxResponse('Review pending.'),
+        fauxResponse('Review complete.')
+      ]
+    })
+    const worker = createFauxChatProvider({
+      responses: [
+        fauxResponse([
+          fauxToolCall('MessageParent', { kind: 'blocked', message: 'Which release?' })
+        ]),
+        fauxResponse('Release 4 reviewed.')
+      ]
+    })
+    const host = createHost({
+      database,
+      models: await createModels(() => ({
+        ...parent,
+        async stream(input) {
+          if (parent.getState().callCount) await gate.promise
+          return parent.stream(input)
+        }
+      })),
+      subagents: { provider: worker }
+    })
+    const { id: sessionId } = host.sessions.createSession({
+      title: 'Release review',
+      defaultProfile: null,
+      projectId: 'project',
+      cwd: await createTemporaryWorkspace('mico-worker-reply-')
+    })
+    const unsubscribe = host.subscribeSubagentEvents((_, event) => {
+      if (event.type === 'run_snapshot' && event.run.state === 'waiting_parent') {
+        paused.resolve(event.run.runId)
+      }
+    })
+    try {
+      const turn = runTurn(host.agent, {
+        sessionId,
+        requestId: 'review',
+        userMessage: userMessage('Delegate the release review.')
+      })
+      const runId = await paused.promise
+      const target = { sessionId, runId }
+      const detail = await host.getSubagentRunDetail(target)
+      const question = detail.events.find((event) => event.payload?.kind === 'blocked')
+      const replyTo = question?.payload?.messageId
+      expect(replyTo).toBeTruthy()
+      const assignmentId = detail.run.assignmentId
+      const reply = AgentsSteerRequestSchema.parse({
+        ...target,
+        assignmentId,
+        message: 'Use release 4.',
+        replyTo,
+        wait: true
+      })
+      await expect(host.steerSubagent(reply)).resolves.toMatchObject({ state: 'completed' })
+      await expect(host.steerSubagent(reply)).rejects.toMatchObject({ code: 'CONFLICT' })
+      gate.resolve()
+      expect((await turn).at(-1)).toMatchObject({ type: 'finish' })
+      const { events } = await host.getSubagentRunDetail(target)
+      expect(events.filter((event) => event.kind === 'message_sent')).toMatchObject([
+        {
+          message: reply.message,
+          payload: { source: 'user', intent: 'reply', replyTo, assignmentId }
+        }
+      ])
+      expect(worker.getState().requests).toHaveLength(2)
+    } finally {
+      gate.resolve()
+      unsubscribe()
       await host.dispose()
     }
   })
@@ -1654,70 +1760,100 @@ describe('SessionHost', () => {
     }
   )
 
-  it('user reopens a worker when the app restarts, then history stays visible and a new chat turn restores resume', async () => {
-    const { database } = await createSessionStore()
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([fauxToolCall('SpawnAgent', { task: 'Inspect the project.' })]),
-        fauxResponse('Initial report.'),
-        fauxResponse('Done.'),
-        fauxResponse('Ready.'),
-        fauxResponse('Updated report.')
-      ]
-    })
-    const models = await createModels(() => provider)
-    const host = createHost({ database, models })
-    const { id: sessionId } = host.sessions.createSession({
-      title: 'Worker history',
-      defaultProfile: null,
-      projectId: 'project',
-      cwd: await createTemporaryWorkspace('mico-worker-reopen-')
-    })
-    try {
-      await runTurn(host.agent, {
-        sessionId,
-        requestId: 'inspect',
-        userMessage: userMessage('Delegate an inspection.')
+  it.each(['completed', 'needs_decision'] as const)(
+    'user resumes a %s worker when reopening chat, then stale assignments are rejected',
+    async (state) => {
+      const { database } = await createSessionStore()
+      const blocked = state === 'needs_decision'
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('SpawnAgent', { task: 'Inspect the project.' })]),
+          ...(blocked
+            ? [fauxResponse([fauxToolCall('WaitAgents', {})]), fauxResponse('Review pending.')]
+            : []),
+          fauxResponse(blocked ? 'Which version?' : 'Done.'),
+          fauxResponse('Ready.')
+        ]
       })
-    } finally {
-      await host.dispose()
+      const worker = createFauxChatProvider({
+        responses: [
+          ...(blocked
+            ? [
+                fauxResponse([
+                  fauxToolCall('MessageParent', { kind: 'blocked', message: 'Which version?' })
+                ])
+              ]
+            : []),
+          fauxResponse('Initial report.'),
+          fauxResponse('Updated report.')
+        ]
+      })
+      const models = await createModels(() => provider)
+      const subagents = { provider: worker }
+      const host = createHost({ database, models, subagents })
+      const { id: sessionId } = host.sessions.createSession({
+        title: 'Worker history',
+        defaultProfile: null,
+        projectId: 'project',
+        cwd: await createTemporaryWorkspace('mico-worker-reopen-')
+      })
+      try {
+        await runTurn(host.agent, {
+          sessionId,
+          requestId: 'inspect',
+          userMessage: userMessage('Delegate an inspection.')
+        })
+      } finally {
+        await host.dispose()
+      }
+      let settings = AgentSettingsSchema.parse({})
+      const reopened = createHost({ database, models, subagents, agentSettings: () => settings })
+      try {
+        const [{ runId }] = await reopened.listSubagentRuns({ sessionId })
+        const request = { sessionId, runId }
+        const detail = AgentsGetRunDetailResponseSchema.parse(
+          await reopened.getSubagentRunDetail(request)
+        )
+        expect(detail.hasHistory).toBe(true)
+        expect(detail.run.state).toBe(state)
+        expect(detail.transcript).toContainEqual({ kind: 'text', text: 'Initial report.' })
+        expect(detail.resumeUnavailableReason).toMatch(/main chat/i)
+        const followUp = { ...request, message: 'Update the report for v2.', wait: true }
+        await expect(reopened.resumeSubagent(followUp)).rejects.toMatchObject({
+          code: 'UNAVAILABLE',
+          message: detail.resumeUnavailableReason
+        })
+        await runTurn(reopened.agent, {
+          sessionId,
+          requestId: 'continue',
+          userMessage: userMessage('Continue.')
+        })
+        expect(
+          (await reopened.getSubagentRunDetail(request)).resumeUnavailableReason
+        ).toBeUndefined()
+        await expect(reopened.steerSubagent(followUp)).rejects.toMatchObject({ code: 'CONFLICT' })
+        const assignmentId = detail.run.assignmentId
+        expect(assignmentId).toBeTruthy()
+        const resume = { ...followUp, assignmentId }
+        const resumed = await reopened.resumeSubagent(resume)
+        expect(resumed).toMatchObject({
+          delivery: 'resumed',
+          state: 'completed',
+          summary: 'Updated report.'
+        })
+        expect(resumed.run?.assignmentId).toBeTruthy()
+        expect(resumed.run?.assignmentId).not.toBe(assignmentId)
+        await expect(reopened.resumeSubagent(resume)).rejects.toMatchObject({ code: 'CONFLICT' })
+        settings = { ...settings, toolAccess: 'none' }
+        await expect(reopened.resumeSubagent(followUp)).rejects.toMatchObject({
+          code: 'UNAVAILABLE',
+          message: expect.stringContaining('Default')
+        })
+      } finally {
+        await reopened.dispose()
+      }
     }
-    let settings = AgentSettingsSchema.parse({})
-    const reopened = createHost({ database, models, agentSettings: () => settings })
-    try {
-      const [{ runId }] = await reopened.listSubagentRuns({ sessionId })
-      const request = { sessionId, runId }
-      const detail = AgentsGetRunDetailResponseSchema.parse(
-        await reopened.getSubagentRunDetail(request)
-      )
-      expect(detail.hasHistory).toBe(true)
-      expect(detail.transcript).toContainEqual({ kind: 'text', text: 'Initial report.' })
-      expect(detail.resumeUnavailableReason).toMatch(/main chat/i)
-      const followUp = { ...request, message: 'Update the report.', wait: true }
-      await expect(reopened.resumeSubagent(followUp)).rejects.toMatchObject({
-        code: 'UNAVAILABLE',
-        message: detail.resumeUnavailableReason
-      })
-      await runTurn(reopened.agent, {
-        sessionId,
-        requestId: 'continue',
-        userMessage: userMessage('Continue.')
-      })
-      expect((await reopened.getSubagentRunDetail(request)).resumeUnavailableReason).toBeUndefined()
-      expect(await reopened.resumeSubagent(followUp)).toMatchObject({
-        delivery: 'resumed',
-        state: 'completed',
-        summary: 'Updated report.'
-      })
-      settings = { ...settings, toolAccess: 'none' }
-      await expect(reopened.resumeSubagent(followUp)).rejects.toMatchObject({
-        code: 'UNAVAILABLE',
-        message: expect.stringContaining('Default')
-      })
-    } finally {
-      await reopened.dispose()
-    }
-  })
+  )
 
   it('user assigns a research model when a sibling profile is unavailable, then the valid worker runs in isolation', async () => {
     const { database } = await createSessionStore()
@@ -3666,6 +3802,65 @@ describe('SessionHost', () => {
     }
   })
 
+  it.each(['ready_for_merge', 'conflict'] as const)(
+    'user reopens a %s draft when its worktree is gone, then resume stays unavailable',
+    async (state) => {
+      const { database, runtime, host, session, cwd, lease } = await createSavedWorker()
+      const target = { sessionId: session.id, runId: 'waiting' }
+      try {
+        await runtime.subagentRuns.updateRunProgress(target.runId, {
+          state: 'needs_decision',
+          worktree: { state, worktreePath: lease.worktreePath, mergePolicy: 'manual' },
+          history: {
+            runId: target.runId,
+            workerId: lease.workerId,
+            role: 'coder',
+            effectiveContextMode: 'isolated',
+            forkPrefix: [],
+            messages: [{ role: 'assistant', parts: [{ type: 'text', text: 'Keep version 2?' }] }],
+            updatedAt: 3
+          },
+          updatedAt: 3
+        })
+        expect((await host.getSubagentRunDetail(target)).resumeUnavailableReason).toMatch(
+          /main chat/i
+        )
+      } finally {
+        await host.dispose()
+      }
+      const reopened = createHost({
+        database,
+        models: await createModels(() =>
+          createFauxChatProvider({ responses: [fauxResponse('Ready.')] })
+        )
+      })
+      try {
+        const detail = await reopened.getSubagentRunDetail(target)
+        expect(detail.resumeUnavailableReason).toMatch(/original worktree/i)
+        await runTurn(reopened.agent, {
+          sessionId: session.id,
+          requestId: 'reconnect',
+          userMessage: userMessage('Continue.')
+        })
+        const replacement = await reopened.worktrees
+          .forWorkspace(cwd)
+          .worktreePool.acquire(lease.workerId)
+        expect(replacement.worktreePath).not.toBe(lease.worktreePath)
+        expect((await reopened.getSubagentRunDetail(target)).resumeUnavailableReason).toBe(
+          detail.resumeUnavailableReason
+        )
+        await expect(
+          reopened.resumeSubagent({ ...target, message: 'Keep version 2.' })
+        ).rejects.toMatchObject({
+          code: 'UNAVAILABLE',
+          message: detail.resumeUnavailableReason
+        })
+      } finally {
+        await reopened.dispose()
+      }
+    }
+  )
+
   it('user discards a saved patch when its lease is missing, then the review record survives', async () => {
     const { database, runtime, host, session, cwd, lease } = await createSavedWorker()
     const reopened = createHost({
@@ -3823,12 +4018,21 @@ describe('SessionHost', () => {
       })
       const runId = runs[0].runId
 
-      const steered = await host.steerSubagent({
+      const direction = {
         sessionId: session.id,
         runId,
+        assignmentId: runs[0].assignmentId,
         message: 'Also summarize line count.',
         wait: false
-      })
+      }
+      await expect(host.resumeSubagent(direction)).rejects.toMatchObject({ code: 'CONFLICT' })
+      await expect(
+        host.steerSubagent({ ...direction, sessionId: 'other-session' })
+      ).rejects.toMatchObject({ code: 'NOT_FOUND' })
+      await expect(
+        host.steerSubagent({ ...direction, assignmentId: 'previous-assignment' })
+      ).rejects.toMatchObject({ code: 'CONFLICT' })
+      const steered = await host.steerSubagent(direction)
       expect(steered.delivery).toBe('steered')
 
       const wrapUpPromise = host.wrapUpSubagent({
@@ -3855,6 +4059,12 @@ describe('SessionHost', () => {
         (event) => event.kind === 'message_sent' && event.message === 'Check one more detail.'
       )
       expect(followUps).toHaveLength(1)
+      expect(followUps[0].payload).toMatchObject({ source: 'user', intent: 'resume' })
+      expect(
+        detail.events.find(
+          (event) => event.kind === 'message_sent' && event.message === direction.message
+        )?.payload
+      ).toMatchObject({ source: 'user', intent: 'steer' })
       expect(detail.transcript).toContainEqual({
         kind: 'instruction',
         text: 'Check one more detail.'

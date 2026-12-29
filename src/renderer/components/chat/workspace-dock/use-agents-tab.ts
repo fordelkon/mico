@@ -72,6 +72,8 @@ function formatSubagentStateLabel(
       return 'Waiting approval'
     case 'waiting_parent':
       return 'Waiting for reply'
+    case 'needs_decision':
+      return 'Needs a decision'
     case 'wrapping_up':
       return 'Wrapping up'
     case 'partial_budget':
@@ -150,6 +152,7 @@ function isRunNeedsAttention(run: SubagentRunRecord): boolean {
   return (
     run.state === 'waiting_approval' ||
     run.state === 'waiting_parent' ||
+    run.state === 'needs_decision' ||
     isRunWaitingMerge(run) ||
     run.state === 'partial_budget' ||
     run.state === 'failed' ||
@@ -518,6 +521,7 @@ function useAgentsTab({
     void loadSubagentWorktreeDiff(sessionId, effectiveSelectedRunId)
   }, [effectiveSelectedRunId, sessionId])
 
+  const assignmentId = selectedRun?.assignmentId
   const handleMessage = React.useCallback(
     async (message: string, mode: 'steer' | 'resume', replyTo?: string): Promise<boolean> => {
       if (!sessionId || !effectiveSelectedRunId) return false
@@ -528,8 +532,8 @@ function useAgentsTab({
       try {
         const result =
           mode === 'steer'
-            ? await steerSubagent(sessionId, effectiveSelectedRunId, trimmed, replyTo)
-            : await resumeSubagent(sessionId, effectiveSelectedRunId, trimmed)
+            ? await steerSubagent(sessionId, effectiveSelectedRunId, trimmed, replyTo, assignmentId)
+            : await resumeSubagent(sessionId, effectiveSelectedRunId, trimmed, assignmentId)
         const state = result.run?.state ?? result.state
         if (result.error || state === 'failed' || state === 'timeout' || state === 'aborted') {
           setActionFeedback((current) =>
@@ -553,8 +557,8 @@ function useAgentsTab({
             result.delivery === 'resumed'
               ? 'Agent resumed.'
               : replyTo
-                ? 'Reply delivered.'
-                : 'Steering message delivered.'
+                ? 'Reply queued.'
+                : 'Instruction queued.'
         })
         return true
       } catch (cause) {
@@ -579,7 +583,7 @@ function useAgentsTab({
         })
       }
     },
-    [effectiveSelectedRunId, sessionId]
+    [assignmentId, effectiveSelectedRunId, sessionId]
   )
 
   const handleWrapUp = React.useCallback(async (): Promise<void> => {
