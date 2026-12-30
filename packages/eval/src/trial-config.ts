@@ -1,4 +1,4 @@
-import type { ToolProfile } from '@mico/agent-runtime'
+import type { ToolProfile } from '@mico/coding-agent'
 import type { EvalArm, EvalScenario } from './types'
 
 interface TrialDefaults {

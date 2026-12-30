@@ -11,7 +11,7 @@ import {
   type ProviderStreamPart,
   providerFinish
 } from '@mico/ai-providers'
-import type { CodingAgent } from '@mico/agent-runtime'
+import type { CodingAgent } from '@mico/coding-agent'
 import type { SkillSource, TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
 import Database from 'better-sqlite3'
 import { type ExecutionProfileSnapshot, SqliteSessionStore } from '../sqlite-session-store'

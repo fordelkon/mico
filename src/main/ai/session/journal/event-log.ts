@@ -6,7 +6,7 @@ import { prepareCached } from '@main/data/sqlite-database'
 import type Database from 'better-sqlite3'
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { type TaskProgress, TaskProgressSchema } from '@mico/agent-runtime'
+import { type TaskProgress, TaskProgressSchema } from '@mico/coding-agent'
 import type { ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
 import { SessionCheckpoints } from './checkpoints'
 import {

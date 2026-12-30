@@ -4,13 +4,8 @@ import { dirname, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const DEFAULT_ALLOWED_HARNESS_PREFIXES = Object.freeze([
-  'packages/coding-agent/src/',
-  'packages/agent-runtime/src/',
-  'packages/plugin-code-mode/src/',
-  'packages/plugin-context/src/',
-  'packages/plugin-governance/src/',
-  'packages/plugin-knowledge/src/',
-  'packages/plugin-subagents/src/'
+  'packages/code-mode/src/',
+  'packages/coding-agent/src/'
 ])
 
 const DEFAULT_EVAL_PROTECTED_PREFIXES = Object.freeze(['packages/eval/', 'scripts/eval/'])
@@ -354,16 +349,16 @@ async function runMetaGate(rawOptions) {
   // Step 1: Zero-cost deterministic gates.
   const step1Checks = [
     [
+      'step1_typecheck_code_mode',
+      'Typecheck @mico/code-mode',
+      'pnpm',
+      ['--filter', '@mico/code-mode', 'typecheck']
+    ],
+    [
       'step1_typecheck',
       'Typecheck @mico/coding-agent',
       'pnpm',
       ['--filter', '@mico/coding-agent', 'typecheck']
-    ],
-    [
-      'step1_typecheck_runtime',
-      'Typecheck @mico/agent-runtime',
-      'pnpm',
-      ['--filter', '@mico/agent-runtime', 'typecheck']
     ],
     [
       'step1_typecheck_eval',

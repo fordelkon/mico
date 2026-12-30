@@ -13,7 +13,7 @@ import {
   type MemoryRecord,
   type MemoryRememberInput,
   MemoryRememberInputSchema
-} from '@mico/plugin-knowledge'
+} from '@mico/coding-agent/knowledge'
 import type { MemoryScope } from '@mico/protocol'
 import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
 import { createMemoryContextSnapshot, type MemoryBinding } from './context-snapshot'

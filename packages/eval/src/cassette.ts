@@ -10,7 +10,7 @@ import {
   type ProviderUsage,
   type ThinkingSelection
 } from '@mico/ai-providers'
-import type { ToolInterceptors } from '@mico/agent-runtime'
+import type { ToolInterceptors } from '@mico/coding-agent'
 
 const BUILTIN_PEM_PRIVATE_KEY_RE =
   /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g

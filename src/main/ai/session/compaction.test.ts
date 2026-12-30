@@ -5,7 +5,7 @@ import {
   type ProviderStreamPart,
   providerFinish
 } from '@mico/ai-providers'
-import { CodingAgent } from '@mico/agent-runtime'
+import { CodingAgent } from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import { SessionDatabase } from '@main/data/sessions/database'

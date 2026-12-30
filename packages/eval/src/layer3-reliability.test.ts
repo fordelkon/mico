@@ -6,7 +6,7 @@ import {
   type NullableUsageSummary,
   type TelemetryRunSummary
 } from '@mico/agent-core'
-import { createExtensionRunner, type WorkspaceOperations } from '@mico/agent-runtime'
+import { createExtensionRunner, type WorkspaceOperations } from '@mico/coding-agent'
 import { describe, expect, it } from 'vitest'
 import { createFaultProbe } from './fault-probe'
 import {

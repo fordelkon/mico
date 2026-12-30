@@ -14,8 +14,8 @@
   },
   "dependencies": {
     "@mico/agent-core": "workspace:*",
-    "@mico/agent-runtime": "workspace:*",
     "@mico/ai-providers": "workspace:*",
+    "@mico/code-mode": "workspace:*",
     "@mico/coding-agent": "workspace:*",
     "@mico/protocol": "workspace:*",
     "yaml": "^2.9.1",

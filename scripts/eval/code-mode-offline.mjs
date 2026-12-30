@@ -443,7 +443,7 @@ if (isCliEntry) {
     logLevel: 'error'
   })
   try {
-    const codingMod = await server.ssrLoadModule('/packages/agent-runtime/src/index.ts')
+    const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
     const report = await runCodeModeOffline(codingMod)
     console.log(JSON.stringify(report, null, 2))
   } catch (error) {

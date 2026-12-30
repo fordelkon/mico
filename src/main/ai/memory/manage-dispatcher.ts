@@ -4,7 +4,7 @@ import {
   type MemoryReceipt,
   type MemoryRememberInput,
   MemoryRememberInputSchema
-} from '@mico/plugin-knowledge'
+} from '@mico/coding-agent/knowledge'
 import type { MemoryScope } from '@mico/protocol'
 import {
   type MemoryDriftResult,

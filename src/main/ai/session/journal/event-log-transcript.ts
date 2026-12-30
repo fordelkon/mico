@@ -8,7 +8,7 @@ import {
   restoreInterruptedReply,
   toProviderReplayContext,
   toToolTracePart
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import type { ChatMessage } from '@mico/protocol'
 import {
   assertDigestMatches,

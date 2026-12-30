@@ -5,6 +5,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import { delimiter, extname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import * as vmModule from 'node:vm'
 import { Script } from 'node:vm'
+import { parseAllDocuments } from 'yaml'
 import { scrubbedParentEnv } from '../operations/process'
 
 const SYNTAX_CHECK_TIMEOUT_MS = 1_500
@@ -20,10 +21,6 @@ const ESM_SCRIPT_PARSE_ERROR_RE =
 const ILLEGAL_RETURN_ERROR_RE = /Illegal return statement/i
 const MODULE_OR_RETURN_HINT_RE = /\b(?:import|export|await|return|with)\b|<!--|-->/
 const ESM_GRAMMAR_HINT_RE = /\b(?:import|export|await)\b|<!--|-->/
-
-type CheckWrittenFileSyntaxOptions = {
-  readonly checkYaml?: (content: string) => string | null
-}
 
 let cachedBashChecker: { key: string; executable: string | undefined } | undefined
 
@@ -408,7 +405,7 @@ async function checkTypeScriptSyntax(
 }
 
 /**
- * Runs a fast, fail-open post-write syntax diagnostic for JSON, optional YAML, JS/MJS/CJS,
+ * Runs a fast, fail-open post-write syntax diagnostic for JSON, YAML, JS/MJS/CJS,
  * TS/MTS/CTS, Python, and Shell files so syntax errors surface inside the same
  * Write/Edit tool result instead of burning a full Bash + LLM turn. Never throws
  * or rolls back the written file.
@@ -416,8 +413,7 @@ async function checkTypeScriptSyntax(
 async function checkWrittenFileSyntax(
   filePath: string,
   content: string,
-  signal: AbortSignal,
-  options?: CheckWrittenFileSyntaxOptions
+  signal: AbortSignal
 ): Promise<string | null> {
   if (signal.aborted) return null
   const ext = extname(filePath).toLowerCase()
@@ -430,10 +426,13 @@ async function checkWrittenFileSyntax(
     }
   }
   if (YAML_EXTENSIONS.has(ext)) {
-    if (!options?.checkYaml) return null
     try {
-      const diagnostic = options.checkYaml(content)
-      return diagnostic ? truncateDiagnostic(diagnostic) : null
+      const documents = parseAllDocuments(content)
+      const messages = documents
+        .flatMap((doc) => doc.errors)
+        .map((error) => error.message.trim())
+        .filter((message) => message.length > 0)
+      return messages.length === 0 ? null : truncateDiagnostic(messages.join('\n'))
     } catch (error) {
       return truncateDiagnostic(error instanceof Error ? error.message : String(error))
     }
@@ -453,4 +452,4 @@ async function checkWrittenFileSyntax(
   return null
 }
 
-export { checkWrittenFileSyntax, type CheckWrittenFileSyntaxOptions }
+export { checkWrittenFileSyntax }

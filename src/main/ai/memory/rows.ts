@@ -1,4 +1,4 @@
-import type { MemoryRecord } from '@mico/plugin-knowledge'
+import type { MemoryRecord } from '@mico/coding-agent/knowledge'
 import { MemoryVerificationStateSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 import {

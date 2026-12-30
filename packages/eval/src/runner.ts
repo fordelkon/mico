@@ -7,7 +7,7 @@ import {
   ToolLoopError
 } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
-import { hasMaskedExitCode, isVerificationSuiteCommand } from '@mico/agent-runtime'
+import { hasMaskedExitCode, isVerificationSuiteCommand } from '@mico/coding-agent'
 import { classifyFailureAttribution, summarizeAttribution } from './attribution'
 import { scoreCollaboration } from './collaboration'
 import {

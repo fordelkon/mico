@@ -14,7 +14,7 @@ import * as z from 'zod'
 import type { AgentStep } from '@mico/agent-core'
 import type { CasBlobStore } from '@main/data/cas-blob-store'
 
-import { parseToolTracePayload, type StoredToolTrace } from '@mico/agent-runtime'
+import { parseToolTracePayload, type StoredToolTrace } from '@mico/coding-agent'
 import { readVerifiedBlob } from './event-integrity'
 
 /**

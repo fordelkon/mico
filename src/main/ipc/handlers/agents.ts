@@ -1,4 +1,4 @@
-import { redactSecrets } from '@mico/coding-agent/primitives'
+import { redactSecrets } from '@mico/coding-agent/sandbox'
 import {
   IpcError,
   type JsonObject,

@@ -8,7 +8,7 @@ import {
   lintSkillDocument,
   MAX_SKILL_DOCUMENT_BYTES,
   parseSkillDocument
-} from '@mico/plugin-knowledge'
+} from '@mico/coding-agent/knowledge'
 import { unsafeKnowledgeReason } from '@mico/protocol'
 import {
   type SkillCollision,

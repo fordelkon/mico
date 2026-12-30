@@ -9,7 +9,7 @@ import type {
   PendingTurnContext,
   SessionAuthorizationAuditRecord,
   SessionStore
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import { type ApprovalMode, type ChatMessage, matchesTurnSource } from '@mico/protocol'
 import * as z from 'zod'
 import type {

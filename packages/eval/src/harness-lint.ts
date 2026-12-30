@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import * as z from 'zod'
-import { gradeSkillTrust, lintSkillDocument, parseSkillDocument } from '@mico/agent-runtime'
+import { gradeSkillTrust, lintSkillDocument, parseSkillDocument } from '@mico/coding-agent'
 
 type HarnessLintSeverity = 'error' | 'warning' | 'note'
 type HarnessLintCategory = 'instructions' | 'settings' | 'hooks' | 'skills'

@@ -359,7 +359,7 @@ if (isCliEntry) {
   })
   try {
     const [codingMod, evalMod, providersTestingMod, memory, estimator] = await Promise.all([
-      server.ssrLoadModule('/packages/agent-runtime/src/index.ts'),
+      server.ssrLoadModule('/packages/coding-agent/src/index.ts'),
       server.ssrLoadModule('/packages/eval/src/index.ts'),
       server.ssrLoadModule('/packages/ai-providers/src/faux-provider.ts'),
       server.ssrLoadModule('/src/main/ai/memory/recall/index.ts'),

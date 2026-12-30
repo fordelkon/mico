@@ -16,8 +16,7 @@ import {
   type Result
 } from '@modelcontextprotocol/sdk/types.js'
 import type { JsonObject } from '@mico/ai-providers'
-import { redactSecrets } from '@mico/coding-agent/primitives'
-import type { McpToolCallResult } from '@mico/plugin-knowledge'
+import { redactSecrets, type McpToolCallResult } from '@mico/coding-agent/knowledge'
 import {
   DEFAULT_MCP_TIMEOUT_MS,
   MAX_MCP_TIMEOUT_MS,

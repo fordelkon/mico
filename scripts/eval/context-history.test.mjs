@@ -1,5 +1,5 @@
 import * as providers from '@mico/ai-providers/testing'
-import * as coding from '@mico/agent-runtime'
+import * as coding from '@mico/coding-agent'
 import { expect, it } from 'vitest'
 import { runContextHistory } from './context-history.mjs'
 

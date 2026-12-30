@@ -4,7 +4,7 @@ import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ToolExecutionTrace } from '@mico/agent-core'
-import { toStoredToolTrace } from '@mico/agent-runtime'
+import { toStoredToolTrace } from '@mico/coding-agent'
 import { toolLabel } from '@mico/protocol'
 import {
   assertDigestMatches,

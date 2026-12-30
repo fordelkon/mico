@@ -10,7 +10,7 @@ import {
   MAX_CODE_MODE_STORE_KEY_BYTES,
   MAX_CODE_MODE_STORE_KEYS,
   MAX_CODE_MODE_STORE_TOTAL_BYTES
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { SqliteSessionStore } from '../sqlite-session-store'

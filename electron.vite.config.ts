@@ -92,19 +92,14 @@ export default defineConfig({
           '@mico/protocol',
           '@mico/ai-providers',
           '@mico/agent-core',
-          '@mico/coding-agent',
-          '@mico/agent-runtime',
-          '@mico/plugin-code-mode',
-          '@mico/plugin-context',
-          '@mico/plugin-governance',
-          '@mico/plugin-knowledge',
-          '@mico/plugin-subagents'
+          '@mico/code-mode',
+          '@mico/coding-agent'
         ]
       },
       rollupOptions: {
         input: {
           index: resolve('src/main/main.ts'),
-          'code-mode-worker': resolve('packages/plugin-code-mode/src/sandbox/worker-entry.ts')
+          'code-mode-worker': resolve('packages/code-mode/src/sandbox/worker-entry.ts')
         }
       }
     }

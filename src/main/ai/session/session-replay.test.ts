@@ -7,7 +7,7 @@ import {
   providerFinish
 } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createWorkspaceTools } from '@mico/agent-runtime'
+import { createWorkspaceTools } from '@mico/coding-agent'
 import { runModelLoop } from '@mico/agent-core'
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'

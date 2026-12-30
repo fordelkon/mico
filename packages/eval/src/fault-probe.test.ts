@@ -1,12 +1,12 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import { createExtensionRunner } from '@mico/agent-runtime'
+import { createExtensionRunner } from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createFaultProbe } from './fault-probe'
 import { runSingleEvalTrial } from './runner'
 import { findFaultInjectionScenarioSpec, selectEvalScenarios } from './scenarios'
-import { createTestHarness } from '@mico/agent-runtime/testing'
+import { createTestHarness } from '@mico/coding-agent/testing'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 describe('Fault injection evidence', () => {

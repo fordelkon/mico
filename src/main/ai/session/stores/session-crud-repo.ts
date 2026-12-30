@@ -2,7 +2,7 @@ import { canonicalJson } from '@main/data/canonical-json'
 import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
 import { visibleNodes } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import { redactSecrets } from '@mico/agent-runtime'
+import { redactSecrets } from '@mico/coding-agent'
 import {
   APPROVAL_MODES,
   SANDBOX_MODES,

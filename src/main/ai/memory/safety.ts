@@ -1,4 +1,4 @@
-import type { MemoryRememberInput } from '@mico/plugin-knowledge'
+import type { MemoryRememberInput } from '@mico/coding-agent/knowledge'
 import { assertSafeKnowledgeText, unsafeKnowledgeReason } from '@mico/protocol'
 
 const INVISIBLE_CONTROL_RE = /[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/gu

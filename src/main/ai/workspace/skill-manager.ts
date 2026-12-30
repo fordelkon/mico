@@ -10,7 +10,7 @@ import {
   skillCatalog,
   skillSettingsCatalog,
   type SkillSnapshot
-} from '@mico/plugin-knowledge'
+} from '@mico/coding-agent/knowledge'
 import {
   type SkillCatalog,
   type SkillDocument,

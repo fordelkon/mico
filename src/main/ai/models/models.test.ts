@@ -7,7 +7,7 @@ import type {
   ChatProviderConfiguration,
   ModelReasoningCapabilities
 } from '@mico/ai-providers'
-import { ModelSelectionError } from '@mico/agent-runtime'
+import { ModelSelectionError } from '@mico/coding-agent'
 import type { ProviderLibrary } from '@shared/data/schemas/provider'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'

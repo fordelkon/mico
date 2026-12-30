@@ -1,4 +1,4 @@
-import { computeYoungDalyOptimalInterval } from '@mico/agent-runtime'
+import { computeYoungDalyOptimalInterval } from '@mico/coding-agent'
 import type { ConfidenceInterval } from './types'
 import type { SprtResult, StochasticVerdict } from './types/core'
 

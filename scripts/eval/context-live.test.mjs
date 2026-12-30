@@ -6,7 +6,7 @@ import {
   fauxResponse,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import * as coding from '@mico/agent-runtime'
+import * as coding from '@mico/coding-agent'
 import { describe, expect, it } from 'vitest'
 import * as memory from '../../src/main/ai/memory/recall/index'
 import { runContextLive } from './context-live.mjs'

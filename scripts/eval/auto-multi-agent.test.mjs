@@ -1,5 +1,5 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import * as codingMod from '@mico/agent-runtime'
+import * as codingMod from '@mico/coding-agent'
 import * as evalMod from '@mico/eval'
 import { expect, it } from 'vitest'
 import { runCoordinationOffline } from './coordination-offline.mjs'

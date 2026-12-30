@@ -26,7 +26,7 @@ import {
   type SubagentStopResult,
   type SubagentWiringOptions,
   type ToolPermissionOptions
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import {
   type ApprovalGrant,
   type ApprovalMode,

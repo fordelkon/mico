@@ -1,4 +1,4 @@
-import type { MemoryRecord } from '@mico/plugin-knowledge'
+import type { MemoryRecord } from '@mico/coding-agent/knowledge'
 import { describe, expect, it } from 'vitest'
 
 import {

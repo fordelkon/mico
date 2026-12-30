@@ -12,7 +12,7 @@ import {
   MAX_CODE_MODE_STORE_KEY_BYTES,
   MAX_CODE_MODE_STORE_KEYS,
   MAX_CODE_MODE_STORE_TOTAL_BYTES
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import { CODE_MODE_EPOCH_PHASES, type CodeModeEpochPhase } from '@mico/protocol'
 import * as z from 'zod'
 

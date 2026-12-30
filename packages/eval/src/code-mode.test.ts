@@ -5,7 +5,7 @@ import {
   createWorkspaceTools,
   type McpToolSource,
   type ToolApprovalRequest
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { verifyScenarioNegativeControl } from './grader'

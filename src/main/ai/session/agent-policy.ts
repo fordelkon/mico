@@ -13,7 +13,7 @@ import {
   type SubagentWiringOptions,
   type ToolInterceptors,
   type ToolPermissionOptions
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import {
   type ApprovalMode,
   BUILTIN_SUBAGENT_PROFILES,

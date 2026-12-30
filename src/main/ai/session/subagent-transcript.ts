@@ -5,7 +5,7 @@ import {
   sanitizeToolInputPreview,
   summarizeToolResult,
   truncateUtf16Safe
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import type { SubagentTranscriptPart } from '@shared/ipc/schemas/agents'
 import * as z from 'zod'
 

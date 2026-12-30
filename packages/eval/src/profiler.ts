@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TelemetrySpanEnd } from '@mico/agent-core'
-import { isVerificationSuiteCommand } from '@mico/agent-runtime'
+import { isVerificationSuiteCommand } from '@mico/coding-agent'
 import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
 import {
   classifyFailureAttribution,

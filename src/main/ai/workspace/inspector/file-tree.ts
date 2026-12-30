@@ -2,7 +2,7 @@ import type { Stats } from 'node:fs'
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 
-import { redactSecrets } from '@mico/coding-agent/primitives'
+import { redactSecrets } from '@mico/coding-agent/knowledge'
 
 import type {
   WorkspaceFileEntry,

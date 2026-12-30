@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AgentSessionApprovalPolicy } from '@mico/agent-runtime'
+import type { AgentSessionApprovalPolicy } from '@mico/coding-agent'
 import * as z from 'zod'
 import type { EvalScenario } from '../types'
 

@@ -38,21 +38,21 @@ export function collectModels(directory) {
 // different counterexample must never count as evidence for the named property.
 export const controls = [
   {
-    model: 'packages/agent-runtime/models/FollowUpQueue',
+    model: 'packages/coding-agent/models/FollowUpQueue',
     property: 'RejectedAdmissionPreservesQueue',
     action: 'RollbackTx',
     from: 'UNCHANGED <<queueIds, queueTexts, accepted, acceptedText>>',
     to: "queueIds' = Tail(queueIds)\n  /\\ queueTexts' = Tail(queueTexts)\n  /\\ UNCHANGED <<accepted, acceptedText>>"
   },
   {
-    model: 'packages/plugin-code-mode/models/CodeModeApprovalReplay',
+    model: 'packages/code-mode/models/CodeModeApprovalReplay',
     property: 'DualTaintRequiresPriorApproval',
     action: 'ExecuteExternalReadLowRisk',
     from: '~(privateRead /\\ untrustedIngested)',
     to: 'TRUE'
   },
   {
-    model: 'packages/agent-runtime/models/CompactionTurnAdmission',
+    model: 'packages/coding-agent/models/CompactionTurnAdmission',
     property: 'NoAcceptWithUnknown',
     action: 'CommitMidTurnCompaction',
     from: '~hasUnknownOutcome',

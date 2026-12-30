@@ -5,7 +5,7 @@ import type {
   PromptPreset,
   SubagentWiringOptions,
   ToolProfile
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import type { EvalCostPricing } from './core'
 
 type EtcsovgLayerName =

@@ -1,7 +1,7 @@
 import { access } from 'node:fs/promises'
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
-import { createTestHarness } from '@mico/agent-runtime/testing'
+import { createTestHarness } from '@mico/coding-agent/testing'
 
 describe('createTestHarness', () => {
   it('user runs a scripted turn when using createTestHarness, then files, auto-approved tools, events, usage, and cleanup work', async () => {

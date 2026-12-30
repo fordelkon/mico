@@ -6,7 +6,7 @@ import {
   createFrontierHarnessExtensions,
   type ExtensionRunner,
   type FrontierHarnessExtensionOptions
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 
 const MAX_CACHED_RUNNERS = 8

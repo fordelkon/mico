@@ -1,4 +1,4 @@
-import type { SessionTitleUpdate } from '@mico/agent-runtime'
+import type { SessionTitleUpdate } from '@mico/coding-agent'
 import type { TurnStreamEvent } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { CompactionOutcome } from '@shared/ipc/schemas/sessions'

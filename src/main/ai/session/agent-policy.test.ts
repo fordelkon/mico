@@ -2,7 +2,7 @@ import {
   assertWritableWorkerSandboxSupported,
   resolveActiveBashSandbox,
   type ToolPermissionOptions
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import { BUILTIN_SUBAGENT_PROFILES, READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/protocol'
 import { SubagentProfileSchema } from '@mico/protocol/schemas'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'

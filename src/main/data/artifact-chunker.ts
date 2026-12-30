@@ -14,7 +14,7 @@ type ArtifactChunk = {
 
 /**
  * Computes the deterministic 24-hex observation handle (`sha256(utf16le).slice(0, 24)`)
- * matching `TurnObservations` in `@mico/agent-runtime`.
+ * matching `TurnObservations` in `@mico/coding-agent`.
  */
 function computeArtifactHandle(text: string): string {
   return createHash('sha256').update(text, 'utf16le').digest('hex').slice(0, 24)

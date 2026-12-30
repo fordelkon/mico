@@ -9,7 +9,7 @@ import {
   fauxText,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import { createSpecCriticExtension } from '@mico/agent-runtime'
+import { createSpecCriticExtension } from '@mico/coding-agent'
 import { describe, expect, it } from 'vitest'
 import {
   COMPACTION_CLIFF_EVAL_SCENARIOS,

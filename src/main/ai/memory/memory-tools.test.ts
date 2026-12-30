@@ -8,7 +8,7 @@ import {
   type MemoryContext,
   type MemoryRememberInput,
   type ToolApprovalRequest
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import type { ApprovalMode } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'

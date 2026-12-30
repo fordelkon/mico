@@ -1,4 +1,4 @@
-import type { MemoryRecord } from '@mico/plugin-knowledge'
+import type { MemoryRecord } from '@mico/coding-agent/knowledge'
 import { type MemoryTaskPhase, resolveKnowledgeDefaults } from '../schema'
 import {
   bm25TfNorm,

@@ -1,4 +1,4 @@
-import type { MemoryRecord } from '@mico/plugin-knowledge'
+import type { MemoryRecord } from '@mico/coding-agent/knowledge'
 import { MAX_RECALLED_TOPICS } from '@shared/ipc/schemas/memory'
 import { applyStaleAnnotation } from '../evidence'
 import {

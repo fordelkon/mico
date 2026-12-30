@@ -8,7 +8,7 @@ import {
   fauxThinking,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import { verifyVerdictReceipt } from '@mico/agent-runtime'
+import { verifyVerdictReceipt } from '@mico/coding-agent'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
 import { digest } from './journal/event-integrity'

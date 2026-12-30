@@ -15,7 +15,7 @@ import {
   discoverModels,
   testChatProvider
 } from '@mico/ai-providers'
-import { ModelSelectionError, type ModelSelection } from '@mico/agent-runtime'
+import { ModelSelectionError, type ModelSelection } from '@mico/coding-agent'
 import type { ExecutionProfileSnapshot } from '@mico/protocol'
 import type {
   ModelEntry,

@@ -23,7 +23,7 @@ import {
   type SessionOptions,
   type WorkspaceOperations,
   WorktreePool
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import type { CodeModeExecutionEvent, CodeModeMetrics, ContextMeasurement } from '@mico/protocol'
 import * as z from 'zod'
 import { createCollaborationTracker } from './collaboration'

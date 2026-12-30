@@ -13,7 +13,7 @@ import {
   fauxResponse,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/agent-runtime'
+import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/coding-agent'
 import type { SubagentStreamEvent } from '@mico/protocol'
 import {
   ToolPermissionDataSchema,

@@ -106,16 +106,18 @@ describe('Process imports', () => {
     ['src/main/ai/workspace/example.js', "require('../models')"],
     [
       'src/main/ai/workspace/example.js',
-      "import '@mico/agent-runtime'",
-      ['@mico/agent-runtime', '@mico/plugin-knowledge', 'src/main/ai/session/']
+      "import '@mico/coding-agent'",
+      ['@mico/coding-agent', '@mico/coding-agent/knowledge', 'src/main/ai/session/']
     ],
     [
       'src/main/ai/memory/recall/scorer.ts',
-      "import type { MemoryRecord } from '@mico/agent-runtime'"
+      "import type { MemoryRecord } from '@mico/coding-agent'"
     ],
-    ['src/main/ai/mcp/connection.ts', "export { redactSecrets } from '@mico/agent-runtime'"],
-    ['src/main/desktop/system-settings.ts', "import('@mico/agent-runtime')"],
-    ['src/main/ipc/handlers/agents.ts', "require('@mico/agent-runtime')"],
+    ['src/main/ai/mcp/connection.ts', "export { redactSecrets } from '@mico/coding-agent'"],
+    ['src/main/desktop/system-settings.ts', "import('@mico/coding-agent')"],
+    ['src/main/ipc/handlers/agents.ts', "require('@mico/coding-agent')"],
+    ['src/main/desktop/system-settings.ts', "import '@mico/code-mode'"],
+    ['src/main/ai/workspace/example.js', "import '@mico/code-mode'"],
     [
       'src/main/ai/session/example.js',
       "import '../models/index/../resolver'",
@@ -147,49 +149,62 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/tools/example.js', "import '@shared/data/types'"],
     ['packages/coding-agent/src/tools/example.js', "import '@main/ai/memory'"],
     [
-      'packages/agent-runtime/src/runtime/example.js',
+      'packages/code-mode/src/sandbox/executor.ts',
       "import 'electron'",
-      ['agent-runtime', 'electron', 'host port interfaces', 'src/main/']
+      ['code-mode', 'electron', 'host port interfaces', 'src/main/']
     ],
-    ['packages/agent-runtime/src/runtime/example.js', "import '@shared/data/types'"],
-    ['packages/agent-runtime/src/runtime/example.js', "import '@main/ai/memory'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '@shared/data/types'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '@main/ai/memory'"],
+    [
+      'packages/code-mode/src/sandbox/executor.ts',
+      "import '@mico/coding-agent'",
+      ['code-mode', '@mico/coding-agent', 'pure QuickJS sandbox substrate']
+    ],
+    [
+      'packages/code-mode/src/sandbox/executor.ts',
+      "import '@mico/agent-core'",
+      ['code-mode', '@mico/agent-core', 'pure QuickJS sandbox substrate']
+    ],
+    ['packages/code-mode/src/sandbox/executor.ts', "import 'ai'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '@ai-sdk/react'"],
     [
       'packages/agent-core/src/example.js',
       "import '@mico/coding-agent'",
       ['agent-core', '@mico/coding-agent', 'ToolExecutionPort', 'agent-core, ai-providers']
     ],
-    ['packages/agent-core/src/example.js', "import '@mico/agent-runtime'"],
+    ['packages/agent-core/src/example.js', "import '@mico/code-mode'"],
     ['packages/ai-providers/src/example.js', "import '@mico/coding-agent'"],
-    ['packages/ai-providers/src/example.js', "import '@mico/agent-runtime'"],
+    ['packages/ai-providers/src/example.js', "import '@mico/code-mode'"],
     [
       'src/main/example.js',
       "import '@mico/coding-agent/tools'",
-      ['@mico/coding-agent/tools', '@mico/coding-agent', '@mico/coding-agent/primitives']
+      [
+        '@mico/coding-agent/tools',
+        '@mico/coding-agent',
+        '@mico/coding-agent/knowledge',
+        '@mico/coding-agent/sandbox'
+      ]
     ],
     [
       'src/main/example.js',
-      "import '@mico/coding-agent/src/kernel/session'",
-      ['@mico/coding-agent/src/kernel/session', '@mico/coding-agent']
+      "import '@mico/coding-agent/src/runtime/coding-agent'",
+      ['@mico/coding-agent/src/runtime/coding-agent', '@mico/coding-agent']
     ],
     [
       'src/main/example.js',
-      "import '@mico/agent-runtime/runtime'",
-      ['@mico/agent-runtime/runtime', '@mico/agent-runtime', 'packages/agent-runtime/src/index.ts']
+      "import '@mico/code-mode/sandbox/executor'",
+      ['@mico/code-mode/sandbox/executor', '@mico/code-mode', 'packages/code-mode/src/index.ts']
     ],
     [
       'src/renderer/example.js',
       "import '@mico/coding-agent'",
       ['@mico/coding-agent', '@mico/protocol']
     ],
+    ['src/renderer/example.js', "import '@mico/code-mode'", ['@mico/code-mode', '@mico/protocol']],
     [
       'src/renderer/example.js',
-      "import '@mico/agent-runtime'",
-      ['@mico/agent-runtime', '@mico/protocol']
-    ],
-    [
-      'src/renderer/example.js',
-      "import '@mico/plugin-governance'",
-      ['@mico/plugin-governance', '@mico/protocol']
+      "import '@mico/coding-agent/knowledge'",
+      ['@mico/coding-agent/knowledge', '@mico/protocol']
     ],
     [
       'src/renderer/example.js',
@@ -208,7 +223,7 @@ describe('Process imports', () => {
       ['@mico/eval', 'Production packages']
     ],
     [
-      'packages/agent-runtime/src/runtime/example.js',
+      'packages/code-mode/src/sandbox/executor.ts',
       "import '@mico/eval'",
       ['@mico/eval', 'Production packages']
     ],
@@ -240,8 +255,8 @@ describe('Process imports', () => {
     ['packages/protocol/src/types/example.ts', "import type { UIMessageChunk } from 'ai'"],
     ['packages/ai-providers/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
     ['packages/agent-core/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
+    ['packages/code-mode/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
     ['packages/coding-agent/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
-    ['packages/agent-runtime/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
     [
       'packages/protocol/src/schemas/example.ts',
       "import { type UIMessageChunk, generateText } from 'ai'"
@@ -283,28 +298,33 @@ describe('Process imports', () => {
     ],
     ['src/main/ai/mcp/example.js', "import '../session'"],
     ['src/main/ai/models/example.js', "import '../mcp'"],
-    // Tier 1 slim kernel (@mico/coding-agent) DAG & internal guards
+    // @mico/code-mode pure leaf & barrel guards
     [
-      'packages/coding-agent/src/kernel/session.ts',
-      "import '@mico/agent-runtime'",
-      ['coding-agent', '@mico/agent-runtime', 'AgentPlugin']
+      'packages/code-mode/src/ports/store.ts',
+      "import '../sandbox/replay-runner'",
+      ['code-mode/src/ports', 'independent of its consumers', '../sandbox/replay-runner']
     ],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/plugin-governance'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/plugin-subagents'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/plugin-code-mode'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/plugin-knowledge'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/plugin-context'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import 'ai'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@ai-sdk/react'"],
+    ['packages/code-mode/src/schema/schema-to-ts.ts', "import '../sandbox/sdk-generator'"],
+    ['packages/code-mode/src/timing/pausable-clock.ts', "import '../sandbox/executor'"],
     [
-      'packages/coding-agent/src/kernel/session.ts',
-      "import '../testing'",
-      ['../testing', 'test harnesses']
+      'packages/code-mode/src/sandbox/executor.ts',
+      "import '../index'",
+      ['../index', 'package barrel index']
+    ],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '..'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/code-mode'"],
+    // @mico/coding-agent strict internal directional layer guards
+    ['packages/coding-agent/src/runtime/coding-agent.ts', "import 'ai'"],
+    ['packages/coding-agent/src/runtime/coding-agent.ts', "import '@ai-sdk/react'"],
+    [
+      'packages/coding-agent/src/governance/ports/session-taint.ts',
+      "import '../policy/evaluator'",
+      ['governance/ports', 'independent of its consumers']
     ],
     [
       'packages/coding-agent/src/ports/tool-contract.ts',
-      "import '../kernel/session'",
-      ['../kernel/session', 'leaf port interfaces']
+      "import '../runtime/coding-agent'",
+      ['../runtime/coding-agent', 'leaf port interfaces']
     ],
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '../tools/contract'"],
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '../security/secret-redactor'"],
@@ -314,119 +334,86 @@ describe('Process imports', () => {
       'packages/coding-agent/src/ports/observation-store.ts',
       "import '../context/context-estimator'"
     ],
+    ['packages/coding-agent/src/ports/thread-store.ts', "import '../presets/create-agent-session'"],
     [
       'packages/coding-agent/src/search/hybrid-bm25.ts',
       "import '../tools/bash-tool'",
-      ['../tools/bash-tool', 'pure leaf utilities']
+      ['search', 'independent of its consumers']
     ],
     ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../workspace/snapshot'"],
-    ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../security/secret-redactor'"],
-    ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../extensions/types'"],
-    ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../kernel/session'"],
-    ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../context/context-estimator'"],
-    ['packages/coding-agent/src/tools/execution/batch.ts', "import '../../kernel/session'"],
+    ['packages/coding-agent/src/security/secret-redactor.ts', "import '../tools/contract'"],
+    ['packages/coding-agent/src/memory/schema.ts', "import '../tools/memory-tools'"],
+    ['packages/coding-agent/src/workspace/outline/index.ts', "import '../snapshot'"],
+    ['packages/coding-agent/src/skills/snapshot.ts', "import '../tools/skill-tools'"],
+    ['packages/coding-agent/src/workspace/snapshot.ts', "import '../tools/bash-tool'"],
+    ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../runtime/coding-agent'"],
+    ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../presets'"],
+    ['packages/coding-agent/src/governance/policy/evaluator.ts', "import '../../tools/registry'"],
+    ['packages/coding-agent/src/models/model-profile.ts', "import '../runtime/turn/executor'"],
+    ['packages/coding-agent/src/models/model-profile.ts', "import '../presets'"],
+    ['packages/coding-agent/src/presentation/display.ts', "import '../runtime'"],
+    ['packages/coding-agent/src/presentation/display.ts', "import '../presets'"],
+    ['packages/coding-agent/src/context/context-builder.ts', "import '../tools/registry'"],
+    ['packages/coding-agent/src/context/context-builder.ts', "import '../runtime/coding-agent'"],
     [
-      'packages/coding-agent/src/kernel/session.ts',
-      "import '../index'",
-      ['../index', 'package root barrel']
-    ],
-    ['packages/coding-agent/src/kernel/session.ts', "import '..'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/coding-agent'"],
-    ['packages/coding-agent/src/tools/bash-tool.ts', "import '@mico/coding-agent/primitives'"],
-    // Tier 2 plugins (@mico/plugin-*) strict DAG guards (zero cross-plugin, zero agent-runtime)
-    [
-      'packages/plugin-governance/src/index.ts',
-      "import '@mico/agent-runtime'",
-      ['plugin-governance', '@mico/agent-runtime', '@mico/coding-agent/primitives']
-    ],
-    ['packages/plugin-code-mode/src/plugin.ts', "import '@mico/agent-runtime'"],
-    ['packages/plugin-context/src/plugin.ts', "import '@mico/agent-runtime'"],
-    ['packages/plugin-knowledge/src/plugin.ts', "import '@mico/agent-runtime'"],
-    ['packages/plugin-subagents/src/plugin.ts', "import '@mico/agent-runtime'"],
-    [
-      'packages/plugin-code-mode/src/tools/run-code-tool.ts',
-      "import '@mico/plugin-knowledge'",
-      ['plugin-code-mode', '@mico/plugin-knowledge', 'sibling @mico/plugin-*']
-    ],
-    ['packages/plugin-governance/src/index.ts', "import '@mico/plugin-subagents'"],
-    ['packages/plugin-context/src/plugin.ts', "import '@mico/plugin-governance'"],
-    ['packages/plugin-knowledge/src/plugin.ts', "import '@mico/plugin-context'"],
-    ['packages/plugin-subagents/src/plugin.ts', "import '@mico/plugin-code-mode'"],
-    ['packages/plugin-subagents/src/index.ts', "import 'electron'"],
-    ['packages/plugin-context/src/index.ts', "import 'ai'"],
-    [
-      'packages/plugin-governance/src/shell/parser.ts',
-      "import '../index'",
-      ['../index', 'package root barrel']
-    ],
-    ['packages/plugin-governance/src/shell/parser.ts', "import '..'"],
-    ['packages/plugin-governance/src/shell/parser.ts', "import '@mico/plugin-governance'"],
-    ['packages/plugin-code-mode/src/sandbox/executor.ts', "import '../index'"],
-    ['packages/plugin-code-mode/src/sandbox/executor.ts', "import '@mico/plugin-code-mode'"],
-    [
-      'packages/plugin-code-mode/src/ports/store.ts',
-      "import '../sandbox/replay-runner'",
-      ['plugin-code-mode/src/ports', 'independent of its consumers', '../sandbox/replay-runner']
-    ],
-    ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '../nested-runner'"],
-    ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '../tools/run-code-tool'"],
-    ['packages/plugin-context/src/extensions/frontier.ts', "import '../index'"],
-    ['packages/plugin-knowledge/src/skills/snapshot.ts', "import '../index'"],
-    ['packages/plugin-subagents/src/isolation/index.ts', "import '../index'"],
-    // Tier 3 assembled runtime (@mico/agent-runtime) internal guards
-    [
-      'packages/agent-runtime/src/ports/thread-store.ts',
-      "import '../runtime/coding-agent'",
-      ['../runtime/coding-agent', 'leaf port interfaces']
-    ],
-    [
-      'packages/agent-runtime/src/ports/thread-store.ts',
-      "import '../presets/create-agent-session'"
-    ],
-    ['packages/agent-runtime/src/ports/thread-store.ts', "import '../prompt/title-instructions'"],
-    ['packages/agent-runtime/src/ports/thread-store.ts', "import '../presentation/display'"],
-    ['packages/agent-runtime/src/ports/thread-store.ts', "import '../models/model-profile'"],
-    ['packages/agent-runtime/src/ports/thread-store.ts', "import '../bridges'"],
-    ['packages/agent-runtime/src/bridges/index.ts', "import '../presets'"],
-    ['packages/agent-runtime/src/bridges/index.ts', "import '../runtime/workspace-tools'"],
-    [
-      'packages/agent-runtime/src/ports/thread-store.ts',
-      "import '../session/memory-session-store'"
-    ],
-    [
-      'packages/agent-runtime/src/runtime/turn/executor.ts',
-      "import '../../presets/create-agent-session'",
-      ['../../presets/create-agent-session', '../ports']
-    ],
-    ['packages/agent-runtime/src/models/model-profile.ts', "import '../runtime/turn/executor'"],
-    ['packages/agent-runtime/src/models/model-profile.ts', "import '../presets'"],
-    ['packages/agent-runtime/src/presentation/display.ts', "import '../runtime'"],
-    ['packages/agent-runtime/src/presentation/display.ts', "import '../presets'"],
-    [
-      'packages/agent-runtime/src/session/memory-session-store.ts',
+      'packages/coding-agent/src/session/memory-session-store.ts',
       "import '../models/model-profile'"
     ],
     [
-      'packages/agent-runtime/src/session/memory-session-store.ts',
+      'packages/coding-agent/src/session/memory-session-store.ts',
       "import '../runtime/session-runtime'"
     ],
-    ['packages/agent-runtime/src/session/memory-session-store.ts', "import '../presets'"],
-    ['packages/agent-runtime/src/prompt/title-instructions.ts', "import '../runtime/coding-agent'"],
-    ['packages/agent-runtime/src/prompt/title-instructions.ts', "import '../presets'"],
+    ['packages/coding-agent/src/session/memory-session-store.ts', "import '../presets'"],
+    ['packages/coding-agent/src/tools/execution/batch.ts', "import '../../runtime/coding-agent'"],
+    ['packages/coding-agent/src/tools/bash-tool.ts', "import '../extensions/runner'"],
+    ['packages/coding-agent/src/tools/bash-tool.ts', "import '../agents/orchestration'"],
     [
-      'packages/agent-runtime/src/runtime/coding-agent.ts',
+      'packages/coding-agent/src/extensions/builtin/frontier.ts',
+      "import '../../agents/orchestration'"
+    ],
+    [
+      'packages/coding-agent/src/extensions/builtin/frontier.ts',
+      "import '../../runtime/coding-agent'"
+    ],
+    [
+      'packages/coding-agent/src/agents/orchestration/runner.ts',
+      "import '../../runtime/coding-agent'"
+    ],
+    ['packages/coding-agent/src/agents/orchestration/runner.ts', "import '../../presets'"],
+    [
+      'packages/coding-agent/src/runtime/turn/executor.ts',
+      "import '../../presets/create-agent-session'",
+      ['../../presets/create-agent-session', '../ports']
+    ],
+    ['packages/coding-agent/src/runtime/coding-agent.ts', "import '../testing'"],
+    ['packages/coding-agent/src/presets/create-agent-session.ts', "import '../testing'"],
+    // Narrow leaf sub-export isolation (knowledge.ts & sandbox.ts)
+    [
+      'packages/coding-agent/src/knowledge.ts',
+      "import './runtime/coding-agent'",
+      ['knowledge.ts', 'pure leaf export']
+    ],
+    ['packages/coding-agent/src/knowledge.ts', "import './tools/registry'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './agents/orchestration'"],
+    [
+      'packages/coding-agent/src/sandbox.ts',
+      "import './runtime/coding-agent'",
+      ['sandbox.ts', 'narrow sandbox/toolchain leaf export']
+    ],
+    ['packages/coding-agent/src/sandbox.ts', "import './presets/create-agent-session'"],
+    ['packages/coding-agent/src/sandbox.ts', "import './agents/isolation'"],
+    // Barrel self-import prevention
+    [
+      'packages/coding-agent/src/runtime/coding-agent.ts',
       "import '../index'",
-      ['../index', 'package root barrel']
+      ['../index', 'package entry barrels']
     ],
-    ['packages/agent-runtime/src/runtime/coding-agent.ts', "import '..'"],
-    [
-      'packages/agent-runtime/src/runtime/coding-agent.ts',
-      "import '@mico/agent-runtime'",
-      ['@mico/agent-runtime', '@mico/protocol']
-    ],
+    ['packages/coding-agent/src/runtime/coding-agent.ts', "import '..'"],
+    ['packages/coding-agent/src/runtime/coding-agent.ts', "import '@mico/coding-agent'"],
+    ['packages/coding-agent/src/tools/bash-tool.ts', "import '@mico/coding-agent/knowledge'"],
+    ['packages/coding-agent/src/tools/bash-tool.ts', "import '@mico/coding-agent/sandbox'"],
     // Other package internal guards
     ['packages/ai-providers/src/provider/contracts.ts', "import '../adapters/ollama'"],
-    ['packages/plugin-governance/src/ports/session-taint.ts', "import '../policy/evaluator'"],
     ['packages/eval/src/scenarios/fault-injection.ts', "import '../fault-probe'"],
     ['packages/eval/src/types/index.ts', "import '../scenarios'"],
     ['src/renderer/components/settings/agents/agents-settings.tsx', "import '../settings-main'"],
@@ -513,71 +500,51 @@ describe('Process imports', () => {
     ['src/main/ai/session/example.js', "import '../workspace'"],
     ['src/main/ai/session/example.js', "export * from '../models/index.js'"],
     ['src/main/ai/session/example.js', "import './sqlite-session-store'"],
-    ['src/main/ai/workspace/example.js', "import '@mico/coding-agent'"],
-    ['src/main/ai/workspace/example.js', "import '@mico/plugin-knowledge'"],
+    ['src/main/ai/workspace/example.js', "import '@mico/coding-agent/knowledge'"],
     [
       'src/main/ai/memory/example.test.ts',
-      "import { createWorkspaceTools } from '@mico/agent-runtime'"
+      "import { createWorkspaceTools } from '@mico/coding-agent'"
     ],
-    ['src/main/ai/models/example.ts', "import { ModelSelectionError } from '@mico/agent-runtime'"],
-    ['src/main/desktop/system-settings.ts', "import '@mico/plugin-governance'"],
-    ['src/main/ipc/handlers/agents.ts', "import '@mico/coding-agent/primitives'"],
+    ['src/main/ai/models/example.ts', "import { ModelSelectionError } from '@mico/coding-agent'"],
+    ['src/main/desktop/system-settings.ts', "import '@mico/coding-agent/sandbox'"],
+    ['src/main/ipc/handlers/agents.ts', "import '@mico/coding-agent/sandbox'"],
     ['src/main/ai/session/example.js', "import '../memory'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/ai-providers'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/protocol'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/protocol/schemas'"],
+    ['packages/code-mode/src/sandbox/executor.ts', "import 'node:worker_threads'"],
+    ['packages/code-mode/src/sandbox/executor.test.ts', "import '../index'"],
+    ['packages/code-mode/src/ports/store.ts', "import '@mico/protocol'"],
+    ['packages/code-mode/src/sandbox/replay-runner.ts', "import '../ports/store'"],
     ['packages/coding-agent/src/tools/example.js', "export * from '@mico/agent-core'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/ai-providers'"],
+    ['packages/coding-agent/src/tools/example.js', "import '@mico/code-mode'"],
     ['packages/coding-agent/src/tools/example.js', "import 'node:fs'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/protocol'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/protocol/schemas'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/agent-core'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/ai-providers'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/protocol'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import '@mico/protocol/schemas'"],
-    ['packages/coding-agent/src/kernel/session.ts', "import 'node:fs'"],
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '@mico/protocol'"],
+    ['packages/coding-agent/src/ports/index.ts', "import '../governance/ports/approval-grants'"],
+    [
+      'packages/coding-agent/src/governance/policy/evaluator.ts',
+      "import '../ports/approval-grants'"
+    ],
     ['packages/coding-agent/src/tools/contract.ts', "import '../ports/tool-contract'"],
-    ['packages/coding-agent/src/testing.ts', "import './kernel'"],
-    ['packages/coding-agent/src/index.ts', "import './kernel/index'"],
-    ['packages/coding-agent/src/tools/bash-tool.test.js', "import '../index'"],
-    ['packages/plugin-governance/src/index.ts', "import '@mico/coding-agent'"],
-    ['packages/plugin-governance/src/index.ts', "import '@mico/coding-agent/primitives'"],
-    ['packages/plugin-code-mode/src/plugin.ts', "import '@mico/coding-agent'"],
-    ['packages/plugin-context/src/plugin.ts', "import '@mico/coding-agent/primitives'"],
-    ['packages/plugin-knowledge/src/plugin.ts', "import '@mico/coding-agent'"],
-    ['packages/plugin-subagents/src/plugin.ts', "import '@mico/coding-agent/primitives'"],
-    ['packages/plugin-code-mode/src/sandbox/executor.test.ts', "import '../index'"],
-    ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '@mico/coding-agent/primitives'"],
-    ['packages/plugin-code-mode/src/ports/store.ts', "import '@mico/protocol'"],
-    ['packages/plugin-code-mode/src/sandbox/replay-runner.ts', "import '../ports/store'"],
-    ['packages/plugin-code-mode/src/nested-runner.ts', "import './ports/dispatch'"],
-    ['packages/agent-runtime/src/runtime/coding-agent.ts', "import '@mico/coding-agent'"],
+    ['packages/coding-agent/src/runtime/coding-agent.ts', "import '../ports'"],
+    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
+    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
     [
-      'packages/agent-runtime/src/runtime/coding-agent.ts',
-      "import '@mico/coding-agent/primitives'"
-    ],
-    ['packages/agent-runtime/src/runtime/coding-agent.ts', "import '../ports'"],
-    ['packages/agent-runtime/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
-    ['packages/agent-runtime/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
-    ['packages/agent-runtime/src/runtime/workspace-tools.ts', "import '../bridges'"],
-    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-code-mode'"],
-    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-context'"],
-    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-governance'"],
-    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-knowledge'"],
-    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-subagents'"],
-    [
-      'packages/agent-runtime/src/presets/create-agent-session.ts',
-      "import '@mico/plugin-governance'"
-    ],
-    [
-      'packages/agent-runtime/src/presets/create-agent-session.ts',
+      'packages/coding-agent/src/presets/create-agent-session.ts',
       "import '../runtime/agent-session'"
     ],
-    ['packages/agent-runtime/src/ports/thread-store.ts', "import '@mico/protocol'"],
-    ['packages/agent-runtime/src/index.ts', "import './presets'"],
-    ['packages/agent-runtime/src/index.ts', "import './ports'"],
-    [
-      'packages/agent-runtime/tests/tools/protocol.test.ts',
-      "import '../../src/runtime/workspace-tools'"
-    ],
+    ['packages/coding-agent/src/knowledge.ts', "import './skills/snapshot'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './memory/schema'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './ports/mcp'"],
+    ['packages/coding-agent/src/sandbox.ts', "import './tools/operations/bash'"],
+    ['packages/coding-agent/src/sandbox.ts', "import './security/secret-redactor'"],
+    ['packages/coding-agent/src/testing.ts', "import './presets'"],
+    ['packages/coding-agent/src/index.ts', "import './presets'"],
+    ['packages/coding-agent/src/index.ts', "import './ports'"],
+    ['packages/coding-agent/src/tools/bash-tool.test.js', "import '../index'"],
     ['packages/protocol/src/types/example.js', "export * from './skills'"],
     ['packages/protocol/src/schemas/example.js', "import 'zod'"],
     ['packages/protocol/src/schemas/example.js', "import '../types/skills'"],
@@ -588,9 +555,9 @@ describe('Process imports', () => {
     ['src/preload/example.js', "import '@mico/protocol'"],
     ['src/main/example.js', "import '@mico/protocol/schemas'"],
     ['src/main/ai/session/example.js', "import '@mico/coding-agent'"],
-    ['src/main/ai/session/example.js', "import '@mico/agent-runtime'"],
+    ['src/main/ai/session/example.js', "import '@mico/code-mode'"],
     ['packages/eval/src/runner.js', "import '@mico/coding-agent'"],
-    ['packages/eval/src/runner.js', "import '@mico/agent-runtime'"],
+    ['packages/eval/src/runner.js', "import '@mico/code-mode'"],
     ['packages/eval/src/runner.js', "import '@mico/ai-providers/testing'"],
     ['packages/eval/src/runner.js', "import '@mico/protocol/schemas'"],
     ['packages/agent-core/src/execution/telemetry.ts', "import './contracts'"],
@@ -620,7 +587,6 @@ describe('Process imports', () => {
     ['src/main/ai/mcp/example.js', "import './servers'"],
     ['packages/ai-providers/src/adapters/ollama.ts', "import '../transport/url'"],
     ['packages/ai-providers/src/provider/thinking-preferences.ts', "import './contracts'"],
-    ['packages/plugin-governance/src/policy/evaluator.ts', "import '../ports/approval-grants'"],
     ['packages/eval/src/scenarios/fault-injection.ts', "import '../types/core'"],
     ['packages/eval/src/types/index.ts', "import './telemetry'"],
     ['src/renderer/components/settings/more/about-settings.tsx', "import '../settings-navigation'"],

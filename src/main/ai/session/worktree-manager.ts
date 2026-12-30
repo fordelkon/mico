@@ -8,7 +8,7 @@ import {
   type WorktreeDiffResult,
   WorktreePool,
   type WorktreePoolOptions
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 
 const DEFAULT_STALE_WORKTREE_MAX_AGE_MS = 24 * 60 * 60 * 1_000
 

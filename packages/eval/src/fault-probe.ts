@@ -19,7 +19,7 @@ import {
   type ToolResultHookPatch,
   type WorkspaceOperations,
   type WriteOperations
-} from '@mico/agent-runtime'
+} from '@mico/coding-agent'
 import * as z from 'zod'
 import { fingerprintEvalConfig } from './manifest'
 import type {

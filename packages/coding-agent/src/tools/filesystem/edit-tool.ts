@@ -31,6 +31,7 @@ import {
 } from './file-content-tracker'
 import { withFileMutationQueue } from './file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
+import { checkWrittenFileSyntax } from './syntax-check'
 import { defaultEditOperations } from '../operations/filesystem'
 import type { EditOperations } from '../operations/types'
 import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
@@ -93,16 +94,9 @@ const EditOutputSchema = z.object({
 })
 type EditOutput = z.infer<typeof EditOutputSchema>
 
-type EditSyntaxChecker = (
-  filePath: string,
-  content: string,
-  signal: AbortSignal
-) => Promise<string | null>
-
 type EditToolOptions = {
   operations?: EditOperations
   contentTracker?: FileContentTracker
-  checkSyntax?: EditSyntaxChecker
 }
 
 function resolveHunks(input: EditInput): SingleEditHunk[] {
@@ -252,10 +246,9 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput, Edi
               : computeContentHash(finalContent)
           )
 
-          const syntaxError =
-            isLocalOperations && options.checkSyntax !== undefined
-              ? await options.checkSyntax(target.path, finalContent, context.signal)
-              : null
+          const syntaxError = isLocalOperations
+            ? await checkWrittenFileSyntax(target.path, finalContent, context.signal)
+            : null
 
           const baseOutput =
             hunks.length > 1
@@ -296,4 +289,4 @@ function createEditTool(options: EditToolOptions = {}): AgentTool<EditInput, Edi
   })
 }
 
-export { createEditTool, prepareEditArguments, type EditSyntaxChecker, type EditToolOptions }
+export { createEditTool, prepareEditArguments, type EditToolOptions }

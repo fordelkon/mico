@@ -1,5 +1,5 @@
 import type { MemoryDatabase } from '@main/data/memory/database'
-import type { MemoryRecord } from '@mico/plugin-knowledge'
+import type { MemoryRecord } from '@mico/coding-agent/knowledge'
 import type { MemoryScope } from '@mico/protocol'
 import { MemorySettingsSchema } from '@shared/ipc/schemas/memory'
 import * as z from 'zod'
