@@ -345,11 +345,15 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
         dontAsk: options.dontAsk,
         disableAutoClassifier: options.disableAutoClassifier
       })
+  // A factory can decline to bind RunCode. Never inherit the parent's runner as its fallback.
+  const inheritedToolNames = options.createChildRunCodeTool
+    ? effectiveAllowedTools.filter((name) => name !== 'RunCode')
+    : effectiveAllowedTools
   // Keep checks local to this assignment. A sibling's successful build cannot clear our edits.
   let hasUnverifiedEdits = false
   // Recheck queued calls after each write barrier and inside RunCode, even with a host registry.
   const initialRegistry = baseRegistry.createBoundRegistry([], {
-    activeToolNames: effectiveAllowedTools,
+    activeToolNames: inheritedToolNames,
     approvalMode: effectiveApprovalMode,
     sandboxMode: effectiveSandboxMode,
     dontAsk: options.dontAsk,
@@ -383,11 +387,10 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     }
   }
   if (allowedSet.has('RunCode') && options.createChildRunCodeTool) {
-    const childInnerToolNames = effectiveAllowedTools.filter((name) => name !== 'RunCode')
     const childInnerRegistry = initialRegistry.withActiveTools
-      ? initialRegistry.withActiveTools(childInnerToolNames, [...workerBoundByName.values()])
+      ? initialRegistry.withActiveTools(inheritedToolNames, [...workerBoundByName.values()])
       : initialRegistry.createBoundRegistry([...workerBoundByName.values()], {
-          activeToolNames: childInnerToolNames,
+          activeToolNames: inheritedToolNames,
           approvalMode: effectiveApprovalMode,
           sandboxMode: effectiveSandboxMode,
           dontAsk: options.dontAsk,
@@ -416,8 +419,10 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
       observeWorkerTaint: options.observeWorkerTaint,
       onSpillObservation: childSpillHook
     })
-    if (runCodeTool) {
+    if (runCodeTool?.definition.name === 'RunCode') {
       workerBoundByName.set('RunCode', runCodeTool)
+    } else {
+      allowedSet.delete('RunCode')
     }
   }
   if (options.nestedDelegationTools) {

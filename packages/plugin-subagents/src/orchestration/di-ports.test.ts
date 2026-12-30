@@ -111,7 +111,7 @@ describe('Subagent orchestration DI ports', () => {
     expect(parentStore.has?.(expectedHandle)).toBe(true)
   })
 
-  it('user configures child RunCode factory when RunCode is allowed, then dispatch fails closed without factory and binds child RunCode with it', async () => {
+  it('user delegates RunCode when the parent supports it, then only a worker binding may run', async () => {
     const cwd = await createTemporaryWorkspace('mico-di-runcode-')
     const parentRunCode = registerTool(
       defineAgentTool({
@@ -134,38 +134,36 @@ describe('Subagent orchestration DI ports', () => {
       allowedTools: ['Read', 'RunCode']
     }
 
-    // Without createChildRunCodeTool, RunCode is stripped fail-closed.
-    const withoutFactory = createParallelChildDispatcher({
-      runId: 'run-no-rc',
-      workerId: 'wrk-no-rc',
+    const options = {
+      runId: 'run-rc',
+      workerId: 'wrk-rc',
       profile: profileWithRunCode,
       delegationDepth: 1,
       parentRegistry,
       allowedTools: ['Read', 'RunCode'],
-      approvalMode: 'auto',
-      sandboxMode: 'read-only',
+      approvalMode: 'auto' as const,
+      sandboxMode: 'read-only' as const,
       workerObservations: createInMemorySubagentObservationStore(),
       getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
       observeWorkerTaint: () => {}
-    })
-    expect(withoutFactory.definitions.map((d) => d.name)).toEqual(['Read'])
+    }
+    const request = {
+      calls: [{ toolCallId: 'rc-1', toolName: 'RunCode', input: { code: 'return 1' } }],
+      signal: new AbortController().signal
+    }
+    for (const createChildRunCodeTool of [undefined, () => undefined]) {
+      const child = createParallelChildDispatcher({ ...options, createChildRunCodeTool })
+      const [denied] = await child.port.executeBatch(request)
+      expect(denied.trace.errorKind).toBe('denied')
+      expect(child.definitions.map((d) => d.name)).toEqual(['Read'])
+      expect(child.registry.definitions.map((d) => d.name)).toEqual(['Read'])
+    }
 
     // With createChildRunCodeTool, child-scoped RunCode is built with innerRegistry excluding RunCode.
     let capturedInnerToolNames: string[] = []
     let spilledHandle: string | undefined
-    const workerObservations = createInMemorySubagentObservationStore()
     const withFactory = createParallelChildDispatcher({
-      runId: 'run-with-rc',
-      workerId: 'wrk-with-rc',
-      profile: profileWithRunCode,
-      delegationDepth: 1,
-      parentRegistry,
-      allowedTools: ['Read', 'RunCode'],
-      approvalMode: 'auto',
-      sandboxMode: 'read-only',
-      workerObservations,
-      getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
-      observeWorkerTaint: () => {},
+      ...options,
       createChildRunCodeTool: (ctx) => {
         capturedInnerToolNames = ctx.innerRegistry.definitions.map((d) => d.name)
         return registerTool(
@@ -185,13 +183,10 @@ describe('Subagent orchestration DI ports', () => {
     })
     expect(capturedInnerToolNames).toEqual(['Read'])
     expect(withFactory.definitions.map((d) => d.name)).toEqual(['Read', 'RunCode'])
-    const results = await withFactory.port.executeBatch({
-      calls: [{ toolCallId: 'rc-1', toolName: 'RunCode', input: { code: 'return 1' } }],
-      signal: new AbortController().signal
-    })
+    const results = await withFactory.port.executeBatch(request)
     expect(results[0].result.output).toBe('child-ran:return 1')
     expect(spilledHandle).toBeDefined()
-    expect(workerObservations.get?.(spilledHandle!)).toBe('child-spill:return 1')
+    expect(options.workerObservations.get?.(spilledHandle!)).toBe('child-spill:return 1')
   })
 
   it('user injects shellAnalyzer and isVerificationInput when child runs Write and Bash, then taint and edit verification state update accurately', async () => {
