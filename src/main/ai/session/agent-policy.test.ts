@@ -6,14 +6,10 @@ import {
 import { BUILTIN_SUBAGENT_PROFILES, READONLY_BUILTIN_SUBAGENT_PROFILES } from '@mico/protocol'
 import { SubagentProfileSchema } from '@mico/protocol/schemas'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
+import { DEFAULT_TIMEOUTS } from '@shared/ipc/schemas/system-settings'
 import { describe, expect, it } from 'vitest'
 
-import {
-  buildDeniedReadPaths,
-  buildWorkerSandboxPolicy,
-  createAgentPolicy,
-  reportWorkers
-} from './agent-policy'
+import { buildDeniedReadPaths, buildWorkerSandboxPolicy, createAgentPolicy } from './agent-policy'
 import { WorktreeManager } from './worktree-manager'
 
 const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> = async () => ({
@@ -103,22 +99,37 @@ describe('createAgentPolicy', () => {
 
   it('user allows long assignments when scheduling a report, then short reads still fit', () => {
     const settings = AgentSettingsSchema.parse({ research: { steps: 64, timeout: 1_800 } })
-    expect(reportWorkers(settings, 5, 180_000).enabled).toBe(false)
-    const report = reportWorkers(settings, 6, 180_000)
-    expect(report.coordination).toBe(false)
+    const limited = createAgentPolicy(settings, null, {
+      report: { remaining: () => ({ continuous: true, steps: 17, duration: 300_000 }) }
+    })
+    expect(limited.maxSteps).toBe(12)
+    expect(limited.maxDurationMs).toBe(180_000)
+    expect(limited.subagents?.enabled).toBe(false)
+    expect(limited.onlyBuiltInTools).not.toContain('SpawnAgent')
+    const policy = createAgentPolicy(settings, null, {
+      report: { remaining: () => ({ continuous: true, steps: 18, duration: 300_000 }) }
+    })
+    expect(policy.onlyBuiltInTools).toContain('SpawnAgent')
+    const report = policy.subagents
+    expect(report?.coordination).toBe(false)
     expect(
-      report.profiles?.some(({ allowedTools }) => allowedTools.includes('MessageParent'))
+      report?.profiles?.some(({ allowedTools }) => allowedTools.includes('MessageParent'))
     ).toBe(false)
-    expect(report.turnLimits?.unlimitedCoderSteps).toBeUndefined()
-    expect(report.turnLimits?.unlimitedReaderSteps).toBeUndefined()
-    expect(report.turnLimits?.unlimitedWorkerTime).toBeUndefined()
-    expect(report.turnLimits).toMatchObject({
+    expect(report?.turnLimits?.unlimitedCoderSteps).toBeUndefined()
+    expect(report?.turnLimits?.unlimitedReaderSteps).toBeUndefined()
+    expect(report?.turnLimits?.unlimitedWorkerTime).toBeUndefined()
+    expect(report?.turnLimits).toMatchObject({
       maxTasks: 1,
       maxSteps: 5,
       timeoutMs: 120_000
     })
-    const stricter = AgentSettingsSchema.parse({ research: { steps: 2, timeout: 30 } })
-    expect(reportWorkers(stricter, 6, 15_000).turnLimits).toMatchObject({
+    const stricter = AgentSettingsSchema.parse({ maxSteps: 4, research: { steps: 2, timeout: 30 } })
+    const bounded = createAgentPolicy(stricter, null, {
+      report: { remaining: () => ({ continuous: true, steps: 10, duration: 15_000 }) }
+    })
+    expect(bounded.maxSteps).toBe(4)
+    expect(bounded.maxDurationMs).toBe(15_000)
+    expect(bounded.subagents?.turnLimits).toMatchObject({
       maxTasks: 2,
       maxSteps: 2,
       timeoutMs: 15_000
@@ -187,7 +198,7 @@ describe('createAgentPolicy', () => {
     })
 
     const policy = createAgentPolicy(settings, 'proj-1', {
-      inWorktree: true
+      isInWorktree: () => true
     })
 
     expect(policy.sandboxMode).toBe('workspace-write')
@@ -216,13 +227,13 @@ describe('createAgentPolicy', () => {
 
       const askPolicy = createAgentPolicy(settings, 'proj-1', {
         approvalMode: 'ask',
-        classifyPermission: dummyClassifier
+        resolveAutoClassifier: () => dummyClassifier
       })
       expect(askPolicy.classifyPermission).toBeUndefined()
 
       const autoPolicy = createAgentPolicy(settings, 'proj-1', {
         approvalMode,
-        classifyPermission: dummyClassifier
+        resolveAutoClassifier: () => dummyClassifier
       })
       expect(autoPolicy.approvalMode).toBe(approvalMode)
       expect(autoPolicy.classifyPermission).toBe(dummyClassifier)
@@ -230,7 +241,7 @@ describe('createAgentPolicy', () => {
     }
   )
 
-  it('user runs a scheduled or research turn when overrides pin read-only dont-ask, then sandbox and classifier stay locked down', () => {
+  it('user schedules a report when Auto is enabled, then only unprompted reads remain', () => {
     const settings = AgentSettingsSchema.parse({
       defaultSandboxMode: 'full-access',
       defaultApprovalMode: 'auto',
@@ -243,9 +254,10 @@ describe('createAgentPolicy', () => {
     const policy = createAgentPolicy(settings, 'proj-1', {
       sandboxMode: 'full-access',
       approvalMode: 'auto',
-      sandboxModeOverride: 'read-only',
-      approvalModeOverride: 'dont-ask',
-      classifyPermission: dummyClassifier
+      report: { remaining: () => ({ continuous: false, steps: 40, duration: 240_000 }) },
+      resolveAutoClassifier: () => {
+        throw new Error('Scheduled reports must never start model review.')
+      }
     })
 
     expect(policy.sandboxModeOverride).toBe('read-only')
@@ -254,7 +266,42 @@ describe('createAgentPolicy', () => {
     expect(policy.approvalMode).toBe('dont-ask')
     expect(policy.sandboxPosture?.mode).toBe('read-only')
     expect(policy.classifyPermission).toBeUndefined()
+    expect(policy.allowAutoApprovalClassifier).toBe(false)
+    expect(policy.codeMode?.loadout).toBe('off')
+    expect(policy.onlyBuiltInTools).toEqual([
+      'Read',
+      'Grep',
+      'Glob',
+      'ReadToolResult',
+      'SearchMemory'
+    ])
     expect(policy.subagents).toEqual({ enabled: false })
+  })
+
+  it('user limits tools when scheduling a report, then unavailable reads stay hidden', () => {
+    const policy = createAgentPolicy(AgentSettingsSchema.parse({ toolAccess: 'read-only' }), null, {
+      report: { remaining: () => ({ continuous: true, steps: 40, duration: 240_000 }) }
+    })
+    expect(policy.onlyBuiltInTools).toEqual(['Read', 'Grep', 'Glob'])
+    expect(policy.subagents?.enabled).toBe(false)
+  })
+
+  it('user selects Auto when preferences are absent, then review and retry still apply', () => {
+    const policy = createAgentPolicy(undefined, 'proj-1', {
+      approvalMode: 'auto',
+      sandboxMode: 'read-only',
+      network: DEFAULT_TIMEOUTS,
+      resolveAutoClassifier: () => dummyClassifier,
+      desktopSettings: () => {
+        throw new Error('A host without agent settings must not read desktop preferences.')
+      }
+    })
+    expect(policy.approvalMode).toBe('auto')
+    expect(policy.classifyPermission).toBe(dummyClassifier)
+    expect(policy).toMatchObject(DEFAULT_TIMEOUTS.retry)
+    expect(policy.subagents).toMatchObject(DEFAULT_TIMEOUTS.retry)
+    expect(policy.subagents?.profiles?.some((profile) => profile.id === 'coder')).toBe(false)
+    expect(policy.operations).toBeUndefined()
   })
 
   it('user resolves turn policy with workspace cwd when OS sandbox is supported, then coder profile and worktree isolation attach', () => {

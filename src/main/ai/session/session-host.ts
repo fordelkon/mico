@@ -77,11 +77,9 @@ import type { WorkspacePreferences } from '@shared/ipc/schemas/workspace-setting
 import * as z from 'zod'
 import {
   buildDeniedReadPaths,
-  buildSubagentPolicy,
   buildWorkerSandboxPolicy,
   createAgentPolicy,
-  desktopSandboxOptions,
-  reportWorkers
+  desktopSandboxOptions
 } from './agent-policy'
 import { ToolApprovals } from './approvals'
 import type { AuthorizationLedger } from './authorization-ledger'
@@ -117,7 +115,12 @@ type SessionExecutionModesPatch = {
 interface SessionHostOptions
   extends Omit<
     CodingAgentOptions,
-    'runtime' | 'requestApproval' | 'getProjectReferences' | 'resolveTurnPolicy' | 'models'
+    | 'runtime'
+    | 'requestApproval'
+    | 'getProjectReferences'
+    | 'resolveTurnPolicy'
+    | 'onTurnLifecycle'
+    | 'models'
   > {
   models: CodingAgentOptions['models'] & Partial<Pick<Models, 'resolveFastModel'>>
   desktopSettings?: () => DesktopSettings
@@ -541,16 +544,12 @@ class SessionHost {
         (harnessCache && agentSettings ? () => harnessCache.getRunner(agentSettings()) : undefined),
       resolveTurnPolicy: (projectId, sessionId) => {
         const network = networkSettings?.()
-        const isScheduledReadonly =
-          sessionId !== undefined && this.scheduledReadonlySessions.has(sessionId)
         const sessionMeta = sessionId ? this.readSessionMeta(sessionId) : null
-        const turnModes = sessionId ? this.activeTurnModes.get(sessionId) : undefined
+        const modes = this.sessionModes(sessionId, sessionMeta)
         const grantContext = sessionId ? this.buildGrantContext(sessionId, projectId) : undefined
         const branchId = grantContext?.branchId
         const getRootEvidence =
-          sessionId && !isScheduledReadonly
-            ? () => this.buildRootEvidence(sessionId, branchId)
-            : undefined
+          sessionId && !modes.report ? () => this.buildRootEvidence(sessionId, branchId) : undefined
         const onHumanApprovalConfirmed = sessionId
           ? () => {
               this.defaultAutoClassifiers
@@ -559,62 +558,10 @@ class SessionHost {
             }
           : undefined
 
-        if (!agentSettings && !isScheduledReadonly) {
-          const defaultSettings = AgentSettingsSchema.parse({})
-          const minimalPolicy: ReturnType<NonNullable<CodingAgentOptions['resolveTurnPolicy']>> = {
-            ...network?.retry,
-            approvalGrants: this.notifyingApprovalGrants
-          }
-          if (grantContext !== undefined) minimalPolicy.grantContext = grantContext
-          if (onHumanApprovalConfirmed !== undefined) {
-            minimalPolicy.onHumanApprovalConfirmed = onHumanApprovalConfirmed
-          }
-          const effectiveSandboxMode = turnModes?.sandboxMode ?? sessionMeta?.sandbox_mode
-          const effectiveApprovalMode = turnModes?.approvalMode ?? sessionMeta?.approval_mode
-          if (effectiveSandboxMode !== undefined) {
-            minimalPolicy.sandboxMode = effectiveSandboxMode
-          }
-          if (effectiveApprovalMode !== undefined) {
-            minimalPolicy.approvalMode = effectiveApprovalMode
-          }
-          minimalPolicy.subagents = buildSubagentPolicy(
-            defaultSettings,
-            effectiveSandboxMode ?? defaultSettings.defaultSandboxMode,
-            buildDeniedReadPaths(userDataDir, []),
-            {
-              cwd: sessionMeta?.cwd,
-              network,
-              worktrees: this.worktrees,
-              getRootEvidence
-            },
-            projectId
-          )
-          if (sessionId && usesAutomaticReview(effectiveApprovalMode)) {
-            const defaultAutoClassify = defaultSettings.permissions.autoClassify
-            const classifier = this.resolveAutoClassifier(
-              sessionId,
-              'window',
-              defaultAutoClassify,
-              effectiveApprovalMode
-            )
-            if (classifier) {
-              minimalPolicy.classifyPermission = classifier
-              minimalPolicy.classifyPermissionTimeoutMs = defaultAutoClassify.timeoutMs
-            }
-          }
-          return minimalPolicy
-        }
-
-        const settings = agentSettings?.() ?? AgentSettingsSchema.parse({})
-        const effectiveSandboxMode: SandboxMode = isScheduledReadonly
-          ? 'read-only'
-          : (turnModes?.sandboxMode ?? sessionMeta?.sandbox_mode ?? settings.defaultSandboxMode)
-        const effectiveApprovalMode: ApprovalMode = isScheduledReadonly
-          ? 'dont-ask'
-          : (turnModes?.approvalMode ?? sessionMeta?.approval_mode ?? settings.defaultApprovalMode)
-        const { roles } = settings.research
+        const settings = agentSettings?.()
+        const roles = settings?.research.roles
         const resolveSubagentProvider: SubagentWiringOptions['resolveProvider'] | undefined =
-          !isScheduledReadonly && roles.some((role) => role.model)
+          !modes.report && roles?.some((role) => role.model)
             ? (profile) => {
                 const role = roles.find((item) => item.id === profile.id)
                 if (!role?.model) return undefined
@@ -642,64 +589,25 @@ class SessionHost {
               }
             : undefined
 
-        const base = createAgentPolicy(settings, projectId, {
-          desktop: desktopSettings?.(),
+        return createAgentPolicy(settings, projectId, {
+          ...modes,
+          desktopSettings,
           getAgentSettings: agentSettings,
-          workspace: workspaceSettings?.(),
+          workspaceSettings,
           network,
           userDataDir,
           cwd: sessionMeta?.cwd,
           worktrees: this.worktrees,
           getRootEvidence,
           resolveSubagentProvider,
-          sandboxMode: effectiveSandboxMode,
-          approvalMode: effectiveApprovalMode,
-          sandboxModeOverride: isScheduledReadonly ? 'read-only' : undefined,
-          approvalModeOverride: isScheduledReadonly ? 'dont-ask' : undefined,
-          inWorktree: detectGitWorktree(sessionMeta?.cwd),
+          isInWorktree: () => detectGitWorktree(sessionMeta?.cwd),
           approvalGrants: this.notifyingApprovalGrants,
           grantContext,
           onHumanApprovalConfirmed,
-          classifyPermission:
-            sessionId && !isScheduledReadonly
-              ? this.resolveAutoClassifier(
-                  sessionId,
-                  'window',
-                  settings.permissions.autoClassify,
-                  effectiveApprovalMode
-                )
-              : undefined
+          resolveAutoClassifier: sessionId
+            ? (config, mode) => this.resolveAutoClassifier(sessionId, 'window', config, mode)
+            : undefined
         })
-        if (isScheduledReadonly) {
-          const remaining = this.sessionActions.remaining(sessionId)
-          const reads = ['Read', 'Grep', 'Glob', 'ReadToolResult', 'SearchMemory']
-          const maxSteps = Math.min(base.maxSteps ?? 12, 12, remaining.steps)
-          const maxDurationMs = Math.min(base.maxDurationMs ?? 180000, 180000, remaining.duration)
-          const subagents = remaining.continuous
-            ? reportWorkers(settings, remaining.steps - maxSteps, maxDurationMs)
-            : { enabled: false }
-          if (subagents.enabled) reads.push('SpawnAgent')
-          return {
-            ...base,
-            allowAutoApprovalClassifier: false,
-            readOnly: true,
-            sandboxModeOverride: 'read-only',
-            approvalModeOverride: 'dont-ask',
-            onlyBuiltInTools: reads.filter(
-              (name) => !base.onlyBuiltInTools || base.onlyBuiltInTools.includes(name)
-            ),
-            codeMode: { loadout: 'off' },
-            subagents: { ...subagents, ...network?.retry },
-            classifyPermission: undefined,
-            classifyPermissionTimeoutMs: undefined,
-            autoAllowSafeCommands: false,
-            protectSensitiveReads: true,
-            blockDangerousCommands: true,
-            maxSteps,
-            maxDurationMs
-          }
-        }
-        return base
       },
       getProjectReferences: workspaceSettings
         ? (projectId) => projectReferences(workspaceSettings(), projectId)
@@ -1399,17 +1307,27 @@ class SessionHost {
     return context
   }
 
+  private sessionModes(sessionId: string | undefined, sessionMeta: SessionMetaRow | null) {
+    const turn = sessionId ? this.activeTurnModes.get(sessionId) : undefined
+    return {
+      sandboxMode: turn?.sandboxMode ?? sessionMeta?.sandbox_mode,
+      approvalMode: turn?.approvalMode ?? sessionMeta?.approval_mode,
+      report:
+        sessionId !== undefined && this.scheduledReadonlySessions.has(sessionId)
+          ? { remaining: () => this.sessionActions.remaining(sessionId) }
+          : undefined
+    }
+  }
+
   private resolveSessionSandboxPosture(
     sessionId: string | undefined,
     settings: AgentSettings,
     sessionMeta: SessionMetaRow | null
   ) {
-    const isScheduledReadonly =
-      sessionId !== undefined && this.scheduledReadonlySessions.has(sessionId)
-    const turnModes = sessionId ? this.activeTurnModes.get(sessionId) : undefined
-    const sandboxMode: SandboxMode = isScheduledReadonly
+    const modes = this.sessionModes(sessionId, sessionMeta)
+    const sandboxMode = modes.report
       ? 'read-only'
-      : (turnModes?.sandboxMode ?? sessionMeta?.sandbox_mode ?? settings.defaultSandboxMode)
+      : (modes.sandboxMode ?? settings.defaultSandboxMode)
     return resolveSandboxPosture({
       ...desktopSandboxOptions(settings.sandbox),
       sandboxMode,
