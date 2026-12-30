@@ -4,7 +4,7 @@
 
 ## Architecture layer map
 
-Start with the [system context](../diagrams/mico-system-context.html) for external actors or the [desktop overview](../diagrams/mico-architecture.svg) for process boundaries. React reaches the isolated bridge through `@renderer/api`. Main validates IPC and manages storage and approvals. The desktop host and `createAgentSession` both use `CodingAgent` from `@mico/agent-runtime`. Hosts that choose individual plugins can use `createSession` from `@mico/coding-agent`.
+Start with the [system context](../diagrams/mico-system-context.html) for external actors or the [desktop overview](../diagrams/mico-architecture.svg) for process boundaries. React reaches the isolated bridge through `@renderer/api`. Main validates IPC and manages storage and approvals. The desktop host and headless `createAgentSession` both use `CodingAgent` from the unified `@mico/coding-agent` package, which sits above the standalone `@mico/code-mode` QuickJS-WASM sandbox substrate. Non-session desktop adapters import leaf contracts from `@mico/coding-agent/knowledge` and `@mico/coding-agent/sandbox` without pulling in the runtime.
 
 ## Canonical home lookup
 
@@ -12,7 +12,7 @@ Pick the question closest to your task. Open HTML locally for interaction or use
 
 | Question | Coverage | Trace |
 | --- | --- | --- |
-| [Which code owns a behavior?](layered-harness.md) | Kernel, plugins, runtime, desktop host and test fixtures | [HTML](../diagrams/mico-coding-agent.html) · [SVG](../diagrams/mico-coding-agent.svg) |
+| [Which code owns a behavior?](layered-harness.md) | Unified coding-agent layers, Code Mode sandbox, desktop host and test fixtures | [HTML](../diagrams/mico-coding-agent.html) · [SVG](../diagrams/mico-coding-agent.svg) |
 | [How does one turn run?](session-runtime.md) | Steering, queued requests, tool approvals, retries and run inspection | [HTML](../diagrams/mico-runtime-workflow.html) · [SVG](../diagrams/mico-runtime-workflow.svg) |
 | [Where is IPC validated?](desktop-host.md) | Lifecycle, provider settings, renderer stores, chat transport and event delivery | [HTML](../diagrams/mico-architecture.html) · [SVG](../diagrams/mico-architecture.svg) |
 | [Can this turn be retried?](storage-and-durability.md) | WAL, leases, CAS handles, checkpoints and interrupted tools | [HTML](../diagrams/mico-durability-recovery.html) · [SVG](../diagrams/mico-durability-recovery.svg) |
@@ -23,7 +23,7 @@ Pick the question closest to your task. Open HTML locally for interaction or use
 
 ## Architecture decision records
 
-The [decision records](../adr/README.md) cover IPC, journaling, host composition, protocols, context, authorization, storage, retrieval and formal verification. [ADR-010](../adr/010-minimal-agent-kernel-and-plugins.md) explains how the kernel and plugins divide responsibilities. Check the [import rules](../../scripts/lint/architecture.mjs) when changing dependencies.
+The [decision records](../adr/README.md) cover IPC, journaling, host composition, protocols, context, authorization, storage, retrieval and formal verification. [ADR-011](../adr/011-unified-coding-agent-and-code-mode.md) explains the 7-package convergence into `@mico/coding-agent` (with `./knowledge` and `./sandbox` leaf exports) over `@mico/code-mode`. Check the [import rules](../../scripts/lint/architecture.mjs) when changing dependencies.
 
 ## Diagrams and package guides
 
@@ -33,7 +33,6 @@ The [decision records](../adr/README.md) cover IPC, journaling, host composition
 | Responsibility | Workspace packages |
 | --- | --- |
 | Shared types, provider protocols and model loop | [@mico/protocol](../../packages/protocol/README.md) · [@mico/ai-providers](../../packages/ai-providers/README.md) · [@mico/agent-core](../../packages/agent-core/README.md) |
-| Kernel and assembled runtime | [@mico/coding-agent](../../packages/coding-agent/README.md) · [@mico/agent-runtime](../../packages/agent-runtime/README.md) |
-| Approval, isolated execution and delegation | [@mico/plugin-governance](../../packages/plugin-governance/README.md) · [@mico/plugin-code-mode](../../packages/plugin-code-mode/README.md) · [@mico/plugin-subagents](../../packages/plugin-subagents/README.md) |
-| Context, skills, memory and MCP | [@mico/plugin-context](../../packages/plugin-context/README.md) · [@mico/plugin-knowledge](../../packages/plugin-knowledge/README.md) |
+| QuickJS-WASM Code Mode sandbox substrate | [@mico/code-mode](../../packages/code-mode/README.md) |
+| Unified coding agent (tools, governance, context, knowledge, subagents and runtime) | [@mico/coding-agent](../../packages/coding-agent/README.md) |
 | Evaluation and shared UI | [@mico/eval](../../packages/eval/README.md) · [@mico/ui](../../packages/ui/README.md) |

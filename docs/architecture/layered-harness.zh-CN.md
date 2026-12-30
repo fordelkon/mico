@@ -1,12 +1,12 @@
 # 编程代理分层与宿主集成
 
-[English](layered-harness.md) · [架构总览](README.zh-CN.md) · [会话执行](session-runtime.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html) · [ADR-003](../adr/003-layered-agent-host.zh-CN.md) · [ADR-010](../adr/010-minimal-agent-kernel-and-plugins.zh-CN.md)
+[English](layered-harness.md) · [架构总览](README.zh-CN.md) · [会话执行](session-runtime.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html) · [ADR-003](../adr/003-layered-agent-host.zh-CN.md) · [ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)
 
-桌面端的 [SessionHost](../../src/main/ai/session/session-host.ts) 使用 SQLite 持久化并按窗口审批。无头工厂 [createAgentSession](../../packages/agent-runtime/src/presets/create-agent-session.ts) 使用内存存储，可选 JSONL 历史。两者都创建 `@mico/agent-runtime` 的 [CodingAgent](../../packages/agent-runtime/src/runtime/coding-agent.ts)，共用[回合执行器](../../packages/agent-runtime/src/runtime/turn/executor.ts)。
+桌面端的 [SessionHost](../../src/main/ai/session/session-host.ts) 使用 SQLite 持久化并按窗口审批。无头工厂 [createAgentSession](../../packages/coding-agent/src/presets/create-agent-session.ts) 使用内存存储，可选 JSONL 历史。两者都创建 `@mico/coding-agent` 的 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts)，共用[回合执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)。
 
 ![桌面和无头调用方共用 CodingAgent 与模型循环](../diagrams/mico-coding-agent.zh-CN.svg)
 
-若要自行选择插件，可从 `@mico/coding-agent` 调用 [createSession](../../packages/coding-agent/src/kernel/session.ts)，传入模型提供方、工作区路径或 `null`，以及所需的 `AgentPlugin`。可用 `KernelSessionStore` 和 `PolicyGate` 替换默认的内存存储与审批策略。内核与组装运行时共用模型循环和[工作区原语](../../packages/coding-agent/src/primitives.ts)。五个插件分别负责[治理](../../packages/plugin-governance/README.zh-CN.md)、[代码模式](../../packages/plugin-code-mode/README.zh-CN.md)、[上下文](../../packages/plugin-context/README.zh-CN.md)、[知识](../../packages/plugin-knowledge/README.zh-CN.md)和[子代理](../../packages/plugin-subagents/README.zh-CN.md)。插件之间不互相导入，由运行时负责[跨插件组装](../../packages/agent-runtime/src/bridges/index.ts)。
+按照 [ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)，`@mico/coding-agent` 将工作区工具、治理、上下文组装、知识、子代理编排、扩展与回合运行时统一收敛在同一包内，并由[导入检查](../../scripts/lint/architecture.mjs)强制包内单向分层。它构建于独立的 [`@mico/code-mode`](../../packages/code-mode/README.zh-CN.md) QuickJS-WASM 沙箱底座之上，并对外暴露纯叶子子入口——[`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 与 [`@mico/coding-agent/sandbox`](../../packages/coding-agent/src/sandbox.ts)——使非会话桌面适配器（`memory`、`workspace`、`mcp`、设置与 IPC 处理器）复用契约和工具链发现，而无需引入运行时编排。
 
 ## 按行为定位源码
 
@@ -14,17 +14,17 @@
 | --- | --- | --- |
 | Provider 请求、模型发现或流格式 | [协议注册表](../../packages/ai-providers/src/provider-registry.ts)与[适配器](../../packages/ai-providers/src/adapters/) | [重放规整](../../packages/ai-providers/src/replay/transform-messages.ts)在切换模型时保持调用 ID 成对。 |
 | 重试、续写或工具结算顺序 | [模型循环](../../packages/agent-core/src/loop/model-loop.ts)与[工具批次](../../packages/agent-core/src/loop/tool-batch.ts) | 相关事实先写入 [ExecutionJournal](../../packages/agent-core/src/execution/contracts.ts) 再发布。 |
-| 内核会话和插件生命周期 | [会话](../../packages/coding-agent/src/kernel/session.ts)、[插件宿主](../../packages/coding-agent/src/kernel/plugin.ts)与[策略](../../packages/coding-agent/src/kernel/policy.ts) | 插件可以收紧宿主策略。用 [createKernelTestHarness](../../packages/coding-agent/src/testing.ts) 单独验证所选插件。 |
-| 无头默认配置、发起请求或取消 | [工厂](../../packages/agent-runtime/src/presets/create-agent-session.ts)与[会话适配器](../../packages/agent-runtime/src/runtime/agent-session.ts) | [宿主测试](../../packages/agent-runtime/src/runtime/agent-session.test.ts)覆盖审批、排队和清理。 |
-| 模型选择、重试或待发送输入 | [准入](../../packages/agent-runtime/src/runtime/turn/admission.ts)与[模型配置](../../packages/agent-runtime/src/models/model-profile.ts) | [ThreadStore](../../packages/agent-runtime/src/ports/thread-store.ts) 将预览与 `beginTurn` 分开。 |
-| 指令、观察结果压力或检查点 | [上下文采集](../../packages/agent-runtime/src/runtime/turn/context.ts)、[步骤准备](../../packages/agent-runtime/src/runtime/turn/step-preparer.ts)与[压缩器](../../packages/agent-runtime/src/runtime/compaction/compactor.ts) | 移动重放边界附近的内容前，检查[上下文与记忆](context-and-memory.zh-CN.md)。 |
-| 工具可用性、审批或路径安全 | [工具组合](../../packages/agent-runtime/src/runtime/workspace-tools.ts)、[注册表](../../packages/plugin-governance/src/tools/registry.ts)、[授权策略](../../packages/plugin-governance/src/policy/evaluator.ts)与[路径检查](../../packages/coding-agent/src/workspace/fs/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
-| 代码执行与嵌套调用 | [RunCode](../../packages/plugin-code-mode/src/tools/run-code-tool.ts)、[工作线程](../../packages/plugin-code-mode/src/sandbox/worker-host.ts)与[嵌套执行器](../../packages/plugin-code-mode/src/nested-runner.ts) | 检查工具筛选、暂停审批和[重放](../../packages/plugin-code-mode/src/sandbox/replay-runner.ts)。 |
-| 子代理范围与委托修改 | [协调器](../../packages/plugin-subagents/src/orchestration/coordinator.ts)、[执行器](../../packages/plugin-subagents/src/orchestration/runner.ts)与[工作树隔离](../../packages/plugin-subagents/src/isolation/) | 根据[宿主策略](../../src/main/ai/session/agent-policy.ts)、角色与租约判断是否可写。 |
-| 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/stores/approval-grants-repo.ts)与 [PlanFence v3](../../packages/agent-runtime/src/runtime/turn/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
-| 重放、分支、恢复或持久化 | [会话端口](../../packages/agent-runtime/src/ports/index.ts)、[内存存储](../../packages/agent-runtime/src/session/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
+| 非会话桌面叶子契约 | [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 与 [`@mico/coding-agent/sandbox`](../../packages/coding-agent/src/sandbox.ts) | 按[导入检查](../../scripts/lint/architecture.mjs)保持两处叶子入口独立于 `runtime/`、`session/`、`agents/` 与 `context/`。 |
+| 无头默认配置、发起请求或取消 | [工厂](../../packages/coding-agent/src/presets/create-agent-session.ts)与[会话适配器](../../packages/coding-agent/src/runtime/agent-session.ts) | [宿主测试](../../packages/coding-agent/src/runtime/agent-session.test.ts)覆盖审批、排队和清理。 |
+| 模型选择、重试或待发送输入 | [准入](../../packages/coding-agent/src/runtime/turn/admission.ts)与[模型配置](../../packages/coding-agent/src/models/model-profile.ts) | [ThreadStore](../../packages/coding-agent/src/ports/thread-store.ts) 将预览与 `beginTurn` 分开。 |
+| 指令、观察结果压力或检查点 | [上下文采集](../../packages/coding-agent/src/runtime/turn/context.ts)、[步骤准备](../../packages/coding-agent/src/runtime/turn/step-preparer.ts)与[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | 移动重放边界附近的内容前，检查[上下文与记忆](context-and-memory.zh-CN.md)。 |
+| 工具可用性、审批或路径安全 | [工具组合](../../packages/coding-agent/src/runtime/workspace-tools.ts)、[注册表](../../packages/coding-agent/src/tools/registry.ts)、[授权策略](../../packages/coding-agent/src/governance/policy/evaluator.ts)与[路径检查](../../packages/coding-agent/src/workspace/fs/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
+| 代码执行与嵌套调用 | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts)、[工作线程](../../packages/code-mode/src/sandbox/worker-host.ts)与[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts) | 检查工具筛选、暂停审批和[重放](../../packages/code-mode/src/sandbox/replay-runner.ts)。 |
+| 子代理范围与委托修改 | [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)、[执行器](../../packages/coding-agent/src/agents/orchestration/runner.ts)与[工作树隔离](../../packages/coding-agent/src/agents/isolation/) | 根据[宿主策略](../../src/main/ai/session/agent-policy.ts)、角色与租约判断是否可写。 |
+| 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/stores/approval-grants-repo.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/turn/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
+| 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/index.ts)、[内存存储](../../packages/coding-agent/src/session/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
 | 桌面请求或事件 | [协议类型](../../packages/protocol/src/types/)、[运行时校验](../../packages/protocol/src/schemas/)与 [IPC 契约](../../src/shared/ipc/contracts.ts) | [桌面宿主](desktop-host.zh-CN.md)负责校验、发送方身份与窗口投递。 |
-| 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/agent-runtime/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
+| 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/coding-agent/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
 
 ## 选择层级
 
@@ -36,19 +36,19 @@ L0–L5 表示调用方需要的能力。L2 与 L3 使用同一个工厂的不�
 | --- | --- | --- |
 | L0 · 协议 | `@mico/ai-providers` 的 `createChatProvider` | 消息、流消费、工具校验和执行。 |
 | L1 · 循环 | `@mico/agent-core` 的 `runModelLoop` 或 `TextGeneration` | 请求输入、取消以及可选的工具与日志端口。 |
-| L2 · 极简会话 | `@mico/agent-runtime` 的 `createAgentSession` | Provider、`cwd`、审批策略和清理。 |
+| L2 · 极简会话 | `@mico/coding-agent` 的 `createAgentSession` | Provider、`cwd`、审批策略和清理。 |
 | L3 · 工作区会话 | 同一工厂加显式配置 | 项目发现、扩展、可用工具、预算与持久化。 |
-| L4 · 桌面 | `@mico/agent-runtime` 的 `CodingAgent` | 存储、模型、每回合策略、审批、恢复与关停。 |
-| L5 · 测试与评测 | `@mico/agent-runtime/testing` 的 `createTestHarness` 或 `@mico/eval` 的 `runPairedEvalSuite` | 测试文件、脚本化响应或 provider、审批配置和独立断言。 |
+| L4 · 桌面 | `@mico/coding-agent` 的 `CodingAgent` | 存储、模型、每回合策略、审批、恢复与关停。 |
+| L5 · 测试与评测 | `@mico/coding-agent/testing` 的 `createTestHarness` 或 `@mico/eval` 的 `runPairedEvalSuite` | 测试文件、脚本化响应或 provider、审批配置和独立断言。 |
 
 ## 两类宿主共用的回合
 
 ![回合准入、授权、执行与结算](../diagrams/harness/02-execution-workflow.zh-CN.svg)
 
-1. **准入。** [CodingAgent](../../packages/agent-runtime/src/runtime/coding-agent.ts) 跟踪活跃会话。准入阶段选取模型和策略，预览新输入或解析重试配置，然后准备上下文。存储通过 `beginTurn` 接受本次执行。[TurnRunHandle](../../packages/agent-runtime/src/ports/thread-store.ts) 将后续日志写入和结束状态绑定到这次尝试。
-2. **组装。** [步骤准备器](../../packages/agent-runtime/src/runtime/turn/step-preparer.ts)生成符合预算的历史视图。[工具装配](../../packages/agent-runtime/src/runtime/turn/tool-wiring.ts)组合工具配置、扩展工具和可用服务。某项工具禁用执行后，稳定的声明仍可保留在缓存前缀里。
+1. **准入。** [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 跟踪活跃会话。准入阶段选取模型和策略，预览新输入或解析重试配置，然后准备上下文。存储通过 `beginTurn` 接受本次执行。[TurnRunHandle](../../packages/coding-agent/src/ports/thread-store.ts) 将后续日志写入和结束状态绑定到这次尝试。
+2. **组装。** [步骤准备器](../../packages/coding-agent/src/runtime/turn/step-preparer.ts)生成符合预算的历史视图。[工具装配](../../packages/coding-agent/src/runtime/turn/tool-wiring.ts)组合工具配置、扩展工具和可用服务。某项工具禁用执行后，稳定的声明仍可保留在缓存前缀里。
 3. **执行。** 模型循环先记录已接受的模型步骤再派发。注册表根据实际工具参数执行策略，并在产生副作用之前记录开始。独立读取可乱序完成，模型历史保留原始请求顺序。详见[工具与审批](tools-skills-mcp.zh-CN.md)。
-4. **继续或结算。** 在步骤边界，等待中的纠正可以进入下一次请求。[结算代码](../../packages/agent-runtime/src/runtime/turn/settlement.ts)区分完成、取消与失败。桌面进程在结算之前退出时，按[存储与持久化](storage-and-durability.zh-CN.md)中的规则恢复。
+4. **继续或结算。** 在步骤边界，等待中的纠正可以进入下一次请求。[结算代码](../../packages/coding-agent/src/runtime/turn/settlement.ts)区分完成、取消与失败。桌面进程在结算之前退出时，按[存储与持久化](storage-and-durability.zh-CN.md)中的规则恢复。
 
 Provider 传输重试在首个分片之前复用准备好的请求。桌面中断后的新尝试重放已持久化的证据。已开始但结果未知的工具调用必须先核对结果。
 
@@ -86,11 +86,11 @@ export async function runOneStep(provider: ChatProvider, signal: AbortSignal) {
 
 ### Level 2 和 3 · 会话配置
 
-下面使用 [createAgentSession](../../packages/agent-runtime/README.zh-CN.md#运行开箱即用会话)。默认使用极简工具与提示词，关闭项目指导和技能自动发现，`policy.approval` 默认为 `'deny-all'`。该策略拒绝待审批请求，普通读取仍可执行。长时间调查可以开启工作区发现，持久化会话并使用扩展在压缩期间保留检查项名称。
+下面使用 [createAgentSession](../../packages/coding-agent/README.zh-CN.md)。默认使用极简工具与提示词，关闭项目指导和技能自动发现，`policy.approval` 默认为 `'deny-all'`。该策略拒绝待审批请求，普通读取仍可执行。长时间调查可以开启工作区发现，持久化会话并使用扩展在压缩期间保留检查项名称。
 
 ```ts
 import type { ChatProvider } from '@mico/ai-providers'
-import { createAgentSession, defineExtension } from '@mico/agent-runtime'
+import { createAgentSession, defineExtension } from '@mico/coding-agent'
 
 const keepChecks = defineExtension({
   name: 'keep-checks',
@@ -126,17 +126,17 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
 
 ### Level 4 · 桌面组合
 
-[SessionHost](../../src/main/ai/session/session-host.ts) 为 `CodingAgent` 装配 `SqliteSessionStore`、`ToolApprovals`、回合策略与遥测。[存储契约](../../packages/agent-runtime/src/ports/index.ts)组合对话、观察结果、治理与任务进度端口。桌面实现提供租约与日志，无头实现使用内存会话树。存储实现细节留在各自的端口后面。
+[SessionHost](../../src/main/ai/session/session-host.ts) 为 `CodingAgent` 装配 `SqliteSessionStore`、`ToolApprovals`、回合策略与遥测。[存储契约](../../packages/coding-agent/src/ports/index.ts)组合对话、观察结果、治理与任务进度端口。桌面实现提供租约与日志，无头实现使用内存会话树。存储实现细节留在各自的端口后面。
 
 [桌面策略](../../src/main/ai/session/agent-policy.ts)分别解析文件系统范围 `sandboxMode` 和审批方式 `approvalMode`。审批请求返回发起窗口，子代理只能收窄继承的权限。定时任务和只读研究目标固定使用 `read-only` 和 `dont-ask`，关闭自动分类与代码模式。定时任务和 Run once 禁用委派。Auto run 在设置允许且剩余预算充足时，最多可使用两个前台只读助手。详见[桌面宿主](desktop-host.zh-CN.md)和[会话执行](session-runtime.zh-CN.md)。
 
 ### Level 5 · 确定性测试
 
-[测试工具](../../packages/agent-runtime/src/testing.ts)创建临时工作区，使用预设响应并默认自动批准。测试拒绝路径时应显式设置策略。脚本化文本无法证明是否发生写入，应同时检查轨迹与文件。
+[测试工具](../../packages/coding-agent/src/testing.ts)创建临时工作区，使用预设响应并默认自动批准。测试拒绝路径时应显式设置策略。脚本化文本无法证明是否发生写入，应同时检查轨迹与文件。
 
 ```ts
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import { createTestHarness } from '@mico/agent-runtime/testing'
+import { createTestHarness } from '@mico/coding-agent/testing'
 
 const harness = await createTestHarness({
   files: { 'status.txt': 'pending' },
@@ -162,17 +162,18 @@ try {
 
 ## 架构演进（阶段 A → 阶段 B → 阶段 C）
 
-已有集成可按下表选择内核、组装运行时和测试入口。
+已有集成可按下表选择协议层、模型循环、统一编程代理或测试入口。
 
 ![宿主集成与迁移](../diagrams/harness/05-mini-harness-roadmap.zh-CN.svg)
 
 | 原职责 | 当前归属 | 迁移时检查 |
 | --- | --- | --- |
 | 控制器管理模型历史 | 单次运行用 `runModelLoop`，托管历史用 `createAgentSession` | 需要最终字符串时使用会话结果或有界文本生成。 |
-| 自行选择插件 | `@mico/coding-agent` 的 `createSession` | 只读工具使用 `tools.preset: 'readonly'`，内核策略通过 `policy` 设置。 |
-| 分立的极简和工作区宿主 | `@mico/agent-runtime` 的 `createAgentSession` | 只读工具使用 `tools.profile: 'read-only'`，审批通过 `policy.approval` 设置。 |
+| 分立的极简和工作区宿主 | `@mico/coding-agent` 的 `createAgentSession` 与 `CodingAgent` | 只读工具使用 `tools.profile: 'read-only'`，审批通过 `policy.approval` 设置。 |
+| QuickJS-WASM 沙箱与工作线程池 | `@mico/code-mode` 与 `@mico/code-mode/worker` | 保持沙箱底座严格位于 `@mico/coding-agent` 之下，不引入运行时或 Electron 依赖。 |
+| 非会话桌面叶子契约 | `@mico/coding-agent/knowledge` 与 `@mico/coding-agent/sandbox` | 通过叶子子入口导入，使 `memory`、`workspace`、`mcp` 与设置模块独立于运行时编排。 |
 | 编程代理共享契约 | `@mico/protocol` 与 `@mico/protocol/schemas` | 预加载和渲染进程不得直接导入运行时校验模块。 |
-| 测试宿主和仿真响应 | `@mico/agent-runtime/testing` 与 `@mico/ai-providers/testing` | 脚本和固定测试数据保留在测试侧。 |
+| 测试宿主和仿真响应 | `@mico/coding-agent/testing` 与 `@mico/ai-providers/testing` | 脚本和固定测试数据保留在测试侧。 |
 
 ## 架构视图评估
 
@@ -188,7 +189,7 @@ try {
 | --- | --- | --- |
 | [桌面架构](../diagrams/specs/mico-architecture.zh-CN.json) | Electron 进程、IPC 校验、原生资源和存储归属 | [交互图](../diagrams/mico-architecture.zh-CN.html) · [SVG](../diagrams/mico-architecture.zh-CN.svg) |
 | [系统上下文](../diagrams/specs/mico-system-context.zh-CN.json) | 用户、工作区、服务商、MCP 和 Electron 信任边界 | [交互图](../diagrams/mico-system-context.zh-CN.html) · [SVG](../diagrams/mico-system-context.zh-CN.svg) |
-| [编程代理](../diagrams/specs/mico-coding-agent.zh-CN.json) | 内核与插件、宿主组装、会话存储和共享模型循环 | [交互图](../diagrams/mico-coding-agent.zh-CN.html) · [SVG](../diagrams/mico-coding-agent.zh-CN.svg) |
+| [编程代理](../diagrams/specs/mico-coding-agent.zh-CN.json) | 统一编程代理分层、Code Mode 沙箱、宿主组装、会话存储和共享模型循环 | [交互图](../diagrams/mico-coding-agent.zh-CN.html) · [SVG](../diagrams/mico-coding-agent.zh-CN.svg) |
 | [上下文组装](../diagrams/specs/mico-context-assembly.zh-CN.json) | 模型预算、动态上下文和检查点 | [交互图](../diagrams/mico-context-assembly.zh-CN.html) · [SVG](../diagrams/mico-context-assembly.zh-CN.svg) |
 | [模型服务](../diagrams/specs/mico-ai-providers.zh-CN.json) | 模型发现、重放、协议选择和流结束检查 | [交互图](../diagrams/mico-ai-providers.zh-CN.html) · [SVG](../diagrams/mico-ai-providers.zh-CN.svg) |
 | [桌面回合](../diagrams/specs/mico-runtime-workflow.zh-CN.json) | 准入、事件投递、结算和取消 | [交互图](../diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](../diagrams/mico-runtime-workflow.zh-CN.svg) |

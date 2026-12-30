@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Provider protocols](../../docs/architecture/provider-protocols.md) · [Interactive map](../../docs/diagrams/mico-ai-providers.html) · [Stream walkthrough](../../docs/diagrams/mico-provider-stream.html)
 
-[The package root](src/index.ts) exposes `createChatProvider`, `discoverModels` and `testChatProvider`. The [testing subpath](src/faux-provider.ts) supplies scripted providers for offline tests. Adapters handle transport, replay and usage. The [model loop](../agent-core/README.md) owns step ordering and the [governance plugin](../plugin-governance/README.md) authorizes tools in the assembled runtime.
+[The package root](src/index.ts) exposes `createChatProvider`, `discoverModels` and `testChatProvider`. The [testing subpath](src/faux-provider.ts) supplies scripted providers for offline tests. Adapters handle transport, replay and usage. The [model loop](../agent-core/README.md) owns step ordering and [`@mico/coding-agent`](../coding-agent/README.md) authorizes tools and manages sessions.
 
 ![Discovery and chat use the same registry and return protocol-independent data.](../../docs/diagrams/mico-ai-providers.svg)
 

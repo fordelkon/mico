@@ -4,7 +4,7 @@
 
 ## 架构分层地图
 
-从[系统边界图](../diagrams/mico-system-context.zh-CN.html)看外部参与者，从[桌面总览](../diagrams/mico-architecture.zh-CN.svg)看进程。React 通过 `@renderer/api` 使用隔离桥接层。主进程校验 IPC、管理存储和审批。桌面宿主与 `createAgentSession` 共用 `@mico/agent-runtime` 的 `CodingAgent`。需要自行选择插件的宿主可以使用 `@mico/coding-agent` 的 `createSession`。
+从[系统边界图](../diagrams/mico-system-context.zh-CN.html)看外部参与者，从[桌面总览](../diagrams/mico-architecture.zh-CN.svg)看进程。React 通过 `@renderer/api` 使用隔离桥接层。主进程校验 IPC、管理存储和审批。桌面宿主与无头 `createAgentSession` 共用统一 `@mico/coding-agent` 包中的 `CodingAgent`，该包位于独立的 `@mico/code-mode` QuickJS-WASM 沙箱底座之上。非会话桌面适配器通过 `@mico/coding-agent/knowledge` 与 `@mico/coding-agent/sandbox` 叶子子入口引入契约，不依赖运行时编排。
 
 ## 权威文档速查
 
@@ -12,7 +12,7 @@
 
 | 问题 | 涵盖范围 | 查看流程 |
 | --- | --- | --- |
-| [如何按行为定位代码？](layered-harness.zh-CN.md) | 内核、插件、运行时、桌面宿主与测试夹具 | [HTML](../diagrams/mico-coding-agent.zh-CN.html) · [SVG](../diagrams/mico-coding-agent.zh-CN.svg) |
+| [如何按行为定位代码？](layered-harness.zh-CN.md) | 统一编程代理分层、Code Mode 沙箱、桌面宿主与测试夹具 | [HTML](../diagrams/mico-coding-agent.zh-CN.html) · [SVG](../diagrams/mico-coding-agent.zh-CN.svg) |
 | [一次回合如何运行？](session-runtime.zh-CN.md) | 更正、排队、工具审批、重试与运行检查 | [HTML](../diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](../diagrams/mico-runtime-workflow.zh-CN.svg) |
 | [在哪里校验 IPC？](desktop-host.zh-CN.md) | 生命周期、模型设置、渲染端状态、聊天传输与事件投递 | [HTML](../diagrams/mico-architecture.zh-CN.html) · [SVG](../diagrams/mico-architecture.zh-CN.svg) |
 | [这个回合能否重试？](storage-and-durability.zh-CN.md) | WAL、租约、CAS 句柄、检查点与中断的工具 | [HTML](../diagrams/mico-durability-recovery.zh-CN.html) · [SVG](../diagrams/mico-durability-recovery.zh-CN.svg) |
@@ -23,7 +23,7 @@
 
 ## 架构决策记录
 
-[决策记录](../adr/README.zh-CN.md)说明 IPC、日志、宿主组合、协议、上下文、授权、存储、检索和形式化验证的取舍。[ADR-010](../adr/010-minimal-agent-kernel-and-plugins.zh-CN.md)说明内核和插件的职责。变更依赖时核对[导入检查](../../scripts/lint/architecture.mjs)。
+[决策记录](../adr/README.zh-CN.md)说明 IPC、日志、宿主组合、协议、上下文、授权、存储、检索和形式化验证的取舍。[ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)说明 7 包收敛方案：统一 `@mico/coding-agent`（含 `./knowledge` 与 `./sandbox` 叶子导出）架构于 `@mico/code-mode` 之上。变更依赖时核对[导入检查](../../scripts/lint/architecture.mjs)。
 
 ## 交互式图表与工作区包指南
 
@@ -33,7 +33,6 @@
 | 职责 | 工作区包 |
 | --- | --- |
 | 共享类型、模型协议与循环 | [@mico/protocol](../../packages/protocol/README.zh-CN.md) · [@mico/ai-providers](../../packages/ai-providers/README.zh-CN.md) · [@mico/agent-core](../../packages/agent-core/README.zh-CN.md) |
-| 内核与组装运行时 | [@mico/coding-agent](../../packages/coding-agent/README.zh-CN.md) · [@mico/agent-runtime](../../packages/agent-runtime/README.zh-CN.md) |
-| 审批、执行隔离与委派 | [@mico/plugin-governance](../../packages/plugin-governance/README.zh-CN.md) · [@mico/plugin-code-mode](../../packages/plugin-code-mode/README.zh-CN.md) · [@mico/plugin-subagents](../../packages/plugin-subagents/README.zh-CN.md) |
-| 上下文、技能、记忆与 MCP | [@mico/plugin-context](../../packages/plugin-context/README.zh-CN.md) · [@mico/plugin-knowledge](../../packages/plugin-knowledge/README.zh-CN.md) |
+| QuickJS-WASM 代码模式沙箱底座 | [@mico/code-mode](../../packages/code-mode/README.zh-CN.md) |
+| 统一编程代理（工具、治理、上下文、知识、子代理与运行时） | [@mico/coding-agent](../../packages/coding-agent/README.zh-CN.md) |
 | 评测与共享 UI | [@mico/eval](../../packages/eval/README.zh-CN.md) · [@mico/ui](../../packages/ui/README.zh-CN.md) |

@@ -2,7 +2,7 @@
 
 [English](README.md) · [Provider 协议](../../docs/architecture/provider-protocols.zh-CN.md) · [交互图](../../docs/diagrams/mico-ai-providers.zh-CN.html) · [流式处理流程](../../docs/diagrams/mico-provider-stream.zh-CN.html)
 
-[包根入口](src/index.ts)导出 `createChatProvider`、`discoverModels` 与 `testChatProvider`。[测试子路径](src/faux-provider.ts)为离线测试提供脚本化响应。适配器处理传输、重放和用量。[模型循环](../agent-core/README.zh-CN.md)负责步骤顺序，[治理插件](../plugin-governance/README.zh-CN.md)负责完整运行时中的工具授权。
+[包根入口](src/index.ts)导出 `createChatProvider`、`discoverModels` 与 `testChatProvider`。[测试子路径](src/faux-provider.ts)为离线测试提供脚本化响应。适配器处理传输、重放和用量。[模型循环](../agent-core/README.zh-CN.md)负责步骤顺序，[`@mico/coding-agent`](../coding-agent/README.zh-CN.md) 负责工具授权与会话编排。
 
 ![模型发现与对话使用同一注册表，返回与协议无关的数据。](../../docs/diagrams/mico-ai-providers.zh-CN.svg)
 

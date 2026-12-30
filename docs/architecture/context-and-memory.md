@@ -6,30 +6,30 @@ Follow the [context assembly map](../diagrams/mico-context-assembly.html) for on
 
 | Question | Inspect |
 | --- | --- |
-| What was available at the start of the turn? | [`captureTurnContext`](../../packages/agent-runtime/src/runtime/turn/context.ts) → [`prepareRing1Prefix`](../../packages/agent-runtime/src/runtime/turn/ring-assembly.ts) |
-| Why did a reference fit or get skipped? | [`admitOptionalReferences`](../../packages/agent-runtime/src/runtime/turn/reference-admission.ts) → [`prepareStep`](../../packages/agent-runtime/src/runtime/turn/step-preparer.ts) |
-| What was shortened and where did the cache prefix change? | [Projection recorder](../../packages/agent-runtime/src/runtime/turn/projection-recorder.ts) → [block comparison](../../packages/plugin-context/src/context/world-state/projection-diff.ts) → [desktop queries](../../src/main/ai/session/context-projections/queries.ts) |
+| What was available at the start of the turn? | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/context.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
+| Why did a reference fit or get skipped? | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/reference-admission.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
+| What was shortened and where did the cache prefix change? | [Projection recorder](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts) → [block comparison](../../packages/coding-agent/src/context/world-state/projection-diff.ts) → [desktop queries](../../src/main/ai/session/context-projections/queries.ts) |
 | Why did a memory rank or disappear? | [Snapshot](../../src/main/ai/memory/context-snapshot.ts) → [ranking](../../src/main/ai/memory/recall/scorer.ts) → [prompt selection](../../src/main/ai/memory/recall/slot-selector.ts) |
 
 ## Prompt Framing and Prefix Stability
 
-The [system prompt](../../packages/coding-agent/src/prompt/system-prompt.ts) supports `standard`, `frontier` and `minimal` presets, custom sections and host overrides. The [builder](../../packages/plugin-context/src/context/context-builder.ts) tags each message with its origin, layer and accounting bucket. With cache retention enabled, a step that disallows tools can retain the definitions and send `toolChoice: 'none'`. Cache reuse depends on the provider and the actual prefix.
+The [system prompt](../../packages/coding-agent/src/prompt/system-prompt.ts) supports `standard`, `frontier` and `minimal` presets, custom sections and host overrides. The [builder](../../packages/coding-agent/src/context/context-builder.ts) tags each message with its origin, layer and accounting bucket. With cache retention enabled, a step that disallows tools can retain the definitions and send `toolChoice: 'none'`. Cache reuse depends on the provider and the actual prefix.
 
 ### Ring-1 Static Workspace Context
 
 1. The system message comes first. [Project guidance](../../packages/coding-agent/src/workspace/project-guidance.ts) looks for `AGENTS.override.md`, `AGENTS.md` and `CLAUDE.md` in order. The selected root file becomes attributed user context. The loader checks real paths and file identity. The root limit is 64 KiB, with a size diagnostic above 32 KiB.
-2. [MCP metadata](../../packages/plugin-knowledge/src/mcp/mcp-tools.ts) and optional project references follow in the static workspace context. The [skill catalog](../../packages/plugin-knowledge/src/prompt/agent-instructions.ts) competes for spare budget at the end of this prefix. Transient catalog errors stay in the current turn.
+2. [MCP metadata](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts) and optional project references follow in the static workspace context. The [skill catalog](../../packages/coding-agent/src/prompt/agent-instructions.ts) competes for spare budget at the end of this prefix. Transient catalog errors stay in the current turn.
 3. Active branch constraints appear before history in a separate `<session-constraints>` user message. [Checkpoint replay](../../packages/coding-agent/src/context/provider-messages.ts) keeps pinned constraints outside the historical summary wrapper. Recognized corrections are compared within the same branch, scope, priority and field.
-4. [Memory references](../../packages/plugin-knowledge/src/memory/reference.ts) freeze for the attempt. Successful in-turn saves and deletions supersede matching recalled entries. The first step allocates optional space to the catalog, then a pending task handoff, then skill matches. Admitted matches appear before the handoff in the message list. Explicit skill invocation suppresses suggestions.
+4. [Memory references](../../packages/coding-agent/src/memory/reference.ts) freeze for the attempt. Successful in-turn saves and deletions supersede matching recalled entries. The first step allocates optional space to the catalog, then a pending task handoff, then skill matches. Admitted matches appear before the handoff in the message list. Explicit skill invocation suppresses suggestions.
 5. [File activity](../../packages/coding-agent/src/workspace/file-activity.ts) discovers scoped guidance on `Read`, `Write` and `Edit`. Subdirectory instructions have a 16 KiB limit. Frontend paths can also load selected `DESIGN.md` sections up to 4 KiB. New guidance stays at a safe insertion point after paired tool results.
 
 ### Transient Runtime Meter
 
-The [meter](../../packages/plugin-context/src/context/optional-input.ts) is a transient tail message. [Step metering](../../packages/agent-runtime/src/runtime/turn/step-metering.ts) captures the subagent fork first. The meter can appear at 60% of steps, 70% of input or cost, 30% remaining time, or when verification is due. A cold first step without assistant or tool history suppresses input pressure alone. With `FoldContext` enabled, pressure can surface completed exploration spans and their keys.
+The [meter](../../packages/coding-agent/src/context/optional-input.ts) is a transient tail message. [Step metering](../../packages/coding-agent/src/runtime/turn/step-metering.ts) captures the subagent fork first. The meter can appear at 60% of steps, 70% of input or cost, 30% remaining time, or when verification is due. A cold first step without assistant or tool history suppresses input pressure alone. With `FoldContext` enabled, pressure can surface completed exploration spans and their keys.
 
 ## Input Budget and Calibration
 
-Budget calculation, approximate token estimation, provider-reported EMA calibration, and waterfall attribution are defined in [`context-budget.ts`](../../packages/protocol/src/context-budget.ts), [`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts), [`model-profile.ts`](../../packages/agent-runtime/src/models/model-profile.ts), [`context-estimator.ts`](../../packages/coding-agent/src/context/context-estimator.ts), and [`admission.ts`](../../packages/agent-runtime/src/runtime/turn/admission.ts).
+Budget calculation, approximate token estimation, provider-reported EMA calibration, and waterfall attribution are defined in [`context-budget.ts`](../../packages/protocol/src/context-budget.ts), [`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts), [`model-profile.ts`](../../packages/coding-agent/src/models/model-profile.ts), [`context-estimator.ts`](../../packages/coding-agent/src/context/context-estimator.ts), and [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts).
 
 ### Input Budget Formula
 
@@ -68,30 +68,30 @@ Both `applyCalibrationToMeasurement` (when scaling by `calibrationFactor`) and `
 
 ## Observations, Crushing, and Folding
 
-A tool result can have a retained copy, a shorter model-facing preview and a separate display representation. [`TurnObservations`](../../packages/plugin-context/src/observations/observations.ts) indexes `Read`, `Glob`, `Grep`, `Bash`, `RunCode` and `CallMcpTool`, including error logs. With a [durable backing store](storage-and-durability.md#cas-blob-store-and-artifact-handles), [`ReadToolResult`](../../packages/plugin-context/src/tools/read-tool-result.ts) can recover retained text after restart. Bytes discarded by an upstream cap or redaction are unavailable.
+A tool result can have a retained copy, a shorter model-facing preview and a separate display representation. [`TurnObservations`](../../packages/coding-agent/src/context/observations/observations.ts) indexes `Read`, `Glob`, `Grep`, `Bash`, `RunCode` and `CallMcpTool`, including error logs. With a [durable backing store](storage-and-durability.md#cas-blob-store-and-artifact-handles), [`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) can recover retained text after restart. Bytes discarded by an upstream cap or redaction are unavailable.
 
-- [Ingest](../../packages/plugin-context/src/context/compression/ingest-caps.ts) caps indexed observations at 32 KiB, collapses later duplicates and shortens older evidence after cache expiry. The runtime uses 5.5 and 55 minutes for short and long idle thresholds.
-- When the request exceeds budget, [eviction](../../packages/plugin-context/src/context/compression/sawtooth-eviction.ts) works from older, lower-priority evidence toward recent results. The two passes target 75% and 85% of budget. [Archiving and snipping](../../packages/plugin-context/src/context/compression/snip-and-archive.ts) can replace settled write arguments and superseded reads or searches with handle references.
-- [Shortening](../../packages/plugin-context/src/context/compression/tool-shortener.ts) tries specialized previews, [structured JSON](../../packages/plugin-context/src/observations/smart-crusher.ts) and [log or diff reduction](../../packages/plugin-context/src/observations/log-crusher.ts) before a UTF-8-safe head/tail fallback. Bash favors the tail to preserve failures.
-- [`FoldContext`](../../packages/plugin-context/src/tools/fold-context-tool.ts) accepts a gist and a known [span key](../../packages/plugin-context/src/observations/foldable-spans.ts) or explicit call IDs. Unknown keys without IDs return available spans. A fold changes the projection while the journal remains available.
-- [Provider input](../../packages/plugin-context/src/context/provider-input.ts) and [replay anchors](../../packages/plugin-context/src/context/replay-anchors.ts) invalidate Responses continuation IDs when earlier content changes. [Session reset](../../packages/agent-runtime/src/runtime/session-runtime.ts) clears transient projection state on compaction and can retain up to 16 landmark handles.
+- [Ingest](../../packages/coding-agent/src/context/compression/ingest-caps.ts) caps indexed observations at 32 KiB, collapses later duplicates and shortens older evidence after cache expiry. The runtime uses 5.5 and 55 minutes for short and long idle thresholds.
+- When the request exceeds budget, [eviction](../../packages/coding-agent/src/context/compression/sawtooth-eviction.ts) works from older, lower-priority evidence toward recent results. The two passes target 75% and 85% of budget. [Archiving and snipping](../../packages/coding-agent/src/context/compression/snip-and-archive.ts) can replace settled write arguments and superseded reads or searches with handle references.
+- [Shortening](../../packages/coding-agent/src/context/compression/tool-shortener.ts) tries specialized previews, [structured JSON](../../packages/coding-agent/src/context/observations/smart-crusher.ts) and [log or diff reduction](../../packages/coding-agent/src/context/observations/log-crusher.ts) before a UTF-8-safe head/tail fallback. Bash favors the tail to preserve failures.
+- [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) accepts a gist and a known [span key](../../packages/coding-agent/src/context/observations/foldable-spans.ts) or explicit call IDs. Unknown keys without IDs return available spans. A fold changes the projection while the journal remains available.
+- [Provider input](../../packages/coding-agent/src/context/provider-input.ts) and [replay anchors](../../packages/coding-agent/src/context/replay-anchors.ts) invalidate Responses continuation IDs when earlier content changes. [Session reset](../../packages/coding-agent/src/runtime/session-runtime.ts) clears transient projection state on compaction and can retain up to 16 landmark handles.
 
 ### RunCode and worker context
 
-The [system prompt](../../packages/coding-agent/src/prompt/system-prompt.ts) receives the [Code Mode loadout](tools-skills-mcp.md#runcode) and the available MCP and agent capabilities. Nested reads send memory hints through a [separate channel](../../packages/agent-runtime/src/runtime/turn/memory-hints.ts) so the program can consume structured results directly. [Foldable spans](../../packages/plugin-context/src/observations/foldable-spans.ts) exclude `RunCode` results marked `mutatedWorkspace`. The projection recorder can report RPCs, replays, blocks and estimated token savings in `pipeline.wireNotes`.
+The [system prompt](../../packages/coding-agent/src/prompt/system-prompt.ts) receives the [Code Mode loadout](tools-skills-mcp.md#runcode) and the available MCP and agent capabilities. Nested reads send memory hints through a [separate channel](../../packages/coding-agent/src/runtime/turn/memory-hints.ts) so the program can consume structured results directly. [Foldable spans](../../packages/coding-agent/src/context/observations/foldable-spans.ts) exclude `RunCode` results marked `mutatedWorkspace`. The projection recorder can report RPCs, replays, blocks and estimated token savings in `pipeline.wireNotes`.
 
-[Subagent compaction](../../packages/plugin-subagents/src/orchestration/compaction.ts) runs independently. By default it can summarize when the worker exceeds 85% of its input budget with at least three steps left. It preserves leading system messages and keeps recent tool exchanges paired. Two consecutive failures suppress further attempts.
+[Subagent compaction](../../packages/coding-agent/src/agents/orchestration/compaction.ts) runs independently. By default it can summarize when the worker exceeds 85% of its input budget with at least three steps left. It preserves leading system messages and keeps recent tool exchanges paired. Two consecutive failures suppress further attempts.
 
 ## Compaction and Knowledge Triage
 
-The [compactor](../../packages/agent-runtime/src/runtime/compaction/compactor.ts) turns eligible history into a bounded summary. [Automatic admission](../../packages/agent-runtime/src/runtime/compaction/automatic.ts) chooses when to attempt it. For desktop commit requirements see [storage and recovery](storage-and-durability.md#session-journal-and-tool-ledger).
+The [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts) turns eligible history into a bounded summary. [Automatic admission](../../packages/coding-agent/src/runtime/compaction/automatic.ts) chooses when to attempt it. For desktop commit requirements see [storage and recovery](storage-and-durability.md#session-journal-and-tool-ledger).
 
 ### Safe Cut Points and Retained Tail Turn
 
 - [`findSafeCutPoint`](../../packages/coding-agent/src/context/compaction/cut-point.ts) never starts the retained suffix with a tool result. It searches forward, then back if only results remain. A cut within a turn returns its prefix separately.
 - By default, `SessionCompactor.selectSource` tries to retain the latest completed turn when it fits within 8,000 estimated tokens and the remaining budget can also fit the summary.
 
-The [turn executor](../../packages/agent-runtime/src/runtime/turn/executor.ts) can attempt one mid-turn summary before another step when projected input still exceeds budget, tool history exists and no tool outcomes are unsettled. It first tries retaining a recent suffix, then preserving trailing user steering while summarizing settled steps. The runtime rechecks tool state before commit. A durable checkpoint advances only through a newly covered completed boundary. If input still exceeds budget, dispatch stops.
+The [turn executor](../../packages/coding-agent/src/runtime/turn/executor.ts) can attempt one mid-turn summary before another step when projected input still exceeds budget, tool history exists and no tool outcomes are unsettled. It first tries retaining a recent suffix, then preserving trailing user steering while summarizing settled steps. The runtime rechecks tool state before commit. A durable checkpoint advances only through a newly covered completed boundary. If input still exceeds budget, dispatch stops.
 
 ### 5-Class TypeCompact Triage and Deterministic Sections
 
@@ -151,7 +151,7 @@ The [hybrid ranker](../../packages/coding-agent/src/search/hybrid-bm25.ts) power
 
 ### Write Governance, Anti-Poisoning, and Anti-Spoofing
 
-The [write guard](../../src/main/ai/memory/write-guard.ts) checks authority, quotes, expected revisions and rejected fingerprints. [Safety checks](../../src/main/ai/memory/safety.ts) inspect raw and decoded fields through [shared knowledge rules](../../packages/protocol/src/knowledge-safety.ts). The host supplies provenance and taint. An assistant cannot set those fields via [tool input](../../packages/plugin-knowledge/src/memory/schema.ts) or save a `hard_guardrail` under untrusted context. [Mutations](../../src/main/ai/memory/mutations.ts) preserve version history, record tombstones on deletion and identify related active keys for review.
+The [write guard](../../src/main/ai/memory/write-guard.ts) checks authority, quotes, expected revisions and rejected fingerprints. [Safety checks](../../src/main/ai/memory/safety.ts) inspect raw and decoded fields through [shared knowledge rules](../../packages/protocol/src/knowledge-safety.ts). The host supplies provenance and taint. An assistant cannot set those fields via [tool input](../../packages/coding-agent/src/memory/schema.ts) or save a `hard_guardrail` under untrusted context. [Mutations](../../src/main/ai/memory/mutations.ts) preserve version history, record tombstones on deletion and identify related active keys for review.
 
 ### Asymmetric FTS5 Prefilter, TypeRetrieve Slots, and `taskPhase` Routing
 
@@ -164,7 +164,7 @@ Search can use the [FTS5 prefilter](../../src/main/ai/memory/recall/prefilter.ts
 3. Preferences and policies leave 1,536 bytes for waiting topics. When a topic is present, at most six similar background style variants per wording and trust context survive. Named, relevant, conditional and evidence-backed preferences bypass that sampling.
 4. Ranked topics use the remaining space. Deferred preferences can fill unused capacity.
 
-[Task phase](../../packages/agent-runtime/src/runtime/turn/ring-assembly.ts) affects unnamed topics. Explicitly requested topic keys bypass these phase filters. Rejected items are eligible only during verification.
+[Task phase](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) affects unnamed topics. Explicitly requested topic keys bypass these phase filters. Rejected items are eligible only during verification.
 
 - `focused_execution` skips episodic topics and beliefs without evidence.
 - `verification` skips episodic topics and unmentioned soft style preferences. It can surface rejected approaches to avoid repeating them.
@@ -183,17 +183,17 @@ Search can use the [FTS5 prefilter](../../src/main/ai/memory/recall/prefilter.ts
 | `unresolved` | `>= 2` ambiguous moved symbol candidates match | `0.5x` ranking penalty + `[Stale memory: ...]` banner |
 | `missing` | File deleted/outside root, or `0` symbol candidates found | `0.2x` in search; omitted from auto-recall unless pinned/guardrail or explicitly named |
 
-- **Path-bound hints.** [Turn context](../../packages/agent-runtime/src/runtime/turn/memory-hints.ts) consults up to three drift-checked project candidates on Read and as an Edit/Write fallback. Each session surfaces a path once. At most two escaped hints of 1 KiB each carry the key, revision and trust markers. Changed, missing or ambiguous evidence gets a warning in place of the old rule.
+- **Path-bound hints.** [Turn context](../../packages/coding-agent/src/runtime/turn/memory-hints.ts) consults up to three drift-checked project candidates on Read and as an Edit/Write fallback. Each session surfaces a path once. At most two escaped hints of 1 KiB each carry the key, revision and trust markers. Changed, missing or ambiguous evidence gets a warning in place of the old rule.
 
 ### Memory sources and review
 
 - **Save.** User preferences apply across projects. Project rules stay in one workspace. When you approve a memory, Mico links it to the original user message and checks any proposed quote against that message.
-- **Recall.** Each turn receives relevant summaries with their conditions and exceptions. If a priority rule is too long, Mico points the model to the full record. [SearchMemory](../../packages/plugin-knowledge/src/tools/memory-tools.ts) omits the stored quote and chat identifiers.
+- **Recall.** Each turn receives relevant summaries with their conditions and exceptions. If a priority rule is too long, Mico points the model to the full record. [SearchMemory](../../packages/coding-agent/src/tools/memory-tools.ts) omits the stored quote and chat identifiers.
 - **Review.** In **Settings → Memory**, edit a record and choose **View original message** to see a redacted excerpt when the source is accessible. Restoring a version preserves later history. Forgetting a record removes it from future recall and leaves past chats intact.
 
 ## PlanFence Task Handoff
 
-The [task handoff](../../packages/plugin-context/src/tools/task-progress-tool.ts) binds saved progress to files, symbols, Git HEAD and memory revisions. See the [protocol schema](../../packages/protocol/src/schemas/task-progress.ts) for field limits. The [PlanFence gate](../../packages/agent-runtime/src/runtime/turn/plan-fence-gate.ts) checks dependencies at two points.
+The [task handoff](../../packages/coding-agent/src/tools/task-progress-tool.ts) binds saved progress to files, symbols, Git HEAD and memory revisions. See the [protocol schema](../../packages/protocol/src/schemas/task-progress.ts) for field limits. The [PlanFence gate](../../packages/coding-agent/src/runtime/turn/plan-fence-gate.ts) checks dependencies at two points.
 
 1. On admission it checks file metadata and schedules deeper file, symbol and memory checks. Pending next steps or blockers can produce a reminder when space permits. `ReadTaskProgress` exposes drift explicitly.
 2. Before `Edit`, `Write`, `ApplyEditPlan`, non-read-only MCP calls and shell commands outside read-only or verification paths, it can block work on stale dependencies. A new `RecordTaskProgress` refreshes the plan. Repeated drift after that refresh requires confirmation. Recorded self-edits with matching hashes are accounted for.

@@ -25,13 +25,8 @@ const documents = [
   'packages/ui/README.md',
   'packages/ai-providers/README.md',
   'packages/agent-core/README.md',
+  'packages/code-mode/README.md',
   'packages/coding-agent/README.md',
-  'packages/plugin-governance/README.md',
-  'packages/plugin-code-mode/README.md',
-  'packages/plugin-context/README.md',
-  'packages/plugin-knowledge/README.md',
-  'packages/plugin-subagents/README.md',
-  'packages/agent-runtime/README.md',
   'packages/protocol/README.md',
   'packages/eval/README.md',
   'tests/e2e/README.md'
@@ -120,48 +115,34 @@ describe('Project context hook', () => {
     expect(core).toContain('CONTRACT packages/agent-core/README.md')
     expect(core).not.toContain('CONTRACT packages/coding-agent/README.md')
 
-    const coding = f.run('packages/coding-agent/src/kernel/session.ts', {
+    const coding = f.run('packages/coding-agent/src/presets/create-agent-session.ts', {
       tool: 'Edit'
     })
     expect(coding).toContain('CONTRACT docs/agent-guide.md')
     expect(coding).toContain('CONTRACT packages/coding-agent/README.md')
     expect(coding).not.toContain('CONTRACT packages/agent-core/README.md')
+    expect(coding).not.toContain('CONTRACT packages/code-mode/README.md')
 
     const coreIndex = f.run('packages/agent-core/src/index.ts')
     expect(coreIndex).toContain('CONTRACT packages/agent-core/README.md')
     expect(coreIndex).toContain('CONTRACT docs/design.md')
 
-    const codingTest = f.run('packages/coding-agent/src/kernel/kernel.test.ts', {
+    const codingTest = f.run('packages/coding-agent/src/runtime/turn/context.test.ts', {
       tool: 'Write'
     })
     expect(codingTest).toContain('CONTRACT packages/coding-agent/README.md')
     expect(codingTest).toContain('CONTRACT docs/testing.md')
 
-    const governance = f.run('packages/plugin-governance/src/approval.ts')
-    expect(governance).toContain('CONTRACT docs/agent-guide.md')
-    expect(governance).toContain('CONTRACT packages/plugin-governance/README.md')
-    expect(governance).not.toContain('CONTRACT packages/coding-agent/README.md')
-    expect(governance).not.toContain('CONTRACT packages/agent-runtime/README.md')
-
-    for (const plugin of [
-      'plugin-code-mode',
-      'plugin-context',
-      'plugin-knowledge',
-      'plugin-subagents'
-    ]) {
-      const output = f.run(`packages/${plugin}/src/index.ts`, { tool: 'Edit' })
-      expect(output).toContain(`CONTRACT packages/${plugin}/README.md`)
-      expect(output).toContain('CONTRACT docs/design.md')
-      expect(output).not.toContain('CONTRACT packages/plugin-governance/README.md')
-    }
-
-    const runtime = f.run('packages/agent-runtime/src/runtime/session-runtime.ts', {
+    const codeMode = f.run('packages/code-mode/src/sandbox/worker-host.ts', {
       tool: 'Edit'
     })
-    expect(runtime).toContain('CONTRACT docs/agent-guide.md')
-    expect(runtime).toContain('CONTRACT packages/agent-runtime/README.md')
-    expect(runtime).not.toContain('CONTRACT packages/coding-agent/README.md')
-    expect(runtime).not.toContain('CONTRACT packages/plugin-governance/README.md')
+    expect(codeMode).toContain('CONTRACT docs/agent-guide.md')
+    expect(codeMode).toContain('CONTRACT packages/code-mode/README.md')
+    expect(codeMode).not.toContain('CONTRACT packages/coding-agent/README.md')
+
+    const codeModeIndex = f.run('packages/code-mode/src/index.ts')
+    expect(codeModeIndex).toContain('CONTRACT packages/code-mode/README.md')
+    expect(codeModeIndex).toContain('CONTRACT docs/design.md')
 
     const protocol = f.run('packages/protocol/src/schemas/ipc-result.test.ts')
     expect(protocol).toContain('CONTRACT packages/protocol/README.md')
@@ -284,6 +265,7 @@ describe('Project context hook', () => {
       'packages/ui/README.md',
       'packages/ai-providers/README.md',
       'packages/agent-core/README.md',
+      'packages/code-mode/README.md',
       'packages/protocol/README.md',
       'packages/eval/README.md',
       'packages/coding-agent/README.md'
@@ -302,7 +284,10 @@ describe('Project context hook', () => {
     const core = f.run('packages/agent-core/src/loop/model-loop.ts')
     expect(core).toContain('Project context from packages/agent-core/README.md:')
 
-    const coding = f.run('packages/coding-agent/src/kernel/session.ts')
+    const codeMode = f.run('packages/code-mode/src/sandbox/worker-host.ts')
+    expect(codeMode).toContain('Project context from packages/code-mode/README.md:')
+
+    const coding = f.run('packages/coding-agent/src/presets/create-agent-session.ts')
     expect(coding).toContain('Project context from packages/coding-agent/README.md:')
 
     expect(f.run('packages/protocol/src/ipc-result.ts')).toContain(

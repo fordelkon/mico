@@ -17,7 +17,7 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 - **检查工具操作。** 在对话中展开文件读取、差异、搜索结果和命令输出。流式回复期间，已展开的读取详情和推理过程会保持展开。
 - **审批操作。** 当前权限模式要求审批时，可查看具体操作并决定允许或拒绝。侧栏中的盾牌标出有待审批请求的对话或折叠项目。在同一次尝试中，拒绝某个工具及其输入后，系统会抑制相同的审批请求。
 - **选择模型。** 连接 Ollama、LM Studio 或兼容 OpenAI Responses、Chat Completions 和 Anthropic Messages 的端点。支持推理强度的模型可以单独调整。
-- **调用项目技能。** 用 `$` 显式调用经过静态检查与信任分级的技能，用 `/compact` 汇总已完成的历史。开启 **Settings → Skills → Suggest reusable skills** 后，验证成功时可审核模型提炼的工作流。批准后会保存为[仅手动调用的项目技能](packages/plugin-knowledge/src/tools/save-skill.ts)。
+- **调用项目技能。** 用 `$` 显式调用经过静态检查与信任分级的技能，用 `/compact` 汇总已完成的历史。开启 **Settings → Skills → Suggest reusable skills** 后，验证成功时可审核模型提炼的工作流。批准后会保存为[仅手动调用的项目技能](packages/coding-agent/src/tools/save-skill.ts)。
 - **继续长对话。** 输入 `/context` 在对话本地查看上次请求的估算输入、剩余空间与 8 桶 token 归因分布。智能体可通过 `FoldContext` 折叠已完成的子调查、用 `ReadToolResult` 检索或切片完整的 CAS 持久化工具输出，或在空闲时执行 `/compact` 汇总历史。通过 **Runs** 查看规范化的执行尝试、工具结果、检查点、用户更正和已上报的用量。
 - **连接 MCP 工具。** 在 **Settings → MCP servers** 中发现并选择可信本地程序或 HTTP 服务提供的工具。出现审批提示时请检查目标和参数。参阅[接入指南与限制](docs/architecture/session-runtime.zh-CN.md#mcp)。
 - **复用记忆。** 让 Mico 记住跨项目的个人偏好，或只在当前工作区生效的规则。在 **Settings → Memory** 中可以查看来源、修改或忘记记忆。
@@ -27,13 +27,13 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 
 ## 架构导览
 
-桌面端和通过 `createAgentSession` 打开的无界面会话共用 [`@mico/agent-runtime`](packages/agent-runtime/README.zh-CN.md) 的 [CodingAgent](packages/agent-runtime/src/runtime/coding-agent.ts)。它核对输入预算，调用[模型循环](packages/agent-core/src/loop/model-loop.ts)，再由[工具注册表](packages/plugin-governance/src/tools/registry.ts)检查权限并派发调用。若只需部分能力，可直接从[内核](packages/coding-agent/README.zh-CN.md)调用 `createSession` 并按需加载插件。
+桌面端和通过 `createAgentSession` 打开的无界面会话共用 [`@mico/coding-agent`](packages/coding-agent/README.zh-CN.md) 的 [CodingAgent](packages/coding-agent/src/runtime/coding-agent.ts)。它核对输入预算、调用[模型循环](packages/agent-core/src/loop/model-loop.ts)，并在独立的 [`@mico/code-mode`](packages/code-mode/README.zh-CN.md) QuickJS 沙箱上执行嵌套脚本。[工具注册表](packages/coding-agent/src/tools/registry.ts)检查权限并派发调用，桌面非会话适配器则通过 `@mico/coding-agent/knowledge` 与 `@mico/coding-agent/sandbox` 消费叶子辅助能力。
 
 | 入口 | 到达运行时的路径 | 历史与授权 |
 | --- | --- | --- |
 | 桌面 | React → [渲染端 API](src/renderer/api/) → 隔离预加载层 → [主进程 IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | 四个 SQLite 数据库分别保存会话、记忆、目录和模型配置。所属窗口负责交互审批。已启动的工具结果未知时，原回合不能重试。 |
-| 无界面 | [createAgentSession](packages/agent-runtime/README.zh-CN.md#入口选型) → [AgentSession](packages/agent-runtime/src/runtime/agent-session.ts) | 默认使用内存会话树与最小工具配置，可选 JSONL。默认拒绝需要审批的操作。 |
-| 测试 | [createTestHarness](packages/agent-runtime/src/testing.ts) → 同一会话工厂。[评测包](packages/eval/README.zh-CN.md)也导出此助手。 | 在临时工作区使用脚本化模型。此助手默认自动批准。 |
+| 无界面 | [createAgentSession](packages/coding-agent/README.zh-CN.md#入口选型) → [AgentSession](packages/coding-agent/src/runtime/agent-session.ts) | 默认使用内存会话树与最小工具配置，可选 JSONL。默认拒绝需要审批的操作。 |
+| 测试 | [createTestHarness](packages/coding-agent/src/testing.ts) → 同一会话工厂。[评测包](packages/eval/README.zh-CN.md)也导出此助手。 | 在临时工作区使用脚本化模型。此助手默认自动批准。 |
 
 **跟踪一次请求。** 对话传输层先订阅，再发起请求。主进程校验发送方和参数。文本可在模型步骤完成前显示，最终工具结果先写入日志再发布。MCP 检索读取本地目录，实际调用另行授权并复核目录。
 
@@ -48,11 +48,11 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 | 系统外部有哪些参与者，信任边界在哪里？ | [系统上下文](docs/diagrams/mico-system-context.zh-CN.html) · [SVG](docs/diagrams/mico-system-context.zh-CN.svg) | [系统图源](docs/diagrams/specs/mico-system-context.zh-CN.json) |
 | 哪些数据在显示前已持久化，如何阻止不安全的重试？ | [持久化与恢复](docs/diagrams/mico-durability-recovery.zh-CN.html) · [SVG](docs/diagrams/mico-durability-recovery.zh-CN.svg) | [恢复流程图源](docs/diagrams/specs/mico-durability-recovery.zh-CN.json) |
 | 用户操作如何到达桌面宿主？ | [桌面架构](docs/diagrams/mico-architecture.zh-CN.html) · [SVG](docs/diagrams/mico-architecture.zh-CN.svg) | [对话工作区](src/renderer/hooks/chat/use-chat-workspace.ts) → [预加载桥接](src/preload/desktop-api.ts) → [IPC 注册](src/main/ipc/register.ts) |
-| 内核、插件和桌面宿主如何协作？ | [编程智能体](docs/diagrams/mico-coding-agent.zh-CN.html) · [SVG](docs/diagrams/mico-coding-agent.zh-CN.svg) | [会话宿主](src/main/ai/session/session-host.ts) · [工具组装](packages/agent-runtime/src/runtime/workspace-tools.ts) |
-| 技能、记忆和 MCP 如何进入模型步骤？ | [上下文与审批](docs/diagrams/mico-context-assembly.zh-CN.html) · [SVG](docs/diagrams/mico-context-assembly.zh-CN.svg) | [上下文组装](packages/agent-runtime/src/runtime/turn/context.ts) · [MCP 宿主](src/main/ai/mcp/servers.ts) |
+| 编程智能体、Code Mode 沙箱和桌面宿主如何协作？ | [编程智能体](docs/diagrams/mico-coding-agent.zh-CN.html) · [SVG](docs/diagrams/mico-coding-agent.zh-CN.svg) | [会话宿主](src/main/ai/session/session-host.ts) · [工具组装](packages/coding-agent/src/runtime/workspace-tools.ts) |
+| 技能、记忆和 MCP 如何进入模型步骤？ | [上下文与审批](docs/diagrams/mico-context-assembly.zh-CN.html) · [SVG](docs/diagrams/mico-context-assembly.zh-CN.svg) | [上下文组装](packages/coding-agent/src/runtime/turn/context.ts) · [MCP 宿主](src/main/ai/mcp/servers.ts) |
 | 四种协议如何输出统一的事件流？ | [模型服务](docs/diagrams/mico-ai-providers.zh-CN.html) · [SVG](docs/diagrams/mico-ai-providers.zh-CN.svg) | [协议注册表](packages/ai-providers/src/provider-registry.ts) · [适配器工厂](packages/ai-providers/src/create-provider.ts) |
-| 回复何时显示，何时保存？ | [桌面回合](docs/diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](docs/diagrams/mico-runtime-workflow.zh-CN.svg) | [对话传输](src/renderer/services/ai-transport/electron-chat-transport.ts) · [回合结算](packages/agent-runtime/src/runtime/turn/settlement.ts) |
-| 哪些工具调用可以执行或重试？ | [工具执行与恢复](docs/diagrams/mico-tool-execution.zh-CN.html) · [SVG](docs/diagrams/mico-tool-execution.zh-CN.svg) | [工具注册表](packages/plugin-governance/src/tools/registry.ts) · [运行恢复](src/main/ai/session/runs.ts) |
+| 回复何时显示，何时保存？ | [桌面回合](docs/diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](docs/diagrams/mico-runtime-workflow.zh-CN.svg) | [对话传输](src/renderer/services/ai-transport/electron-chat-transport.ts) · [回合结算](packages/coding-agent/src/runtime/turn/settlement.ts) |
+| 哪些工具调用可以执行或重试？ | [工具执行与恢复](docs/diagrams/mico-tool-execution.zh-CN.html) · [SVG](docs/diagrams/mico-tool-execution.zh-CN.svg) | [工具注册表](packages/coding-agent/src/tools/registry.ts) · [运行恢复](src/main/ai/session/runs.ts) |
 | 流式参数何时构成完整的工具调用？ | [Chat Completions 流式解析](docs/diagrams/mico-provider-stream.zh-CN.html) · [SVG](docs/diagrams/mico-provider-stream.zh-CN.svg) | [SSE 适配器](packages/ai-providers/src/adapters/openai-compatible.ts) · [工具调用组装器](packages/ai-providers/src/streaming/tool-calls.ts) |
 
 ## 编程智能体如何工作
@@ -75,8 +75,8 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 | 评测与 TLA+ 形式化验证 | [Evaluation and verification](docs/architecture/evaluation-and-verification.md) | [评测、形式化验证与基准](docs/architecture/evaluation-and-verification.zh-CN.md) |
 | MCP 连接与审批 | [MCP guide](docs/architecture/session-runtime.md#mcp) | [MCP 接入与审批](docs/architecture/session-runtime.zh-CN.md#mcp) |
 | 上下文与审批图谱 | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
-| 智能体内核 | [Agent kernel](packages/coding-agent/README.md) | [智能体内核](packages/coding-agent/README.zh-CN.md) |
-| 组装运行时 | [Agent runtime](packages/agent-runtime/README.md) | [智能体运行时](packages/agent-runtime/README.zh-CN.md) |
+| 编程智能体套件 | [Coding agent](packages/coding-agent/README.md) | [编程智能体套件](packages/coding-agent/README.zh-CN.md) |
+| Code Mode 沙箱 | [Code Mode](packages/code-mode/README.md) | [Code Mode 沙箱](packages/code-mode/README.zh-CN.md) |
 | 智能体核心循环 | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
 | 模型服务适配器 | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
 | 共享协议 | [Protocol](packages/protocol/README.md) | [共享协议](packages/protocol/README.zh-CN.md) |

@@ -20,7 +20,7 @@
 
 | 来源 | 允许导入的其他模块 |
 | --- | --- |
-| 主进程 | shared, protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
+| 主进程 | shared, protocol, protocol/schemas, ai-providers, agent-core, code-mode, coding-agent |
 | 预加载 | shared, protocol |
 | 渲染端 | shared, protocol, ui |
 | 共享层 | protocol, protocol/schemas |
@@ -29,29 +29,24 @@
 | [@mico/ui](../packages/ui/README.zh-CN.md) | 无 |
 | [@mico/ai-providers](../packages/ai-providers/README.zh-CN.md) | protocol |
 | [@mico/agent-core](../packages/agent-core/README.zh-CN.md) | protocol, ai-providers |
-| [@mico/coding-agent](../packages/coding-agent/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core |
-| [@mico/plugin-governance](../packages/plugin-governance/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-code-mode](../packages/plugin-code-mode/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-context](../packages/plugin-context/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-knowledge](../packages/plugin-knowledge/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-subagents](../packages/plugin-subagents/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/agent-runtime](../packages/agent-runtime/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-* |
-| [@mico/eval](../packages/eval/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
+| [@mico/code-mode](../packages/code-mode/README.zh-CN.md) | protocol, protocol/schemas, ai-providers |
+| [@mico/coding-agent](../packages/coding-agent/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, code-mode |
+| [@mico/eval](../packages/eval/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, code-mode, coding-agent |
 
 ## 用机制约束边界
 
 [`architecture/process-imports`](../scripts/lint/architecture.mjs) 及其[测试](../scripts/lint/architecture.test.mjs)覆盖字面量导入、再导出、动态导入和 `require`。新增入口时注意以下边界。
 
-- **协议。** 两个协议入口属于同一个包。根入口在生产代码中只能使用包内纯模块，Electron 之下的工作区包（`protocol`、`ai-providers`、`agent-core`、`coding-agent`、`plugin-*`、`agent-runtime`、`eval`）均禁止导入 `ai` 与 `@ai-sdk/*`。预加载和渲染端的生产代码禁止直接导入 `zod` 或 `@mico/protocol/schemas`。共享校验类型采用仅类型导入，运行时常量优先从纯模块导入。
-- **桌面端。** 只有主进程和预加载可使用 Electron。`src/main/data/` 保持独立。桌面服务可导入 IPC 事件发送器。其他 IPC 操作由组合入口注入回调或连接处理器。通过主入口、生命周期模块或托盘协调退出。
+- **协议。** 两个协议入口属于同一个包。根入口在生产代码中只能使用包内纯模块，Electron 之下的工作区包（`protocol`、`ai-providers`、`agent-core`、`code-mode`、`coding-agent`、`eval`）均禁止导入 `ai` 与 `@ai-sdk/*`。预加载和渲染端的生产代码禁止直接导入 `zod` 或 `@mico/protocol/schemas`。共享校验类型采用仅类型导入，运行时常量优先从纯模块导入。
+- **桌面端。** 只有主进程和预加载可使用 Electron。`src/main/data/` 保持独立。桌面服务可导入 IPC 事件发送器。其他 IPC 操作由组合入口注入回调或连接处理器。通过主入口、生命周期模块或托盘协调退出。非会话桌面适配器（`src/main/ai/{workspace,memory,mcp}`、`src/main/desktop`、`src/main/ipc/handlers`）禁止导入 `@mico/code-mode` 或根入口 `@mico/coding-agent` 运行时，仅可消费叶子子导出（`@mico/coding-agent/knowledge`、`@mico/coding-agent/sandbox`）或 `@mico/protocol`。
 - **渲染端。** 生产代码中仅 `api/` 读取 `window.api`。`api/`、`stores/`、`lib/` 不依赖组件或 `App`。`lib/` 不依赖状态仓库、钩子、服务或 IPC。通过 `@renderer/hooks/chat` 访问聊天。除传输层测试外，只有该模块可使用 `@ai-sdk/react`。
-- **可移植性。** 共享层、渲染端、UI、协议及核心与 Provider 运行时代码不使用 Node 内置模块。共享层不依赖 React。测试用模拟 Provider 从 `@mico/ai-providers/testing` 导入。评测代码单向依赖生产包。
+- **可移植性与包内分层。** 共享层、渲染端、UI、协议及核心与 Provider 运行时代码不使用 Node 内置模块。共享层不依赖 React。测试用模拟 Provider 从 `@mico/ai-providers/testing` 导入。评测代码单向依赖生产包。`@mico/code-mode` 严格位于 `@mico/coding-agent` 之下（零 `@mico/coding-agent` 或 `@mico/agent-core` 导入）；`@mico/coding-agent` 通过单向包内层约束（`ports/`、`governance/ports/`、`search/`、`security/`、`memory/`、`workspace/outline/` 作为叶子层，位于 `skills/`、`workspace/`、`prompt/`、`governance/`、`models/`、`presentation/`、`context/`、`session/`、`tools/`、`extensions/`、`agents/`、`runtime/` 与 `presets/` 之下）及跨包禁止自导入桶入口的规则保持无环。
 
 ## 主进程 AI 模块
 
 在 `src/main/ai/` 内，仅 `session` 组合其他领域模块。跨模块调用者使用 `@main/ai/{session,models,workspace,memory,mcp}` 公共入口。各入口见[模块地图](../src/main/ai/README.zh-CN.md)，生命周期与 IPC 见[桌面宿主](architecture/desktop-host.zh-CN.md)。
 
-工作区、记忆、MCP、桌面工具和 IPC 处理程序直接从所属包引入能力。会话模块使用 `@mico/agent-runtime` 组装运行时，模型模块使用其中的模型选择契约。包内的[执行原语](../packages/agent-core/src/execution/)、[Code Mode 契约](../packages/plugin-code-mode/src/ports/)和[跨插件组装模块](../packages/agent-runtime/src/bridges/)均保持独立，避免反向依赖调用方。
+非会话桌面适配器（`src/main/ai/{workspace,memory,mcp}`、`src/main/desktop` 与 `src/main/ipc/handlers`）通过只引入叶子子导出 [`@mico/coding-agent/knowledge`](../packages/coding-agent/src/knowledge.ts)、[`@mico/coding-agent/sandbox`](../packages/coding-agent/src/sandbox.ts) 以及 `@mico/protocol`（按需使用 `@mico/ai-providers` 类型）与完整运行时保持解耦。会话组合在 `src/main/ai/session/` 中装配 `@mico/coding-agent`，`src/main/ai/models/` 从 `@mico/coding-agent` 引入模型选择契约。包内的[执行原语](../packages/agent-core/src/execution/)、[Code Mode 端口](../packages/code-mode/src/ports/)与[coding-agent 叶子端口](../packages/coding-agent/src/ports/)均保持独立，避免反向依赖上层调用方。
 
 ## 评审接口
 

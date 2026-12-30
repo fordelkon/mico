@@ -20,7 +20,7 @@ Use relative imports within a domain and `@main/*`, `@renderer/*` or `@shared/*`
 
 | Source | Allowed cross-owner imports |
 | --- | --- |
-| Main | shared, protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
+| Main | shared, protocol, protocol/schemas, ai-providers, agent-core, code-mode, coding-agent |
 | Preload | shared, protocol |
 | Renderer | shared, protocol, ui |
 | Shared | protocol, protocol/schemas |
@@ -29,29 +29,24 @@ Use relative imports within a domain and `@main/*`, `@renderer/*` or `@shared/*`
 | [@mico/ui](../packages/ui/README.md) | None |
 | [@mico/ai-providers](../packages/ai-providers/README.md) | protocol |
 | [@mico/agent-core](../packages/agent-core/README.md) | protocol, ai-providers |
-| [@mico/coding-agent](../packages/coding-agent/README.md) | protocol, protocol/schemas, ai-providers, agent-core |
-| [@mico/plugin-governance](../packages/plugin-governance/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-code-mode](../packages/plugin-code-mode/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-context](../packages/plugin-context/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-knowledge](../packages/plugin-knowledge/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/plugin-subagents](../packages/plugin-subagents/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
-| [@mico/agent-runtime](../packages/agent-runtime/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-* |
-| [@mico/eval](../packages/eval/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
+| [@mico/code-mode](../packages/code-mode/README.md) | protocol, protocol/schemas, ai-providers |
+| [@mico/coding-agent](../packages/coding-agent/README.md) | protocol, protocol/schemas, ai-providers, agent-core, code-mode |
+| [@mico/eval](../packages/eval/README.md) | protocol, protocol/schemas, ai-providers, agent-core, code-mode, coding-agent |
 
 ## Enforce Boundaries with Mechanisms, Not Vigilance
 
 [`architecture/process-imports`](../scripts/lint/architecture.mjs) and its [tests](../scripts/lint/architecture.test.mjs) cover literal imports, re-exports, dynamic imports and `require`. Keep these boundaries visible when adding an entry point.
 
-- **Protocol.** The two protocol entries belong to one package. The root can only use its own pure modules in production, and workspace packages below Electron (`protocol`, `ai-providers`, `agent-core`, `coding-agent`, `plugin-*`, `agent-runtime`, `eval`) forbid `ai` and `@ai-sdk/*` imports. Preload and renderer production code cannot directly import `zod` or `@mico/protocol/schemas`. Use type-only imports for shared schema types and prefer pure modules for runtime constants.
-- **Desktop.** Electron belongs to main and preload. Keep `src/main/data/` free of Electron. Desktop services may import the IPC event emitter. Inject callbacks or wire handlers at the composition root for other IPC needs. Coordinate quit through main, lifecycle or tray.
+- **Protocol.** The two protocol entries belong to one package. The root can only use its own pure modules in production, and workspace packages below Electron (`protocol`, `ai-providers`, `agent-core`, `code-mode`, `coding-agent`, `eval`) forbid `ai` and `@ai-sdk/*` imports. Preload and renderer production code cannot directly import `zod` or `@mico/protocol/schemas`. Use type-only imports for shared schema types and prefer pure modules for runtime constants.
+- **Desktop.** Electron belongs to main and preload. Keep `src/main/data/` free of Electron. Desktop services may import the IPC event emitter. Inject callbacks or wire handlers at the composition root for other IPC needs. Coordinate quit through main, lifecycle or tray. Non-session desktop adapters (`src/main/ai/{workspace,memory,mcp}`, `src/main/desktop`, `src/main/ipc/handlers`) cannot import `@mico/code-mode` or the root `@mico/coding-agent` runtime; they consume only leaf sub-exports (`@mico/coding-agent/knowledge`, `@mico/coding-agent/sandbox`) or `@mico/protocol`.
 - **Renderer.** Only `api/` reads `window.api` in production. Keep `api/`, `stores/` and `lib/` independent of components and `App`. Keep `lib/` independent of stores, hooks, services and IPC. Access chat through `@renderer/hooks/chat`. It owns `@ai-sdk/react`, with an exception for transport tests.
-- **Portability.** Keep Node built-ins out of shared, renderer, UI, protocol and core/provider runtime code. Keep React out of shared. Use `@mico/ai-providers/testing` for faux providers. Evaluation code consumes production packages in one direction.
+- **Portability and internal package layers.** Keep Node built-ins out of shared, renderer, UI, protocol and core/provider runtime code. Keep React out of shared. Use `@mico/ai-providers/testing` for faux providers. Evaluation code consumes production packages in one direction. `@mico/code-mode` stays strictly below `@mico/coding-agent` (zero `@mico/coding-agent` or `@mico/agent-core` imports), and `@mico/coding-agent` enforces one-way internal layers (`ports/`, `governance/ports/`, `search/`, `security/`, `memory/`, `workspace/outline/` as leaves beneath `skills/`, `workspace/`, `prompt/`, `governance/`, `models/`, `presentation/`, `context/`, `session/`, `tools/`, `extensions/`, `agents/`, `runtime/`, and `presets/`) plus barrel self-import guards across packages.
 
 ## Main AI Modules
 
 Within `src/main/ai/`, only `session` composes the other domains. Cross-module consumers use the public barrels `@main/ai/{session,models,workspace,memory,mcp}`. See the [module map](../src/main/ai/README.md) for the entry points and [desktop host](architecture/desktop-host.md) for lifecycle and IPC.
 
-Workspace, memory, MCP, desktop utilities and IPC handlers import capabilities from their owning packages. Session composition uses `@mico/agent-runtime`. Models use its model selection contract. Within the packages, [execution primitives](../packages/agent-core/src/execution/), [Code Mode contracts](../packages/plugin-code-mode/src/ports/) and [plugin bridges](../packages/agent-runtime/src/bridges/) stay independent of the implementations that consume them.
+Non-session desktop adapters (`src/main/ai/{workspace,memory,mcp}`, `src/main/desktop`, and `src/main/ipc/handlers`) stay independent of the assembled runtime by importing only the leaf sub-exports [`@mico/coding-agent/knowledge`](../packages/coding-agent/src/knowledge.ts) and [`@mico/coding-agent/sandbox`](../packages/coding-agent/src/sandbox.ts), alongside `@mico/protocol` (and `@mico/ai-providers` types where needed). Session composition in `src/main/ai/session/` wires `@mico/coding-agent`, and `src/main/ai/models/` imports its model selection contract from `@mico/coding-agent`. Within the packages, [execution primitives](../packages/agent-core/src/execution/), [Code Mode ports](../packages/code-mode/src/ports/), and [coding-agent leaf ports](../packages/coding-agent/src/ports/) stay independent of the upper layers that consume them.
 
 ## Review an Interface
 

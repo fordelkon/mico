@@ -53,10 +53,9 @@ Retain public API, protocol, config, migration, storage, security, platform, def
 | Need | Helper | Scope |
 | --- | --- | --- |
 | Scripted streams and errors | [`createFauxChatProvider`](../packages/ai-providers/src/faux-provider.ts) | Import from `@mico/ai-providers/testing`. |
-| Kernel and selected plugins | [`createKernelTestHarness`](../packages/coding-agent/src/testing.ts) | Import from `@mico/coding-agent/testing`. It exercises selected plugins through `createSession`. |
-| Assembled runtime and eval | [`createTestHarness`](../packages/agent-runtime/src/testing.ts) | Import from `@mico/agent-runtime/testing` or its re-export in `@mico/eval`. It calls `createAgentSession`. |
+| Coding agent runtime and eval | [`createTestHarness`](../packages/coding-agent/src/testing.ts) | Import from `@mico/coding-agent/testing` or its re-export in `@mico/eval`. It calls `createAgentSession`. |
 
-Both helpers use a scripted provider in a temporary workspace and auto-approve requests by default. For denial tests, pass `policy: 'deny-all'` to the kernel helper or `policy: { approval: 'deny-all' }` to the runtime helper. Await `cleanup()` even on failure.
+`createTestHarness` uses a scripted provider in a temporary workspace and auto-approves requests by default. For denial tests, pass `policy: { approval: 'deny-all' }`. Await `cleanup()` even on failure.
 
 ## Choose the Owning Boundary
 
@@ -64,7 +63,7 @@ Both helpers use a scripted provider in a temporary workspace and auto-approve r
 - E2E owns critical user journeys and cross-process integration, faking only external boundaries ([tests/e2e/README.md](../tests/e2e/README.md)).
 - Use focused runs during iteration. Finish with the required project checks. Scripts and workflows own commands and CI routing.
 
-Separate runtime, persistence and evaluation risks. [RunCode tests](../packages/agent-runtime/tests/tools/code-mode/run-code-tool.test.ts) exercise approval replay, nested calls and store commits. [Orchestration tests](../packages/agent-runtime/tests/agents/orchestration/orchestration.test.ts) and [budget tests](../packages/agent-runtime/tests/agents/orchestration/budget-and-compaction.test.ts) cover delegation, wrap-up and waiting. Cross-restart assertions belong in the [SQLite repository tests](../src/main/ai/session/stores/). [Code Mode](../packages/eval/src/code-mode.test.ts) and [multi-agent](../packages/eval/src/multi-agent.test.ts) evaluations exercise combined scenarios.
+Separate runtime, persistence and evaluation risks. [RunCode tests](../packages/coding-agent/src/tools/code-mode/run-code-tool.test.ts) exercise approval replay, nested calls and store commits. [Orchestration tests](../packages/coding-agent/src/agents/orchestration/orchestration.test.ts) and [budget tests](../packages/coding-agent/src/agents/orchestration/budget-and-compaction.test.ts) cover delegation, wrap-up and waiting. Cross-restart assertions belong in the [SQLite repository tests](../src/main/ai/session/stores/). [Code Mode](../packages/eval/src/code-mode.test.ts) and [multi-agent](../packages/eval/src/multi-agent.test.ts) evaluations exercise combined scenarios.
 
 ### Which layer would catch the regression?
 
@@ -72,7 +71,7 @@ Separate runtime, persistence and evaluation risks. [RunCode tests](../packages/
 | --- | --- | --- |
 | Static checks | Invalid imports, disabled tests, unsafe test setup | [Lint rules](../tools/oxlint/anti-slop) and the architecture checks. A second inventory of names adds little. |
 | Bounded protocol model | A rare ordering admits a second owner, loses a result or leaves a waiter stuck | [TLA+ models](architecture/evaluation-and-verification.md#formal-verification-tla) with explicit bounds and fairness assumptions. Check a broken transition in a disposable copy to see whether the property rejects it. |
-| Module or component | Wrong classification, ordering, focus or keyboard interaction | [Registry tests](../packages/plugin-governance/src/tools/registry.test.ts) check the result and trace from one call. [NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx) owns step, clamp, repeat and reset. A renderer re-export adds no new behavior. |
+| Module or component | Wrong classification, ordering, focus or keyboard interaction | [Registry tests](../packages/coding-agent/src/tools/registry.test.ts) check the result and trace from one call. [NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx) owns step, clamp, repeat and reset. A renderer re-export adds no new behavior. |
 | Storage or process integration | A correct protocol is implemented with the wrong SQL predicate, transaction boundary or transport event | Keep [lease epochs](../src/main/data/mvcc.test.ts) separate from [checkpoint admission and replay](../src/main/ai/session/sqlite-session-store.test.ts). Exercise catalog invalidation over [real stdio](../src/main/ai/mcp/servers.test.ts). |
 | Desktop journey | A working feature fails across IPC, window ownership or relaunch | [Electron scenarios](../tests/e2e/README.md) cover visible outcomes. Renderer tests still own local interactions such as [row click targets](../src/renderer/components/settings/settings-controls.test.tsx). |
 | Evaluation | Retrieval loses a relevant tool at scale or the agent chooses the wrong action across steps | Use [offline probes](architecture/evaluation-and-verification.md#offline-context-evaluation) for deterministic fixtures. Live model choices require a separate, billable run. |
@@ -104,7 +103,7 @@ Missing evidence blocks deletion. In one batch, relocate retained regressions, c
 | Deterministic waiting | `anti-slop/no-sleep-in-tests` — sleep helpers, member timers, `waitFor` timeouts |
 | Vitest hygiene | `vitest/no-focused-tests`, `no-disabled-tests`, `no-identical-title`, `no-commented-out-tests`, `expect-expect`, `no-conditional-expect`, `no-test-prefixes`, `valid-title` |
 
-[Lint rules](../tools/oxlint/anti-slop) check syntax. Review test value, fidelity of fakes, timer coverage and stub types. Colocate shared helpers with the [tools](../packages/agent-runtime/tests/tools/test-helpers.ts), [runtime](../packages/agent-runtime/src/runtime/test-helpers.ts) or [provider tests](../packages/ai-providers/src/__tests__/test-helpers.ts) they serve. Avoid per-caller switches.
+[Lint rules](../tools/oxlint/anti-slop) check syntax. Review test value, fidelity of fakes, timer coverage and stub types. Colocate shared helpers with the [coding-agent](../packages/coding-agent/src/test-helpers.ts), [runtime](../packages/coding-agent/src/runtime/test-helpers.ts), [tool registry](../packages/coding-agent/src/tools/registry-test-helper.ts) or [provider tests](../packages/ai-providers/src/__tests__/test-helpers.ts) they serve. Avoid per-caller switches.
 
 ## Memory search benchmark
 
@@ -112,27 +111,22 @@ Run `pnpm exec vitest bench --run src/main/ai/memory/memories.bench.ts` to measu
 
 ## Coverage Gate
 
-The [root scripts](../package.json) run application coverage first with `pnpm test:coverage`, then check the twelve workspace packages separately with workspace concurrency set to one. The [CI matrix](../.github/workflows/ci.yml) runs five jobs in parallel. Protocol, the assembled runtime, all five plugins and eval run as part of the app job in CI and have separate checks locally.
+The [root scripts](../package.json) run application coverage first with `pnpm test:coverage`, then check the seven workspace packages separately with workspace concurrency set to one. The [CI matrix](../.github/workflows/ci.yml) runs five jobs in parallel. Protocol, Code Mode and eval run as part of the app job in CI and have separate checks locally.
 
 | Report and configuration | Command | CI job |
 | --- | --- | --- |
 | [Application](../vitest.config.mts) | `pnpm test:coverage:app` | `app` |
 | [Agent core](../packages/agent-core/vitest.config.ts) | `pnpm --filter @mico/agent-core test:coverage` | `agent-core` |
-| [Agent kernel](../packages/coding-agent/vitest.config.ts) | `pnpm --filter @mico/coding-agent test:coverage` | `coding-agent` |
-| [Assembled runtime](../packages/agent-runtime/vitest.config.ts) | `pnpm --filter @mico/agent-runtime test:coverage` | No separate job |
-| [Governance](../packages/plugin-governance/vitest.config.ts) | `pnpm --filter @mico/plugin-governance test:coverage` | No separate job |
-| [Code Mode](../packages/plugin-code-mode/vitest.config.ts) | `pnpm --filter @mico/plugin-code-mode test:coverage` | No separate job |
-| [Context](../packages/plugin-context/vitest.config.ts) | `pnpm --filter @mico/plugin-context test:coverage` | No separate job |
-| [Knowledge](../packages/plugin-knowledge/vitest.config.ts) | `pnpm --filter @mico/plugin-knowledge test:coverage` | No separate job |
-| [Subagents](../packages/plugin-subagents/vitest.config.ts) | `pnpm --filter @mico/plugin-subagents test:coverage` | No separate job |
+| [Code Mode](../packages/code-mode/vitest.config.ts) | `pnpm --filter @mico/code-mode test:coverage` | No separate job |
+| [Coding agent](../packages/coding-agent/vitest.config.ts) | `pnpm --filter @mico/coding-agent test:coverage` | `coding-agent` |
 | [UI](../packages/ui/vitest.config.ts) | `pnpm --filter @mico/ui test:coverage` | `ui` |
 | [Providers](../packages/ai-providers/vitest.config.ts) | `pnpm --filter @mico/ai-providers test:coverage` | `providers` |
 | [Protocol](../packages/protocol/vitest.config.ts) | `pnpm --filter @mico/protocol test:coverage` | No separate job |
 | [Evaluation](../packages/eval/vitest.config.ts) | `pnpm --filter @mico/eval test:coverage` | No separate job |
 
-The root report includes main, renderer, shared, protocol, agent core, kernel, runtime, all five plugins and evaluation sources. The main test project also executes preload and script tests, but those sources fall outside the root coverage include list. `pnpm test` runs the root projects followed by UI and provider unit tests. The CI UI job also runs `pnpm --filter @mico/ui test:browser` in Chromium.
+The root report includes main, renderer, shared, protocol, agent core, Code Mode, coding agent and evaluation sources. The main test project also executes preload and script tests, but those sources fall outside the root coverage include list. `pnpm test` runs the root projects followed by UI and provider unit tests. The CI UI job also runs `pnpm --filter @mico/ui test:browser` in Chromium.
 
-Read each report separately because scopes overlap. The root and packages configured for HTML and JSON summaries write `coverage/index.html` and `coverage/coverage-summary.json` under their own directories. CI uploads reports for successful jobs. The root, the four standalone CI packages and `@mico/agent-runtime` set statement, branch, function and line thresholds. Protocol, eval and the five plugins have no separate thresholds. Keep untested files in scope and raise lower baselines through behavioral coverage.
+Read each report separately because scopes overlap. The root and packages configured for HTML and JSON summaries write `coverage/index.html` and `coverage/coverage-summary.json` under their own directories. CI uploads reports for successful jobs. The root and the four standalone CI packages (`@mico/agent-core`, `@mico/coding-agent`, `@mico/ui` and `@mico/ai-providers`) set statement, branch, function and line thresholds. Protocol, Code Mode and eval have no separate thresholds. Keep untested files in scope and raise lower baselines through behavioral coverage.
 
 ## Verify the Changed Contract
 

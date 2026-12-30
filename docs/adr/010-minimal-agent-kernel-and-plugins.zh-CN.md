@@ -2,8 +2,10 @@
 
 [English](010-minimal-agent-kernel-and-plugins.md) · [分层架构](../architecture/layered-harness.zh-CN.md)
 
-- 状态：已采纳
+- 状态：已被 [ADR-011](011-unified-coding-agent-and-code-mode.zh-CN.md) 取代
 - 日期：2026-12-30
+
+> **已被取代：** [ADR-011](011-unified-coding-agent-and-code-mode.zh-CN.md) 保留了 ADR-010 对 L0–L1 基础层的净化（`@mico/protocol` 类型归属、在 Electron 之下禁止 `ai`/`@ai-sdk/*`、零第三方运行时依赖的 `@mico/agent-core`），同时将 5 个平级 `@mico/plugin-*` 包、`@mico/agent-runtime` 与未被生产调用的 `KernelAgentSession` 收敛为 7 包架构：独立的 `@mico/code-mode` 严格位于单一内聚的 `@mico/coding-agent` 之下。下文保留原始决策历史。
 
 ## 背景
 
@@ -13,7 +15,7 @@
 
 1. **净化 L0–L1 基础层**：在 `@mico/protocol` 中自有定义 `ProviderStreamChunk`、`AgentStreamChunk`、`TurnStreamChunk`、`ProviderMetadata`、`canonicalizeJson`、`PROJECT_SKILL_ROOT_SPECS`、`IfcTaintFlags`、`EgressProxyDecision` 与 `CallMcpToolOutputSchema`；通过 `architecture/process-imports` 在 Electron 宿主之下的所有工作区包中禁止引入 `ai` 与 `@ai-sdk/*`；移除 `@mico/agent-core` 的第三方运行时依赖（`zod`、`ai`），并新增面向开发者的 `runAgent()`、`createToolExecutor()` 与 `generateText()`。
 2. **将 `@mico/coding-agent` 收敛为唯一的 6 概念纯净极简内核**（86 个生产文件 / 约 2.36 万行代码）：
-   - 物理持有经验证的纯净内核闭包（`packages/coding-agent/src/`）：`createSession` / `KernelAgentSession`、7 方法 `KernelSessionStore`（内存/JSONL + 桌面 SQLite 适配器 [`createSqliteKernelSessionStore`](../../src/main/ai/session/kernel-adapter.ts)）、`defineTool` / `KernelToolRegistry`、单调衰减 `PolicyGate`、Ring-1 前缀不可变 `KernelContextPipeline`、`AgentPlugin` / `defineStateKey`、核心工作区工具（`Read`、`Write`、`Edit`、`Glob`、`Grep`、基础 `Bash`）、通过 `@mico/coding-agent/primitives` 导出的共享无重依赖原语（`path-policy`、`secret-redactor`、`hybrid-bm25`、`outline`、`snapshot`、`context-estimator`、`compaction`、`file-content-tracker`、`file-mutation-queue`、`file-activity`、`syntax-check`、`tools/execution/{batch,compose,interceptors}`、`extensions/{runner,step-projection}`、`schema-to-ts`、`pausable-clock`）、`@mico/coding-agent/testing`（`createKernelTestHarness`），以及内核 TLA+ 模型（`DurableJournal`、`FileMutationQueue`、`SessionTree`、`ToolBatchWindow`）。
+   - 物理持有经验证的纯净内核闭包（`packages/coding-agent/src/`）：`createSession` / `KernelAgentSession`、7 方法 `KernelSessionStore`（内存/JSONL + 桌面 SQLite 适配器 `createSqliteKernelSessionStore`，位于历史路径 `src/main/ai/session/kernel-adapter.ts`）、`defineTool` / `KernelToolRegistry`、单调衰减 `PolicyGate`、Ring-1 前缀不可变 `KernelContextPipeline`、`AgentPlugin` / `defineStateKey`、核心工作区工具（`Read`、`Write`、`Edit`、`Glob`、`Grep`、基础 `Bash`）、通过 `@mico/coding-agent/primitives` 导出的共享无重依赖原语（`path-policy`、`secret-redactor`、`hybrid-bm25`、`outline`、`snapshot`、`context-estimator`、`compaction`、`file-content-tracker`、`file-mutation-queue`、`file-activity`、`syntax-check`、`tools/execution/{batch,compose,interceptors}`、`extensions/{runner,step-projection}`、`schema-to-ts`、`pausable-clock`）、`@mico/coding-agent/testing`（`createKernelTestHarness`），以及内核 TLA+ 模型（`DurableJournal`、`FileMutationQueue`、`SessionTree`、`ToolBatchWindow`）。
    - 严格保证**零 `quickjs-emscripten`、零 `@microsoft/mxc-sdk`、零 `yaml`、零 `@mico/plugin-*`、零 `@mico/agent-runtime`** 依赖。
 3. **5 个物理 `@mico/plugin-*` 工作区包完全持有各自领域实现与专属重依赖**（每个插件仅依赖 `@mico/coding-agent`、`@mico/agent-core`、`@mico/ai-providers`、`@mico/protocol`——**零跨插件依赖、零 `@mico/agent-runtime` 依赖**）：
    - `@mico/plugin-governance`（46 个生产文件 / 约 1.84 万行代码，独占 `@microsoft/mxc-sdk`）：`ToolRegistry`、`policy/*`（含 `auto-classifier`）、`shell/*` 语法/意图分析器、`egress-proxy`、`sandbox-posture`、OS 沙箱（`bwrap`、`seatbelt`、`mxc`、工具链发现）与 `createGovernancePlugin`。
@@ -40,4 +42,6 @@
 
 ## 证据路径
 
-[`@mico/coding-agent`](../../packages/coding-agent/src/index.ts) · [`@mico/plugin-governance`](../../packages/plugin-governance/src/index.ts) · [`@mico/plugin-code-mode`](../../packages/plugin-code-mode/src/index.ts) · [`@mico/plugin-subagents`](../../packages/plugin-subagents/src/index.ts) · [`@mico/plugin-knowledge`](../../packages/plugin-knowledge/src/index.ts) · [`@mico/plugin-context`](../../packages/plugin-context/src/index.ts) · [`@mico/agent-runtime`](../../packages/agent-runtime/src/index.ts) · [`bridges/index.ts`](../../packages/agent-runtime/src/bridges/index.ts) · [`kernel-adapter.ts`](../../src/main/ai/session/kernel-adapter.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
+[`@mico/coding-agent`](../../packages/coding-agent/src/index.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
+
+[ADR-011](011-unified-coding-agent-and-code-mode.zh-CN.md) 中已移除的历史路径：`packages/plugin-governance/src/index.ts`、`packages/plugin-code-mode/src/index.ts`、`packages/plugin-subagents/src/index.ts`、`packages/plugin-knowledge/src/index.ts`、`packages/plugin-context/src/index.ts`、`packages/agent-runtime/src/index.ts`、`packages/agent-runtime/src/bridges/index.ts`、`src/main/ai/session/kernel-adapter.ts`。

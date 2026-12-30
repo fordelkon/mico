@@ -2,8 +2,10 @@
 
 [简体中文](010-minimal-agent-kernel-and-plugins.zh-CN.md) · [Layered harness](../architecture/layered-harness.md)
 
-- Status: Accepted
+- Status: Superseded by [ADR-011](011-unified-coding-agent-and-code-mode.md)
 - Date: 2026-12-30
+
+> **Superseded:** [ADR-011](011-unified-coding-agent-and-code-mode.md) retains ADR-010's L0–L1 foundation purification (`@mico/protocol`, banning `ai`/`@ai-sdk/*` below Electron, zero-third-party `@mico/agent-core`) while replacing the five peer `@mico/plugin-*` packages, `@mico/agent-runtime`, and the unused `KernelAgentSession` harness with a 7-package architecture: standalone `@mico/code-mode` strictly below a single cohesive `@mico/coding-agent`. The original record below is preserved as history.
 
 ## Context
 
@@ -13,7 +15,7 @@ Over time, `@mico/coding-agent` accumulated ~100k prod LoC and 180+ root exports
 
 1. **Purify L0–L1 foundations**: Own `ProviderStreamChunk`, `AgentStreamChunk`, `TurnStreamChunk`, `ProviderMetadata`, `canonicalizeJson`, `PROJECT_SKILL_ROOT_SPECS`, `IfcTaintFlags`, `EgressProxyDecision`, and `CallMcpToolOutputSchema` inside `@mico/protocol`; forbid `ai` and `@ai-sdk/*` across all workspace packages below the Electron host via `architecture/process-imports`; remove third-party runtime dependencies (`zod`, `ai`) from `@mico/agent-core` and add ergonomic `runAgent()`, `createToolExecutor()`, and `generateText()`.
 2. **Converge `@mico/coding-agent` into the single pure 6-concept minimal kernel** (86 prod files / ~23.6k LoC):
-   - Physically owns the minimal kernel closure (`packages/coding-agent/src/`): `createSession` / `KernelAgentSession`, 7-method `KernelSessionStore` (memory/JSONL + desktop SQLite adapter [`createSqliteKernelSessionStore`](../../src/main/ai/session/kernel-adapter.ts)), `defineTool` / `KernelToolRegistry`, monotone `PolicyGate`, Ring-1 prefix-immutable `KernelContextPipeline`, `AgentPlugin` / `defineStateKey`, core workspace tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, unsandboxed `Bash`), shared leaf primitives exported via `@mico/coding-agent/primitives` (`path-policy`, `secret-redactor`, `hybrid-bm25`, `outline`, `snapshot`, `context-estimator`, `compaction`, `file-content-tracker`, `file-mutation-queue`, `file-activity`, `syntax-check`, `tools/execution/{batch,compose,interceptors}`, `extensions/{runner,step-projection}`, `schema-to-ts`, `pausable-clock`), `@mico/coding-agent/testing` (`createKernelTestHarness`), and kernel TLA+ models (`DurableJournal`, `FileMutationQueue`, `SessionTree`, `ToolBatchWindow`).
+   - Physically owns the minimal kernel closure (`packages/coding-agent/src/`): `createSession` / `KernelAgentSession`, 7-method `KernelSessionStore` (memory/JSONL + desktop SQLite adapter `createSqliteKernelSessionStore` in historical `src/main/ai/session/kernel-adapter.ts`), `defineTool` / `KernelToolRegistry`, monotone `PolicyGate`, Ring-1 prefix-immutable `KernelContextPipeline`, `AgentPlugin` / `defineStateKey`, core workspace tools (`Read`, `Write`, `Edit`, `Glob`, `Grep`, unsandboxed `Bash`), shared leaf primitives exported via `@mico/coding-agent/primitives` (`path-policy`, `secret-redactor`, `hybrid-bm25`, `outline`, `snapshot`, `context-estimator`, `compaction`, `file-content-tracker`, `file-mutation-queue`, `file-activity`, `syntax-check`, `tools/execution/{batch,compose,interceptors}`, `extensions/{runner,step-projection}`, `schema-to-ts`, `pausable-clock`), `@mico/coding-agent/testing` (`createKernelTestHarness`), and kernel TLA+ models (`DurableJournal`, `FileMutationQueue`, `SessionTree`, `ToolBatchWindow`).
    - Strictly **zero `quickjs-emscripten`, zero `@microsoft/mxc-sdk`, zero `yaml`, zero `@mico/plugin-*`, and zero `@mico/agent-runtime`** dependencies.
 3. **Physically own 100% of domain implementations and heavy dependencies in five `@mico/plugin-*` workspace packages** (each depends ONLY on `@mico/coding-agent`, `@mico/agent-core`, `@mico/ai-providers`, `@mico/protocol` — ZERO cross-plugin imports and ZERO `@mico/agent-runtime` imports):
    - `@mico/plugin-governance` (46 prod files / ~18.4k LoC, owns `@microsoft/mxc-sdk`): `ToolRegistry`, `policy/*` (incl. `auto-classifier`), `shell/*` AST analyzers, `egress-proxy`, `sandbox-posture`, OS sandboxes (`bwrap`, `seatbelt`, `mxc`, toolchains), and `createGovernancePlugin`.
@@ -40,4 +42,6 @@ Over time, `@mico/coding-agent` accumulated ~100k prod LoC and 180+ root exports
 
 ## Evidence paths
 
-[`@mico/coding-agent`](../../packages/coding-agent/src/index.ts) · [`@mico/plugin-governance`](../../packages/plugin-governance/src/index.ts) · [`@mico/plugin-code-mode`](../../packages/plugin-code-mode/src/index.ts) · [`@mico/plugin-subagents`](../../packages/plugin-subagents/src/index.ts) · [`@mico/plugin-knowledge`](../../packages/plugin-knowledge/src/index.ts) · [`@mico/plugin-context`](../../packages/plugin-context/src/index.ts) · [`@mico/agent-runtime`](../../packages/agent-runtime/src/index.ts) · [`bridges/index.ts`](../../packages/agent-runtime/src/bridges/index.ts) · [`kernel-adapter.ts`](../../src/main/ai/session/kernel-adapter.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
+[`@mico/coding-agent`](../../packages/coding-agent/src/index.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
+
+Historical paths removed in [ADR-011](011-unified-coding-agent-and-code-mode.md): `packages/plugin-governance/src/index.ts`, `packages/plugin-code-mode/src/index.ts`, `packages/plugin-subagents/src/index.ts`, `packages/plugin-knowledge/src/index.ts`, `packages/plugin-context/src/index.ts`, `packages/agent-runtime/src/index.ts`, `packages/agent-runtime/src/bridges/index.ts`, `src/main/ai/session/kernel-adapter.ts`.

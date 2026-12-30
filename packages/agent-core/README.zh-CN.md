@@ -2,7 +2,7 @@
 
 [English](README.md) · [代码导览](../../docs/architecture/layered-harness.zh-CN.md#代码导览) · [交互式架构浏览器](../../docs/diagrams/harness-explorer.html)
 
-模型循环与有界文本生成共用[执行契约](src/execution/contracts.ts)、重试和遥测。两者都通过 [ChatProvider](../ai-providers/README.zh-CN.md) 调用模型，无需 Node 内置模块。[内核](../coding-agent/README.zh-CN.md)和[完整运行时](../agent-runtime/README.zh-CN.md)各自提供工具注册表和日志。
+模型循环与有界文本生成共用[执行契约](src/execution/contracts.ts)、重试和遥测。两者都通过 [ChatProvider](../ai-providers/README.zh-CN.md) 调用模型，无需 Node 内置模块。[编程代理框架](../coding-agent/README.zh-CN.md)提供自身的工具注册表、会话运行时和日志。
 
 ## 入口选型
 
