@@ -7,7 +7,7 @@ import type {
   DiscoverableProviderId,
   JsonObject,
   ProviderContinuation
-} from '../contracts'
+} from '../provider/contracts'
 
 type TransformMessagesOptions = {
   targetProvider: DiscoverableProviderId

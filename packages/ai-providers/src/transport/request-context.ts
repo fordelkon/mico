@@ -1,4 +1,4 @@
-import type { JsonObject } from '../contracts'
+import type { JsonObject } from '../provider/contracts'
 
 type OpenAIRequestHeadersInput = {
   apiKey?: string

@@ -1,4 +1,4 @@
-import type { ProviderMetadata, ProviderStreamChunk } from '../contracts'
+import type { ProviderMetadata, ProviderStreamChunk } from '../provider/contracts'
 
 import { createReasoningChunkEmitter } from './parts'
 import { createTextChunkEmitter } from './text-chunks'

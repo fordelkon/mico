@@ -16,7 +16,7 @@ import {
   type ChatProviderStreamInput,
   type ProviderPerformanceMetrics,
   type ProviderStreamPart
-} from '../contracts'
+} from '../provider/contracts'
 import { ProviderError } from '../transport/provider-error'
 import { collectProtocol, readTool } from './test-helpers'
 

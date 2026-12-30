@@ -4,7 +4,11 @@ import {
   safeProviderFetch,
   throwNormalizedTransportError
 } from './transport/provider-error'
-import type { DiscoveredModel, ModelDiscoveryDependencies, ModelDiscoveryInput } from './contracts'
+import type {
+  DiscoveredModel,
+  ModelDiscoveryDependencies,
+  ModelDiscoveryInput
+} from './provider/contracts'
 
 function normalizeModels(candidates: ModelCandidate[]): DiscoveredModel[] {
   const seen = new Set<string>()

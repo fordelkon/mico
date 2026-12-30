@@ -1,5 +1,5 @@
-import type { ThinkingSelection } from '../contracts'
-import { isOptimisticThinkingEffort } from '../thinking-preferences'
+import type { ThinkingSelection } from '../provider/contracts'
+import { isOptimisticThinkingEffort } from '../provider/thinking-preferences'
 import {
   inspectParameterRejection,
   type OptionalRequestFeature,

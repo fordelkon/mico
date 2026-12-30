@@ -10,15 +10,15 @@ import type {
   ProviderFinishReason,
   ProviderStreamPart,
   ProviderUsage
-} from '../contracts'
-import { providerFinish } from '../contracts'
+} from '../provider/contracts'
+import { providerFinish } from '../provider/contracts'
 import { clampPromptCacheKey } from '../replay/identifiers'
 import { parseEvent } from '../streaming/event-parse'
 import { createStreamSequencer } from '../streaming/sequencer'
 import { parseSse } from '../streaming/sse'
 import { createTaggedThinkingExtractor } from '../streaming/tagged-thinking'
 import { createToolCallAssembler } from '../streaming/tool-calls'
-import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
+import { getOptimisticThinkingCapabilities } from '../provider/thinking-preferences'
 import {
   assertProviderResponse,
   ProviderError,

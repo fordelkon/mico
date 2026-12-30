@@ -14,7 +14,7 @@ import {
   type ModelPricingMetadata,
   THINKING_EFFORTS,
   type ThinkingEffort
-} from './contracts'
+} from './provider/contracts'
 import {
   normalizeAnthropicToolCallId,
   normalizeOpenAIResponsesToolCallId,

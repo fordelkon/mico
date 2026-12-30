@@ -4,7 +4,7 @@ import {
   type ChatProviderConfiguration,
   type ChatProviderDependencies,
   type ProviderStreamPart
-} from './contracts'
+} from './provider/contracts'
 import {
   ProviderError,
   safeProviderFetch,

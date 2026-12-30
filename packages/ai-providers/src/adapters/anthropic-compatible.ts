@@ -14,15 +14,15 @@ import type {
   ProviderStreamPart,
   ProviderUsage,
   ThinkingSelection
-} from '../contracts'
-import { providerFinish } from '../contracts'
+} from '../provider/contracts'
+import { providerFinish } from '../provider/contracts'
 import { clampPromptCacheKey } from '../replay/identifiers'
 import { safeParseJsonObject } from '../replay/transform-messages'
 import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
 import { createTextChunkEmitter } from '../streaming/text-chunks'
 import { createToolCallAssembler } from '../streaming/tool-calls'
-import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
+import { getOptimisticThinkingCapabilities } from '../provider/thinking-preferences'
 import {
   assertProviderResponse,
   ProviderError,

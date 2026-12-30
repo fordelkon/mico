@@ -4,7 +4,7 @@ import type {
   ChatProviderDependencies,
   ProviderPerformanceMetrics,
   ProviderTestResult
-} from './contracts'
+} from './provider/contracts'
 import { createChatProvider } from './create-provider'
 
 type ProviderTestDependencies = Partial<ChatProviderDependencies> & {

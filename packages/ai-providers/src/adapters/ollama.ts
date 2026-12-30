@@ -11,8 +11,8 @@ import type {
   ProviderStreamPart,
   ProviderUsage,
   ThinkingSelection
-} from '../contracts'
-import { providerFinish } from '../contracts'
+} from '../provider/contracts'
+import { providerFinish } from '../provider/contracts'
 import {
   assertProviderResponse,
   ProviderError,
@@ -21,7 +21,7 @@ import {
 import { parseNdjson } from '../streaming/ndjson'
 import { createStreamSequencer } from '../streaming/sequencer'
 import { createToolCallAssembler } from '../streaming/tool-calls'
-import { getOptimisticThinkingCapabilities } from '../thinking-preferences'
+import { getOptimisticThinkingCapabilities } from '../provider/thinking-preferences'
 import { safeParseJsonObject } from '../replay/transform-messages'
 import { applyExtraBody, mergeHeaderRecords } from '../transport/request-context'
 import { getNativeApiUrl } from '../transport/url'

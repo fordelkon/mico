@@ -14,7 +14,7 @@ import {
   type ProviderStreamChunk,
   type ProviderStreamPart,
   type ProviderUsage
-} from './contracts'
+} from './provider/contracts'
 import { transformMessages } from './replay/transform-messages'
 import { ProviderError } from './transport/provider-error'
 

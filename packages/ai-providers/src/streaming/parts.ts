@@ -1,4 +1,4 @@
-import type { ProviderMetadata, ProviderStreamChunk } from '../contracts'
+import type { ProviderMetadata, ProviderStreamChunk } from '../provider/contracts'
 
 type ReasoningChunkEmitter = {
   emitDelta: (delta: string, providerMetadata?: ProviderMetadata) => ProviderStreamChunk[]

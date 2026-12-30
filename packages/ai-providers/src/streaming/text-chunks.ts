@@ -1,4 +1,4 @@
-import type { ProviderStreamChunk } from '../contracts'
+import type { ProviderStreamChunk } from '../provider/contracts'
 
 type TextChunkEmitter = {
   emitDelta: (delta: string) => ProviderStreamChunk[]

@@ -1,6 +1,6 @@
 import * as z from 'zod'
 
-import type { JsonObject, JsonValue, ProviderStreamChunk } from '../contracts'
+import type { JsonObject, JsonValue, ProviderStreamChunk } from '../provider/contracts'
 
 const ToolArgumentsSchema = z.record(z.string(), z.json())
 
