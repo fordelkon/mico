@@ -1,4 +1,4 @@
-import type { SessionSensitivityTier } from '../ports'
+import type { SessionSensitivityTier } from '../ports/session-taint'
 import type { ToolOperation } from '@mico/coding-agent/primitives'
 import { isNetworkContained, type SandboxPosture } from '../sandbox/sandbox-posture'
 

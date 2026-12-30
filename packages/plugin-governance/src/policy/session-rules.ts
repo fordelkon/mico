@@ -11,7 +11,7 @@ import type {
 } from '@mico/protocol'
 import * as z from 'zod'
 
-import type { ApprovalGrantStorePort } from '../ports'
+import type { ApprovalGrantStorePort } from '../ports/approval-grants'
 import {
   type ToolOperation,
   isProtectedWorkspaceFileName,

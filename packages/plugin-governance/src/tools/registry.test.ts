@@ -13,7 +13,7 @@ import {
   type ToolApprovalRequest,
   type ToolPermissionOptions
 } from '../policy'
-import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../ports'
+import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../ports/approval-grants'
 import type { SandboxPosture } from '../sandbox/sandbox-posture'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { ToolRegistry } from './registry'

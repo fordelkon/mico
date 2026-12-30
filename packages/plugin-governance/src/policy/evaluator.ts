@@ -12,7 +12,7 @@ import type {
   CreateApprovalGrantPortInput,
   FindApprovalGrantPortInput,
   StoredApprovalGrant
-} from '../ports'
+} from '../ports/approval-grants'
 import {
   type ToolOperation,
   resolveWorkspacePath,

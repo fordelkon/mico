@@ -1,35 +1,4 @@
-import type {
-  ApprovalGrantMatcherKind,
-  ApprovalGrantScope,
-  ApprovalMode,
-  CommandIntent,
-  OsSandboxBackend,
-  PermissionSessionRule
-} from '@mico/protocol'
-
-type SessionSensitivityTier = 'none' | 'workspace_source' | 'sensitive_secret'
-
-interface StoredSessionTaint {
-  readonly privateDataRead: boolean
-  readonly untrustedExternalIngested: boolean
-  readonly sensitivityTier?: SessionSensitivityTier
-  readonly taintedTurnId?: string | null
-  readonly declassifiedAtTx?: number | null
-}
-
-interface StoredSessionTaintUpdate {
-  readonly privateDataRead?: boolean
-  readonly untrustedExternalIngested?: boolean
-  readonly sensitivityTier?: SessionSensitivityTier
-  readonly taintedTurnId?: string | null
-  readonly declassifiedAtTx?: number | null
-}
-
-interface DeclassifySessionTaintPortOptions {
-  readonly txId?: number
-  readonly actor?: string
-  readonly now?: number
-}
+import type { ApprovalGrantMatcherKind, ApprovalGrantScope } from '@mico/protocol'
 
 interface StoredApprovalGrant {
   readonly id: string
@@ -124,42 +93,11 @@ interface ApprovalGrantStorePort {
   ): number | Promise<number>
 }
 
-type SessionAuthorizationDecisionKind =
-  | 'auto_approved'
-  | 'user_approved'
-  | 'user_modified'
-  | 'session_rule_approved'
-  | 'user_denied'
-  | 'policy_blocked'
-  | 'approval_expired'
-  | 'approval_cancelled'
-
-interface SessionAuthorizationAuditRecord {
-  readonly toolCallId: string
-  readonly toolName: string
-  readonly argsSha256: string
-  readonly decision: SessionAuthorizationDecisionKind
-  readonly reason: string
-  readonly intent?: CommandIntent
-  readonly sandboxMode?: OsSandboxBackend
-  readonly approvalMode?: ApprovalMode
-  readonly grantId?: string
-  readonly ruleScope?: PermissionSessionRule
-  readonly modifiedArgsSha256?: string
-  readonly feedback?: string
-}
-
 export type {
   ApprovalGrantStorePort,
   CreateApprovalGrantPortInput,
-  DeclassifySessionTaintPortOptions,
   FindApprovalGrantPortInput,
   ListApprovalGrantsPortOptions,
   RevokeAllApprovalGrantsPortInput,
-  SessionAuthorizationAuditRecord,
-  SessionAuthorizationDecisionKind,
-  SessionSensitivityTier,
-  StoredApprovalGrant,
-  StoredSessionTaint,
-  StoredSessionTaintUpdate
+  StoredApprovalGrant
 }

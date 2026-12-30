@@ -7,7 +7,11 @@ import type {
   ToolPermissionData
 } from '@mico/protocol'
 
-import type { ApprovalGrantStorePort } from '../ports'
+import type { ApprovalGrantStorePort } from '../ports/approval-grants'
+import type {
+  SessionAuthorizationAuditRecord,
+  SessionAuthorizationDecisionKind
+} from '../ports/authorization-audit'
 import {
   type ActiveBashSandbox,
   type ToolInput,
@@ -65,29 +69,11 @@ type ToolApprovalDecision =
 
 type ToolApprovalOutcome = boolean | ToolApprovalDecision
 
-type AuthorizationDecisionKind =
-  | 'auto_approved'
-  | 'user_approved'
-  | 'user_modified'
-  | 'session_rule_approved'
-  | 'user_denied'
-  | 'policy_blocked'
-  | 'approval_expired'
-  | 'approval_cancelled'
+type AuthorizationDecisionKind = SessionAuthorizationDecisionKind
 
+/** The evaluator fills optional fields before handing the read-only record to the host. */
 type AuthorizationAuditRecord = {
-  toolCallId: string
-  toolName: string
-  argsSha256: string
-  decision: AuthorizationDecisionKind
-  reason: string
-  intent?: CommandIntent
-  sandboxMode?: ActiveBashSandbox
-  approvalMode?: ApprovalMode
-  grantId?: string
-  ruleScope?: PermissionSessionRule
-  modifiedArgsSha256?: string
-  feedback?: string
+  -readonly [Field in keyof SessionAuthorizationAuditRecord]: SessionAuthorizationAuditRecord[Field]
 }
 
 type ToolAuthorizationResult = {
