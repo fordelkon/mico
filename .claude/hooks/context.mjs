@@ -43,9 +43,10 @@ if (['Read', 'Edit', 'Write'].includes(input.tool_name) && typeof filePath === '
       documents.push('docs/testing.md')
     }
     if (relative.endsWith('.css')) documents.push('docs/styling.md')
-    const owner = /^packages\/(ui|ai-providers|agent-core|coding-agent|protocol|eval)\/src\//.exec(
-      relative
-    )?.[1]
+    const owner =
+      /^packages\/(ui|ai-providers|agent-core|coding-agent|plugin-governance|plugin-code-mode|plugin-context|plugin-knowledge|plugin-subagents|agent-runtime|protocol|eval)\/src\//.exec(
+        relative
+      )?.[1]
     if (owner) documents.push(`packages/${owner}/README.md`)
     if (relative.startsWith('scripts/eval/')) documents.push('packages/eval/README.md')
     if (relative.startsWith('tests/e2e/')) documents.push('tests/e2e/README.md')

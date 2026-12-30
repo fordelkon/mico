@@ -17,11 +17,8 @@ const provider = createChatProvider({
   modelId: 'granite4.2:3b'
 })
 
-const controller = new AbortController()
 const stream = await provider.stream({
-  messages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello.' }] }],
-  thinkingEffort: 'none',
-  signal: controller.signal
+  messages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello.' }] }]
 })
 
 for await (const chunk of stream) {
@@ -29,7 +26,7 @@ for await (const chunk of stream) {
 }
 ```
 
-A stream yields [`ProviderStreamPart`](src/contracts.ts) values. Handle `provider-finish` separately from UI chunks. A premature end throws `ProviderError('incomplete_stream')`. A native output limit is a finish with reason `length`. Never dispatch a partial `tool-input-delta`.
+A stream yields owned [`ProviderStreamPart`](src/contracts.ts) values (`ProviderStreamChunk` from `@mico/protocol` plus `provider-finish`) with zero Vercel `ai` SDK dependency. `thinkingEffort` and `signal` are optional on `provider.stream()`, and adapters expose `getProtocolCapabilities()` and `resetNegotiation()`. Handle `provider-finish` separately from UI chunks. A premature end throws `ProviderError('incomplete_stream')`. A native output limit is a finish with reason `length`. Never dispatch a partial `tool-input-delta`.
 
 ## Supported providers
 

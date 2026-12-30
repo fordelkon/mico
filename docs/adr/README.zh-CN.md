@@ -15,6 +15,7 @@
 | [ADR-007](007-sqlite-mvcc-cas-storage.zh-CN.md) | 用 SQLite、MVCC 与 CAS 管理不同持久化数据 | 已采纳 | [存储与持久化](../architecture/storage-and-durability.zh-CN.md) |
 | [ADR-008](008-hybrid-retrieval-and-context-folding.zh-CN.md) | 结合混合 BM25 检索与非破坏性上下文折叠 | 已采纳 | [上下文与记忆](../architecture/context-and-memory.zh-CN.md), [工具、技能与 MCP](../architecture/tools-skills-mcp.zh-CN.md) |
 | [ADR-009](009-formal-tla-protocol-verification.zh-CN.md) | 把可执行的 TLA+ 模型放在对应模块旁并接入 CI | 已采纳 | [评测与验证](../architecture/evaluation-and-verification.zh-CN.md) |
+| [ADR-010](010-minimal-agent-kernel-and-plugins.zh-CN.md) | 拆分 6 概念极简代理内核与 5 个可组合 `@mico/plugin-*` 包 | 已采纳 | [执行分层](../architecture/layered-harness.zh-CN.md) |
 
 ## 记录格式
 

@@ -21,7 +21,7 @@ Reuse existing pnpm scripts from [package.json](package.json). Follow [verificat
 
 Read the [working method](docs/agent-guide.md#working-method) before editing. Use the relevant links below for shell reads or clients without the [optional hook](.claude/hooks/context.mjs).
 
-- **Package guides** — [protocol types and schemas](packages/protocol/README.md), [providers and discovery](packages/ai-providers/README.md), [model loop and text generation](packages/agent-core/README.md), [sessions and extensions](packages/coding-agent/README.md), [evals and test harness](packages/eval/README.md) or [shared UI](packages/ui/README.md).
+- **Package guides** — [protocol types and schemas](packages/protocol/README.md), [providers and discovery](packages/ai-providers/README.md), [model loop and text generation](packages/agent-core/README.md), [kernel and extensions](packages/coding-agent/README.md), plugins ([governance](packages/plugin-governance/README.md), [code-mode](packages/plugin-code-mode/README.md), [context](packages/plugin-context/README.md), [knowledge](packages/plugin-knowledge/README.md), [subagents](packages/plugin-subagents/README.md)), [agent runtime](packages/agent-runtime/README.md), [evals and test harness](packages/eval/README.md) or [shared UI](packages/ui/README.md).
 - **Boundaries, public APIs and imports** — [design](docs/design.md) and [architecture index](docs/architecture/README.md).
 - **Desktop** — [lifecycle, IPC, renderer stores and chat](docs/architecture/desktop-host.md), [main AI services](src/main/ai/README.md).
 - **Turns** — [host integration and session trees](docs/architecture/layered-harness.md), [steering, queues and retries](docs/architecture/session-runtime.md).

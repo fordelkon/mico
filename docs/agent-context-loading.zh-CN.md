@@ -11,7 +11,7 @@
 | 文件 | 加载内容 |
 | --- | --- |
 | 源码、包、构建文件和匹配的根配置 | [工作指南](agent-guide.zh-CN.md) |
-| 六个工作区包的 `packages/<owner>/src/` | [任务索引](../AGENTS.md#task-context)所列对应包的英文 README |
+| 各工作区包的 `packages/<owner>/src/` | [任务索引](../AGENTS.md#task-context)所列对应包的英文 README |
 | `scripts/eval/` | [评测包](../packages/eval/README.zh-CN.md) |
 | 测试目录、测试文件和 Electron 端到端测试 | [测试原则](testing.zh-CN.md)，`tests/e2e/` 另加载[端到端指南](../tests/e2e/README.zh-CN.md) |
 | CSS | [样式](styling.zh-CN.md) |

@@ -42,8 +42,6 @@ Pass `cacheRetention` (`'none' | 'short' | 'long'`), `sessionId`, and optional `
 - **`ollama`** omits `tools` when `toolChoice === 'none'` (since `/api/chat` has no native `tool_choice: 'none'`).
 - **Session routing affinity**: Anthropic, OpenAI Responses, and OpenAI-compatible send a non-overriding `x-session-id` affinity header when `sessionId` is provided and `cacheRetention !== 'none'`.
 
-Pure cache-warming economics and replayability guards (`evaluateCacheWarming`, `getCacheWarmingDelayMs`, `isCacheWarmingReplayable`) live in [`cache-warming.ts`](../../packages/ai-providers/src/cache-warming.ts) and are exported from the package root.
-
 ## Model parameters
 
 The [factory](../../packages/ai-providers/src/create-provider.ts) fills missing request fields from `configuration.parameters`. Explicit stream options take priority for sampling and output limits. [Additional headers](../../packages/ai-providers/src/transport/request-context.ts) merge case-insensitively. `extraBody` is a shallow merge applied after native fields. It can replace nested objects, while `model` and `stream: true` stay fixed.

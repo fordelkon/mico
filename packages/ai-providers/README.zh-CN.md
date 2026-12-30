@@ -17,11 +17,8 @@ const provider = createChatProvider({
   modelId: 'granite4.2:3b'
 })
 
-const controller = new AbortController()
 const stream = await provider.stream({
-  messages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello.' }] }],
-  thinkingEffort: 'none',
-  signal: controller.signal
+  messages: [{ role: 'user', parts: [{ type: 'text', text: 'Hello.' }] }]
 })
 
 for await (const chunk of stream) {
@@ -29,7 +26,7 @@ for await (const chunk of stream) {
 }
 ```
 
-流中产出 [`ProviderStreamPart`](src/contracts.ts)。请将 `provider-finish` 与界面分片分开处理。流提前结束会抛出 `ProviderError('incomplete_stream')`。原生输出超限的结束原因为 `length`。不要派发仍不完整的 `tool-input-delta`。
+流中产出包内自有的 [`ProviderStreamPart`](src/contracts.ts)（来自 `@mico/protocol` 的 `ProviderStreamChunk` 与 `provider-finish`），不依赖 Vercel `ai` SDK。`provider.stream()` 的 `thinkingEffort` 与 `signal` 均已可选，适配器提供 `getProtocolCapabilities()` 与 `resetNegotiation()`。请将 `provider-finish` 与界面分片分开处理。流提前结束会抛出 `ProviderError('incomplete_stream')`。原生输出超限的结束原因为 `length`。不要派发仍不完整的 `tool-input-delta`。
 
 ## 支持的 Provider
 

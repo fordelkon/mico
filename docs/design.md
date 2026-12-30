@@ -20,7 +20,7 @@ Use relative imports within a domain and `@main/*`, `@renderer/*` or `@shared/*`
 
 | Source | Allowed cross-owner imports |
 | --- | --- |
-| Main | shared, protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| Main | shared, protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
 | Preload | shared, protocol |
 | Renderer | shared, protocol, ui |
 | Shared | protocol, protocol/schemas |
@@ -30,13 +30,19 @@ Use relative imports within a domain and `@main/*`, `@renderer/*` or `@shared/*`
 | [@mico/ai-providers](../packages/ai-providers/README.md) | protocol |
 | [@mico/agent-core](../packages/agent-core/README.md) | protocol, ai-providers |
 | [@mico/coding-agent](../packages/coding-agent/README.md) | protocol, protocol/schemas, ai-providers, agent-core |
-| [@mico/eval](../packages/eval/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-governance](../packages/plugin-governance/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-code-mode](../packages/plugin-code-mode/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-context](../packages/plugin-context/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-knowledge](../packages/plugin-knowledge/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-subagents](../packages/plugin-subagents/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/agent-runtime](../packages/agent-runtime/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-* |
+| [@mico/eval](../packages/eval/README.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
 
 ## Enforce Boundaries with Mechanisms, Not Vigilance
 
 [`architecture/process-imports`](../scripts/lint/architecture.mjs) and its [tests](../scripts/lint/architecture.test.mjs) cover literal imports, re-exports, dynamic imports and `require`. Keep these boundaries visible when adding an entry point.
 
-- **Protocol.** The two protocol entries belong to one package. The root can only use its own pure modules and type-only `ai` imports in production. Preload and renderer production code cannot directly import `zod` or `@mico/protocol/schemas`. Use type-only imports for shared schema types and prefer pure modules for runtime constants.
+- **Protocol.** The two protocol entries belong to one package. The root can only use its own pure modules in production, and workspace packages below Electron (`protocol`, `ai-providers`, `agent-core`, `coding-agent`, `plugin-*`, `agent-runtime`, `eval`) forbid `ai` and `@ai-sdk/*` imports. Preload and renderer production code cannot directly import `zod` or `@mico/protocol/schemas`. Use type-only imports for shared schema types and prefer pure modules for runtime constants.
 - **Desktop.** Electron belongs to main and preload. Keep `src/main/data/` free of Electron. Desktop services may import the IPC event emitter. Inject callbacks or wire handlers at the composition root for other IPC needs. Coordinate quit through main, lifecycle or tray.
 - **Renderer.** Only `api/` reads `window.api` in production. Keep `api/`, `stores/` and `lib/` independent of components and `App`. Keep `lib/` independent of stores, hooks, services and IPC. Access chat through `@renderer/hooks/chat`. It owns `@ai-sdk/react`, with an exception for transport tests.
 - **Portability.** Keep Node built-ins out of shared, renderer, UI, protocol and core/provider runtime code. Keep React out of shared. Use `@mico/ai-providers/testing` for faux providers. Evaluation code consumes production packages in one direction.

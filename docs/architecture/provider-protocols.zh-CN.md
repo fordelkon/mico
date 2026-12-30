@@ -42,8 +42,6 @@
 - **`ollama`** 在 `toolChoice === 'none'` 时省略 `tools` 字段（因为 `/api/chat` 没有原生的 `tool_choice: 'none'`）。
 - **会话路由亲和性**：当提供 `sessionId` 且 `cacheRetention !== 'none'` 时，Anthropic、OpenAI Responses 与 OpenAI-compatible 适配器会发送不覆盖自定义值的 `x-session-id` 亲和性请求头。
 
-纯缓存预热经济学与可重放性守卫（`evaluateCacheWarming`、`getCacheWarmingDelayMs`、`isCacheWarmingReplayable`）位于 [`cache-warming.ts`](../../packages/ai-providers/src/cache-warming.ts)，并从包根导出。
-
 ## 模型参数
 
 [工厂](../../packages/ai-providers/src/create-provider.ts)用 `configuration.parameters` 补齐缺失字段。显式请求中的采样参数和输出上限优先。[自定义请求头](../../packages/ai-providers/src/transport/request-context.ts)按名称合并，忽略大小写。`extraBody` 在原生字段之后浅合并，可以替换整个嵌套对象，但 `model` 与 `stream: true` 保持固定。

@@ -20,7 +20,7 @@
 
 | 来源 | 允许导入的其他模块 |
 | --- | --- |
-| 主进程 | shared, protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| 主进程 | shared, protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
 | 预加载 | shared, protocol |
 | 渲染端 | shared, protocol, ui |
 | 共享层 | protocol, protocol/schemas |
@@ -30,13 +30,19 @@
 | [@mico/ai-providers](../packages/ai-providers/README.zh-CN.md) | protocol |
 | [@mico/agent-core](../packages/agent-core/README.zh-CN.md) | protocol, ai-providers |
 | [@mico/coding-agent](../packages/coding-agent/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core |
-| [@mico/eval](../packages/eval/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-governance](../packages/plugin-governance/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-code-mode](../packages/plugin-code-mode/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-context](../packages/plugin-context/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-knowledge](../packages/plugin-knowledge/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/plugin-subagents](../packages/plugin-subagents/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent |
+| [@mico/agent-runtime](../packages/agent-runtime/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-* |
+| [@mico/eval](../packages/eval/README.zh-CN.md) | protocol, protocol/schemas, ai-providers, agent-core, coding-agent, plugin-*, agent-runtime |
 
 ## 用机制约束边界
 
 [`architecture/process-imports`](../scripts/lint/architecture.mjs) 及其[测试](../scripts/lint/architecture.test.mjs)覆盖字面量导入、再导出、动态导入和 `require`。新增入口时注意以下边界。
 
-- **协议。** 两个协议入口属于同一个包。根入口在生产代码中只能使用包内纯模块和 `ai` 的类型导入。预加载和渲染端的生产代码禁止直接导入 `zod` 或 `@mico/protocol/schemas`。共享校验类型采用仅类型导入，运行时常量优先从纯模块导入。
+- **协议。** 两个协议入口属于同一个包。根入口在生产代码中只能使用包内纯模块，Electron 之下的工作区包（`protocol`、`ai-providers`、`agent-core`、`coding-agent`、`plugin-*`、`agent-runtime`、`eval`）均禁止导入 `ai` 与 `@ai-sdk/*`。预加载和渲染端的生产代码禁止直接导入 `zod` 或 `@mico/protocol/schemas`。共享校验类型采用仅类型导入，运行时常量优先从纯模块导入。
 - **桌面端。** 只有主进程和预加载可使用 Electron。`src/main/data/` 保持独立。桌面服务可导入 IPC 事件发送器。其他 IPC 操作由组合入口注入回调或连接处理器。通过主入口、生命周期模块或托盘协调退出。
 - **渲染端。** 生产代码中仅 `api/` 读取 `window.api`。`api/`、`stores/`、`lib/` 不依赖组件或 `App`。`lib/` 不依赖状态仓库、钩子、服务或 IPC。通过 `@renderer/hooks/chat` 访问聊天。除传输层测试外，只有该模块可使用 `@ai-sdk/react`。
 - **可移植性。** 共享层、渲染端、UI、协议及核心与 Provider 运行时代码不使用 Node 内置模块。共享层不依赖 React。测试用模拟 Provider 从 `@mico/ai-providers/testing` 导入。评测代码单向依赖生产包。

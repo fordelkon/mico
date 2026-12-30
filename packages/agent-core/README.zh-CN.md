@@ -8,13 +8,15 @@
 
 | [公开导出](src/index.ts) | 用途 | 职责 |
 | --- | --- | --- |
-| [`runModelLoop`](src/loop/model-loop.ts) | 一次模型运行，可包含多个步骤和工具批次 | 调用方传入消息、provider、思考力度与取消信号。可选回调接收分片、事件和已结算步骤。Promise 完成时没有返回值。 |
-| [`TextGeneration`](src/text-generation.ts) | 不依赖工具的标题、摘要及其他有界文本 | `generate()` 接受 provider、请求和字符上限。通过 `dispose()` 取消未完成任务，再等待 `drain()` 完成收尾。 |
+| [`runAgent`](src/loop/model-loop.ts) | 返回 `AgentRunResult` 的易用多步代理循环 | 接受 `provider`、`messages`、可选 `tools`（或 `registry`）、`prepareStep`、`failureGuard` 与 `onEvent`。 |
+| [`runModelLoop`](src/loop/model-loop.ts) | 基于显式 `ToolExecutionPort` 的底层模型循环 | 调用方传入消息、provider、思考力度与取消信号。可选回调接收分片、事件和已结算步骤。 |
+| [`createToolExecutor`](src/loop/tool-executor.ts) | 从轻量 `AgentToolDefinition` 处理器构造 `ToolExecutionPort` | 零第三方依赖地调度并发只读工具与串行变更工具。 |
+| [`TextGeneration`](src/text-generation.ts) / [`generateText`](src/text-generation.ts) | 不依赖工具的标题、摘要及其他有界文本 | 与模型循环共用 `ModelStepRetry` 与停顿监控；通过 `dispose()` 取消并 `drain()` 收尾。 |
 
 ## 步骤顺序
 
 1. **准备。** 循环复制输入历史。每次继续之前，检查 `maxSteps`，获取纠正快照并等待 `prepareNextStep`。同步的 `prepareStep` 生成请求视图。只有准备成功后，`steering.apply()` 才会提交已包含的纠正。
-2. **流式接收。** 首个分片前出现可重试错误时，[ModelStepRetry](src/loop/model-step-retry.ts) 复用已准备的请求。整次运行共享 `maxAttempts - 1` 次重试额度。`maxRetryAfterMs` 限制服务端指定的等待时长。可选的 `stepStallTimeoutMs` 监控流创建耗时及分片之间的停顿。收到分片后再发生停顿会结束尝试，不自动重放。
+2. **流式接收。** 首个分片前出现可重试错误时，[ModelStepRetry](src/model-step-retry.ts) 复用已准备的请求。整次运行共享 `maxAttempts - 1` 次重试额度。`maxRetryAfterMs` 限制服务端指定的等待时长。可选的 `stepStallTimeoutMs` 监控流创建耗时及分片之间的停顿。收到分片后再发生停顿会结束尝试，不自动重放。
 3. **写日志。** [流收集器](src/loop/assistant-stream.ts)保留 provider 和模型来源，并保留可见文本为空的签名推理或已脱敏推理。循环先记录已接受的模型步骤再派发工具。 同一步内重复出现的工具调用 ID 会获得独立标识，原始映射保存在助手消息元数据中。无法区分的交错输入在派发前拒绝。
 4. **结算。** [工具批次](src/loop/tool-batch.ts)调用 `ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks, pauseTimer })`。宿主在副作用前报告开始。每个结算结果先写日志再通知观察者和界面。批次结束时补发缺失的结算通知，`AgentStep.toolResults` 保持助手提交顺序。
 5. **继续或停止。** `onAfterStep` 在 `onStep` 之后运行。返回 `{ action: 'stop' }` 结束，返回 `{ action: 'continue', continuationPrompt, disableTools: true }` 发起纯文本纠正。可选日志记录注入的提示。缓存中的工具声明可以随 `toolChoice: 'none'` 保留，运行时仍会阻止执行。

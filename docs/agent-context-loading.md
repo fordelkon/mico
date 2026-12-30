@@ -11,7 +11,7 @@ The optional [Claude hook](../.claude/hooks/context.mjs) runs through [project s
 | Target | Added context |
 | --- | --- |
 | Source, package or build files and matching root configuration | [Agent guide](agent-guide.md) |
-| `packages/<owner>/src/` in the six workspace packages | Owning English README from the [task index](../AGENTS.md#task-context) |
+| `packages/<owner>/src/` in workspace packages | Owning English README from the [task index](../AGENTS.md#task-context) |
 | `scripts/eval/` | [Evaluation package](../packages/eval/README.md) |
 | Test directories, test/spec files, Electron E2E | [Testing](testing.md) plus the [E2E guide](../tests/e2e/README.md) under `tests/e2e/` |
 | CSS | [Styling](styling.md) |

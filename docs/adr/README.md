@@ -15,6 +15,7 @@ Start with the boundary you plan to change. Each decision points to its implemen
 | [ADR-007](007-sqlite-mvcc-cas-storage.md) | Back sessions, memory, providers, and catalogs with MVCC SQLite and CAS blobs | Accepted | [Storage and Durability](../architecture/storage-and-durability.md) |
 | [ADR-008](008-hybrid-retrieval-and-context-folding.md) | Combine hybrid BM25 retrieval with non-destructive context folding | Accepted | [Context and Memory](../architecture/context-and-memory.md), [Tools, Skills, and MCP](../architecture/tools-skills-mcp.md) |
 | [ADR-009](009-formal-tla-protocol-verification.md) | Colocate executable TLA+ protocol models beside owners and verify them in CI | Accepted | [Evaluation and Verification](../architecture/evaluation-and-verification.md) |
+| [ADR-010](010-minimal-agent-kernel-and-plugins.md) | Separate a 6-concept agent kernel from five composable `@mico/plugin-*` packages | Accepted | [Layered Harness](../architecture/layered-harness.md) |
 
 ## Record format
 
