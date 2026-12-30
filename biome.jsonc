@@ -7,8 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    // Generated diagram artifacts (Archify HTML/SVG and compiled harness SVGs)
-    // are emitted by diagram tools and should not be linted or reflowed by Biome.
+    // Keep generated HTML and SVG diagrams out of formatting and linting.
     "includes": [
       "**",
       "!docs/diagrams/*.html",

@@ -9,4 +9,3 @@
 - “推荐”“更快”“更好”等判断应有项目证据。
 - 注释说明原因、不变量、安全约束或外部特性。公共 API 文档说明可观察契约。
 - 英文指南与 `.zh-CN.md` 互链，保持警示与标识符一致，核对本地化锚点。[AGENTS.md](../AGENTS.md) 维护唯一一份执行规则。
-- 图表改动按[图源与导出指南](diagrams/archify/optimization-prompts.zh-CN.md)处理。

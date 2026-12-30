@@ -41,12 +41,12 @@ Desktop and headless sessions both run [CodingAgent](packages/coding-agent/src/r
 
 [Interactive desktop map](docs/diagrams/mico-architecture.html) · [Context and approval](docs/diagrams/mico-context-assembly.html) · [Architecture hub](docs/architecture/README.md) · [Find the code](docs/architecture/layered-harness.md#where-to-change-behavior) · [Decision records](docs/adr/README.md)
 
-Start with the SVG previews on GitHub. For interactive diagrams, open the HTML files from a local checkout and keep them together in [docs/diagrams](docs/diagrams/) so the links between maps work offline. All nine Archify maps are available in English and Simplified Chinese. Links between maps stay in the selected language.
+Start with the SVG previews on GitHub. For interactive diagrams, open the HTML files from a local checkout and keep them together in [docs/diagrams](docs/diagrams/) so the links between maps work offline. All nine maps are available in English and Simplified Chinese. Links between maps stay in the selected language.
 
-| Question | Archify map | Source entry |
+| Question | Diagram | Source entry |
 | --- | --- | --- |
-| What is outside Mico and where are the trust boundaries? | [System context](docs/diagrams/mico-system-context.html) · [SVG](docs/diagrams/mico-system-context.svg) | [System context source](docs/diagrams/archify/mico-system-context.json) |
-| What is durable before display and how does recovery stop unsafe retries? | [Durable turn and recovery](docs/diagrams/mico-durability-recovery.html) · [SVG](docs/diagrams/mico-durability-recovery.svg) | [Durability source](docs/diagrams/archify/mico-durability-recovery.json) |
+| What is outside Mico and where are the trust boundaries? | [System context](docs/diagrams/mico-system-context.html) · [SVG](docs/diagrams/mico-system-context.svg) | [System context source](docs/diagrams/specs/mico-system-context.json) |
+| What is durable before display and how does recovery stop unsafe retries? | [Durable turn and recovery](docs/diagrams/mico-durability-recovery.html) · [SVG](docs/diagrams/mico-durability-recovery.svg) | [Durability source](docs/diagrams/specs/mico-durability-recovery.json) |
 | How does a chat action reach the desktop host? | [Desktop architecture](docs/diagrams/mico-architecture.html) · [SVG](docs/diagrams/mico-architecture.svg) | [Chat workspace](src/renderer/hooks/chat/use-chat-workspace.ts) → [Preload bridge](src/preload/desktop-api.ts) → [IPC registration](src/main/ipc/register.ts) |
 | Where do desktop and headless agents share execution? | [Coding agent](docs/diagrams/mico-coding-agent.html) · [SVG](docs/diagrams/mico-coding-agent.svg) | [Session host](src/main/ai/session/session-host.ts) · [Model loop](packages/agent-core/src/loop/model-loop.ts) |
 | How do skills, memory and MCP reach a model step? | [Context and approval](docs/diagrams/mico-context-assembly.html) · [SVG](docs/diagrams/mico-context-assembly.svg) | [Context assembly](packages/coding-agent/src/runtime/turn/context.ts) · [MCP host](src/main/ai/mcp/servers.ts) |

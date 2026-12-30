@@ -41,12 +41,12 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 
 [交互式桌面总览](docs/diagrams/mico-architecture.zh-CN.html) · [上下文与审批流程](docs/diagrams/mico-context-assembly.zh-CN.html) · [架构总览](docs/architecture/README.zh-CN.md) · [按行为定位源码](docs/architecture/layered-harness.zh-CN.md#按行为定位源码) · [架构决策记录](docs/adr/README.zh-CN.md)
 
-在 GitHub 上可以直接查看 SVG。要使用交互式图表，请在本地打开 HTML，并将所有图保留在 [docs/diagrams](docs/diagrams/) 同一目录下，以便离线跳转。九张 Archify 图均提供中英文版本，图内跳转保持当前语言。
+在 GitHub 上可以直接查看 SVG。要使用交互式图表，请在本地打开 HTML，并将所有图保留在 [docs/diagrams](docs/diagrams/) 同一目录下，以便离线跳转。九张架构图均提供中英文版本，图内跳转保持当前语言。
 
-| 想了解的问题 | Archify 图表 | 源码入口 |
+| 想了解的问题 | 图表 | 源码入口 |
 | --- | --- | --- |
-| 系统外部有哪些参与者，信任边界在哪里？ | [系统上下文](docs/diagrams/mico-system-context.zh-CN.html) · [SVG](docs/diagrams/mico-system-context.zh-CN.svg) | [系统图源](docs/diagrams/archify/mico-system-context.zh-CN.json) |
-| 哪些数据在显示前已持久化，如何阻止不安全的重试？ | [持久化与恢复](docs/diagrams/mico-durability-recovery.zh-CN.html) · [SVG](docs/diagrams/mico-durability-recovery.zh-CN.svg) | [恢复流程图源](docs/diagrams/archify/mico-durability-recovery.zh-CN.json) |
+| 系统外部有哪些参与者，信任边界在哪里？ | [系统上下文](docs/diagrams/mico-system-context.zh-CN.html) · [SVG](docs/diagrams/mico-system-context.zh-CN.svg) | [系统图源](docs/diagrams/specs/mico-system-context.zh-CN.json) |
+| 哪些数据在显示前已持久化，如何阻止不安全的重试？ | [持久化与恢复](docs/diagrams/mico-durability-recovery.zh-CN.html) · [SVG](docs/diagrams/mico-durability-recovery.zh-CN.svg) | [恢复流程图源](docs/diagrams/specs/mico-durability-recovery.zh-CN.json) |
 | 用户操作如何到达桌面宿主？ | [桌面架构](docs/diagrams/mico-architecture.zh-CN.html) · [SVG](docs/diagrams/mico-architecture.zh-CN.svg) | [对话工作区](src/renderer/hooks/chat/use-chat-workspace.ts) → [预加载桥接](src/preload/desktop-api.ts) → [IPC 注册](src/main/ipc/register.ts) |
 | 桌面端和无界面端共用哪些执行逻辑？ | [编程智能体](docs/diagrams/mico-coding-agent.zh-CN.html) · [SVG](docs/diagrams/mico-coding-agent.zh-CN.svg) | [会话宿主](src/main/ai/session/session-host.ts) · [模型循环](packages/agent-core/src/loop/model-loop.ts) |
 | 技能、记忆和 MCP 如何进入模型步骤？ | [上下文与审批](docs/diagrams/mico-context-assembly.zh-CN.html) · [SVG](docs/diagrams/mico-context-assembly.zh-CN.svg) | [上下文组装](packages/coding-agent/src/runtime/turn/context.ts) · [MCP 宿主](src/main/ai/mcp/servers.ts) |

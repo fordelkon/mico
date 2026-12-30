@@ -27,7 +27,7 @@
 
 ## 交互式图表与工作区包指南
 
-- [五视图浏览器](../diagrams/harness-explorer.html)支持中英文与路径追踪。另见[九张 Archify 图索引](layered-harness.zh-CN.md#架构视图评估)、[流式参数解析](../diagrams/mico-provider-stream.zh-CN.html)和[重建说明](../diagrams/archify/optimization-prompts.zh-CN.md)。
+- [五视图浏览器](../diagrams/harness-explorer.html)支持中英文与路径追踪。可浏览[九张架构图](layered-harness.zh-CN.md#架构视图评估)，或查看[流式工具参数解析](../diagrams/mico-provider-stream.zh-CN.html)。
 - [主进程 AI 入口](../../src/main/ai/README.zh-CN.md)连接桌面服务与工作区包。六个包各有独立指南。
 
 [@mico/protocol](../../packages/protocol/README.zh-CN.md) · [@mico/ai-providers](../../packages/ai-providers/README.zh-CN.md) · [@mico/agent-core](../../packages/agent-core/README.zh-CN.md) · [@mico/coding-agent](../../packages/coding-agent/README.zh-CN.md) · [@mico/eval](../../packages/eval/README.zh-CN.md) · [@mico/ui](../../packages/ui/README.zh-CN.md)

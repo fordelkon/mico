@@ -27,7 +27,7 @@ The [nine decisions](../adr/README.md) explain IPC, journaling, host composition
 
 ## Diagrams and package guides
 
-- The [five-view explorer](../diagrams/harness-explorer.html) supports both languages and path tracing. See the [nine Archify maps](layered-harness.md#architecture-view-assessment), [streamed arguments](../diagrams/mico-provider-stream.html) and [regeneration guide](../diagrams/archify/optimization-prompts.md).
+- The [five-view explorer](../diagrams/harness-explorer.html) supports both languages and path tracing. Browse the [nine architecture maps](layered-harness.md#architecture-view-assessment) or follow [streamed tool arguments](../diagrams/mico-provider-stream.html).
 - [Main AI services](../../src/main/ai/README.md) connect the desktop to the workspace packages. Each of the six packages has a focused guide.
 
 [@mico/protocol](../../packages/protocol/README.md) · [@mico/ai-providers](../../packages/ai-providers/README.md) · [@mico/agent-core](../../packages/agent-core/README.md) · [@mico/coding-agent](../../packages/coding-agent/README.md) · [@mico/eval](../../packages/eval/README.md) · [@mico/ui](../../packages/ui/README.md)

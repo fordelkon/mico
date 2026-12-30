@@ -174,25 +174,25 @@ The host migration kept one execution path. These are the public entry points fo
 
 Use the system map to inspect trust boundaries, the desktop and agent maps to find owners, and the context and recovery maps to trace a request. The [ADR index](../adr/README.md) preserves the rationale behind these choices.
 
-### Archify diagrams
+### Architecture maps
 
 Keep the HTML files together for offline navigation. Select a node to inspect its source ranges. For a node that opens another map, use Alt-click to inspect it instead. Source links on GitHub require network access.
 
-Edit the JSON for the behavior you change. Each map pins its source references to a Git revision. When updating a map, check its ranges against the new commit before changing `meta.repository.revision`.
+Each map links to the source files and line ranges at the Git revision it describes.
 
 | Map source | Scope | Outputs |
 | --- | --- | --- |
-| [Desktop architecture](../diagrams/archify/mico-architecture.json) | Electron processes, IPC validation, native resources, or storage ownership | [Interactive](../diagrams/mico-architecture.html) · [SVG](../diagrams/mico-architecture.svg) |
-| [System context](../diagrams/archify/mico-system-context.json) | External user, workspace, provider, MCP, and Electron trust boundaries | [Interactive](../diagrams/mico-system-context.html) · [SVG](../diagrams/mico-system-context.svg) |
-| [Coding agent](../diagrams/archify/mico-coding-agent.json) | Headless and desktop execution paths, session storage, or the shared model loop | [Interactive](../diagrams/mico-coding-agent.html) · [SVG](../diagrams/mico-coding-agent.svg) |
-| [Context assembly](../diagrams/archify/mico-context-assembly.json) | Model budget, dynamic context, and checkpoints | [Interactive](../diagrams/mico-context-assembly.html) · [SVG](../diagrams/mico-context-assembly.svg) |
-| [AI providers](../diagrams/archify/mico-ai-providers.json) | Discovery, replay, protocol selection, or stream completion | [Interactive](../diagrams/mico-ai-providers.html) · [SVG](../diagrams/mico-ai-providers.svg) |
-| [Desktop turn](../diagrams/archify/mico-runtime-workflow.json) | Admission, event delivery, settlement, or cancellation | [Interactive](../diagrams/mico-runtime-workflow.html) · [SVG](../diagrams/mico-runtime-workflow.svg) |
-| [Durable turn and recovery](../diagrams/archify/mico-durability-recovery.json) | Safe compaction, journal ordering, unknown outcomes, restart recovery, and shutdown drain | [Interactive](../diagrams/mico-durability-recovery.html) · [SVG](../diagrams/mico-durability-recovery.svg) |
-| [Tool execution](../diagrams/archify/mico-tool-execution.json) | Batch scheduling, permissions, interrupted operations, or replay order | [Interactive](../diagrams/mico-tool-execution.html) · [SVG](../diagrams/mico-tool-execution.svg) |
-| [Chat Completions stream](../diagrams/archify/mico-provider-stream.json) | SSE parsing, tool arguments, or completion checks | [Interactive](../diagrams/mico-provider-stream.html) · [SVG](../diagrams/mico-provider-stream.svg) |
+| [Desktop architecture](../diagrams/specs/mico-architecture.json) | Electron processes, IPC validation, native resources, or storage ownership | [Interactive](../diagrams/mico-architecture.html) · [SVG](../diagrams/mico-architecture.svg) |
+| [System context](../diagrams/specs/mico-system-context.json) | External user, workspace, provider, MCP, and Electron trust boundaries | [Interactive](../diagrams/mico-system-context.html) · [SVG](../diagrams/mico-system-context.svg) |
+| [Coding agent](../diagrams/specs/mico-coding-agent.json) | Kernel and plugins, host composition, storage and the shared model loop | [Interactive](../diagrams/mico-coding-agent.html) · [SVG](../diagrams/mico-coding-agent.svg) |
+| [Context assembly](../diagrams/specs/mico-context-assembly.json) | Model budget, dynamic context, and checkpoints | [Interactive](../diagrams/mico-context-assembly.html) · [SVG](../diagrams/mico-context-assembly.svg) |
+| [AI providers](../diagrams/specs/mico-ai-providers.json) | Discovery, replay, protocol selection, or stream completion | [Interactive](../diagrams/mico-ai-providers.html) · [SVG](../diagrams/mico-ai-providers.svg) |
+| [Desktop turn](../diagrams/specs/mico-runtime-workflow.json) | Admission, event delivery, settlement, or cancellation | [Interactive](../diagrams/mico-runtime-workflow.html) · [SVG](../diagrams/mico-runtime-workflow.svg) |
+| [Durable turn and recovery](../diagrams/specs/mico-durability-recovery.json) | Safe compaction, journal ordering, unknown outcomes, restart recovery, and shutdown drain | [Interactive](../diagrams/mico-durability-recovery.html) · [SVG](../diagrams/mico-durability-recovery.svg) |
+| [Tool execution](../diagrams/specs/mico-tool-execution.json) | Batch scheduling, permissions, interrupted operations, or replay order | [Interactive](../diagrams/mico-tool-execution.html) · [SVG](../diagrams/mico-tool-execution.svg) |
+| [Chat Completions stream](../diagrams/specs/mico-provider-stream.json) | SSE parsing, tool arguments, or completion checks | [Interactive](../diagrams/mico-provider-stream.html) · [SVG](../diagrams/mico-provider-stream.svg) |
 
-See [Archify maintenance](../diagrams/archify/optimization-prompts.md) for generation and review. The [interactive explorer](../diagrams/harness-explorer.html) and the five bilingual harness views use [separate specifications](../diagrams/harness/specs/). Run these read-only checks from the repository root. Omit `--check` to regenerate the files.
+The [interactive explorer](../diagrams/harness-explorer.html) and the five bilingual harness views use [separate specifications](../diagrams/harness/specs/). Run these read-only checks from the repository root. Omit `--check` to regenerate the files.
 
 ```sh
 node scripts/docs/render-harness-diagrams.mjs --check

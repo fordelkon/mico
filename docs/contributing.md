@@ -10,4 +10,3 @@
 - Comments explain rationale, invariants, safety constraints, or external quirks. Public API documentation describes observable contracts.
 
 - Pair English guides with `.zh-CN.md` mirrors. Link the pair both ways, preserve the same warnings and code identifiers, and check localized anchors. Keep one executable rule set in [AGENTS.md](../AGENTS.md).
-- For diagram changes, follow the [source and export guide](diagrams/archify/optimization-prompts.md).

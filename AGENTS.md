@@ -30,5 +30,5 @@ Read the [working method](docs/agent-guide.md#working-method) before editing. Us
 - **Tests and review** — [testing](docs/testing.md), [Electron isolation and credentials](tests/e2e/README.md), [TLA+](docs/architecture/evaluation-and-verification.md#formal-verification-tla).
 - **Frontend** — [UI behavior, CSS and themes](docs/styling.md), [design skill](.agents/skills/mico-frontend/SKILL.md).
 - **Setup** — [startup](README.md#get-started), [workspace configuration](pnpm-workspace.yaml), [CI and release](docs/ci.md).
-- **Docs and errors** — [copy and documentation](docs/contributing.md). For diagram changes use [regeneration and checks](docs/diagrams/archify/optimization-prompts.md).
+- **Docs and errors** — [copy and documentation](docs/contributing.md).
 - **Agent instructions, skills and hooks** — [loading](docs/agent-context-loading.md) and [review](docs/agent-context-audit.md).

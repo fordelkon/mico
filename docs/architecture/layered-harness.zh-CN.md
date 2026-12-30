@@ -174,25 +174,25 @@ try {
 
 系统上下文图用于查看信任边界，桌面与代理模块图用于定位职责，上下文与恢复流程图用于跟踪请求。[架构决策索引](../adr/README.zh-CN.md)保留设计依据。
 
-### Archify 系统图与工作流
+### 系统图与工作流
 
 请将 HTML 文件放在同一目录以供离线跳转。选择节点可查看对应源码范围。对于会打开子图的节点，按住 Alt 再点击即可查看详情。GitHub 源码链接需要联网。
 
-修改行为时编辑对应的 JSON。每张图都固定了源码引用的 Git 版本。更新 `meta.repository.revision` 前，应按新提交核对引用行号。
+每张图都链接到对应 Git 提交中的源码文件和行号范围。
 
 | 图源 | 覆盖范围 | 输出 |
 | --- | --- | --- |
-| [桌面架构](../diagrams/archify/mico-architecture.zh-CN.json) | Electron 进程、IPC 校验、原生资源和存储归属 | [交互图](../diagrams/mico-architecture.zh-CN.html) · [SVG](../diagrams/mico-architecture.zh-CN.svg) |
-| [系统上下文](../diagrams/archify/mico-system-context.zh-CN.json) | 用户、工作区、服务商、MCP 和 Electron 信任边界 | [交互图](../diagrams/mico-system-context.zh-CN.html) · [SVG](../diagrams/mico-system-context.zh-CN.svg) |
-| [编程代理](../diagrams/archify/mico-coding-agent.zh-CN.json) | 无头与桌面执行路径、会话存储和共享模型循环 | [交互图](../diagrams/mico-coding-agent.zh-CN.html) · [SVG](../diagrams/mico-coding-agent.zh-CN.svg) |
-| [上下文组装](../diagrams/archify/mico-context-assembly.zh-CN.json) | 模型预算、动态上下文和检查点 | [交互图](../diagrams/mico-context-assembly.zh-CN.html) · [SVG](../diagrams/mico-context-assembly.zh-CN.svg) |
-| [模型服务](../diagrams/archify/mico-ai-providers.zh-CN.json) | 模型发现、重放、协议选择和流结束检查 | [交互图](../diagrams/mico-ai-providers.zh-CN.html) · [SVG](../diagrams/mico-ai-providers.zh-CN.svg) |
-| [桌面回合](../diagrams/archify/mico-runtime-workflow.zh-CN.json) | 准入、事件投递、结算和取消 | [交互图](../diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](../diagrams/mico-runtime-workflow.zh-CN.svg) |
-| [持久化与恢复](../diagrams/archify/mico-durability-recovery.zh-CN.json) | 压缩、日志顺序、未知结果、重启恢复和退出收尾 | [交互图](../diagrams/mico-durability-recovery.zh-CN.html) · [SVG](../diagrams/mico-durability-recovery.zh-CN.svg) |
-| [工具执行](../diagrams/archify/mico-tool-execution.zh-CN.json) | 批次调度、权限、中断操作和重放顺序 | [交互图](../diagrams/mico-tool-execution.zh-CN.html) · [SVG](../diagrams/mico-tool-execution.zh-CN.svg) |
-| [Chat Completions 响应流](../diagrams/archify/mico-provider-stream.zh-CN.json) | SSE 解析、工具参数和完成检查 | [交互图](../diagrams/mico-provider-stream.zh-CN.html) · [SVG](../diagrams/mico-provider-stream.zh-CN.svg) |
+| [桌面架构](../diagrams/specs/mico-architecture.zh-CN.json) | Electron 进程、IPC 校验、原生资源和存储归属 | [交互图](../diagrams/mico-architecture.zh-CN.html) · [SVG](../diagrams/mico-architecture.zh-CN.svg) |
+| [系统上下文](../diagrams/specs/mico-system-context.zh-CN.json) | 用户、工作区、服务商、MCP 和 Electron 信任边界 | [交互图](../diagrams/mico-system-context.zh-CN.html) · [SVG](../diagrams/mico-system-context.zh-CN.svg) |
+| [编程代理](../diagrams/specs/mico-coding-agent.zh-CN.json) | 内核与插件、宿主组装、会话存储和共享模型循环 | [交互图](../diagrams/mico-coding-agent.zh-CN.html) · [SVG](../diagrams/mico-coding-agent.zh-CN.svg) |
+| [上下文组装](../diagrams/specs/mico-context-assembly.zh-CN.json) | 模型预算、动态上下文和检查点 | [交互图](../diagrams/mico-context-assembly.zh-CN.html) · [SVG](../diagrams/mico-context-assembly.zh-CN.svg) |
+| [模型服务](../diagrams/specs/mico-ai-providers.zh-CN.json) | 模型发现、重放、协议选择和流结束检查 | [交互图](../diagrams/mico-ai-providers.zh-CN.html) · [SVG](../diagrams/mico-ai-providers.zh-CN.svg) |
+| [桌面回合](../diagrams/specs/mico-runtime-workflow.zh-CN.json) | 准入、事件投递、结算和取消 | [交互图](../diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](../diagrams/mico-runtime-workflow.zh-CN.svg) |
+| [持久化与恢复](../diagrams/specs/mico-durability-recovery.zh-CN.json) | 压缩、日志顺序、未知结果、重启恢复和退出收尾 | [交互图](../diagrams/mico-durability-recovery.zh-CN.html) · [SVG](../diagrams/mico-durability-recovery.zh-CN.svg) |
+| [工具执行](../diagrams/specs/mico-tool-execution.zh-CN.json) | 批次调度、权限、中断操作和重放顺序 | [交互图](../diagrams/mico-tool-execution.zh-CN.html) · [SVG](../diagrams/mico-tool-execution.zh-CN.svg) |
+| [Chat Completions 响应流](../diagrams/specs/mico-provider-stream.zh-CN.json) | SSE 解析、工具参数和完成检查 | [交互图](../diagrams/mico-provider-stream.zh-CN.html) · [SVG](../diagrams/mico-provider-stream.zh-CN.svg) |
 
-参见 [Archify 维护说明](../diagrams/archify/optimization-prompts.zh-CN.md)了解生成与审阅流程。[交互式架构浏览器](../diagrams/harness-explorer.html)和五张双语专题图使用[独立图源](../diagrams/harness/specs/)。从仓库根目录运行下列只读检查。去掉 `--check` 可重新生成文件。
+[交互式架构浏览器](../diagrams/harness-explorer.html)和五张双语专题图使用[独立图源](../diagrams/harness/specs/)。从仓库根目录运行下列只读检查。去掉 `--check` 可重新生成文件。
 
 ```sh
 node scripts/docs/render-harness-diagrams.mjs --check

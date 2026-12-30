@@ -20,7 +20,7 @@
 
 ## 文档与上下文
 
-检查相对链接、标题锚点、代码路径和双语对应关系。图源变化时按[重建流程](diagrams/archify/optimization-prompts.zh-CN.md)生成图表。修改上下文路由后执行[钩子检查](agent-context-loading.zh-CN.md#验证)，区分子进程验证和客户端实际注入。
+检查相对链接、标题锚点、代码路径和双语对应关系。修改上下文路由后执行[钩子检查](agent-context-loading.zh-CN.md#验证)，区分子进程验证和客户端实际注入。
 
 ## 开发
 

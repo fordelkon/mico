@@ -17,7 +17,7 @@ Use the root [pnpm scripts](../package.json).
 3. Fix the owner and direct dependents. Remove only newly obsolete code. Add instructions only when tooling cannot enforce a recurring constraint.
 4. Review scope, verify behavior and report assumptions, evidence and gaps.
 
-For docs, check links, anchors, source paths and language pairs. [Regenerate changed diagrams](diagrams/archify/optimization-prompts.md). For [hook checks](agent-context-loading.md#verification), distinguish subprocess output from client injection.
+For docs, check links, anchors, source paths and language pairs. For [hook checks](agent-context-loading.md#verification), distinguish subprocess output from client injection.
 
 ## Development
 
