@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
-import type { CodeModeToolDescriptor } from '../ports'
+import type { CodeModeToolDescriptor } from '../ports/dispatch'
 import { type CodeModeReplayBridge, executeWithApprovalReplay } from './replay-runner'
 import { resolvePreparedCodeModeCatalog } from './sdk-catalog-cache'
 import type { CodeModeUnifiedRpcRequest } from './types'

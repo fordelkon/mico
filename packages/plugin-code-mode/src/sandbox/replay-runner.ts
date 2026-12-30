@@ -1,6 +1,6 @@
 import type { JsonValue } from '@mico/ai-providers'
 
-import type { CodeModeStoreMutation, CodeModeStorePort } from '../ports'
+import type { CodeModeStoreMutation, CodeModeStorePort } from '../ports/store'
 import {
   type CodeModeApprovalCheckResult,
   CodeModeApprovalPauseError,

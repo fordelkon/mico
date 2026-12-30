@@ -24,7 +24,7 @@ import {
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
-import type { CodeModeToolDescriptor } from '../ports'
+import type { CodeModeToolDescriptor } from '../ports/dispatch'
 import type {
   CodeModeAgentOp,
   CodeModeDiscoverOp,

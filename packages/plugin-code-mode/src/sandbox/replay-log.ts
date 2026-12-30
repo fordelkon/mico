@@ -8,7 +8,7 @@ import {
   MAX_CODE_MODE_STORE_KEY_BYTES,
   MAX_CODE_MODE_STORE_KEYS,
   MAX_CODE_MODE_STORE_TOTAL_BYTES
-} from '../ports'
+} from '../ports/store'
 import {
   type CodeModeAnyRpcRequest,
   type CodeModeDeterministicConfig,

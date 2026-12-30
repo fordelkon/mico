@@ -1,7 +1,7 @@
 import { createHybridBm25Index, searchHybridBm25 } from '@mico/coding-agent/primitives'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { CodeModeToolDescriptor } from '../ports'
+import type { CodeModeToolDescriptor } from '../ports/dispatch'
 import {
   clearCodeModeCatalogCache,
   getCodeModeCatalogCacheStats,

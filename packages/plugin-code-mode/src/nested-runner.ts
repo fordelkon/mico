@@ -27,7 +27,7 @@ import type {
   NestedToolCallRequest,
   NestedToolCallResult,
   NestedToolCallRunner
-} from './ports'
+} from './ports/dispatch'
 import {
   bindCodeModeDescriptors,
   codeModeToolPath,

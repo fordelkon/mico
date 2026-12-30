@@ -6,7 +6,7 @@ import {
 import type { JsonObject } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 
-import type { CodeModeToolDescriptor } from '../ports'
+import type { CodeModeToolDescriptor } from '../ports/dispatch'
 import {
   buildMcpCodeModeDescriptors,
   buildSyntheticSdkDescriptors,

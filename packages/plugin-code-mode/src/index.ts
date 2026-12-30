@@ -1,6 +1,7 @@
 export * from './nested-runner'
 export { type CodeModePluginOptions, createCodeModePlugin } from './plugin'
-export * from './ports'
+export * from './ports/dispatch'
+export * from './ports/store'
 export * from './sandbox'
 export * from './tools/edit-plan'
 export * from './tools/edit-plan-tools'

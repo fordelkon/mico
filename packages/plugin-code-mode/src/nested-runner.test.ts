@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
 import { createNestedToolCallRunner } from './nested-runner'
-import type { CodeModeToolDescriptor } from './ports'
+import type { CodeModeToolDescriptor } from './ports/dispatch'
 
 const DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
   {

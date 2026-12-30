@@ -7,7 +7,7 @@ import {
 import type { JsonObject } from '@mico/ai-providers'
 import type { CodeModeLoadout } from '@mico/protocol'
 
-import type { CodeModeToolDescriptor } from '../ports'
+import type { CodeModeToolDescriptor } from '../ports/dispatch'
 import {
   type AgentSdkOptions,
   agentOptionsKey,

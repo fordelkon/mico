@@ -34,13 +34,15 @@ import type {
   CodeModeApprovalPromptHost,
   CodeModePreApprovedDecision,
   CodeModePreflightApprovalRequest,
-  CodeModeReplayStorePort,
-  CodeModeStoredReplayRecord,
-  CodeModeStorePort,
   CodeModeToolDescriptor,
   CodeModeToolSearchOptions,
   NestedToolCallRunner
-} from '../ports'
+} from '../ports/dispatch'
+import type {
+  CodeModeReplayStorePort,
+  CodeModeStoredReplayRecord,
+  CodeModeStorePort
+} from '../ports/store'
 import {
   type CodeModeAgentOp,
   type CodeModeDeterministicConfig,
