@@ -3,13 +3,16 @@ import type { ExtensionRunner } from './runner'
 
 /** Hooks transform a snapshot. Steering can append messages before the model consumes it. */
 class StepProjection {
+  private readonly sessionId: string
   private pending?: {
     baseLength: number
     messages: ChatProviderMessage[]
     thinkingEffort?: ThinkingSelection
   }
 
-  constructor(private readonly sessionId: string) {}
+  constructor(sessionId: string) {
+    this.sessionId = sessionId
+  }
 
   async prepare(
     runner: ExtensionRunner,

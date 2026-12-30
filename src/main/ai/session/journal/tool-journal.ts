@@ -8,7 +8,7 @@ import type {
   ToolExecutionStarted
 } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { RECORD_TASK_PROGRESS, TaskProgressSchema, toStoredToolTrace } from '@mico/coding-agent'
+import { RECORD_TASK_PROGRESS, TaskProgressSchema, toStoredToolTrace } from '@mico/agent-runtime'
 import {
   assertDigestMatches,
   buildModelStepDigestPayload,

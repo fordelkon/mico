@@ -5,6 +5,20 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const workspace = createRequire(import.meta.url)
 const aliases = { '@main': 'src/main', '@renderer': 'src/renderer', '@shared': 'src/shared' }
+const pluginPackages = [
+  'plugin-code-mode',
+  'plugin-context',
+  'plugin-governance',
+  'plugin-knowledge',
+  'plugin-subagents'
+]
+const pluginAllowedDeps = [
+  'coding-agent',
+  'agent-core',
+  'ai-providers',
+  'protocol',
+  'protocol-schemas'
+]
 const allowed = {
   main: [
     'main',
@@ -12,6 +26,8 @@ const allowed = {
     'agent-core',
     'ai-providers',
     'coding-agent',
+    'agent-runtime',
+    ...pluginPackages,
     'protocol',
     'protocol-schemas'
   ],
@@ -20,8 +36,31 @@ const allowed = {
   shared: ['shared', 'protocol', 'protocol-schemas'],
   ui: ['ui'],
   'agent-core': ['agent-core', 'ai-providers', 'protocol'],
-  'coding-agent': ['coding-agent', 'protocol', 'protocol-schemas', 'agent-core', 'ai-providers'],
-  eval: ['eval', 'coding-agent', 'agent-core', 'ai-providers', 'protocol', 'protocol-schemas'],
+  'coding-agent': ['coding-agent', 'agent-core', 'ai-providers', 'protocol', 'protocol-schemas'],
+  'plugin-code-mode': ['plugin-code-mode', ...pluginAllowedDeps],
+  'plugin-context': ['plugin-context', ...pluginAllowedDeps],
+  'plugin-governance': ['plugin-governance', ...pluginAllowedDeps],
+  'plugin-knowledge': ['plugin-knowledge', ...pluginAllowedDeps],
+  'plugin-subagents': ['plugin-subagents', ...pluginAllowedDeps],
+  'agent-runtime': [
+    'agent-runtime',
+    'coding-agent',
+    ...pluginPackages,
+    'agent-core',
+    'ai-providers',
+    'protocol',
+    'protocol-schemas'
+  ],
+  eval: [
+    'eval',
+    'coding-agent',
+    'agent-runtime',
+    ...pluginPackages,
+    'agent-core',
+    'ai-providers',
+    'protocol',
+    'protocol-schemas'
+  ],
   protocol: ['protocol'],
   'protocol-schemas': ['protocol', 'protocol-schemas'],
   'ai-providers': ['ai-providers', 'protocol']
@@ -82,149 +121,82 @@ const internalPackageGuards = [
   {
     source: /^packages\/coding-agent\/src\/ports\//,
     target:
-      /^packages\/coding-agent\/src\/(?:runtime|presets|tools|extensions|workspace|skills|memory|prompt|presentation|models|session|governance|agents|verification|search)(?=\/|$)/,
+      /^packages\/coding-agent\/src\/(?:kernel|tools|extensions|workspace|prompt|session|security|search|context|testing|primitives)(?=\/|$|\.)/,
     reason: 'packages/coding-agent/src/ports must remain leaf port interfaces',
     remediation:
-      'Keep host persistence and execution policy ports decoupled from concrete modules; depend only on @mico/protocol, @mico/agent-core, @mico/ai-providers, or sibling port types.'
+      'Keep kernel port contracts decoupled from concrete modules; depend only on @mico/protocol, @mico/agent-core, @mico/ai-providers, or sibling port types.'
   },
   {
-    source: /^packages\/coding-agent\/src\/(?!presets\/)[^/]+\//,
-    target: /^packages\/coding-agent\/src\/presets(?=\/|$)/,
-    reason: 'Lower-level coding-agent modules must not import top-level presets',
+    source: /^packages\/coding-agent\/src\/kernel\//,
+    target: /^packages\/coding-agent\/src\/testing(?:\.[cm]?[jt]s)?$/,
+    reason: 'packages/coding-agent/src/kernel must not import test harnesses',
     remediation:
-      'Presets are the top-level composition layer over runtime and sibling modules; share contracts through ../ports or @mico/protocol instead.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/tools\/execution\//,
-    target: /^packages\/coding-agent\/src\/tools\/(?:registry|workspace-tools)(?:\.[cm]?[jt]s)?$/,
-    reason: 'Tool scheduling cannot depend on a concrete registry',
-    remediation:
-      'Supply the concurrency check, interceptors and execution through the batch dispatcher.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/extensions\/(?!builtin\/)/,
-    target: /^packages\/coding-agent\/src\/extensions\/builtin(?=\/|$)/,
-    reason: 'Extension infrastructure must not load built-in policies',
-    remediation:
-      'Register optional policies at the composition site and pass them to the extension runner.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/(?:models|presentation)\//,
-    target: /^packages\/coding-agent\/src\/runtime(?=\/|$)/,
-    reason: 'Model and presentation modules must not import runtime',
-    remediation: 'Pass model and display inputs through @mico/protocol and compose them in runtime.'
-  },
-  {
-    source:
-      /^packages\/coding-agent\/src\/(?:skills|prompt|session|tools|context|extensions|workspace|memory|governance|verification|search|agents)\//,
-    target: /^packages\/coding-agent\/src\/(?:models|presentation)(?=\/|$)/,
-    reason: 'Lower-level coding-agent modules must not import models or presentation',
-    remediation:
-      'Pass resolved model settings or emit events through @mico/protocol. Compose model selection and display in runtime.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/skills\//,
-    target: /^packages\/coding-agent\/src\/workspace(?=\/|$)/,
-    reason: 'packages/coding-agent/src/skills must not import workspace',
-    remediation:
-      'Keep skills self-contained over @mico/protocol and filesystem roots; compose skills with workspace guidance in runtime.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/skills\//,
-    target: /^packages\/coding-agent\/src\/runtime(?=\/|$)/,
-    reason: 'packages/coding-agent/src/skills must not import runtime',
-    remediation:
-      'Keep skill discovery and snapshot loading lower-level than runtime; depend only on @mico/protocol and compose in runtime.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/prompt\//,
-    target: /^packages\/coding-agent\/src\/extensions(?=\/|$)/,
-    reason: 'packages/coding-agent/src/prompt must not import extensions',
-    remediation:
-      'Pass extension-supplied sections into buildSystemPrompt({ customSections }) or attributed context messages instead of importing extensions.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/prompt\//,
-    target: /^packages\/coding-agent\/src\/runtime(?=\/|$)/,
-    reason: 'packages/coding-agent/src/prompt must not import runtime',
-    remediation:
-      'Keep prompt assembly pure and reusable; pass runtime options into buildSystemPrompt or buildAttributedContextMessages instead of importing runtime.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/session\//,
-    target: /^packages\/coding-agent\/src\/(?:runtime|tools|memory)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/session must not import runtime, tools, or memory',
-    remediation:
-      'Keep stores independent of runtime orchestration. Use ../ports for persistence contracts and @mico/protocol for recorded data.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/tools\//,
-    target: /^packages\/coding-agent\/src\/(?:runtime|agents)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/tools must not import runtime or agents',
-    remediation:
-      'Keep workspace tools decoupled from runtime orchestration and subagent coordinators; depend on @mico/protocol, ../ports/tool-contract, ../tools/contract, or inject capabilities through WorkspaceOperations and compose in ../runtime/workspace-tools.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/agents\//,
-    target: /^packages\/coding-agent\/src\/runtime(?=\/|$)/,
-    reason: 'packages/coding-agent/src/agents must not import runtime',
-    remediation:
-      'Keep subagent coordinators and isolation primitives decoupled from runtime orchestration; inject providers, registries, and hooks through options and compose in ../runtime/.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/governance\//,
-    target: /^packages\/coding-agent\/src\/(?:tools|agents|extensions|runtime)(?=\/|$)/,
-    reason:
-      'packages/coding-agent/src/governance must not import tools, agents, extensions, or runtime',
-    remediation:
-      'Keep shell classification, sandboxing, and permission policy lower-level than tools and agents; share pure tool operation types through ../ports/tool-contract and path checks through ../workspace/fs/path-policy.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/verification\//,
-    target: /^packages\/coding-agent\/src\/(?:extensions|tools|agents|governance|runtime)(?=\/|$)/,
-    reason:
-      'packages/coding-agent/src/verification must not import extensions, tools, agents, governance, or runtime',
-    remediation:
-      'Keep verification receipts, anti-cheat scanners, and citation checks as pure leaf domain modules; compose them from ../extensions/builtin or ../agents/isolation.'
+      'Keep test harnesses in packages/coding-agent/src/testing.ts outside kernel runtime modules.'
   },
   {
     source: /^packages\/coding-agent\/src\/search\//,
     target:
-      /^packages\/coding-agent\/src\/(?:tools|workspace|governance|extensions|agents|runtime)(?=\/|$)/,
+      /^packages\/coding-agent\/src\/(?:kernel|tools|workspace|security|extensions|prompt|session|context|testing|primitives)(?=\/|$|\.)/,
     reason:
-      'packages/coding-agent/src/search must not import tools, workspace, governance, extensions, agents, or runtime',
+      'packages/coding-agent/src/search must not import kernel, tools, workspace, security, extensions, prompt, session, or context',
     remediation:
-      'Keep hybrid search and ranking algorithms as pure leaf utilities independent of higher-level workspace, governance, and tool layers.'
+      'Keep hybrid search and ranking algorithms as pure leaf utilities independent of higher-level workspace, security, and tool layers.'
   },
   {
-    source: /^packages\/coding-agent\/src\/context\//,
-    target: /^packages\/coding-agent\/src\/(?:runtime|tools|session|memory)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/context must not import runtime, tools, session, or memory',
+    source: /^packages\/coding-agent\/src\/tools\/execution\//,
+    target: /^packages\/coding-agent\/src\/(?:kernel|testing)(?=\/|$|\.)/,
+    reason: 'Tool scheduling cannot depend on kernel composition or test harnesses',
     remediation:
-      'Keep context preparation, budgeting, and compaction helpers lower-level than runtime; import shared schemas from @mico/protocol or prompt templates from ../prompt/.'
+      'Supply the concurrency check, interceptors and execution through the batch dispatcher.'
   },
   {
-    source: /^packages\/coding-agent\/src\/extensions\//,
-    target: /^packages\/coding-agent\/src\/runtime(?=\/|$)/,
-    reason: 'packages/coding-agent/src/extensions must not import runtime',
+    source: /^packages\/agent-runtime\/src\/ports\//,
+    target:
+      /^packages\/agent-runtime\/src\/(?:runtime|presets|prompt|presentation|models|session|assembled-bridges|testing)(?=\/|$|\.)/,
+    reason: 'packages/agent-runtime/src/ports must remain leaf port interfaces',
     remediation:
-      'Keep extensions decoupled from runtime coordinators; define hook contracts in ../extensions/types and adapt them via ExtensionRunner.toToolInterceptors().'
+      'Keep host persistence and execution policy ports decoupled from concrete modules; depend only on @mico/protocol, @mico/agent-core, @mico/ai-providers, @mico/coding-agent, @mico/plugin-*, or sibling port types.'
   },
   {
-    source: /^packages\/coding-agent\/src\/workspace\//,
-    target: /^packages\/coding-agent\/src\/(?:tools|extensions|agents|governance|runtime)(?=\/|$)/,
-    reason:
-      'packages/coding-agent/src/workspace must not import tools, extensions, agents, governance, or runtime',
+    source: /^packages\/agent-runtime\/src\/(?!presets\/)[^/]+\//,
+    target: /^packages\/agent-runtime\/src\/presets(?=\/|$)/,
+    reason: 'Lower-level agent-runtime modules must not import top-level presets',
     remediation:
-      'Keep workspace path policy, outlines, guidance, and source loaders lower-level than governance, tools, extensions, agents, and runtime; import from ../skills or @mico/protocol and compose in higher layers.'
+      'Presets are the top-level composition layer over runtime and sibling modules; share contracts through ../ports or @mico/protocol instead.'
   },
   {
-    source: /^packages\/coding-agent\/src\/memory\//,
-    target: /^packages\/coding-agent\/src\/(?:runtime|tools|context|session)(?=\/|$)/,
-    reason: 'packages/coding-agent/src/memory must not import runtime, tools, context, or session',
-    remediation:
-      'Keep memory schemas and references as leaf domain modules; compose memory tools in ../tools/memory-tools and turn wiring in runtime.'
+    source: /^packages\/agent-runtime\/src\/(?:models|presentation)\//,
+    target: /^packages\/agent-runtime\/src\/runtime(?=\/|$)/,
+    reason: 'Model and presentation modules must not import runtime',
+    remediation: 'Pass model and display inputs through @mico/protocol and compose them in runtime.'
   },
+  {
+    source: /^packages\/agent-runtime\/src\/(?:prompt|session)\//,
+    target: /^packages\/agent-runtime\/src\/(?:models|presentation)(?=\/|$)/,
+    reason: 'Lower-level agent-runtime modules must not import models or presentation',
+    remediation:
+      'Pass resolved model settings or emit events through @mico/protocol. Compose model selection and display in runtime.'
+  },
+  {
+    source: /^packages\/agent-runtime\/src\/prompt\//,
+    target: /^packages\/agent-runtime\/src\/runtime(?=\/|$)/,
+    reason: 'packages/agent-runtime/src/prompt must not import runtime',
+    remediation:
+      'Keep prompt templates pure and reusable; pass runtime options in instead of importing runtime.'
+  },
+  {
+    source: /^packages\/agent-runtime\/src\/session\//,
+    target: /^packages\/agent-runtime\/src\/runtime(?=\/|$)/,
+    reason: 'packages/agent-runtime/src/session must not import runtime',
+    remediation:
+      'Keep stores independent of runtime orchestration. Use ../ports for persistence contracts and @mico/protocol for recorded data.'
+  },
+  ...pluginPackages.map((pkg) => ({
+    source: new RegExp(`^packages/${pkg}/src/`),
+    target: new RegExp(`^packages/${pkg}/src(?:/index(?:\\.[cm]?[jt]sx?)?)?$`),
+    reason: `packages/${pkg}/src modules must not import the package barrel index`,
+    remediation: `Import sibling modules directly inside packages/${pkg}/src/ instead of the package root barrel.`
+  })),
   {
     source: /^packages\/ai-providers\/src\//,
     target: /^packages\/ai-providers\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
@@ -241,10 +213,17 @@ const internalPackageGuards = [
   },
   {
     source: /^packages\/coding-agent\/src\//,
-    target: /^packages\/coding-agent\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
+    target: /^packages\/coding-agent\/src(?:\/(?:index|primitives)(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/coding-agent/src modules must not import the package barrel index',
     remediation:
-      'Import the owning sibling submodule directly (e.g., @mico/protocol, ../tools/contract, ../context/provider-messages) instead of the package root barrel.'
+      'Import sibling modules directly (e.g., ../ports/tool-contract, ../tools/contract, ../context/provider-messages) instead of the package root barrel.'
+  },
+  {
+    source: /^packages\/agent-runtime\/src\//,
+    target: /^packages\/agent-runtime\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
+    reason: 'packages/agent-runtime/src modules must not import the package barrel index',
+    remediation:
+      'Import the owning sibling submodule directly (e.g., @mico/protocol, ../ports, ./assembled-bridges) instead of the package root barrel.'
   },
   {
     source: /^packages\/eval\/src\//,
@@ -281,18 +260,6 @@ const internalPackageGuards = [
   }
 ]
 
-function isTypeOnlyImportOrExport(parent) {
-  if (!parent) return false
-  if (parent.importKind === 'type' || parent.exportKind === 'type') return true
-  return (
-    Array.isArray(parent.specifiers) &&
-    parent.specifiers.length > 0 &&
-    parent.specifiers.every(
-      (specifier) => specifier.importKind === 'type' || specifier.exportKind === 'type'
-    )
-  )
-}
-
 function forbiddenTargetLabel(target, electron, native, isUiSdk) {
   if (target) return target
   if (electron) return 'electron'
@@ -303,19 +270,22 @@ function forbiddenTargetLabel(target, electron, native, isUiSdk) {
 
 function forbiddenRemediation(source, target, electron, native, isUiSdk) {
   if (source === 'protocol') {
-    return "Keep @mico/protocol root environment-neutral and Zod-free; only internal non-schema protocol files, type-only `import type ... from 'ai'` / `export type ... from 'ai'`, and 'vitest' (in tests) are allowed. Place Zod schemas under packages/protocol/src/schemas/."
+    return "Keep @mico/protocol root environment-neutral, Zod-free, and free of third-party SDKs; only internal non-schema protocol files and 'vitest' (in tests) are allowed. Place Zod schemas under packages/protocol/src/schemas/."
   }
   if (source === 'protocol-schemas') {
-    return "Keep @mico/protocol/schemas environment-neutral; only internal protocol files, 'zod', type-only `import type ... from 'ai'` / `export type ... from 'ai'`, and 'vitest' (in tests) are allowed."
+    return "Keep @mico/protocol/schemas environment-neutral and free of third-party UI SDKs; only internal protocol files, 'zod', and 'vitest' (in tests) are allowed."
   }
   if (target === 'protocol-schemas' && ['renderer', 'preload'].includes(source)) {
     return "Import pure types, constants, and helpers from '@mico/protocol' instead of Zod-backed '@mico/protocol/schemas' to keep preload and renderer bundles Zod-free."
   }
   if (target === 'eval') {
-    return 'Production packages and Electron processes must not depend on @mico/eval; move shared production verification primitives into @mico/coding-agent or @mico/protocol.'
+    return 'Production packages and Electron processes must not depend on @mico/eval; move shared production verification primitives into @mico/coding-agent, @mico/plugin-context, or @mico/protocol.'
   }
-  if (target === 'coding-agent' && ['renderer', 'preload', 'shared'].includes(source)) {
-    return "Import environment-neutral types and helpers from '@mico/protocol' (or '@mico/protocol/schemas' in shared) instead of Node-only '@mico/coding-agent'."
+  if (
+    (target === 'coding-agent' || target === 'agent-runtime' || pluginPackages.includes(target)) &&
+    ['renderer', 'preload', 'shared'].includes(source)
+  ) {
+    return "Import environment-neutral types and helpers from '@mico/protocol' (or '@mico/protocol/schemas' in shared) instead of Node-only '@mico/coding-agent', '@mico/plugin-*', or '@mico/agent-runtime'."
   }
   if (source === 'renderer' && (target === 'main' || target === 'preload' || electron || native)) {
     return 'Expose a typed IPC channel in src/shared/IpcChannel.ts + src/shared/ipc/contracts.ts, handle it in src/main/ipc/, and call window.api from the renderer.'
@@ -325,9 +295,16 @@ function forbiddenRemediation(source, target, electron, native, isUiSdk) {
   }
   if (
     electron &&
-    ['ai-providers', 'agent-core', 'coding-agent', 'eval', 'protocol', 'protocol-schemas'].includes(
-      source
-    )
+    [
+      'ai-providers',
+      'agent-core',
+      'coding-agent',
+      ...pluginPackages,
+      'agent-runtime',
+      'eval',
+      'protocol',
+      'protocol-schemas'
+    ].includes(source)
   ) {
     return 'Keep workspace packages Electron-free; inject desktop capabilities (approvals, storage, IPC) through host port interfaces implemented in src/main/.'
   }
@@ -359,7 +336,13 @@ function forbiddenRemediation(source, target, electron, native, isUiSdk) {
     return `Keep @mico/agent-core (L1) policy-free (allowed owners: ${allowed[source].join(', ')}); pass host or coding-agent behavior through port interfaces (e.g., ToolExecutionPort, ExecutionJournal).`
   }
   if (source === 'coding-agent') {
-    return `Keep @mico/coding-agent decoupled from Electron app layers (allowed owners: ${allowed[source].join(', ')}); inject desktop storage, approvals, and configuration through host interfaces from src/main/ai/.`
+    return `Keep @mico/coding-agent plugin-agnostic and independent of @mico/agent-runtime, plugins, and Electron (allowed owners: ${allowed[source].join(', ')}); compose optional capabilities through AgentPlugin.`
+  }
+  if (pluginPackages.includes(source)) {
+    return `Keep @mico/${source} decoupled from @mico/agent-runtime, sibling @mico/plugin-* packages, and Electron (allowed owners: ${allowed[source].join(', ')}); compose cross-plugin capabilities in @mico/agent-runtime or via @mico/coding-agent/primitives.`
+  }
+  if (source === 'agent-runtime') {
+    return `Keep @mico/agent-runtime decoupled from Electron app layers (allowed owners: ${allowed[source].join(', ')}); inject desktop storage, approvals, and configuration through host interfaces from src/main/ai/.`
   }
   if (source === 'main') {
     return "Keep src/main/ decoupled from renderer, preload, and UI modules; share schemas via '@shared/*' or '@mico/protocol/schemas' and communicate with windows through typed IPC channels."
@@ -404,13 +387,20 @@ function privatePackageRemediation(specifier, targetPath, source) {
     return "Import from '@mico/eval' instead of deep internal paths. Re-export new public symbols from packages/eval/src/index.ts."
   }
   if (entry === '@mico/coding-agent') {
-    return "Import from '@mico/coding-agent' (or '@mico/protocol' for shared types/schemas). Re-export new public symbols from packages/coding-agent/src/index.ts."
+    return "Import from '@mico/coding-agent', '@mico/coding-agent/primitives', or '@mico/coding-agent/testing' instead of deep internal paths."
+  }
+  if (entry?.startsWith('@mico/plugin-')) {
+    const dir = entry.slice('@mico/'.length)
+    return `Import from '${entry}' instead of deep internal paths. Re-export new public symbols from packages/${dir}/src/index.ts.`
+  }
+  if (entry === '@mico/agent-runtime') {
+    return "Import from '@mico/agent-runtime' (or '@mico/agent-runtime/testing') instead of deep internal paths. Re-export new public symbols from packages/agent-runtime/src/index.ts."
   }
   if (entry === '@mico/ai-providers' || entry === '@mico/agent-core') {
     const dir = entry.slice('@mico/'.length)
     return `Import from '${entry}' instead of deep internal paths. Re-export new public symbols from packages/${dir}/src/index.ts.`
   }
-  return "Import from a declared workspace package entry ('@mico/protocol', '@mico/ai-providers', '@mico/agent-core', '@mico/coding-agent', '@mico/eval', or '@mico/ui')."
+  return "Import from a declared workspace package entry ('@mico/protocol', '@mico/ai-providers', '@mico/agent-core', '@mico/coding-agent', '@mico/agent-runtime', '@mico/eval', or '@mico/ui')."
 }
 
 function resolveImport(specifier, filename) {
@@ -507,16 +497,22 @@ const processImports = {
       }
       const isUiSdk = sdk || /^react(?:-dom)?(?:\/|$)/.test(specifier)
       const restrictedProtocolRoot =
-        source === 'protocol' &&
-        !target &&
-        !(specifier === 'ai' && isTypeOnlyImportOrExport(node.parent)) &&
-        !(specifier === 'vitest' && isTest)
+        source === 'protocol' && !target && !(specifier === 'vitest' && isTest)
       const restrictedProtocolSchemas =
         source === 'protocol-schemas' &&
         !target &&
         specifier !== 'zod' &&
-        !(specifier === 'ai' && isTypeOnlyImportOrExport(node.parent)) &&
         !(specifier === 'vitest' && isTest)
+      const forbiddenAiSdk =
+        (specifier === 'ai' || specifier.startsWith('@ai-sdk/')) &&
+        [
+          'ai-providers',
+          'agent-core',
+          'coding-agent',
+          ...pluginPackages,
+          'agent-runtime',
+          'eval'
+        ].includes(source)
       if (
         (target && !allowed[source].includes(target)) ||
         (electron && source !== 'main' && source !== 'preload') ||
@@ -525,7 +521,8 @@ const processImports = {
             (['agent-core', 'ai-providers'].includes(source) && !isTest))) ||
         (source === 'shared' && isUiSdk) ||
         restrictedProtocolRoot ||
-        restrictedProtocolSchemas
+        restrictedProtocolSchemas ||
+        forbiddenAiSdk
       ) {
         context.report({
           node,

@@ -1,5 +1,5 @@
-import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
+import type { ProviderMetadata } from '../types/json'
 import {
   CHAT_MESSAGE_ROLES,
   type ChatDocumentPart,

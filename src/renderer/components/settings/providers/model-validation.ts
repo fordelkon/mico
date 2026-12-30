@@ -1,3 +1,4 @@
+import { snapReasoningLevel, THINKING_EFFORTS } from '@mico/protocol'
 import type {
   ModelCapabilities,
   ModelParameters,
@@ -14,7 +15,6 @@ import {
   type ValidationResult
 } from './provider-validation'
 
-const THINKING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
 const MAX_EXTRA_BODY_BYTES = 8 * 1024
 const extraBodyEncoder = new TextEncoder()
 
@@ -42,24 +42,7 @@ function snapReasoningEffort(
   requested: ThinkingEffort,
   allowed: readonly ThinkingEffort[]
 ): ThinkingEffort {
-  const ordered = THINKING_EFFORTS.filter((level) => allowed.includes(level))
-  if (ordered.length === 0) return 'medium'
-  if (ordered.includes(requested)) return requested
-  const requestedIndex = THINKING_EFFORTS.indexOf(requested)
-  let best = ordered[0]
-  let bestIndex = THINKING_EFFORTS.indexOf(best)
-  let bestDistance = Math.abs(bestIndex - requestedIndex)
-  for (let i = 1; i < ordered.length; i += 1) {
-    const candidate = ordered[i]
-    const candidateIndex = THINKING_EFFORTS.indexOf(candidate)
-    const distance = Math.abs(candidateIndex - requestedIndex)
-    if (distance < bestDistance || (distance === bestDistance && candidateIndex > bestIndex)) {
-      best = candidate
-      bestIndex = candidateIndex
-      bestDistance = distance
-    }
-  }
-  return best
+  return snapReasoningLevel(requested, allowed)
 }
 
 function parseOptionalNumber(raw: string): number | undefined {

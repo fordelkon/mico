@@ -23,7 +23,9 @@ function withTimeouts(provider: ChatProvider, read: () => NetworkPreferences): C
       const { firstResponse, idle } = read()
       if (!firstResponse && !idle) return provider.stream(input)
       const deadline = new AbortController()
-      const signal = AbortSignal.any([input.signal, deadline.signal])
+      const signal = input.signal
+        ? AbortSignal.any([input.signal, deadline.signal])
+        : deadline.signal
       let timer: ReturnType<typeof setTimeout> | undefined
       const reset = (seconds: number): void => {
         clearTimeout(timer)

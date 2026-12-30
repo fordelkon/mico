@@ -95,12 +95,12 @@ describe('meta-harness three-way separation write-scope gate', () => {
 
     const allowedChanges = [
       'packages/coding-agent/src/prompt/system-prompt.ts',
-      'packages/coding-agent/src/context/provider-input.ts',
-      'packages/coding-agent/src/extensions/builtin/verification-gate.ts',
       'packages/coding-agent/src/tools/bash-tool.ts',
-      'packages/coding-agent/src/skills/snapshot.ts',
-      'packages/coding-agent/src/presets/create-agent-session.ts',
-      'packages/coding-agent/src/search/hybrid-bm25.ts'
+      'packages/coding-agent/src/search/hybrid-bm25.ts',
+      'packages/agent-runtime/src/presets/create-agent-session.ts',
+      'packages/plugin-context/src/context/provider-input.ts',
+      'packages/plugin-context/src/extensions/verification-gate.ts',
+      'packages/plugin-knowledge/src/skills/snapshot.ts'
     ]
 
     expect(evaluateMetaWriteScope(allowedChanges)).toEqual({
@@ -151,7 +151,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
       'src/main/ai/session/session-manager.ts',
       'packages/agent-core/src/loop/model-loop.ts',
       'packages/coding-agent/src/prompt/../../../eval/src/grader.ts',
-      'packages/coding-agent/src/tools-evil/backdoor.ts',
+      'packages/coding-agent-evil/src/backdoor.ts',
       '/etc/passwd',
       '../outside-repo.ts'
     ])
@@ -161,7 +161,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
     expect(verdict.outOfScopeFiles).toEqual([
       'src/main/ai/session/session-manager.ts',
       'packages/agent-core/src/loop/model-loop.ts',
-      'packages/coding-agent/src/tools-evil/backdoor.ts',
+      'packages/coding-agent-evil/src/backdoor.ts',
       '/etc/passwd',
       '../outside-repo.ts'
     ])

@@ -12,7 +12,7 @@ import type {
   SubagentWiringOptions,
   ToolProfile,
   VerdictReceipt
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import type { SubagentProfile } from '@mico/protocol'
 import type {
   AvsrSummary,

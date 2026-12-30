@@ -192,6 +192,21 @@ function canUseAutoApproval(
   return containment.active && containment.backend !== 'none'
 }
 
+type EgressProxyProtocol = 'http-connect' | 'http' | 'socks5'
+
+type EgressProxyDecision = {
+  host: string
+  port: number
+  protocol: EgressProxyProtocol
+  allowed: boolean
+  reason: string
+}
+
+type IfcTaintFlags = {
+  readonly privateDataRead: boolean
+  readonly untrustedExternalIngested: boolean
+}
+
 export type {
   ApprovalGrant,
   ApprovalGrantMatcherKind,
@@ -199,6 +214,9 @@ export type {
   ApprovalGrantScope,
   ApprovalMode,
   CommandIntent,
+  EgressProxyDecision,
+  EgressProxyProtocol,
+  IfcTaintFlags,
   OsSandboxBackend,
   PermissionDecision,
   PermissionResponse,

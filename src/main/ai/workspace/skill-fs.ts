@@ -2,7 +2,7 @@ import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import type { StoredSkillEntry } from '@main/data/catalog'
-import { type createSkillSnapshot, unsafeKnowledgeReason } from '@mico/coding-agent'
+import { type createSkillSnapshot, unsafeKnowledgeReason } from '@mico/agent-runtime'
 import { SkillNameSchema } from '@mico/protocol/schemas'
 import { isPathStrictlyInside, isPathWithinOrEqual } from './inspector/path-containment'
 

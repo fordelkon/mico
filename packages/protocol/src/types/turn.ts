@@ -1,9 +1,9 @@
-import type { UIMessageChunk } from 'ai'
 import type { ChatUserMessage, ThinkingSelection } from './chat'
 import type { CodeModeExecutionEvent } from './code-mode'
 import type { ContextMeasurement } from './context-measurement'
 import type { ApprovalMode, SandboxMode } from './permissions'
 import type { SteeringReceipt } from './session'
+import type { TurnStreamChunk } from './stream'
 import type { SubagentStreamEvent } from './subagent'
 
 type TurnTerminalEvent =
@@ -12,7 +12,7 @@ type TurnTerminalEvent =
   | { type: 'finish'; requestId: string }
 
 type TurnStreamEvent =
-  | { type: 'chunk'; requestId: string; chunk: UIMessageChunk }
+  | { type: 'chunk'; requestId: string; chunk: TurnStreamChunk }
   | { type: 'steering'; requestId: string; receipt: SteeringReceipt }
   | { type: 'context-measurement'; requestId: string; measurement: ContextMeasurement }
   | { type: 'code-mode'; requestId: string; event: CodeModeExecutionEvent }

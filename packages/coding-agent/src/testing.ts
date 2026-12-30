@@ -1,4 +1,4 @@
-import type { AgentEvent, ToolExecutionTrace } from '@mico/agent-core'
+import type { ToolExecutionTrace } from '@mico/agent-core'
 import {
   createFauxChatProvider,
   type FauxChatProvider,
@@ -7,41 +7,50 @@ import {
 import { mkdir, mkdtemp, readFile, rm, writeFile as writeFsFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { createAgentSession, type SessionOptions } from './presets'
-import type { AgentSession } from './runtime/agent-session'
+import {
+  createSession,
+  type CreateSessionOptions,
+  type KernelAgentSession,
+  type SessionEvent
+} from './kernel'
 
-interface TestHarnessOptions
-  extends Omit<SessionOptions, 'provider' | 'cwd'>,
+interface KernelTestHarnessOptions
+  extends Omit<CreateSessionOptions, 'provider' | 'cwd'>,
     FauxChatProviderOptions {
-  files?: Record<string, string>
+  readonly files?: Record<string, string>
 }
 
-interface TestHarness
-  extends Pick<AgentSession, 'prompt' | 'getTotalUsage'>,
+interface KernelTestHarness
+  extends Pick<KernelAgentSession, 'prompt' | 'getUsage'>,
     Pick<FauxChatProvider, 'setResponses' | 'appendResponses'> {
   readonly cwd: string
   readonly provider: FauxChatProvider
-  readonly session: AgentSession
-  readonly events: readonly AgentEvent[]
-  eventsOfType<T extends AgentEvent['type']>(type: T): readonly Extract<AgentEvent, { type: T }>[]
+  readonly session: KernelAgentSession
+  readonly events: readonly SessionEvent[]
   readFile(relPath: string): Promise<string>
   writeFile(relPath: string, content: string): Promise<void>
-  getAssistantTexts(): string[]
+  getAssistantTexts(): Promise<string[]>
   getToolTraces(): readonly ToolExecutionTrace[]
   cleanup(): Promise<void>
 }
 
-/** Run trusted fixtures in a temporary workspace. Only this helper defaults to auto-approval. */
-async function createTestHarness({
+/**
+ * Lightweight test harness over the minimal 6-concept `@mico/coding-agent` kernel.
+ * Defaults to `'auto-approve'` for trusted fixtures; zero assembled `CodingAgent` overhead.
+ */
+async function createKernelTestHarness({
   files,
   responses,
   capabilities,
+  protocolCapabilities,
+  provider: providerKind,
+  modelId,
   defaultChunkSize,
   simulatePromptCache = true,
-  policy,
+  policy = 'auto-approve',
   ...options
-}: TestHarnessOptions = {}): Promise<TestHarness> {
-  const cwd = await mkdtemp(join(tmpdir(), 'mico-session-'))
+}: KernelTestHarnessOptions = {}): Promise<KernelTestHarness> {
+  const cwd = await mkdtemp(join(tmpdir(), 'mico-kernel-session-'))
   const writeFile = async (relPath: string, content: string): Promise<void> => {
     const target = join(cwd, relPath)
     await mkdir(dirname(target), { recursive: true })
@@ -54,16 +63,19 @@ async function createTestHarness({
     const provider = createFauxChatProvider({
       responses,
       capabilities,
+      protocolCapabilities,
+      provider: providerKind,
+      modelId,
       defaultChunkSize,
       simulatePromptCache
     })
-    const session = await createAgentSession({
+    const session = await createSession({
       ...options,
       provider,
       cwd,
-      policy: { ...policy, approval: policy?.approval ?? 'auto-approve' }
+      policy
     })
-    const events: AgentEvent[] = []
+    const events: SessionEvent[] = []
     const unsubscribe = session.subscribe((event) => events.push(event))
     let cleanedUp = false
 
@@ -72,19 +84,15 @@ async function createTestHarness({
       provider,
       session,
       events,
-      eventsOfType<T extends AgentEvent['type']>(type: T) {
-        return events.filter(
-          (event): event is Extract<AgentEvent, { type: T }> => event.type === type
-        )
-      },
       setResponses: (steps) => provider.setResponses(steps),
       appendResponses: (steps) => provider.appendResponses(steps),
-      prompt: (text, promptOptions) => session.prompt(text, promptOptions),
+      prompt: (input, promptOptions) => session.prompt(input, promptOptions),
+      getUsage: () => session.getUsage(),
       readFile: (relPath) => readFile(join(cwd, relPath), 'utf8'),
       writeFile,
-      getAssistantTexts() {
-        return session.history
-          .messages()
+      async getAssistantTexts() {
+        const messages = await session.history.messages()
+        return messages
           .filter((message) => message.role === 'assistant')
           .map((message) =>
             message.parts
@@ -98,7 +106,6 @@ async function createTestHarness({
         events
           .filter((event) => event.type === 'tool_execution_end')
           .map((event) => event.execution.trace),
-      getTotalUsage: () => session.getTotalUsage(),
       async cleanup() {
         if (cleanedUp) return
         cleanedUp = true
@@ -116,5 +123,5 @@ async function createTestHarness({
   }
 }
 
-export { createTestHarness }
-export type { TestHarness, TestHarnessOptions }
+export { createKernelTestHarness }
+export type { KernelTestHarness, KernelTestHarnessOptions }

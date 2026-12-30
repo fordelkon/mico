@@ -7,7 +7,7 @@ import type {
 } from './contracts'
 import { createChatProvider } from './create-provider'
 
-type ProviderTestDependencies = ChatProviderDependencies & {
+type ProviderTestDependencies = Partial<ChatProviderDependencies> & {
   now?: () => number
   createProvider?: (
     configuration: ChatProviderConfiguration,
@@ -26,18 +26,19 @@ function isGeneratedToken(chunk: { type: string }): boolean {
 
 async function testChatProvider(
   configuration: ChatProviderConfiguration,
-  dependencies: ProviderTestDependencies
+  dependencies: ProviderTestDependencies = {}
 ): Promise<ProviderTestResult> {
   const {
     now = getCurrentTime,
     createProvider = createChatProvider,
     signal = new AbortController().signal,
-    ...providerDependencies
+    fetch: fetchImpl = fetch,
+    createId = () => crypto.randomUUID()
   } = dependencies
   const startedAt = now()
   let firstTokenAt: number | undefined
   let reportedMetrics: ProviderPerformanceMetrics | undefined
-  const provider = createProvider(configuration, providerDependencies)
+  const provider = createProvider(configuration, { fetch: fetchImpl, createId })
   const stream = await provider.stream({
     collectPerformanceMetrics: true,
     messages: [{ role: 'user', parts: [{ type: 'text', text: 'Reply with OK.' }] }],

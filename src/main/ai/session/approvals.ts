@@ -6,7 +6,7 @@ import {
   isProtectedRelativePath,
   suggestSessionRule,
   type ToolApprovalRequest
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import {
   type ApprovalGrantRequest,
   type PermissionResponse,

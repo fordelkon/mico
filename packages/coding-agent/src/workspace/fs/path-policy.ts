@@ -1,7 +1,7 @@
 import { lstat, readlink, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { PROJECT_SKILL_ROOTS } from '../../skills/roots'
+import { PROJECT_SKILL_ROOT_SPECS } from '@mico/protocol'
 import { DESIGN_GUIDANCE_FILE, INSTRUCTION_FILES } from '../project-guidance'
 
 type PathProtectionTier = 0 | 1 | 2
@@ -95,6 +95,7 @@ const TIER1_MANIFEST_FILE_NAMES = [
 
 const PROTECTED_FILE_NAMES = [...TIER0_PROTECTED_FILE_NAMES, ...TIER1_MANIFEST_FILE_NAMES] as const
 
+const PROTECTED_DIRECTORY_SET = new Set<string>(PROTECTED_DIRECTORY_NAMES)
 const TIER0_PROTECTED_DIRECTORIES = new Set<string>(TIER0_PROTECTED_DIRECTORY_NAMES)
 const TIER1_MANIFEST_DIRECTORIES = new Set<string>(TIER1_MANIFEST_DIRECTORY_NAMES)
 const TIER0_PROTECTED_FILES = new Set<string>(
@@ -109,9 +110,19 @@ const TIER0_PROTECTED_SEGMENT_SEQUENCES: readonly (readonly string[])[] = [
 ]
 const PROTECTED_SEGMENT_SEQUENCES: readonly (readonly string[])[] =
   TIER0_PROTECTED_SEGMENT_SEQUENCES
-const PROTECTED_SKILL_ROOT_PATHS: readonly string[] = PROJECT_SKILL_ROOTS.map(({ directory }) =>
-  directory.split(/[\\/]/).filter(Boolean).join('/')
+const PROTECTED_SKILL_ROOT_PATHS: readonly string[] = PROJECT_SKILL_ROOT_SPECS.map(
+  ({ directory }) => directory.split(/[\\/]/).filter(Boolean).join('/')
 )
+const DEFAULT_HOST_CREDENTIAL_RELATIVE_PATHS = [
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.kube',
+  '.netrc',
+  '.pypirc',
+  join('.config', 'gh'),
+  join('.docker', 'config.json')
+] as const
 const SENSITIVE_CREDENTIAL_FILES = new Set(['.env', '.npmrc', '.yarnrc', '.netrc', '.pypirc'])
 const SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS = [
   '!.env',
@@ -219,6 +230,25 @@ function getPathProtectionTier(relativePath: string): PathProtectionTier {
 
 function isTier0ProtectedRelativePath(relativePath: string): boolean {
   return getPathProtectionTier(relativePath) === 0
+}
+
+function isProtectedRelativePath(relPath: string): boolean {
+  const segments = relPath.split(/[\\/]/).filter(Boolean).map(normalizePolicySegment)
+  if (segments.length === 0) return true
+  return (
+    segments.some((segment) => PROTECTED_DIRECTORY_SET.has(segment)) ||
+    NORMALIZED_PROJECT_SKILL_ROOTS.some((rootSegments) =>
+      hasSegmentPrefix(segments, rootSegments)
+    ) ||
+    PROTECTED_SEGMENT_SEQUENCES.some((sequence) => containsSegmentSequence(segments, sequence)) ||
+    isProtectedWorkspaceFileName(basename(relPath))
+  )
+}
+
+function resolveDefaultDeniedHostReadPaths(homeDir: string = homedir()): string[] {
+  const trimmed = homeDir.trim()
+  if (!trimmed) return []
+  return DEFAULT_HOST_CREDENTIAL_RELATIVE_PATHS.map((relativePath) => join(trimmed, relativePath))
 }
 
 function expandHomeDirectory(rawPath: string): string {
@@ -646,6 +676,7 @@ async function resolveWorkspacePath(
 }
 
 export {
+  DEFAULT_HOST_CREDENTIAL_RELATIVE_PATHS,
   PROTECTED_DIRECTORY_NAMES,
   PROTECTED_FILE_NAMES,
   PROTECTED_SEGMENT_SEQUENCES,
@@ -660,11 +691,13 @@ export {
   compileWorkspaceReadDenialMatcher,
   getPathProtectionTier,
   isPathDeniedForRead,
+  isProtectedRelativePath,
   isProtectedWorkspaceFileName,
   isSensitiveCredentialPath,
   isTier0ProtectedRelativePath,
   normalizePolicySegment,
   prepareWorkspaceReadDenials,
+  resolveDefaultDeniedHostReadPaths,
   resolveWorkspacePath,
   type PathProtectionTier,
   type ResolveWorkspacePathOptions,

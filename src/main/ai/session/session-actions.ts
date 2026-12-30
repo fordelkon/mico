@@ -1,4 +1,4 @@
-import { redactSecrets, type CodingAgent } from '@mico/coding-agent'
+import { redactSecrets, type CodingAgent } from '@mico/agent-runtime'
 import type { SessionAction, SessionOverview } from '@shared/ipc/schemas/session-actions'
 import type { SqliteSessionStore } from './sqlite-session-store'
 import { runResearchGoal } from './research-goal'

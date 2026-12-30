@@ -14,6 +14,7 @@ export * from './context-projection'
 export * from './edit-arguments'
 export * from './ipc-result'
 export {
+  CallMcpToolOutputSchema,
   McpCallInputSchema,
   McpCallResultSchema,
   McpErrorClassSchema,

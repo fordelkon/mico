@@ -3,7 +3,7 @@ import type {
   VerdictReceipt,
   VerdictReceiptCheck,
   VerdictReceiptVerification
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import * as z from 'zod'
 
 const DEFAULT_BRANCH_ID = 'main'

@@ -88,14 +88,23 @@ export default defineConfig({
     },
     build: {
       externalizeDeps: {
-        exclude: ['@mico/protocol', '@mico/ai-providers', '@mico/agent-core', '@mico/coding-agent']
+        exclude: [
+          '@mico/protocol',
+          '@mico/ai-providers',
+          '@mico/agent-core',
+          '@mico/coding-agent',
+          '@mico/agent-runtime',
+          '@mico/plugin-code-mode',
+          '@mico/plugin-context',
+          '@mico/plugin-governance',
+          '@mico/plugin-knowledge',
+          '@mico/plugin-subagents'
+        ]
       },
       rollupOptions: {
         input: {
           index: resolve('src/main/main.ts'),
-          'code-mode-worker': resolve(
-            'packages/coding-agent/src/governance/sandbox/code-mode/worker-entry.ts'
-          )
+          'code-mode-worker': resolve('packages/plugin-code-mode/src/sandbox/worker-entry.ts')
         }
       }
     }

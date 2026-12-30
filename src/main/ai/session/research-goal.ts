@@ -1,4 +1,4 @@
-import type { CodingAgent } from '@mico/coding-agent'
+import type { CodingAgent } from '@mico/agent-runtime'
 import type { TurnStreamEvent } from '@mico/protocol'
 import type { GoalExecutionDriver, GoalTurnRequest } from './goal-runner'
 import { digest } from './journal/event-integrity'

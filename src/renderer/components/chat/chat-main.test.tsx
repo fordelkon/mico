@@ -202,26 +202,35 @@ async function createTranscriptDriver({ id, messages }: { id: string; messages: 
     emit({ type: 'start', messageId: 'assistant-approval' })
     for (const message of messages) {
       for (const part of message.parts) {
-        if (part.type === 'dynamic-tool' && part.state === 'input-available')
+        if (part.type === 'dynamic-tool' && part.state === 'input-available') {
+          // SAFETY: test fixtures construct dynamic-tool parts with JSON object inputs.
+          const input = (part.input ?? {}) as Record<string, never>
           emit({
             type: 'tool-input-available',
             toolCallId: part.toolCallId,
             toolName: part.toolName,
-            input: part.input,
+            input,
             dynamic: true
           })
+        }
         if (part.type === 'dynamic-tool' && part.state === 'output-available') {
+          // SAFETY: test fixtures construct dynamic-tool parts with JSON object inputs and string outputs.
+          const input = (part.input ?? {}) as Record<string, never>
+          const boxedOutput =
+            part.output === null || part.output === undefined ? null : Object(part.output)
+          const output =
+            boxedOutput instanceof String ? boxedOutput.valueOf() : JSON.stringify(part.output)
           emit({
             type: 'tool-input-available',
             toolCallId: part.toolCallId,
             toolName: part.toolName,
-            input: part.input,
+            input,
             dynamic: true
           })
           emit({
             type: 'tool-output-available',
             toolCallId: part.toolCallId,
-            output: part.output,
+            output,
             dynamic: true
           })
         }

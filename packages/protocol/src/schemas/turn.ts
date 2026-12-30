@@ -1,5 +1,5 @@
-import type { UIMessageChunk } from 'ai'
 import * as z from 'zod'
+import type { TurnStreamChunk } from '../types/stream'
 import { decodeToolOutputDeltaData, decodeToolOutputNestedCall } from '../types/tool-output'
 import {
   matchesTurnSource,
@@ -59,7 +59,7 @@ const TurnStreamEventSchema = z.discriminatedUnion('type', [
     type: z.literal('chunk'),
     requestId: TurnRequestIdSchema,
     chunk: z
-      .custom<UIMessageChunk>()
+      .custom<TurnStreamChunk>()
       .refine(
         (chunk) =>
           chunk?.type !== 'data-tool-output-delta' ||

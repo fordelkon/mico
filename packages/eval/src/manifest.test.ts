@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { defineExtension, type Extension, resolveActiveBashSandbox } from '@mico/coding-agent'
+import { defineExtension, type Extension, resolveActiveBashSandbox } from '@mico/agent-runtime'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   buildEvalDisclosureManifest,

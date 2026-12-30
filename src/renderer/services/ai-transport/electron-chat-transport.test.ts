@@ -570,7 +570,11 @@ describe('ElectronChatTransport', () => {
   it('user waits when a nested call needs approval, then progress tracks its parent until settlement', async () => {
     const { api, transport } = createTransport()
     const reader = (await transport.sendMessages(sendOptions)).getReader()
-    const nestedCall = { toolCallId: 'child', toolName: 'Write', phase: 'paused_approval' }
+    const nestedCall = {
+      toolCallId: 'child',
+      toolName: 'Write',
+      phase: 'paused_approval' as const
+    }
     api.emit({
       type: 'chunk',
       requestId,

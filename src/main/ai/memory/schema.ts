@@ -9,7 +9,7 @@
  *   pinned constraints and hard guardrails.
  */
 
-import type { MemoryContext, MemoryRecord, MemoryScope } from '@mico/coding-agent'
+import type { MemoryContext, MemoryRecord, MemoryScope } from '@mico/agent-runtime'
 import {
   type MemoryCategory,
   MemoryCategorySchema as MemoryCategoryEnumSchema,

@@ -247,7 +247,7 @@ export {
   createTestHarness,
   type TestHarness,
   type TestHarnessOptions
-} from '@mico/coding-agent/testing'
+} from '@mico/agent-runtime/testing'
 export {
   auditTranscriptAgainstLedger,
   type TranscriptAuditInput,

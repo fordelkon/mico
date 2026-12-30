@@ -1,18 +1,21 @@
-import type { ProviderMetadata, UIMessageChunk } from 'ai'
-
 import {
   providerFinish,
   type ChatProvider,
   type ChatProviderMessage,
   type ChatProviderStreamInput,
+  type DiscoverableProviderId,
   type JsonObject,
   type ModelReasoningCapabilities,
   type ProviderContinuation,
   type ProviderFinish,
   type ProviderFinishReason,
+  type ProviderMetadata,
+  type ProviderProtocolCapabilities,
+  type ProviderStreamChunk,
   type ProviderStreamPart,
   type ProviderUsage
 } from './contracts'
+import { transformMessages } from './replay/transform-messages'
 import { ProviderError } from './transport/provider-error'
 
 type FauxTextPart = {
@@ -95,6 +98,10 @@ type FauxChatProviderOptions = {
   capabilities?: ModelReasoningCapabilities | null
   defaultChunkSize?: number
   simulatePromptCache?: boolean
+  provider?: DiscoverableProviderId
+  modelId?: string
+  protocolCapabilities?: ProviderProtocolCapabilities
+  runTransformMessages?: boolean
 }
 
 interface FauxChatProvider extends ChatProvider {
@@ -287,8 +294,8 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
   const buildContentChunks = (
     content: readonly FauxContentPart[],
     chunkSize?: number
-  ): UIMessageChunk[] => {
-    const chunks: UIMessageChunk[] = []
+  ): ProviderStreamChunk[] => {
+    const chunks: ProviderStreamChunk[] = []
     for (const part of content) {
       if (part.type === 'text') {
         if (!part.text) continue
@@ -395,7 +402,15 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
     }
   }
 
-  return {
+  const protocolCapabilities: ProviderProtocolCapabilities | undefined =
+    options.protocolCapabilities
+
+  const fauxProvider: FauxChatProvider & {
+    provider?: DiscoverableProviderId
+    modelId?: string
+    getProtocolCapabilities?: () => ProviderProtocolCapabilities
+    isAdaptiveThinking?: () => boolean
+  } = {
     getModelCapabilities: async () => capabilities,
     setResponses: (steps) => {
       queue = [...steps]
@@ -412,8 +427,21 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
       toolCallCounter = 0
       promptCache.clear()
     },
-    stream: async (input) => {
-      input.signal.throwIfAborted()
+    stream: async (rawInput) => {
+      const signal = rawInput.signal ?? new AbortController().signal
+      signal.throwIfAborted()
+      const messages = options.runTransformMessages
+        ? transformMessages(rawInput.messages, {
+            targetProvider: options.provider ?? 'openai-compatible',
+            targetModelId: options.modelId ?? 'faux'
+          })
+        : rawInput.messages
+      const input: ChatProviderStreamInput = {
+        ...rawInput,
+        messages,
+        thinkingEffort: rawInput.thinkingEffort ?? 'none',
+        signal
+      }
       callCount += 1
       requests.push(snapshotRequest(input))
 
@@ -436,12 +464,12 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
         const emitted = errorChunks.slice(0, afterChunks)
 
         return (async function* (): AsyncIterable<ProviderStreamPart> {
-          input.signal.throwIfAborted()
+          signal.throwIfAborted()
           for (const chunk of emitted) {
-            input.signal.throwIfAborted()
+            signal.throwIfAborted()
             yield chunk
           }
-          input.signal.throwIfAborted()
+          signal.throwIfAborted()
           throw outcome.error
         })()
       }
@@ -460,12 +488,12 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
       if (usage !== undefined) finishPayload.usage = usage
 
       return (async function* (): AsyncIterable<ProviderStreamPart> {
-        input.signal.throwIfAborted()
+        signal.throwIfAborted()
         for (const chunk of chunks) {
-          input.signal.throwIfAborted()
+          signal.throwIfAborted()
           yield chunk
         }
-        input.signal.throwIfAborted()
+        signal.throwIfAborted()
         if (usage?.outputTokens !== undefined) {
           input.onPerformanceMetrics?.({ outputTokens: usage.outputTokens })
         }
@@ -473,6 +501,13 @@ function createFauxChatProvider(options: FauxChatProviderOptions = {}): FauxChat
       })()
     }
   }
+  if (options.provider !== undefined) fauxProvider.provider = options.provider
+  if (options.modelId !== undefined) fauxProvider.modelId = options.modelId
+  if (protocolCapabilities !== undefined) {
+    fauxProvider.getProtocolCapabilities = () => protocolCapabilities
+    fauxProvider.isAdaptiveThinking = () => protocolCapabilities.thinkingMode === 'adaptive'
+  }
+  return fauxProvider
 }
 
 export {

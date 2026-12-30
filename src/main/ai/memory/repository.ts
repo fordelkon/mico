@@ -1,5 +1,5 @@
 import type { MemoryDatabase } from '@main/data/memory/database'
-import type { MemoryRecord, MemoryScope } from '@mico/coding-agent'
+import type { MemoryRecord, MemoryScope } from '@mico/agent-runtime'
 import { MemorySettingsSchema } from '@shared/ipc/schemas/memory'
 import * as z from 'zod'
 import { verifyMemoryEvidence } from './evidence'

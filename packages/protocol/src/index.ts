@@ -6,5 +6,6 @@
 export * from './context-budget'
 export * from './ipc-result'
 export * from './knowledge-safety'
+export * from './reasoning'
 export * from './tool-presentation'
 export * from './types'

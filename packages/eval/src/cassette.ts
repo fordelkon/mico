@@ -10,7 +10,7 @@ import {
   type ProviderUsage,
   type ThinkingSelection
 } from '@mico/ai-providers'
-import type { ToolInterceptors } from '@mico/coding-agent'
+import type { ToolInterceptors } from '@mico/agent-runtime'
 
 const BUILTIN_PEM_PRIVATE_KEY_RE =
   /-----BEGIN [A-Z0-9 ]{0,32}PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]{0,32}PRIVATE KEY-----/g
@@ -214,7 +214,7 @@ function createRecordingProvider(
         stepIndex: recordedSteps.length,
         requestSha256,
         messageCount: input.messages.length,
-        thinkingEffort: input.thinkingEffort,
+        thinkingEffort: input.thinkingEffort ?? 'none',
         parts: []
       }
       if (input.cacheRetention !== undefined) {
@@ -280,7 +280,7 @@ function createReplayProvider(cassette: EvalCassette): ChatProvider {
     modelId: cassette.modelId,
     getModelCapabilities: async () => null,
     stream: async (input) => {
-      input.signal.throwIfAborted()
+      input.signal?.throwIfAborted()
       if (stepCursor >= cassette.steps.length) {
         throw new CassetteReplayExhaustedError(stepCursor, cassette.steps.length)
       }
@@ -288,9 +288,9 @@ function createReplayProvider(cassette: EvalCassette): ChatProvider {
       stepCursor += 1
 
       return (async function* (): AsyncIterable<ProviderStreamPart> {
-        input.signal.throwIfAborted()
+        input.signal?.throwIfAborted()
         for (const part of step.parts) {
-          input.signal.throwIfAborted()
+          input.signal?.throwIfAborted()
           const cloned = structuredClone(part)
           if (isProviderFinish(cloned) && cloned.usage?.outputTokens !== undefined) {
             input.onPerformanceMetrics?.({ outputTokens: cloned.usage.outputTokens })

@@ -2,7 +2,7 @@ import type { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
-import { replayToolResults } from '@mico/coding-agent'
+import { replayToolResults } from '@mico/agent-runtime'
 import * as z from 'zod'
 import {
   assertDigestMatches,

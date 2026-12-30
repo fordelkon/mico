@@ -1,5 +1,9 @@
 import { providerDescriptors, type ModelCandidate } from './provider-registry'
-import { safeProviderFetch, throwNormalizedTransportError } from './transport/provider-error'
+import {
+  assertProviderResponse,
+  safeProviderFetch,
+  throwNormalizedTransportError
+} from './transport/provider-error'
 import type { DiscoveredModel, ModelDiscoveryDependencies, ModelDiscoveryInput } from './contracts'
 
 function normalizeModels(candidates: ModelCandidate[]): DiscoveredModel[] {
@@ -42,10 +46,7 @@ async function discoverModels(
     response = await requestFetch(plan.url, createRequestInit(plan.retryHeaders, input.signal))
   }
   if (!response.ok) {
-    discardResponseBody(response)
-    throw new Error(
-      `${descriptor.displayName} model discovery failed (${response.status} ${response.statusText}).`
-    )
+    await assertProviderResponse(response, input.signal)
   }
   try {
     return normalizeModels(await descriptor.parseModels(response))

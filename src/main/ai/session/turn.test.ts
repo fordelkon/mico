@@ -1,9 +1,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { type ChatProvider, providerFinish } from '@mico/ai-providers'
-import { CodingAgent } from '@mico/coding-agent'
+import { type ChatProvider, type ProviderStreamChunk, providerFinish } from '@mico/ai-providers'
+import { CodingAgent } from '@mico/agent-runtime'
 import type { TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
-import type { UIMessageChunk } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionDatabase } from '@main/data/sessions/database'
 import { ToolApprovals } from './approvals'
@@ -28,7 +27,7 @@ const request: TurnStartRequest = {
   userMessage: { role: 'user', parts: [{ type: 'text', text: 'Hello' }] }
 }
 
-const textChunk: UIMessageChunk = {
+const textChunk: ProviderStreamChunk = {
   type: 'text-delta',
   id: 'part-1',
   delta: 'Hi'
@@ -90,9 +89,9 @@ function collectEvents() {
   }
 }
 
-function partialPendingStream(signal: AbortSignal): AsyncIterable<UIMessageChunk> {
+function partialPendingStream(signal: AbortSignal): AsyncIterable<ProviderStreamChunk> {
   return {
-    async *[Symbol.asyncIterator](): AsyncIterator<UIMessageChunk> {
+    async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamChunk> {
       yield { type: 'text-delta', id: 'part-1', delta: 'Partial' }
       await new Promise<void>((resolve) =>
         signal.addEventListener('abort', () => resolve(), { once: true })
@@ -238,7 +237,7 @@ describe('Coding agent turns', () => {
             toolCallId: 'resource',
             toolName: 'ReadSkillResource',
             input: { skill_id: 'manual', relative_path: 'reference.md' }
-          } as UIMessageChunk
+          } as ProviderStreamChunk
         ])
       return streamFrom([textChunk])
     }, reloaded)
@@ -400,7 +399,7 @@ describe('Coding agent turns', () => {
     const { runtime, session } = await createSession('Session')
     const recorded = collectEvents()
     const service = await createConfiguredExecutor(
-      async ({ signal }) => partialPendingStream(signal),
+      async ({ signal }) => partialPendingStream(signal ?? new AbortController().signal),
       runtime
     )
 
@@ -486,18 +485,22 @@ describe('Coding agent turns', () => {
       if (agentRequests === 1)
         return streamFrom([
           // SAFETY: this fixture conforms to the documented reasoning-start UI chunk.
-          { type: 'reasoning-start', id: 'reasoning-1' } as UIMessageChunk,
+          { type: 'reasoning-start', id: 'reasoning-1' } as ProviderStreamChunk,
           // SAFETY: this fixture conforms to the documented reasoning-delta UI chunk.
-          { type: 'reasoning-delta', id: 'reasoning-1', delta: 'First thought.' } as UIMessageChunk,
+          {
+            type: 'reasoning-delta',
+            id: 'reasoning-1',
+            delta: 'First thought.'
+          } as ProviderStreamChunk,
           // SAFETY: this fixture conforms to the documented reasoning-end UI chunk.
-          { type: 'reasoning-end', id: 'reasoning-1' } as UIMessageChunk,
+          { type: 'reasoning-end', id: 'reasoning-1' } as ProviderStreamChunk,
           // SAFETY: this fixture matches the provider's documented completed tool-call chunk.
           {
             type: 'tool-input-available',
             toolCallId: 'call-1',
             toolName: 'Read',
             input: { file_path: 'package.json', limit: 1 }
-          } as UIMessageChunk
+          } as ProviderStreamChunk
         ])
       if (agentRequests === 2)
         return streamFrom([
@@ -508,7 +511,7 @@ describe('Coding agent turns', () => {
             toolCallId: 'call-2',
             toolName: 'Read',
             input: { file_path: 'package.json', limit: 1 }
-          } as UIMessageChunk
+          } as ProviderStreamChunk
         ])
       return streamFrom([{ type: 'text-delta', id: 'final', delta: 'Done.' }])
     }, runtime)
@@ -570,9 +573,9 @@ describe('Coding agent turns', () => {
           }
         ])
       return {
-        async *[Symbol.asyncIterator](): AsyncIterator<UIMessageChunk> {
+        async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamChunk> {
           const aborted = new Promise<void>((resolve) =>
-            signal.addEventListener('abort', () => resolve(), { once: true })
+            signal?.addEventListener('abort', () => resolve(), { once: true })
           )
           yield { type: 'text-delta', id: 'partial', delta: 'Still investigating.' }
           await aborted
@@ -666,7 +669,7 @@ describe('Coding agent turns', () => {
               toolCallId: 'skill-call',
               toolName: 'LoadSkill',
               input: { skill_id: 'mico-turn-review' }
-            } as UIMessageChunk,
+            } as ProviderStreamChunk,
             providerFinish({
               reason: 'tool-calls',
               continuation: { provider: 'openai-responses', responseId: 'original-guidance' }

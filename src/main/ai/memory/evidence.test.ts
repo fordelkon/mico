@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { extractSymbolSourceBlock, type MemoryRecord } from '@mico/coding-agent'
+import { extractSymbolSourceBlock, type MemoryRecord } from '@mico/agent-runtime'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {

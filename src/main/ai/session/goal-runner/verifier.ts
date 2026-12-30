@@ -3,7 +3,7 @@ import {
   buildVerdictReceipt,
   type VerdictReceiptVerification,
   verifyVerdictReceipt
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import type {
   GoalAttemptRecord,
   GoalBudget,

@@ -13,7 +13,7 @@ import {
   fauxThinking,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import { defineAgentTool, registerTool, ToolRegistry } from '@mico/coding-agent'
+import { defineAgentTool, registerTool, ToolRegistry } from '@mico/agent-runtime'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'

@@ -1,4 +1,5 @@
-import type { JsonObject } from '@mico/ai-providers'
+import type { ToolErrorKind } from '@mico/agent-core'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type { OsSandboxBackend, ToolPermissionData } from '@mico/protocol'
 
 type ActiveBashSandbox = OsSandboxBackend
@@ -22,7 +23,35 @@ type BashCommandClassification = {
   matchedRule?: string
 }
 
+type BashCommandIntentResult = BashCommandClassification & {
+  requiresSandboxForAutoApproval?: boolean
+  /** Actionable safe alternative command or rewrite suggestion when flagged/blocked. */
+  safeAlternative?: string
+}
+
 type BashNetworkDirection = 'inbound' | 'outbound' | 'both' | 'none'
+
+type BashGitAccessSummary = {
+  readonly writeScope: GitWriteScope
+  readonly isRemote: boolean
+  readonly subcommands: readonly string[]
+}
+
+interface BashCommandAnalyzer {
+  classifyIntent(command: string): BashCommandIntentResult
+  isReadOnly(command: string): boolean
+  analyzeGitAccess(command: string): BashGitAccessSummary
+  extractNetworkDirection?(command: string): BashNetworkDirection
+}
+
+class ToolPermissionDeniedError extends Error {
+  readonly errorKind: ToolErrorKind = 'denied'
+
+  constructor(message: string) {
+    super(message)
+    this.name = 'ToolPermissionDeniedError'
+  }
+}
 
 type CanonicalApprovalCommandKey =
   | { readonly kind: 'argv'; readonly executable: string; readonly argv: readonly string[] }
@@ -75,15 +104,65 @@ type ToolOperation =
   | { kind: 'delegate-writable'; role: string; ownedPaths: readonly string[] }
   | { kind: 'unknown' }
 
+export { ToolPermissionDeniedError }
+type BeforeToolCallContext = {
+  toolCallId: string
+  toolName: string
+  input: ToolInput
+  cwd: string
+  signal: AbortSignal
+}
+
+type BeforeToolCallDecision =
+  | { action: 'allow' }
+  | { action: 'ask'; reason?: string }
+  | { action: 'block'; reason: string }
+  | { action: 'modify'; input: ToolInput; askReason?: string }
+
+type AfterToolCallContext = {
+  toolCallId: string
+  toolName: string
+  input: ToolInput
+  output: string
+  details?: JsonValue
+  isError: boolean
+  errorKind?: ToolErrorKind
+  cwd: string
+  signal: AbortSignal
+}
+
+type AfterToolCallModification = {
+  output?: string
+  details?: JsonValue
+  isError?: boolean
+}
+
+type ToolInterceptors = {
+  beforeToolCall?: (
+    context: BeforeToolCallContext
+  ) => Promise<BeforeToolCallDecision | void> | BeforeToolCallDecision | void
+  afterToolCall?: (
+    context: AfterToolCallContext
+  ) => Promise<AfterToolCallModification | void> | AfterToolCallModification | void
+}
+
 export type {
   ActiveBashSandbox,
+  AfterToolCallContext,
+  AfterToolCallModification,
+  BashCommandAnalyzer,
   BashCommandClassification,
   BashCommandIntent,
+  BashCommandIntentResult,
+  BashGitAccessSummary,
   BashNetworkDirection,
+  BeforeToolCallContext,
+  BeforeToolCallDecision,
   CanonicalApprovalCommandKey,
   GitWriteScope,
   PrecomputedShellCommandFacts,
   ToolExecutionGrant,
   ToolInput,
+  ToolInterceptors,
   ToolOperation
 }

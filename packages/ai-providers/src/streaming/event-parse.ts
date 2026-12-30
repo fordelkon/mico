@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { ProviderError } from '../transport/provider-error'
 
 // Keep field diagnostics without retaining provider payloads, which can contain
 // conversation content or credentials echoed by a gateway.
@@ -9,13 +10,15 @@ function parseEvent<T extends z.ZodType>(schema: T, provider: string, data: stri
   try {
     value = JSON.parse(data)
   } catch {
-    throw new Error(describe('JSON parse failed'))
+    throw new ProviderError('provider', { detail: describe('JSON parse failed') })
   }
   const result = schema.safeParse(value)
   if (!result.success) {
     const issue = result.error.issues[0]
     const location = issue && issue.path.length > 0 ? issue.path.join('.') : '(root)'
-    throw new Error(describe(`schema validation failed at ${location}`))
+    throw new ProviderError('provider', {
+      detail: describe(`schema validation failed at ${location}`)
+    })
   }
   return result.data
 }

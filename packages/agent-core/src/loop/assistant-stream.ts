@@ -9,9 +9,8 @@ import type {
   ProviderUsage
 } from '@mico/ai-providers'
 import { isProviderFinish, ProviderError } from '@mico/ai-providers'
-import type { ProviderMetadata, UIMessageChunk } from 'ai'
-import * as z from 'zod'
-import type { AgentEvent, ToolCall, ToolErrorKind } from '../contracts'
+import type { AgentEvent, AgentStreamChunk, ToolCall, ToolErrorKind } from '../contracts'
+import type { ModelStepRetry } from '../model-step-retry'
 import {
   startModelStepSpan,
   type TelemetryContext,
@@ -19,7 +18,6 @@ import {
   type TelemetrySpanEnd,
   type TelemetrySpanStatus
 } from '../telemetry'
-import type { ModelStepRetry } from './model-step-retry'
 
 interface InvalidToolEntry {
   result: ChatProviderToolResultPart
@@ -40,40 +38,9 @@ interface AssistantStreamInput {
   request: ChatProviderStreamInput
   retry: ModelStepRetry
   stepNumber: number
-  emit: (chunk: UIMessageChunk) => void
+  emit: (chunk: AgentStreamChunk) => void
   onEvent?: (event: AgentEvent) => void
   telemetry?: TelemetryContext
-}
-
-const ToolInputAvailableChunkSchema = z.object({
-  type: z.literal('tool-input-available'),
-  toolCallId: z.string().min(1),
-  toolName: z.string().min(1),
-  input: z.record(z.string(), z.json())
-})
-const ReasoningStartChunkSchema = z.object({
-  type: z.literal('reasoning-start'),
-  id: z.string().min(1),
-  providerMetadata: z.custom<ProviderMetadata>().optional()
-})
-const ReasoningDeltaChunkSchema = z.object({
-  type: z.literal('reasoning-delta'),
-  id: z.string().min(1),
-  delta: z.string()
-})
-const ReasoningEndChunkSchema = z.object({
-  type: z.literal('reasoning-end'),
-  id: z.string().min(1),
-  providerMetadata: z.custom<ProviderMetadata>().optional()
-})
-const FinishChunkSchema = z.object({
-  type: z.literal('finish'),
-  finishReason: z.enum(['length', 'stop', 'tool-calls', 'unknown']).optional()
-})
-
-function toToolCall(chunk: UIMessageChunk): ToolCall | null {
-  const parsed = ToolInputAvailableChunkSchema.safeParse(chunk)
-  return parsed.success ? parsed.data : null
 }
 
 function shouldKeepReasoningPart(part: ChatProviderReasoningPart): boolean {
@@ -187,41 +154,24 @@ async function readAssistantStream({
         emit({ ...chunk, dynamic: true })
         continue
       }
-      const finish = FinishChunkSchema.safeParse(chunk)
-      if (finish.success) {
-        if (finish.data.finishReason === 'unknown') throw new ProviderError('provider')
-        finishReason = finish.data.finishReason ?? 'stop'
-        continue
-      }
-      const reasoningStart = ReasoningStartChunkSchema.safeParse(chunk)
-      if (reasoningStart.success) {
+      if (chunk.type === 'reasoning-start') {
         const part: ChatProviderReasoningPart = { type: 'reasoning', text: '' }
-        if (reasoningStart.data.providerMetadata) {
-          part.providerMetadata = reasoningStart.data.providerMetadata
-        }
-        reasoningParts.set(reasoningStart.data.id, part)
+        if (chunk.providerMetadata) part.providerMetadata = chunk.providerMetadata
+        reasoningParts.set(chunk.id, part)
         parts.push(part)
         emit(chunk)
         continue
       }
-      const reasoningDelta = ReasoningDeltaChunkSchema.safeParse(chunk)
-      if (reasoningDelta.success) {
-        const part = reasoningParts.get(reasoningDelta.data.id)
-        if (part) part.text += reasoningDelta.data.delta
+      if (chunk.type === 'reasoning-delta') {
+        const part = reasoningParts.get(chunk.id)
+        if (part) part.text += chunk.delta
         emit(chunk)
-        onEvent?.({
-          type: 'thinking_delta',
-          step: stepNumber,
-          delta: reasoningDelta.data.delta
-        })
+        onEvent?.({ type: 'thinking_delta', step: stepNumber, delta: chunk.delta })
         continue
       }
-      const reasoningEnd = ReasoningEndChunkSchema.safeParse(chunk)
-      if (reasoningEnd.success) {
-        const part = reasoningParts.get(reasoningEnd.data.id)
-        if (part && reasoningEnd.data.providerMetadata) {
-          part.providerMetadata = reasoningEnd.data.providerMetadata
-        }
+      if (chunk.type === 'reasoning-end') {
+        const part = reasoningParts.get(chunk.id)
+        if (part && chunk.providerMetadata) part.providerMetadata = chunk.providerMetadata
         emit(chunk)
         continue
       }
@@ -250,10 +200,14 @@ async function readAssistantStream({
         emit(chunk)
         continue
       }
-      const call = toToolCall(chunk)
-      if (!call) {
+      if (!chunk.toolCallId || !chunk.toolName) {
         emit(chunk)
         continue
+      }
+      const call: ToolCall = {
+        toolCallId: chunk.toolCallId,
+        toolName: chunk.toolName,
+        input: chunk.input
       }
       toolEntries.push(call)
       parts.push({
@@ -266,9 +220,9 @@ async function readAssistantStream({
       onEvent?.({ type: 'tool_call', step: stepNumber, call })
     }
   } catch (error) {
-    status = request.signal.aborted ? 'aborted' : 'error'
-    errorKind =
-      error instanceof ProviderError ? 'provider' : request.signal.aborted ? 'aborted' : 'execution'
+    const aborted = request.signal?.aborted ?? false
+    status = aborted ? 'aborted' : 'error'
+    errorKind = error instanceof ProviderError ? 'provider' : aborted ? 'aborted' : 'execution'
     throw error
   } finally {
     span?.end({
@@ -291,7 +245,10 @@ async function readAssistantStream({
     assistant.providerMetadata = { mico: { originalToolCallIds: callIds.originals } }
     // The server's saved response has the ambiguous IDs. Replay the corrected
     // assistant calls together with their results instead of sending results alone.
-    if (continuation?.provider === 'openai-responses') continuation = undefined
+    const invalidatesContinuation =
+      provider.getProtocolCapabilities?.().continuationRequiresOriginalToolCallIds ??
+      continuation?.provider === 'openai-responses'
+    if (invalidatesContinuation) continuation = undefined
   }
   if (continuation) assistant.replay = continuation
   return { assistant, toolEntries, finishReason, usage, toolTelemetry: span?.children }

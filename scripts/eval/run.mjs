@@ -362,7 +362,7 @@ async function main() {
     if (!providersMod.THINKING_SELECTIONS.includes(args.thinkingEffort)) {
       throw new Error('Choose --thinking from ' + providersMod.THINKING_SELECTIONS.join(', ') + '.')
     }
-    const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
+    const codingMod = await server.ssrLoadModule('/packages/agent-runtime/src/index.ts')
     const evalMod = await server.ssrLoadModule('/packages/eval/src/index.ts')
     if (args.diffBase && args.diffCandidate) {
       const [baseRaw, candidateRaw] = await Promise.all([
@@ -439,8 +439,8 @@ async function main() {
     if (args.suite === 'context-live' || args.suite === 'context-matrix') {
       const memory = await server.ssrLoadModule('/src/main/ai/memory/recall/index.ts')
       const core = await server.ssrLoadModule('/packages/agent-core/src/index.ts')
-      const mcp = await server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
-      const skills = await server.ssrLoadModule('/packages/coding-agent/src/tools/save-skill.ts')
+      const mcp = await server.ssrLoadModule('/packages/plugin-knowledge/src/index.ts')
+      const skills = await server.ssrLoadModule('/packages/plugin-knowledge/src/index.ts')
       for (const target of resolveTargets(args.protocol, args.models?.[0])) {
         const runtime = {
           args,
@@ -594,9 +594,7 @@ async function main() {
       return
     }
     if (args.suite === 'mcp-offline') {
-      const mcpToolsMod = await server.ssrLoadModule(
-        '/packages/coding-agent/src/tools/mcp-tools.ts'
-      )
+      const mcpToolsMod = await server.ssrLoadModule('/packages/plugin-knowledge/src/index.ts')
       const report = await runMcpOffline(codingMod, mcpToolsMod)
       console.log(JSON.stringify(report, null, 2))
       if (args.outDir) {
@@ -616,7 +614,7 @@ async function main() {
           server.ssrLoadModule('/src/main/ai/memory/index.ts'),
           server.ssrLoadModule('/src/main/data/memory/database.ts'),
           server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts'),
-          server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
+          server.ssrLoadModule('/packages/plugin-knowledge/src/index.ts')
         ])
       const report = await runOfflineSubsystems(
         {
@@ -805,7 +803,7 @@ async function main() {
         const hasFrontier = 'createFrontierHarnessExtensions' in codingMod
         if (!hasFrontier) {
           throw new Error(
-            'createFrontierHarnessExtensions is not exported yet from @mico/coding-agent.'
+            'createFrontierHarnessExtensions is not exported yet from @mico/agent-runtime.'
           )
         }
         const { armA, armB, suiteHeading } = buildPairedArms(codingMod, evalMod, args)

@@ -1,4 +1,5 @@
 export {
+  runAgent,
   runModelLoop,
   OutputTokenLimitError,
   StepLimitError,
@@ -8,11 +9,15 @@ export {
   type ModelLoopPrepareStepContext,
   type NextStepContext,
   type PreparedStepInput,
+  type RunAgentInput,
+  type SteeringSnapshot,
   type StepLimitContext,
   type StepLimitDecision
 } from './loop/model-loop'
 export { ToolLoopError, toolRequestKey } from './loop/repeated-tool-failures'
+export { createToolExecutor } from './loop/tool-executor'
 export {
+  generateText,
   TextGeneration,
   TextGenerationRejected,
   type TextGenerationRejection,
@@ -22,9 +27,16 @@ export {
   addProviderUsage,
   emptyAggregatedUsage,
   type AgentEvent,
+  type AgentRunResult,
   type AgentStep,
+  type AgentStopReason,
+  type AgentStreamChunk,
+  type AgentTool,
+  type AgentToolContext,
+  type AgentToolOutput,
   type AggregatedUsage,
   type ExecutionJournal,
+  type FailureGuardOptions,
   type ModelStepAccepted,
   type RetryEvent,
   type ToolCall,

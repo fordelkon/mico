@@ -14,7 +14,7 @@ import type {
   SubagentSteeringEntry,
   SubagentWorkerHistorySnapshot,
   SubagentWorktreeStateUpdate
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import type {
   ApprovalMode,
   JsonObject,

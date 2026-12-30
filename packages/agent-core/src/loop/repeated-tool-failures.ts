@@ -1,13 +1,9 @@
 import type { ChatProviderToolResultPart, JsonObject, JsonValue } from '@mico/ai-providers'
-import * as z from 'zod'
-import type { ToolCall } from '../contracts'
+import type { FailureGuardOptions, ToolCall } from '../contracts'
 
-const WARN_AFTER = 3
-const SUMMARIZE_AFTER = 5
-const OSCILLATION_WINDOW_SIZE = 20
-const OSCILLATION_WARN_COUNT = 3
-const OSCILLATION_STOP_COUNT = SUMMARIZE_AFTER
-const NonEmptyStringSchema = z.string().min(1)
+const DEFAULT_WARN_AFTER = 3
+const DEFAULT_SUMMARIZE_AFTER = 5
+const DEFAULT_OSCILLATION_WINDOW_SIZE = 20
 
 const TARGET_FIELDS: ReadonlyArray<{ readonly field: string; readonly group: string }> = [
   { field: 'file_path', group: 'path' },
@@ -52,12 +48,17 @@ function toolRequestKey(toolName: string, input: ToolCall['input'] | null): stri
   return `[${JSON.stringify(toolName)},${stableStringify(input)}]`
 }
 
-function toolTargetKey(toolName: string, input: ToolCall['input'] | null): string | null {
-  if (input === null) return null
+function isNonEmptyString(value: JsonValue | undefined): value is string {
+  if (value === undefined || value === null) return false
+  const boxed = Object(value)
+  return boxed instanceof String && boxed.length > 0
+}
+
+function defaultToolTargetKey(toolName: string, input: JsonObject): string | null {
   for (const { field, group } of TARGET_FIELDS) {
-    const parsed = NonEmptyStringSchema.safeParse(input[field])
-    if (parsed.success) {
-      return `${JSON.stringify(toolName)}:${group}:${parsed.data}`
+    const candidate = input[field]
+    if (isNonEmptyString(candidate)) {
+      return `${JSON.stringify(toolName)}:${group}:${candidate}`
     }
   }
   return null
@@ -65,7 +66,8 @@ function toolTargetKey(toolName: string, input: ToolCall['input'] | null): strin
 
 function pairCallsAndResults(
   calls: readonly (ToolCall | null)[],
-  results: readonly ChatProviderToolResultPart[]
+  results: readonly ChatProviderToolResultPart[],
+  extractTargetKey: (toolName: string, input: JsonObject) => string | null
 ): PairedToolResult[] {
   // The batch restores submission order, including null slots for invalid calls.
   return results.map((result, index) => {
@@ -73,7 +75,7 @@ function pairCallsAndResults(
     return {
       result,
       key: toolRequestKey(result.toolName, input),
-      targetKey: toolTargetKey(result.toolName, input)
+      targetKey: input === null ? null : extractTargetKey(result.toolName, input)
     }
   })
 }
@@ -88,6 +90,10 @@ function formatToolList(toolNames: readonly string[]): string {
  * (warning at 3 and disabling tools at 5).
  */
 class RepeatedToolFailures {
+  private readonly warnAfter: number
+  private readonly disableAfter: number
+  private readonly windowSize: number
+  private readonly extractTargetKey: (toolName: string, input: JsonObject) => string | null
   private previous?: string
   private count = 0
   private oscillationDisabled = false
@@ -95,8 +101,15 @@ class RepeatedToolFailures {
   private readonly recentFailureCounts = new Map<string, number>()
   private readonly warnedOscillationKeys = new Set<string>()
 
+  constructor(options?: FailureGuardOptions) {
+    this.warnAfter = options?.warnAfter ?? DEFAULT_WARN_AFTER
+    this.disableAfter = options?.disableAfter ?? DEFAULT_SUMMARIZE_AFTER
+    this.windowSize = options?.windowSize ?? DEFAULT_OSCILLATION_WINDOW_SIZE
+    this.extractTargetKey = options?.targetKey ?? defaultToolTargetKey
+  }
+
   get toolsAllowed(): boolean {
-    return this.count < SUMMARIZE_AFTER && !this.oscillationDisabled
+    return this.count < this.disableAfter && !this.oscillationDisabled
   }
 
   observe(
@@ -109,7 +122,7 @@ class RepeatedToolFailures {
       return undefined
     }
 
-    const paired = pairCallsAndResults(calls, results)
+    const paired = pairCallsAndResults(calls, results, this.extractTargetKey)
     const hasSuccess = paired.some((entry) => !entry.result.isError)
 
     if (hasSuccess) {
@@ -129,7 +142,7 @@ class RepeatedToolFailures {
 
     const windowPrompt = this.observeSlidingWindowFailures(paired)
 
-    if (this.count >= SUMMARIZE_AFTER) {
+    if (this.count >= this.disableAfter) {
       return 'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
     }
     if (!this.toolsAllowed) {
@@ -138,10 +151,10 @@ class RepeatedToolFailures {
         'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
       )
     }
-    if (this.count === WARN_AFTER) {
+    if (this.count === this.warnAfter) {
       return 'The same tool requests failed repeatedly. Check the errors and try a different approach within the existing permissions, or explain the blocker.'
     }
-    return this.count < WARN_AFTER ? windowPrompt : undefined
+    return this.count < this.warnAfter ? windowPrompt : undefined
   }
 
   private observeSlidingWindowFailures(paired: readonly PairedToolResult[]): string | undefined {
@@ -165,7 +178,7 @@ class RepeatedToolFailures {
 
       this.recentFailures.push({ key: entry.key, targetKey: entry.targetKey })
       this.recentFailureCounts.set(entry.key, (this.recentFailureCounts.get(entry.key) ?? 0) + 1)
-      if (this.recentFailures.length > OSCILLATION_WINDOW_SIZE) {
+      if (this.recentFailures.length > this.windowSize) {
         const evicted = this.recentFailures.shift()
         if (evicted !== undefined) {
           const remaining = (this.recentFailureCounts.get(evicted.key) ?? 1) - 1
@@ -180,15 +193,12 @@ class RepeatedToolFailures {
 
       const occurrences = this.recentFailureCounts.get(entry.key) ?? 0
 
-      if (occurrences >= OSCILLATION_STOP_COUNT) {
+      if (occurrences >= this.disableAfter) {
         this.oscillationDisabled = true
         if (!triggeredStopTools.includes(entry.result.toolName)) {
           triggeredStopTools.push(entry.result.toolName)
         }
-      } else if (
-        occurrences >= OSCILLATION_WARN_COUNT &&
-        !this.warnedOscillationKeys.has(entry.key)
-      ) {
+      } else if (occurrences >= this.warnAfter && !this.warnedOscillationKeys.has(entry.key)) {
         this.warnedOscillationKeys.add(entry.key)
         if (!triggeredWarnTools.includes(entry.result.toolName)) {
           triggeredWarnTools.push(entry.result.toolName)
@@ -201,7 +211,7 @@ class RepeatedToolFailures {
         triggeredStopTools.length === 1
           ? `The tool "${triggeredStopTools[0]}" has`
           : `The tools ${formatToolList(triggeredStopTools)} have`
-      return `${subject} failed with identical arguments ${OSCILLATION_STOP_COUNT} times recently. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.`
+      return `${subject} failed with identical arguments ${this.disableAfter} times recently. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.`
     }
     if (triggeredWarnTools.length > 0) {
       const subject =
@@ -210,7 +220,7 @@ class RepeatedToolFailures {
           : `The tools ${formatToolList(triggeredWarnTools)} have`
       const pluralCall = triggeredWarnTools.length === 1 ? 'call' : 'calls'
       const pluralTarget = triggeredWarnTools.length === 1 ? 'target' : 'targets'
-      return `${subject} failed with identical arguments ${OSCILLATION_WARN_COUNT} times recently. Stop repeating the same failing ${pluralCall}, re-inspect the ${pluralTarget}, and choose a different approach.`
+      return `${subject} failed with identical arguments ${this.warnAfter} times recently. Stop repeating the same failing ${pluralCall}, re-inspect the ${pluralTarget}, and choose a different approach.`
     }
     return undefined
   }
@@ -235,6 +245,11 @@ class RepeatedToolFailures {
   }
 }
 
-class ToolLoopError extends Error {}
+class ToolLoopError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ToolLoopError'
+  }
+}
 
 export { RepeatedToolFailures, ToolLoopError, toolRequestKey }

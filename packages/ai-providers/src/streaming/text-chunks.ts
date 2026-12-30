@@ -1,8 +1,8 @@
-import type { UIMessageChunk } from 'ai'
+import type { ProviderStreamChunk } from '../contracts'
 
 type TextChunkEmitter = {
-  emitDelta: (delta: string) => UIMessageChunk[]
-  finish: () => UIMessageChunk[]
+  emitDelta: (delta: string) => ProviderStreamChunk[]
+  finish: () => ProviderStreamChunk[]
 }
 
 function createTextChunkEmitter(createId: () => string): TextChunkEmitter {

@@ -1,4 +1,4 @@
-import type { ProviderMetadata, UIMessageChunk } from 'ai'
+import type { ProviderMetadata, ProviderStreamChunk } from '../contracts'
 
 import { createReasoningChunkEmitter } from './parts'
 import { createTextChunkEmitter } from './text-chunks'
@@ -9,9 +9,9 @@ import { createTextChunkEmitter } from './text-chunks'
  * reasoning and answer text without knowing about start/end chunk lifecycles.
  */
 type StreamSequencer = {
-  emitReasoning: (delta: string, providerMetadata?: ProviderMetadata) => UIMessageChunk[]
-  emitText: (delta: string) => UIMessageChunk[]
-  finish: (providerMetadata?: ProviderMetadata) => UIMessageChunk[]
+  emitReasoning: (delta: string, providerMetadata?: ProviderMetadata) => ProviderStreamChunk[]
+  emitText: (delta: string) => ProviderStreamChunk[]
+  finish: (providerMetadata?: ProviderMetadata) => ProviderStreamChunk[]
 }
 
 function createStreamSequencer(createId: () => string): StreamSequencer {

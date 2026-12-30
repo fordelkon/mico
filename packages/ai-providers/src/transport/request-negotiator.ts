@@ -41,6 +41,8 @@ type RequestNegotiator = ((request: NegotiatedRequest) => Promise<Response>) & {
   readonly usesFallbackThinking: () => boolean
   /** True after a 2xx retry confirmed that an optional feature is unsupported on this endpoint. */
   readonly isFeatureRejected: (feature: OptionalRequestFeature) => boolean
+  /** Clears cached parameter/feature rejections so future requests can probe fresh capabilities. */
+  readonly reset: () => void
 }
 
 function isNegotiatedThinkingEffort(selection: ThinkingSelection): boolean {
@@ -591,7 +593,14 @@ function createRequestNegotiator(options: {
 
   return Object.assign(send, {
     usesFallbackThinking: () => memory.thinkingFallbackRejected,
-    isFeatureRejected: (feature: OptionalRequestFeature) => memory.rejectedFeatures.has(feature)
+    isFeatureRejected: (feature: OptionalRequestFeature) => memory.rejectedFeatures.has(feature),
+    reset: () => {
+      memory.rejectedEfforts.clear()
+      memory.downgradedEfforts.clear()
+      memory.rejectedFeatures.clear()
+      memory.thinkingFallbackRejected = false
+      memory.authRejected = false
+    }
   })
 }
 

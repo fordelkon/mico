@@ -691,7 +691,7 @@ async function runPhaseGateAndApprovalChecks(codingMod) {
   const createAnnotationPredicate = codingMod.createMcpAnnotationPredicate
   assert.ok(
     createAnnotationPredicate,
-    'createMcpAnnotationPredicate must be exported from @mico/coding-agent'
+    'createMcpAnnotationPredicate must be exported from @mico/agent-runtime'
   )
   const gateMode = 'McpAnnotationGate'
 
@@ -910,8 +910,8 @@ if (isCliEntry) {
   })
   try {
     const [codingMod, mcpToolsMod] = await Promise.all([
-      server.ssrLoadModule('/packages/coding-agent/src/index.ts'),
-      server.ssrLoadModule('/packages/coding-agent/src/tools/mcp-tools.ts')
+      server.ssrLoadModule('/packages/agent-runtime/src/index.ts'),
+      server.ssrLoadModule('/packages/plugin-knowledge/src/index.ts')
     ])
     const report = await runMcpOffline(codingMod, mcpToolsMod)
     console.log(JSON.stringify(report, null, 2))

@@ -1,6 +1,6 @@
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
-import { isJsonObject, parseStructuredJson } from './projection'
+import { isJsonObject, parseStructuredJson } from './projection-core'
 
 const StringField = z.string().trim()
 

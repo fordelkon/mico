@@ -14,7 +14,7 @@ import {
   type MemoryRememberInput,
   MemoryRememberInputSchema,
   type MemoryScope
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
 import { createMemoryContextSnapshot, type MemoryBinding } from './context-snapshot'
 import { enrichEvidenceMetadata } from './evidence'

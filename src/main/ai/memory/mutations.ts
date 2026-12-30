@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { MemoryDatabase } from '@main/data/memory/database'
-import type { MemoryForgetInput, MemoryReceipt, MemoryRememberInput } from '@mico/coding-agent'
+import type { MemoryForgetInput, MemoryReceipt, MemoryRememberInput } from '@mico/agent-runtime'
 import * as z from 'zod'
 import type { EnrichedEvidenceMetadata } from './evidence'
 import type { MemoryRepository } from './repository'

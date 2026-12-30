@@ -63,6 +63,10 @@ const McpCallResultSchema = z.object({
   extractedPaths: z.array(z.string()).optional()
 }) satisfies z.ZodType<McpCallResult>
 
+const CallMcpToolOutputSchema = McpCallResultSchema.extend({
+  data: z.json().optional()
+})
+
 const McpSearchToolSchema = z.object({
   serverId: z.uuid(),
   serverName,
@@ -94,6 +98,7 @@ const McpSearchResultsSchema = z.object({
 }) satisfies z.ZodType<McpSearchResults>
 
 export {
+  CallMcpToolOutputSchema,
   McpCallInputSchema,
   McpCallResultSchema,
   McpErrorClassSchema,

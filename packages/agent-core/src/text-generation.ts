@@ -5,6 +5,8 @@ import {
   type ProviderFinishReason,
   type ProviderUsage
 } from '@mico/ai-providers'
+import type { RetryEvent } from './contracts'
+import { ModelStepRetry } from './model-step-retry'
 import {
   startModelStepSpan,
   type TelemetryContext,
@@ -21,6 +23,13 @@ interface TextGenerationRequest {
   request: ChatProviderStreamInput
   maxOutputChars: number
   maxReasoningChars?: number
+  /** Optional retry budget before first chunk (defaults to 1 = no retry). */
+  maxAttempts?: number
+  retryDelayMs?: number
+  maxRetryAfterMs?: number
+  /** Optional per-attempt idle/stall watchdog in ms. */
+  stepStallTimeoutMs?: number
+  onRetry?: (event: RetryEvent) => void
   telemetry?: TelemetryContext
   telemetrySpanName?: string
   onUsage?: (usage: ProviderUsage) => void
@@ -40,6 +49,7 @@ class TextGenerationRejected extends Error {
     readonly reason: TextGenerationRejection
   ) {
     super(message)
+    this.name = 'TextGenerationRejected'
   }
 }
 
@@ -68,10 +78,11 @@ class TextGeneration {
     if (this.#isDisposed)
       throw new Error('Text generation has been disposed. New requests cannot start.')
     const { request } = input
+    const parentSignal = request.signal ?? new AbortController().signal
     const controller = new AbortController()
-    const abort = (): void => controller.abort(request.signal.reason)
-    request.signal.addEventListener('abort', abort, { once: true })
-    if (request.signal.aborted) abort()
+    const abort = (): void => controller.abort(parentSignal.reason)
+    parentSignal.addEventListener('abort', abort, { once: true })
+    if (parentSignal.aborted) abort()
     let settle = (): void => {}
     const settled = new Promise<void>((resolve) => {
       settle = resolve
@@ -85,7 +96,7 @@ class TextGeneration {
         request: { ...request, signal: controller.signal }
       })
     } finally {
-      request.signal.removeEventListener('abort', abort)
+      parentSignal.removeEventListener('abort', abort)
       this.#executions.delete(execution)
       settle()
     }
@@ -106,11 +117,16 @@ class TextGeneration {
     request,
     maxOutputChars,
     maxReasoningChars,
+    maxAttempts = 1,
+    retryDelayMs = 1_000,
+    maxRetryAfterMs,
+    stepStallTimeoutMs,
+    onRetry,
     telemetry,
     telemetrySpanName,
     onUsage
   }: TextGenerationRequest): Promise<string> {
-    const { signal } = request
+    const signal = request.signal ?? new AbortController().signal
     signal.throwIfAborted()
 
     const effectiveMaxReasoningChars = resolveMaxReasoningChars(maxOutputChars, maxReasoningChars)
@@ -142,8 +158,28 @@ class TextGeneration {
         ? { ...request, collectPerformanceMetrics: true }
         : request
 
+    const useRetry = maxAttempts > 1 || stepStallTimeoutMs !== undefined
+    const retry = useRetry
+      ? new ModelStepRetry({
+          maxAttempts,
+          retryDelayMs,
+          maxRetryAfterMs,
+          stepStallTimeoutMs,
+          onRetry: (event) => {
+            try {
+              telemetry?.sink.onRetry?.(event)
+            } catch {
+              // Observers must never disrupt retries.
+            }
+            onRetry?.(event)
+          }
+        })
+      : undefined
+
     try {
-      const stream = await provider.stream(streamRequest)
+      const stream = retry
+        ? retry.stream(provider, streamRequest, span?.startAttempt)
+        : await provider.stream(streamRequest)
       if (signal.aborted) {
         await stream[Symbol.asyncIterator]().return?.()
         signal.throwIfAborted()
@@ -240,5 +276,11 @@ class TextGeneration {
   }
 }
 
+/** One-shot bounded tool-free text generation convenience helper. */
+async function generateText(input: TextGenerationRequest): Promise<string> {
+  const generator = new TextGeneration()
+  return generator.generate(input)
+}
+
 export type { TextGenerationRejection, TextGenerationRequest }
-export { TextGeneration, TextGenerationRejected }
+export { generateText, TextGeneration, TextGenerationRejected }

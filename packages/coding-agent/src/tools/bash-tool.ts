@@ -1,17 +1,13 @@
 import * as z from 'zod'
-import { redactSecrets } from '../governance/sandbox/secret-redactor'
-import {
-  analyzeGitCommandAccess,
-  type BashCommandIntentResult,
-  type BashNetworkDirection,
-  classifyBashCommandIntent,
-  extractBashNetworkDirection,
-  isReadOnlyBashCommand
-} from '../governance/shell'
+import { redactSecrets } from '../security/secret-redactor'
 import {
   type AgentTool,
+  type BashCommandAnalyzer,
   type BashCommandClassification,
   type BashCommandIntent,
+  type BashCommandIntentResult,
+  type BashGitAccessSummary,
+  type BashNetworkDirection,
   DEFAULT_BASH_TIMEOUT_MS,
   defineAgentTool,
   emitToolOutputDelta,
@@ -21,8 +17,9 @@ import {
   type ToolExecutionResult,
   type ToolOperation
 } from './contract'
-import { type BashExecOptions, type BashOperations, createLocalBashOperations } from './operations'
 import { classifyCmdGitInspection, isCmdGitChain } from './operations/cmd'
+import { createBasicBashOperations } from './operations/process'
+import type { BashExecOptions, BashOperations } from './operations/types'
 import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from './truncate'
 
 // Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal
@@ -133,6 +130,8 @@ type BashExecutionDetails = {
 
 type BashToolOptions = {
   operations?: BashOperations
+  /** Optional shell command analyzer providing read-only, intent, and Git-access classification. */
+  analyzer?: BashCommandAnalyzer
   /** Optional default timeout in milliseconds when the tool call omits `timeout` (clamped 5s..600s). */
   defaultTimeoutMs?: number
   /**
@@ -149,7 +148,8 @@ async function executeShell(
   command: string,
   timeoutMs: number,
   context: ToolExecutionContext,
-  onFullOutput?: BashFullOutputHook
+  onFullOutput?: BashFullOutputHook,
+  analyzer?: BashCommandAnalyzer
 ): Promise<ToolExecutionResult> {
   const startedPerf = performance.now()
   // Tail-biased 25% head / 75% tail preserves failing test assertions and stack tails.
@@ -253,10 +253,11 @@ async function executeShell(
   // Keep the original approval requirement even when cmd.exe cannot safely
   // execute the reviewed command with Git write access.
   const grant = context.executionGrant
+  const gitSubcommandCount = analyzer?.analyzeGitAccess(command).subcommands.length ?? 0
   const stripWrite =
     operations.shell === 'cmd' &&
     grant?.gitWriteAccess &&
-    !isCmdGitChain(command, analyzeGitCommandAccess(command).subcommands.length)
+    !isCmdGitChain(command, gitSubcommandCount)
   const execOptions: BashExecOptions = {
     ...(stripWrite ? undefined : grant),
     timeoutMs,
@@ -384,7 +385,8 @@ async function executeShell(
 }
 
 function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, BashOutput> {
-  const operations = options.operations ?? createLocalBashOperations()
+  const operations = options.operations ?? createBasicBashOperations()
+  const analyzer = options.analyzer
   const onFullOutput = options.onFullOutput
   const defaultTimeoutMs =
     options.defaultTimeoutMs !== undefined && Number.isFinite(options.defaultTimeoutMs)
@@ -406,13 +408,16 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
       'Run Git write operations (such as git add or git commit) as standalone git commands rather than chaining arbitrary non-Git commands so the workspace sandbox can grant scoped repository access.',
       "Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
     ],
-    isConcurrencySafe: ({ command }) => isReadOnlyBashCommand(command),
+    isConcurrencySafe: ({ command }) => analyzer?.isReadOnly(command) ?? false,
     inputSchema: BashInputSchema,
     outputSchema: BashOutputSchema,
     codeMode: { namespace: 'tools', method: 'bash' },
     operation: ({ command }) => {
-      const classified = classifyBashCommandIntent(command)
-      const gitAccess = analyzeGitCommandAccess(command)
+      if (!analyzer) {
+        return { kind: 'command', intent: 'standard' }
+      }
+      const classified = analyzer.classifyIntent(command)
+      const gitAccess = analyzer.analyzeGitAccess(command)
       const operation: Extract<ToolOperation, { kind: 'command' }> = {
         kind: 'command',
         intent: classified.intent
@@ -441,24 +446,24 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
         command,
         Math.min(timeout ?? defaultTimeoutMs, 600_000),
         context,
-        onFullOutput
+        onFullOutput,
+        analyzer
       )
     }
   })
 }
 
 export {
+  type BashCommandAnalyzer,
   type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,
   type BashFullOutputHook,
   type BashFullOutputMeta,
+  type BashGitAccessSummary,
   type BashNetworkDirection,
   type BashToolOptions,
-  classifyBashCommandIntent,
   createBashTool,
-  extractBashNetworkDirection,
-  isReadOnlyBashCommand,
   MAX_BASH_CAPTURE_BYTES,
   MAX_BASH_STRUCTURED_STREAM_BYTES
 }

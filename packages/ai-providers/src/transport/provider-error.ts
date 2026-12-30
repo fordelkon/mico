@@ -16,6 +16,8 @@ export interface ProviderErrorOptions {
   retryAfterMs?: number
   /** Absolute retry deadline as Unix milliseconds. */
   retryAt?: number
+  /** Self-authored, payload-free diagnostic message (never raw upstream text). */
+  detail?: string
   cause?: unknown
 }
 
@@ -39,9 +41,9 @@ export class ProviderError extends Error {
   readonly retryAt?: number
 
   constructor(kind: ProviderErrorKind, options: ProviderErrorOptions = {}) {
-    // Preserve only the failure category, never an upstream message/stack/body.
+    // Preserve only the failure category (or a self-authored payload-free diagnostic), never upstream payloads.
     super(
-      messages[kind],
+      options.detail ?? messages[kind],
       options.cause === undefined
         ? undefined
         : {

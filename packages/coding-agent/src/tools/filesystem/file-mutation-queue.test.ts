@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { withFileMutationQueue } from './file-mutation-queue'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 describe('file mutation queue', () => {
   afterEach(() => removeTemporaryPaths())

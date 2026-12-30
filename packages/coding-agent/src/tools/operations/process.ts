@@ -1,10 +1,21 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { once } from 'node:events'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 
-import type { ActiveBashSandbox, BashExecResult, GitWriteScope } from './types'
+import { utf8CmdArgs } from './cmd'
+import type {
+  ActiveBashSandbox,
+  BashExecResult,
+  BashOperations,
+  GitWriteScope,
+  LocalBashProcessSpawner,
+  ShellConfig
+} from './types'
 
 const SIGTERM_GRACE_MS = 500
 const FORCE_KILL_DEADLINE_MS = 5_000
+const DEFAULT_BASIC_POST_EXIT_PIPE_IDLE_MS = 100
 
 const SANDBOX_RUNNER_FAILURE_RE = /\b(?:sandbox-exec|bwrap):\s|\bsandbox_init\b/i
 const SANDBOX_DENIAL_RE =
@@ -356,4 +367,82 @@ function waitForChildProcess({
   })
 }
 
-export { scrubbedParentEnv, waitForChildProcess }
+type BasicBashOperationsOptions = {
+  /**
+   * When true, inherit the full parent `process.env` instead of scrubbing sensitive
+   * tokens, cloud/CI credentials, and Electron overrides. Defaults to false.
+   */
+  inheritEnv?: boolean
+  /**
+   * Idle grace window (ms) after shell `exit` before finalizing open stdout/stderr pipes
+   * inherited by background descendants. Resets on every output chunk. Defaults to 100ms.
+   */
+  postExitPipeIdleMs?: number
+  /** Optional process spawner override for deterministic testing. */
+  spawnProcess?: LocalBashProcessSpawner
+}
+
+function resolveBasicShellConfig(): ShellConfig & { cmd?: boolean } {
+  if (process.platform !== 'win32') {
+    return { executable: process.env.SHELL ?? '/bin/sh', arguments: ['-c'] }
+  }
+
+  const gitBashPaths = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']]
+    .filter((directory): directory is string => Boolean(directory))
+    .map((directory) => join(directory, 'Git', 'bin', 'bash.exe'))
+  const gitBash = gitBashPaths.find(existsSync)
+  if (gitBash) return { executable: gitBash, arguments: ['-c'] }
+
+  return { executable: process.env.ComSpec ?? 'cmd.exe', arguments: utf8CmdArgs(), cmd: true }
+}
+
+/**
+ * Plain unsandboxed shell runner backed only by Node child-process primitives
+ * (zero OS-sandbox, egress-proxy, or governance dependencies). Used by the minimal
+ * kernel when no host sandbox backend is injected.
+ */
+function createBasicBashOperations(options: BasicBashOperationsOptions = {}): BashOperations {
+  const spawnFn = options.spawnProcess ?? spawn
+  const postExitPipeIdleMs = options.postExitPipeIdleMs ?? DEFAULT_BASIC_POST_EXIT_PIPE_IDLE_MS
+
+  return {
+    async exec(command, cwd, { timeoutMs, signal, onStdout, onStderr }) {
+      if (signal.aborted) throw new Error('Command aborted')
+      const shell = resolveBasicShellConfig()
+      const env: NodeJS.ProcessEnv = options.inheritEnv ? { ...process.env } : scrubbedParentEnv()
+      const spawnExecutable = shell.executable
+      const spawnArgs = shell.cmd ? shell.arguments : [...shell.arguments, command]
+      if (shell.cmd) {
+        env.ComSpec = shell.executable
+        env.MICO_CMD = command
+      }
+
+      const child: ChildProcess = spawnFn(spawnExecutable, spawnArgs, {
+        cwd,
+        env,
+        detached: process.platform !== 'win32',
+        windowsVerbatimArguments: shell.cmd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true
+      })
+
+      return await waitForChildProcess({
+        child,
+        timeoutMs,
+        signal,
+        postExitPipeIdleMs,
+        activeSandbox: 'none',
+        canonicalCwd: cwd,
+        onStdout,
+        onStderr
+      })
+    }
+  }
+}
+
+export {
+  createBasicBashOperations,
+  scrubbedParentEnv,
+  waitForChildProcess,
+  type BasicBashOperationsOptions
+}

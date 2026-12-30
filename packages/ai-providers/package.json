@@ -15,11 +15,11 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@mico/protocol": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {
     "@vitest/coverage-v8": "catalog:",
-    "ai": "catalog:",
     "vitest": "catalog:"
   }
 }

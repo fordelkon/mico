@@ -1,4 +1,4 @@
-import type { MemoryRecord } from '@mico/coding-agent'
+import type { MemoryRecord } from '@mico/agent-runtime'
 import { describe, expect, it } from 'vitest'
 
 import {

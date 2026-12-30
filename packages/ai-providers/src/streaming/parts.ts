@@ -1,8 +1,8 @@
-import type { ProviderMetadata, UIMessageChunk } from 'ai'
+import type { ProviderMetadata, ProviderStreamChunk } from '../contracts'
 
 type ReasoningChunkEmitter = {
-  emitDelta: (delta: string, providerMetadata?: ProviderMetadata) => UIMessageChunk[]
-  finish: (providerMetadata?: ProviderMetadata) => UIMessageChunk[]
+  emitDelta: (delta: string, providerMetadata?: ProviderMetadata) => ProviderStreamChunk[]
+  finish: (providerMetadata?: ProviderMetadata) => ProviderStreamChunk[]
 }
 
 function createReasoningChunkEmitter(createId: () => string): ReasoningChunkEmitter {

@@ -1,4 +1,4 @@
-import * as coding from '@mico/coding-agent'
+import * as coding from '@mico/agent-runtime'
 import { expect, it } from 'vitest'
 import { runSkillsOffline } from './skills-offline.mjs'
 import { runOfflineSubsystems, summarizeSubsystems } from './subsystem-offline.mjs'

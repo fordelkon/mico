@@ -1,7 +1,7 @@
 import { canonicalJsonFromUnknown } from '@main/data/canonical-json'
 import type { CasJsonValue } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import type { ProviderUserMessage } from '@mico/coding-agent'
+import type { ProviderUserMessage } from '@mico/agent-runtime'
 import * as z from 'zod'
 import type { CheckpointEvents } from './checkpoints'
 

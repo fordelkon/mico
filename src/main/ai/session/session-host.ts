@@ -26,7 +26,7 @@ import {
   type SubagentStopResult,
   type SubagentWiringOptions,
   type ToolPermissionOptions
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import {
   type ApprovalGrant,
   type ApprovalMode,
@@ -714,42 +714,33 @@ class SessionHost {
           return Promise.resolve(false)
         }
         return permissions.requestOutcome(request, signal, emit)
+      },
+      onTurnLifecycle: {
+        onStart: ({ request }) => {
+          const { sessionId, sandboxMode, approvalMode } = request
+          const hasTurnModes = sandboxMode !== undefined || approvalMode !== undefined
+          if (!hasTurnModes) return
+          const previousModes = this.activeTurnModes.get(sessionId)
+          const turnModes: SessionExecutionModesPatch = {}
+          if (sandboxMode !== undefined) turnModes.sandboxMode = sandboxMode
+          if (approvalMode !== undefined) turnModes.approvalMode = approvalMode
+          this.activeTurnModes.set(sessionId, turnModes)
+          return (outcome) => {
+            if (outcome === 'rejected') {
+              if (previousModes) this.activeTurnModes.set(sessionId, previousModes)
+              else this.activeTurnModes.delete(sessionId)
+            } else {
+              this.activeTurnModes.delete(sessionId)
+            }
+          }
+        },
+        onAccepted: ({ request }) => {
+          if (request.source?.kind !== 'retry') {
+            this.defaultAutoClassifiers.get(request.sessionId)?.instance.breaker.onTurnStart()
+          }
+        }
       }
     })
-
-    const rawStartTurn = agent.startTurn.bind(agent)
-    agent.startTurn = (input, emit, onTitleUpdated, hooks) => {
-      const { sessionId, sandboxMode, approvalMode } = input.request
-      const hasTurnModes = sandboxMode !== undefined || approvalMode !== undefined
-      const previousModes = this.activeTurnModes.get(sessionId)
-      if (hasTurnModes) {
-        const turnModes: SessionExecutionModesPatch = {}
-        if (sandboxMode !== undefined) turnModes.sandboxMode = sandboxMode
-        if (approvalMode !== undefined) turnModes.approvalMode = approvalMode
-        this.activeTurnModes.set(sessionId, turnModes)
-      }
-      const wrappedEmit: typeof emit = (event) => {
-        if (
-          hasTurnModes &&
-          (event.type === 'finish' || event.type === 'error' || event.type === 'cancelled')
-        ) {
-          this.activeTurnModes.delete(sessionId)
-        }
-        emit(event)
-      }
-      try {
-        rawStartTurn(input, wrappedEmit, onTitleUpdated, hooks)
-      } catch (error) {
-        if (hasTurnModes) {
-          if (previousModes) this.activeTurnModes.set(sessionId, previousModes)
-          else this.activeTurnModes.delete(sessionId)
-        }
-        throw error
-      }
-      if (input.request.source?.kind !== 'retry') {
-        this.defaultAutoClassifiers.get(sessionId)?.instance.breaker.onTurnStart()
-      }
-    }
 
     this.agent = agent
     this.sessions = runtime

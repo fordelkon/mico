@@ -1,4 +1,4 @@
-import { redactSecrets } from '@mico/coding-agent'
+import { redactSecrets } from '@mico/agent-runtime'
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import type { ToolRecoveryRequest, ToolRecoveryState } from '@shared/ipc/schemas/tool-recovery'

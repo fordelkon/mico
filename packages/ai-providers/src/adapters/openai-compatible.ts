@@ -289,6 +289,12 @@ function createOpenAICompatibleProvider(
     supportsFallbackThinking: false
   })
   return {
+    getProtocolCapabilities: () => ({
+      thinkingMode: 'none',
+      supportsStatefulContinuation: false,
+      continuationRequiresOriginalToolCallIds: false
+    }),
+    resetNegotiation: () => negotiate.reset(),
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
@@ -306,15 +312,16 @@ function createOpenAICompatibleProvider(
       toolChoice,
       tools,
       topP,
-      thinkingEffort,
+      thinkingEffort = 'none',
       useMaxCompletionTokens,
-      signal,
+      signal = new AbortController().signal,
       onPerformanceMetrics
     }) => {
       const serializedMessages = toMessages(messages)
       const serializedTools = tools?.length ? toTools(tools) : undefined
       const promptCacheKey =
         sessionId && cacheRetention !== 'none' ? clampPromptCacheKey(sessionId) : undefined
+      const includeUsage = collectPerformanceMetrics === true
       const headers = createOpenAIRequestHeaders({
         apiKey: configuration.apiKey,
         headers: mergeHeaderRecords(configuration.headers, customHeaders),
@@ -322,7 +329,7 @@ function createOpenAICompatibleProvider(
       })
       const features: OptionalRequestFeature[] = []
       if (serializedTools && toolChoice === 'none') features.push('toolChoiceNone')
-      if (collectPerformanceMetrics) features.push('streamOptions')
+      if (includeUsage) features.push('streamOptions')
       if (promptCacheKey) features.push('promptCacheKey')
 
       const response = await negotiate({
@@ -342,7 +349,7 @@ function createOpenAICompatibleProvider(
               body.tool_choice = 'none'
             }
           }
-          if (collectPerformanceMetrics && !variant.disabledFeatures?.has('streamOptions'))
+          if (includeUsage && !variant.disabledFeatures?.has('streamOptions'))
             body.stream_options = { include_usage: true }
           if (maxTokens !== undefined) {
             if (useMaxCompletionTokens) body.max_completion_tokens = maxTokens

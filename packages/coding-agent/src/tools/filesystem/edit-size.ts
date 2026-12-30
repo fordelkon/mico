@@ -5,7 +5,7 @@ class EditSizeLimitError extends Error {}
 function assertEditSize(
   bytes: number,
   subject: 'File' | 'Edited content',
-  operation: 'Edit' | 'HashlineEdit' | 'inspection' = 'Edit'
+  operation: 'Edit' | 'inspection' = 'Edit'
 ): void {
   if (bytes > MAX_WRITE_BYTES) {
     throw new EditSizeLimitError(

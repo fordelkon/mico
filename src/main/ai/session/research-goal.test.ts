@@ -8,7 +8,7 @@ import {
   fauxThinking,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import { verifyVerdictReceipt } from '@mico/coding-agent'
+import { verifyVerdictReceipt } from '@mico/agent-runtime'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
 import { digest } from './journal/event-integrity'
@@ -67,9 +67,9 @@ async function startPendingResearch() {
     stream: async ({ signal }) => {
       started.resolve()
       await new Promise<void>((resolve) =>
-        signal.addEventListener('abort', () => resolve(), { once: true })
+        signal?.addEventListener('abort', () => resolve(), { once: true })
       )
-      throw signal.reason
+      throw signal?.reason
     }
   })
   const pending = fixture.act('run')

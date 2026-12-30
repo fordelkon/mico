@@ -8,7 +8,7 @@ import {
   MAX_MEMORY_SEARCH_BYTES,
   type MemoryContext,
   type MemoryRememberInput
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import { MemoryResultSchema } from '@shared/ipc/schemas/memory'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from './index'

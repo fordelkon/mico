@@ -283,7 +283,7 @@ describe('TextGeneration', () => {
     let aborted = false
     const provider = providerOf(async (request) => {
       runner.dispose()
-      aborted = request.signal.aborted
+      aborted = request.signal?.aborted ?? false
       return streamFrom([text('Ignored'), stop])
     })
     await expect(
@@ -302,7 +302,7 @@ describe('TextGeneration', () => {
     const second = deferred<AsyncIterable<ProviderStreamPart>>()
     const signals: AbortSignal[] = []
     const provider = providerOf(async (request) => {
-      signals.push(request.signal)
+      if (request.signal) signals.push(request.signal)
       return signals.length === 1 ? first.promise : second.promise
     })
     const results = [first, second].map(() =>

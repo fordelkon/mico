@@ -13,7 +13,7 @@ import {
   fauxResponse,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/coding-agent'
+import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/agent-runtime'
 import type { SubagentStreamEvent } from '@mico/protocol'
 import {
   ToolPermissionDataSchema,
@@ -865,7 +865,7 @@ describe('SessionHost', () => {
       ownerId: 'window',
       requestId: 'pending'
     })
-    expect(summary.signal.aborted).toBe(true)
+    expect(summary.signal?.aborted).toBe(true)
     release.resolve()
     await acknowledgement
     expect((await pending).at(-1)?.type).toBe('cancelled')

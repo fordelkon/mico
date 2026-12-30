@@ -6,9 +6,8 @@ import {
   fauxResponse,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import * as coding from '@mico/coding-agent'
+import * as coding from '@mico/agent-runtime'
 import { describe, expect, it } from 'vitest'
-import * as mcp from '../../packages/coding-agent/src/tools/mcp-tools'
 import * as memory from '../../src/main/ai/memory/recall/index'
 import { runContextLive } from './context-live.mjs'
 
@@ -29,7 +28,7 @@ async function runPair(scenario, control, candidate, argsOverrides = {}) {
     coding,
     core,
     memory,
-    mcp
+    mcp: coding
   })
   return trials
 }
@@ -378,7 +377,7 @@ describe('live retry and stall watchdog recovery', () => {
       coding,
       core,
       memory,
-      mcp
+      mcp: coding
     })
 
     expect(trials).toHaveLength(2)

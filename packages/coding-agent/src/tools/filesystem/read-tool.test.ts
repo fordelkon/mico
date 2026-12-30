@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createEditTool } from './edit-tool'
 import { FileContentTracker, computeContentHash } from './file-content-tracker'
 import { createReadTool } from './read-tool'

@@ -1,25 +1,14 @@
-import type { ProviderMetadata, UIMessageChunk } from 'ai'
-
-const THINKING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
-
-type ThinkingEffort = (typeof THINKING_EFFORTS)[number]
-
-const THINKING_SELECTIONS = [
-  'default',
-  'none',
-  'auto',
-  'minimal',
-  'low',
-  'medium',
-  'high',
-  'xhigh',
-  'max'
-] as const
-
-type ThinkingSelection = (typeof THINKING_SELECTIONS)[number]
-
-type JsonValue = boolean | JsonObject | JsonValue[] | null | number | string
-type JsonObject = { [key: string]: JsonValue }
+import {
+  THINKING_EFFORTS,
+  THINKING_SELECTIONS,
+  type JsonObject,
+  type JsonValue,
+  type ModelReasoningCapabilities,
+  type ProviderMetadata,
+  type ProviderStreamChunk,
+  type ThinkingEffort,
+  type ThinkingSelection
+} from '@mico/protocol'
 
 type ModelCapabilitiesMetadata = {
   vision?: boolean
@@ -35,11 +24,6 @@ type ModelPricingMetadata = {
   cacheWritePerMTok?: number
 }
 
-type ModelReasoningCapabilities = {
-  availability?: 'supported' | 'unknown'
-  selectableEfforts: ThinkingSelection[]
-  defaultEffort: ThinkingSelection
-}
 type CacheRetention = 'none' | 'short' | 'long'
 
 type ProviderFinishReason =
@@ -63,7 +47,13 @@ type ProviderFinish = {
   continuation?: ProviderContinuation
   usage?: ProviderUsage
 }
-type ProviderStreamPart = ProviderFinish | UIMessageChunk
+type ProviderProtocolCapabilities = {
+  readonly thinkingMode: 'none' | 'budget' | 'adaptive'
+  readonly supportsStatefulContinuation: boolean
+  readonly continuationRequiresOriginalToolCallIds: boolean
+}
+
+type ProviderStreamPart = ProviderFinish | ProviderStreamChunk
 
 type ChatProviderTextPart = { type: 'text'; text: string }
 type ChatProviderToolCall = {
@@ -143,9 +133,9 @@ type ChatProviderStreamInput = {
   tools?: readonly ChatProviderTool[]
   topK?: number
   topP?: number
-  thinkingEffort: ThinkingSelection
+  thinkingEffort?: ThinkingSelection
   useMaxCompletionTokens?: boolean
-  signal: AbortSignal
+  signal?: AbortSignal
   onPerformanceMetrics?: (metrics: ProviderPerformanceMetrics) => void
 }
 
@@ -162,6 +152,9 @@ type ProviderTestResult = ProviderPerformanceMetrics & {
 type ChatProvider = {
   readonly provider?: DiscoverableProviderId
   readonly modelId?: string
+  readonly getProtocolCapabilities?: () => ProviderProtocolCapabilities
+  readonly resetNegotiation?: () => void
+  /** @deprecated Prefer `getProtocolCapabilities?.().thinkingMode === 'adaptive'`. */
   readonly isAdaptiveThinking?: () => boolean
   getModelCapabilities: (signal?: AbortSignal) => Promise<ModelReasoningCapabilities | null>
   stream: (input: ChatProviderStreamInput) => Promise<AsyncIterable<ProviderStreamPart>>
@@ -257,11 +250,14 @@ export type {
   ModelDiscoveryInput,
   ModelPricingMetadata,
   ModelReasoningCapabilities,
+  ProviderMetadata,
   ProviderPerformanceMetrics,
   ProviderContinuation,
   ProviderFinish,
   ProviderFinishReason,
+  ProviderProtocolCapabilities,
   ProviderTestResult,
+  ProviderStreamChunk,
   ProviderStreamPart,
   ProviderUsage,
   ThinkingEffort,

@@ -1,4 +1,4 @@
-import type { McpTool } from '@mico/coding-agent'
+import type { McpTool } from '@mico/agent-runtime'
 import * as z from 'zod'
 import type { EvalScenario } from '../types'
 

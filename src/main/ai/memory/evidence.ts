@@ -27,7 +27,7 @@ import {
   extractSymbolSourceBlock,
   isOutlineSourceExtension,
   type MemoryRecord
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import type { MemoryDriftState, MemoryEvidence } from './schema'
 
 const MAX_EVIDENCE_VERIFY_BYTES = 1024 * 1024

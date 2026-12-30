@@ -1,5 +1,6 @@
 import {
   ProviderError,
+  providerFinish,
   transformMessages,
   type ChatProvider,
   type ChatProviderMessage,
@@ -14,7 +15,6 @@ import {
   fauxThinking,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import type { UIMessageChunk } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import {
   addProviderUsage,
@@ -25,6 +25,7 @@ import {
   type AfterStepContext,
   type AgentEvent,
   type AgentStep,
+  type AgentStreamChunk,
   type ExecutionJournal,
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
@@ -75,7 +76,7 @@ describe('runModelLoop', () => {
     const input = scriptedInput([
       [
         { type: 'text-delta', id: 'draft', delta: 'Incomplete' },
-        { type: 'finish', finishReason: 'length' }
+        providerFinish({ reason: 'length' })
       ],
       [
         {
@@ -104,7 +105,7 @@ describe('runModelLoop', () => {
       [
         [
           { type: 'text-delta', id: 'answer', delta: 'Partial answer. ' },
-          { type: 'finish', finishReason: 'length' }
+          providerFinish({ reason: 'length' })
         ],
         [{ type: 'text-delta', id: 'answer', delta: 'Completed.' }]
       ],
@@ -136,11 +137,10 @@ describe('runModelLoop', () => {
     ])
   })
 
-  it('user receives an unknown legacy finish when the stream ends, then completion is rejected', async () => {
-    // SAFETY: exercises a legacy finish category received at the runtime boundary.
-    const unknownFinish = JSON.parse('{"type":"finish","finishReason":"unknown"}') as UIMessageChunk
-
-    await expect(runModelLoop(scriptedInput([[unknownFinish]]))).rejects.toMatchObject({
+  it('user receives an unknown provider finish when the stream ends, then completion is rejected', async () => {
+    await expect(
+      runModelLoop(scriptedInput([[providerFinish({ reason: 'unknown' })]]))
+    ).rejects.toMatchObject({
       name: 'ProviderError',
       kind: 'provider'
     })
@@ -195,8 +195,8 @@ describe('runModelLoop', () => {
 
   it('user sees a failure when the output limit is hit twice, then the run stops', async () => {
     const input = scriptedInput([
-      [{ type: 'finish', finishReason: 'length' }],
-      [{ type: 'finish', finishReason: 'length' }]
+      [providerFinish({ reason: 'length' })],
+      [providerFinish({ reason: 'length' })]
     ])
 
     await expect(runModelLoop(input)).rejects.toThrow('output token limit twice')
@@ -351,7 +351,7 @@ describe('runModelLoop', () => {
     const executeBatch = vi.fn<ToolExecutionPort['executeBatch']>()
     const traces: ToolExecutionTrace[] = []
     const steps: AgentStep[] = []
-    const chunks: UIMessageChunk[] = []
+    const chunks: AgentStreamChunk[] = []
 
     await runModelLoop({
       provider,
@@ -542,7 +542,7 @@ describe('runModelLoop', () => {
 
   it('user streams duplicate call IDs when an alias collides, then chunks and replay keep every pair without a stale response ID', async () => {
     const requests: ChatProviderStreamInput[] = []
-    const chunks: UIMessageChunk[] = []
+    const chunks: AgentStreamChunk[] = []
     const rawIds = ['call_mico_1_1', 'd', 'd', 'call_mico_1_2']
     const calls = rawIds.flatMap((toolCallId): ProviderStreamPart[] => [
       { type: 'tool-input-start', toolCallId, toolName: 'Read' },
@@ -609,7 +609,7 @@ describe('runModelLoop', () => {
 
   it('user receives a valid call followed by invalid input when IDs repeat, then replay keeps the error second', async () => {
     const requests: ChatProviderStreamInput[] = []
-    const chunks: UIMessageChunk[] = []
+    const chunks: AgentStreamChunk[] = []
     const input = scriptedInput(
       [
         [
@@ -1933,7 +1933,7 @@ describe('runModelLoop', () => {
       ]
     })
     const events: AgentEvent[] = []
-    const chunks: UIMessageChunk[] = []
+    const chunks: AgentStreamChunk[] = []
     const settledJournal: ToolExecutionSettled[] = []
     const steps: AgentStep[] = []
     const structuredPayload = { rows: [{ id: 1, ok: true }], nestedCount: 1 }

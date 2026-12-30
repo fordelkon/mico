@@ -18,9 +18,9 @@ import {
 } from './file-content-tracker'
 import { withFileMutationQueue } from './file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
-import { defaultEditOperations, defaultWriteOperations, type WriteOperations } from '../operations'
+import { defaultEditOperations, defaultWriteOperations } from '../operations/filesystem'
+import type { WriteOperations } from '../operations/types'
 import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
-import { checkWrittenFileSyntax } from './syntax-check'
 
 const WriteInputSchema = z.strictObject({
   file_path: z
@@ -64,9 +64,16 @@ type WriteToolOperations = WriteOperations & {
   readFile?: (targetPath: string) => Promise<string>
 }
 
+type WriteSyntaxChecker = (
+  filePath: string,
+  content: string,
+  signal: AbortSignal
+) => Promise<string | null>
+
 type WriteToolOptions = {
   operations?: WriteToolOperations
   contentTracker?: FileContentTracker
+  checkSyntax?: WriteSyntaxChecker
 }
 
 async function readExistingForWrite(
@@ -179,9 +186,10 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput, 
               : computeContentHash(content)
           )
           const bytesWritten = Buffer.byteLength(content, 'utf8')
-          const syntaxError = isLocalOperations
-            ? await checkWrittenFileSyntax(target.path, content, context.signal)
-            : null
+          const syntaxError =
+            isLocalOperations && options.checkSyntax !== undefined
+              ? await options.checkSyntax(target.path, content, context.signal)
+              : null
           const baseOutput = `${existed ? 'Replaced' : 'Created'} ${file_path}.`
           const details: JsonObject = {
             path: file_path,
@@ -208,4 +216,4 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput, 
   })
 }
 
-export { createWriteTool, type WriteToolOperations, type WriteToolOptions }
+export { createWriteTool, type WriteSyntaxChecker, type WriteToolOperations, type WriteToolOptions }

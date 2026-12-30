@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { SessionDatabase } from '@main/data/sessions/database'
-import { verifyVerdictReceipt } from '@mico/coding-agent'
+import { verifyVerdictReceipt } from '@mico/agent-runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {

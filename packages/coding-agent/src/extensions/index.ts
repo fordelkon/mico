@@ -1,4 +1,5 @@
 export { createExtensionRunner, createLazyExtensionRunner, ExtensionRunner } from './runner'
+export { StepProjection } from './step-projection'
 export {
   type AfterCompactHandler,
   type AfterCompactHookEvent,

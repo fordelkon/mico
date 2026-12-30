@@ -13,6 +13,16 @@ const SKILL_SOURCES = [
   'user-gemini'
 ] as const
 
+/** Recognized project-relative skill roots in canonical shadow-precedence order (POSIX paths). */
+const PROJECT_SKILL_ROOT_SPECS = [
+  { source: 'project-agents', directory: '.agents/skills' },
+  { source: 'project-claude', directory: '.claude/skills' },
+  { source: 'project-gemini', directory: '.gemini/skills' },
+  { source: 'project-cursor', directory: '.cursor/skills' },
+  { source: 'project-github', directory: '.github/skills' },
+  { source: 'project-skills', directory: 'skills' }
+] as const
+
 const MAX_SKILL_DESCRIPTION_LENGTH = 1024
 
 const SKILL_TRUST_GRADES = ['SAFE', 'CAUTION', 'UNSAFE', 'REJECT'] as const
@@ -108,4 +118,10 @@ export type {
   SkillTrustFinding,
   SkillTrustGrade
 }
-export { MAX_SKILL_DESCRIPTION_LENGTH, SKILL_LINT_SEVERITIES, SKILL_SOURCES, SKILL_TRUST_GRADES }
+export {
+  MAX_SKILL_DESCRIPTION_LENGTH,
+  PROJECT_SKILL_ROOT_SPECS,
+  SKILL_LINT_SEVERITIES,
+  SKILL_SOURCES,
+  SKILL_TRUST_GRADES
+}

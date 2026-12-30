@@ -9,7 +9,7 @@ import {
   type AgentSessionAutoCompactionOptions,
   type LocalBashSandboxMode,
   resolveActiveBashSandbox
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import { resolveTrialConfig, type TrialDefaults } from './trial-config'
 import type { EvalArm, EvalCostPricing, EvalScenario, EvalSubagentOptions } from './types'
 import type {

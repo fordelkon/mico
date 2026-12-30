@@ -3,7 +3,7 @@ import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { type SessionStore, toProviderReplayContext } from '@mico/coding-agent'
+import { type SessionStore, toProviderReplayContext } from '@mico/agent-runtime'
 import {
   type ChatMessage,
   type ExecutionProfileSnapshot,

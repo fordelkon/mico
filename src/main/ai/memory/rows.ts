@@ -1,4 +1,4 @@
-import { type MemoryRecord, MemoryVerificationStateSchema } from '@mico/coding-agent'
+import { type MemoryRecord, MemoryVerificationStateSchema } from '@mico/agent-runtime'
 import * as z from 'zod'
 import {
   MemoryCategoryEnumSchema,

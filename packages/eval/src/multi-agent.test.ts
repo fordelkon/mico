@@ -9,7 +9,7 @@ import {
   fauxResponse,
   fauxToolCall
 } from '@mico/ai-providers/testing'
-import { createAgentSession, createWorkspaceTools, WorktreePool } from '@mico/coding-agent'
+import { createAgentSession, createWorkspaceTools, WorktreePool } from '@mico/agent-runtime'
 import { SUBAGENT_SPILL_BYTES } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'

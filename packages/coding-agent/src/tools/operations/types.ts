@@ -1,7 +1,6 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import type { SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
+import type { EgressProxyDecision, SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
 
-import type { EgressProxyDecision } from '../../governance/sandbox/egress-proxy'
 import type {
   ActiveBashSandbox,
   GitWriteScope,
@@ -200,6 +199,7 @@ export {
   type EgressProxyEndpoint,
   type GitWriteScope,
   type LocalBashOperationsOptions,
+  type LocalBashProcessSpawner,
   type LocalBashSandboxMode,
   type LocalBashSandboxOptions,
   type ReadOperations,

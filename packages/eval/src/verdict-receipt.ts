@@ -11,7 +11,7 @@ export {
   type VerdictReceipt,
   type VerdictReceiptCheck,
   type VerdictReceiptVerification
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import type { PatchChurnMetrics } from './types/core'
 
 export type { PatchChurnMetrics }

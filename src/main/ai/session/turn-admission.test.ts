@@ -1,5 +1,5 @@
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
-import { CodingAgent } from '@mico/coding-agent'
+import { CodingAgent } from '@mico/agent-runtime'
 import { queuedTurnRequestId } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import {

@@ -18,10 +18,9 @@ import {
 import {
   defaultEditOperations,
   defaultReadOperations,
-  type ReadOperations,
-  type ReadWindowResult
-} from '../operations'
-import { getLocalReadFullBaseline } from '../operations/filesystem'
+  getLocalReadFullBaseline
+} from '../operations/filesystem'
+import type { ReadOperations, ReadWindowResult } from '../operations/types'
 import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import type { FileContentTracker } from './file-content-tracker'
 

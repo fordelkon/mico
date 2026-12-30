@@ -1,5 +1,5 @@
 import { createFauxChatProvider } from '@mico/ai-providers/testing'
-import * as codingMod from '@mico/coding-agent'
+import * as codingMod from '@mico/agent-runtime'
 import * as evalMod from '@mico/eval'
 import { describe, expect, it } from 'vitest'
 import { buildPairedArms } from './paired-arms.mjs'

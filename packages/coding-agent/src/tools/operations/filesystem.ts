@@ -258,46 +258,56 @@ const defaultEditOperations: EditOperations = {
   writeFile: (targetPath, content) => writeRegularFileNoFollow(targetPath, content)
 }
 
-const defaultSearchOperations: SearchOperations = {
-  async runRipgrep(args, cwd, signal) {
-    signal.throwIfAborted()
-    // Executables must live outside Electron's ASAR archive.
-    const executable = rgPath.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
-    const output = await new Promise<string>((resolve, reject) => {
-      execFile(
-        executable,
-        ['--no-config', '--color', 'never', '--no-follow', ...args],
-        {
-          cwd,
-          env: scrubbedParentEnv(),
-          signal,
-          windowsHide: true,
-          timeout: SEARCH_TIMEOUT_MS,
-          maxBuffer: MAX_SEARCH_OUTPUT_BYTES,
-          encoding: 'utf8'
-        },
-        (error, stdout, stderr) => {
-          if (error && error.code !== 1) {
-            reject(
-              new Error(
-                `Search failed: ${stderr.trim() || error.message}. Narrow the path or pattern and retry.`
+interface LocalSearchOperationsOptions {
+  /** Optional explicit ripgrep binary path (lets hosts inject unpacked paths without ASAR heuristics). */
+  readonly rgPath?: string
+}
+
+function createLocalSearchOperations(options: LocalSearchOperationsOptions = {}): SearchOperations {
+  const executable = options.rgPath ?? rgPath.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
+  return {
+    async runRipgrep(args, cwd, signal) {
+      signal.throwIfAborted()
+      const output = await new Promise<string>((resolve, reject) => {
+        execFile(
+          executable,
+          ['--no-config', '--color', 'never', '--no-follow', ...args],
+          {
+            cwd,
+            env: scrubbedParentEnv(),
+            signal,
+            windowsHide: true,
+            timeout: SEARCH_TIMEOUT_MS,
+            maxBuffer: MAX_SEARCH_OUTPUT_BYTES,
+            encoding: 'utf8'
+          },
+          (error, stdout, stderr) => {
+            if (error && error.code !== 1) {
+              reject(
+                new Error(
+                  `Search failed: ${stderr.trim() || error.message}. Narrow the path or pattern and retry.`
+                )
               )
-            )
-          } else resolve(stdout)
-        }
-      )
-    })
-    return output.trimEnd() ? output.trimEnd().split(/\r?\n/) : []
-  },
-  async isDirectory(targetPath) {
-    return (await stat(targetPath)).isDirectory()
+            } else resolve(stdout)
+          }
+        )
+      })
+      return output.trimEnd() ? output.trimEnd().split(/\r?\n/) : []
+    },
+    async isDirectory(targetPath) {
+      return (await stat(targetPath)).isDirectory()
+    }
   }
 }
 
+const defaultSearchOperations: SearchOperations = createLocalSearchOperations()
+
 export {
+  createLocalSearchOperations,
   defaultEditOperations,
   defaultReadOperations,
   defaultSearchOperations,
   defaultWriteOperations,
-  getLocalReadFullBaseline
+  getLocalReadFullBaseline,
+  type LocalSearchOperationsOptions
 }

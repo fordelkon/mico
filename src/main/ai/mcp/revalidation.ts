@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { canonicalJson } from '@main/data/canonical-json'
 import type { JsonObject } from '@mico/ai-providers'
-import type { McpTool } from '@mico/coding-agent'
+import type { McpTool } from '@mico/agent-runtime'
 import { MAX_MCP_CATALOG_TOOLS } from '@shared/ipc/schemas/mcp'
 import {
   type Catalog,

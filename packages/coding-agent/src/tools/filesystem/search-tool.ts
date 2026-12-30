@@ -6,11 +6,13 @@ import * as z from 'zod'
 import {
   defineAgentTool,
   emitToolOutputDelta,
+  ToolPermissionDeniedError,
   type AgentTool,
   type ToolExecutionContext,
   type ToolExecutionResult
 } from '../contract'
-import { defaultSearchOperations, type SearchOperations } from '../operations'
+import { defaultSearchOperations } from '../operations/filesystem'
+import type { SearchOperations } from '../operations/types'
 import {
   compileWorkspaceReadDenialMatcher,
   isSensitiveCredentialPath,
@@ -18,7 +20,6 @@ import {
   SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS,
   type WorkspaceReadDenialMatcher
 } from '../../workspace/fs/path-policy'
-import { ToolPermissionDeniedError } from '../../governance/policy'
 import { truncateLine } from '../truncate'
 
 const MAX_GREP_LINE_CHARS = 500

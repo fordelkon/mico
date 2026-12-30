@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto'
-import { type ChatProvider, type ProviderStreamPart, providerFinish } from '@mico/ai-providers'
-import { CodingAgent } from '@mico/coding-agent'
-import type { UIMessageChunk } from 'ai'
+import {
+  type ChatProvider,
+  type ProviderStreamChunk,
+  type ProviderStreamPart,
+  providerFinish
+} from '@mico/ai-providers'
+import { CodingAgent } from '@mico/agent-runtime'
 import { afterEach, describe, expect, it } from 'vitest'
 import { CasBlobStore } from '@main/data/cas-blob-store'
 import { SessionDatabase } from '@main/data/sessions/database'
@@ -35,7 +39,7 @@ const assistantMessage = {
 
 afterEach(removeTemporaryPaths)
 
-function textDelta(delta: string): UIMessageChunk {
+function textDelta(delta: string): ProviderStreamChunk {
   return { type: 'text-delta', id: 'text-1', delta }
 }
 

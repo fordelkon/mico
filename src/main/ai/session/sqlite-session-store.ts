@@ -13,7 +13,7 @@ import type {
   StoredSessionTaintUpdate,
   SubagentRunStorePort,
   TaskProgress
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import type {
   ContextProjectionArtifactPreview,
   ContextProjectionArtifactRequest,

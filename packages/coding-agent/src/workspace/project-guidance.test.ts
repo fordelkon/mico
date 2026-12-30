@@ -2,7 +2,7 @@ import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../tools/test-helpers'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import {
   loadProjectInstructions,
   loadRootProjectGuidance,

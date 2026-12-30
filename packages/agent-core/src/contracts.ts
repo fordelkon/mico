@@ -7,6 +7,7 @@ import type {
   ProviderUsage
 } from '@mico/ai-providers'
 import type {
+  AgentStreamChunk,
   ToolErrorKind,
   ToolOutputDeltaData as ToolOutputDelta,
   ToolOutputNestedCall
@@ -45,6 +46,54 @@ interface ToolBatchRequest {
   onOutputDelta?: (delta: ToolOutputDelta) => void
   callbacks?: ToolExecutionCallbacks
   readonly pauseTimer?: (reason: string) => () => void
+}
+
+interface AgentToolContext {
+  readonly toolCallId: string
+  readonly signal: AbortSignal
+  readonly onUpdate?: (delta: ToolOutputDelta) => void
+}
+
+interface AgentToolOutput<TDetails extends JsonValue = JsonValue> {
+  /** Text returned to the model as tool result content. */
+  readonly content: string
+  /** Structured metadata excluded from model context (available on traces/events). */
+  readonly details?: TDetails
+  readonly structuredContent?: JsonValue
+  readonly isError?: boolean
+  readonly errorKind?: ToolErrorKind
+}
+
+/** Ergonomic single-tool contract for direct `runAgent({ tools })` usage. */
+interface AgentTool<
+  TInput extends JsonObject = JsonObject,
+  TDetails extends JsonValue = JsonValue
+> {
+  readonly name: string
+  readonly description: string
+  readonly inputSchema: JsonObject
+  readonly concurrency?: 'parallel' | 'sequential'
+  execute(input: TInput, context: AgentToolContext): Promise<AgentToolOutput<TDetails>>
+}
+
+interface FailureGuardOptions {
+  readonly warnAfter?: number
+  readonly disableAfter?: number
+  readonly windowSize?: number
+  /** Extracts a logical resource target key to clear prior failures on success. */
+  readonly targetKey?: (toolName: string, input: JsonObject) => string | null
+}
+
+type AgentStopReason = 'completed' | 'aborted' | 'step_limit' | 'stopped_by_hook'
+
+interface AgentRunResult {
+  readonly text: string
+  readonly messages: readonly ChatProviderMessage[]
+  readonly steps: readonly AgentStep[]
+  readonly toolTraces: readonly ToolExecutionTrace[]
+  readonly usage: AggregatedUsage
+  readonly aborted: boolean
+  readonly stopReason: AgentStopReason
 }
 
 /** Execution only needs dispatch; tool registration and request budgets belong to callers. */
@@ -169,9 +218,16 @@ function addProviderUsage(acc: AggregatedUsage, usage: ProviderUsage | undefined
 export { addProviderUsage, emptyAggregatedUsage }
 export type {
   AgentEvent,
+  AgentRunResult,
   AgentStep,
+  AgentStopReason,
+  AgentStreamChunk,
+  AgentTool,
+  AgentToolContext,
+  AgentToolOutput,
   AggregatedUsage,
   ExecutionJournal,
+  FailureGuardOptions,
   ModelStepAccepted,
   RetryEvent,
   ToolCall,

@@ -1,7 +1,11 @@
-import type { ProviderMetadata } from 'ai'
+import type { ProviderMetadata } from './json'
 import type { McpCallInput } from './mcp'
 import type { ChatSkillInvocationPart } from './skills'
 import type { ToolProgramStep } from './tool-program'
+
+const THINKING_EFFORTS = ['low', 'medium', 'high', 'xhigh'] as const
+
+type ThinkingEffort = (typeof THINKING_EFFORTS)[number]
 
 const THINKING_SELECTIONS = [
   'default',
@@ -132,6 +136,7 @@ export type {
   ChatUserMessage,
   ModelReasoningCapabilities,
   SteeringMarkerPart,
+  ThinkingEffort,
   ThinkingSelection
 }
 export {
@@ -140,6 +145,7 @@ export {
   CodeDocumentMaxNameLength,
   CodeDocumentMaxTextBytes,
   CodeDocumentsMaxTextBytes,
+  THINKING_EFFORTS,
   THINKING_SELECTIONS,
   TOOL_TRACE_PRESENTATION_MAX_BYTES
 }

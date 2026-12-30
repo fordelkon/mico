@@ -37,10 +37,10 @@ import {
   stripVerifiedDeadEndsSection,
   type SerializedFileOperations
 } from './section-parsers'
-import { splitsPair } from '../observations'
-import { ProviderInputLimitExceeded } from '../provider-input'
 import { IdentifierCorrections } from './identifier-corrections'
 import { SummaryInputPlan } from './summary-input'
+import { ProviderInputLimitExceeded } from './text-input'
+import { splitsPair } from './text-utils'
 
 /** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
 const DEFAULT_MAX_SUMMARY_CHARS = 20_000

@@ -9,7 +9,7 @@ import {
   ProviderInputLimitExceeded,
   type SummaryRun,
   type SummarySourceMessage
-} from '../provider-input'
+} from './text-input'
 
 const MAX_SUMMARY_SOURCE_BYTES = 8 * 1024 * 1024
 const MIN_PACKED_CHARS = 512
@@ -142,12 +142,16 @@ function fitCompleteRecords(
 /** Plans consecutive evidence without consuming it until its summary succeeds. */
 class SummaryInputPlan {
   private readonly evidence: Evidence[] = []
+  private readonly instructions: string
+  private readonly thinkingEffort: ThinkingSelection
 
   constructor(
     history: readonly ChatProviderMessage[],
-    private readonly instructions: string,
-    private readonly thinkingEffort: ThinkingSelection = 'none'
+    instructions: string,
+    thinkingEffort: ThinkingSelection = 'none'
   ) {
+    this.instructions = instructions
+    this.thinkingEffort = thinkingEffort
     let bytes = 0
     let exchange: Evidence['exchange']
     for (const [messageIndex, message] of history.entries()) {

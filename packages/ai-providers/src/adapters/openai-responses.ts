@@ -1,4 +1,3 @@
-import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
 
 import type {
@@ -9,6 +8,7 @@ import type {
   ChatProviderReasoningPart,
   ChatProviderTool,
   JsonObject,
+  ProviderMetadata,
   ProviderStreamPart,
   ProviderUsage
 } from '../contracts'
@@ -258,6 +258,12 @@ function createOpenAIResponsesProvider(
     supportsFallbackThinking: false
   })
   return {
+    getProtocolCapabilities: () => ({
+      thinkingMode: 'none',
+      supportsStatefulContinuation: true,
+      continuationRequiresOriginalToolCallIds: true
+    }),
+    resetNegotiation: () => negotiate.reset(),
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
       cacheRetention,
@@ -270,8 +276,8 @@ function createOpenAIResponsesProvider(
       toolChoice,
       tools,
       topP,
-      thinkingEffort,
-      signal,
+      thinkingEffort = 'none',
+      signal = new AbortController().signal,
       onPerformanceMetrics
     }) => {
       const previousResponse = getPreviousResponse(messages)

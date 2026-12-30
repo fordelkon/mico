@@ -11,7 +11,7 @@ import {
   SKILLS_POLICY,
   SUBAGENT_POLICY,
   WORKING_METHOD_POLICY
-} from './agent-instructions'
+} from './policy-sections'
 
 type PromptSection = {
   id: string

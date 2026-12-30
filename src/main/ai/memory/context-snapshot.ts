@@ -9,7 +9,7 @@ import {
   MemoryRememberInputSchema,
   MemorySearchInputSchema,
   type MemorySearchResult
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import { applyEvidenceVerification, verifyMemoryEvidence } from './evidence'
 import type { CommittedMutation } from './mutations'
 import { rankSearchRecordsDetailed } from './recall'

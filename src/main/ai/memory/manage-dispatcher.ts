@@ -5,7 +5,7 @@ import {
   type MemoryRememberInput,
   MemoryRememberInputSchema,
   type MemoryScope
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import {
   type MemoryDriftResult,
   MemoryPreviewSchema,

@@ -1,7 +1,6 @@
-﻿import type { UIMessageChunk } from 'ai'
 import * as z from 'zod'
 
-import type { JsonObject, JsonValue } from '../contracts'
+import type { JsonObject, JsonValue, ProviderStreamChunk } from '../contracts'
 
 const ToolArgumentsSchema = z.record(z.string(), z.json())
 
@@ -89,13 +88,17 @@ type ValidatedToolArguments =
 
 type ToolCallAssembler = {
   /** Emits tool-input-start at most once per toolCallId. */
-  start: (toolCallId: string, toolName: string) => UIMessageChunk[]
-  delta: (toolCallId: string, inputTextDelta: string) => UIMessageChunk[]
+  start: (toolCallId: string, toolName: string) => ProviderStreamChunk[]
+  delta: (toolCallId: string, inputTextDelta: string) => ProviderStreamChunk[]
   /**
    * Terminal chunk for arguments received as a JSON text: available with the
    * parsed object on success, error with the raw text preserved on failure.
    */
-  completeJson: (toolCallId: string, toolName: string, argumentsJson: string) => UIMessageChunk[]
+  completeJson: (
+    toolCallId: string,
+    toolName: string,
+    argumentsJson: string
+  ) => ProviderStreamChunk[]
   /**
    * Terminal chunk for arguments received as an already-parsed JSON value that
    * the caller validated against the protocol's record shape.
@@ -104,12 +107,12 @@ type ToolCallAssembler = {
     toolCallId: string,
     toolName: string,
     parsed: ValidatedToolArguments
-  ) => UIMessageChunk[]
+  ) => ProviderStreamChunk[]
 }
 
 function createToolCallAssembler(errorText: string): ToolCallAssembler {
   const started = new Set<string>()
-  const start = (toolCallId: string, toolName: string): UIMessageChunk[] => {
+  const start = (toolCallId: string, toolName: string): ProviderStreamChunk[] => {
     if (started.has(toolCallId)) return []
     started.add(toolCallId)
     return [{ type: 'tool-input-start', toolCallId, toolName }]

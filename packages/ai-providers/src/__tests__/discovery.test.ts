@@ -121,7 +121,7 @@ describe('discoverModels', () => {
         { provider: 'ollama', baseUrl: 'http://localhost:11434' },
         { fetch: client.fetch }
       )
-    ).rejects.toThrow('Ollama model discovery failed (503 Unavailable).')
+    ).rejects.toMatchObject({ name: 'ProviderError', kind: 'http', status: 503 })
   })
 
   it('user aborts before model discovery starts when calling discoverModels, then no request is sent', async () => {

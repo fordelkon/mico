@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ArtifactHandleStore, CasBlobStore } from '@main/data/cas-blob-store'
-import { redactSecrets } from '@mico/coding-agent'
+import { redactSecrets } from '@mico/agent-runtime'
 import {
   type ContextProjectionArtifactPreview,
   type ContextProjectionBlock,

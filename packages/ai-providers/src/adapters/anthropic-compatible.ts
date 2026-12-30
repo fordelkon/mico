@@ -1,4 +1,3 @@
-import type { ProviderMetadata } from 'ai'
 import * as z from 'zod'
 import type {
   CacheRetention,
@@ -11,6 +10,7 @@ import type {
   JsonObject,
   JsonValue,
   ProviderFinishReason,
+  ProviderMetadata,
   ProviderStreamPart,
   ProviderUsage,
   ThinkingSelection
@@ -353,6 +353,12 @@ function createAnthropicCompatibleProvider(
     supportsFallbackThinking: true
   })
   return {
+    getProtocolCapabilities: () => ({
+      thinkingMode: negotiate.usesFallbackThinking() ? 'budget' : 'adaptive',
+      supportsStatefulContinuation: false,
+      continuationRequiresOriginalToolCallIds: false
+    }),
+    resetNegotiation: () => negotiate.reset(),
     isAdaptiveThinking: () => !negotiate.usesFallbackThinking(),
     getModelCapabilities: async () => getOptimisticThinkingCapabilities(),
     stream: async ({
@@ -369,8 +375,8 @@ function createAnthropicCompatibleProvider(
       tools,
       topK,
       topP,
-      thinkingEffort,
-      signal,
+      thinkingEffort = 'none',
+      signal = new AbortController().signal,
       onPerformanceMetrics
     }) => {
       const hasExplicitMaxTokens =
@@ -570,11 +576,14 @@ function createAnthropicCompatibleProvider(
             if (toolUses.size > 0) throw new ProviderError('incomplete_stream')
             break
           }
-          const parsed = EventSchema.safeParse(JSON.parse(event.data))
-          if (!parsed.success)
-            throw new Error(
-              'The Anthropic-compatible streaming response contained invalid event data.'
-            )
+          let parsedJson: unknown
+          try {
+            parsedJson = JSON.parse(event.data)
+          } catch {
+            throw new ProviderError('provider')
+          }
+          const parsed = EventSchema.safeParse(parsedJson)
+          if (!parsed.success) throw new ProviderError('provider')
           if (parsed.data.error) throw providerApiError(parsed.data.error)
           recordUsage(parsed.data.message?.usage)
           recordUsage(parsed.data.usage)

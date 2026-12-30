@@ -4,13 +4,13 @@ import { dirname, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const DEFAULT_ALLOWED_HARNESS_PREFIXES = Object.freeze([
-  'packages/coding-agent/src/prompt/',
-  'packages/coding-agent/src/context/',
-  'packages/coding-agent/src/extensions/builtin/',
-  'packages/coding-agent/src/tools/',
-  'packages/coding-agent/src/skills/',
-  'packages/coding-agent/src/presets/',
-  'packages/coding-agent/src/search/'
+  'packages/coding-agent/src/',
+  'packages/agent-runtime/src/',
+  'packages/plugin-code-mode/src/',
+  'packages/plugin-context/src/',
+  'packages/plugin-governance/src/',
+  'packages/plugin-knowledge/src/',
+  'packages/plugin-subagents/src/'
 ])
 
 const DEFAULT_EVAL_PROTECTED_PREFIXES = Object.freeze(['packages/eval/', 'scripts/eval/'])
@@ -358,6 +358,12 @@ async function runMetaGate(rawOptions) {
       'Typecheck @mico/coding-agent',
       'pnpm',
       ['--filter', '@mico/coding-agent', 'typecheck']
+    ],
+    [
+      'step1_typecheck_runtime',
+      'Typecheck @mico/agent-runtime',
+      'pnpm',
+      ['--filter', '@mico/agent-runtime', 'typecheck']
     ],
     [
       'step1_typecheck_eval',

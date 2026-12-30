@@ -161,6 +161,11 @@ function createOllamaProvider(
   chatUrl: string
 ): ChatProvider {
   return {
+    getProtocolCapabilities: () => ({
+      thinkingMode: 'none',
+      supportsStatefulContinuation: false,
+      continuationRequiresOriginalToolCallIds: false
+    }),
     getModelCapabilities: async (signal?: AbortSignal) => {
       const response = await dependencies.fetch(getModelDetailsUrl(configuration.baseUrl), {
         method: 'POST',
@@ -170,7 +175,7 @@ function createOllamaProvider(
         body: JSON.stringify({ model: configuration.modelId }),
         signal
       })
-      await assertProviderResponse(response)
+      await assertProviderResponse(response, signal)
       const details = ModelDetailsSchema.safeParse(await response.json())
       if (!details.success) throw new Error('Ollama returned invalid model capabilities.')
       return details.data.capabilities.includes('thinking')
@@ -191,8 +196,8 @@ function createOllamaProvider(
       tools,
       topK,
       topP,
-      thinkingEffort,
-      signal,
+      thinkingEffort = 'none',
+      signal = new AbortController().signal,
       onPerformanceMetrics
     }) => {
       const think = toThink(thinkingEffort)
@@ -234,8 +239,7 @@ function createOllamaProvider(
         let usage: ProviderUsage | undefined
         for await (const value of parseNdjson(stream)) {
           const parsed = ChunkSchema.safeParse(value)
-          if (!parsed.success)
-            throw new Error('The Ollama streaming response contained invalid event data.')
+          if (!parsed.success) throw new ProviderError('provider')
           if (parsed.data.error) throw providerApiError(parsed.data.error)
           if (parsed.data.message?.thinking) yield* seq.emitReasoning(parsed.data.message.thinking)
           if (parsed.data.message?.content) yield* seq.emitText(parsed.data.message.content)

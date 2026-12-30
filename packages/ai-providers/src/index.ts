@@ -1,18 +1,3 @@
-export {
-  CACHE_WARMING_IDLE_CONTINUATION_PROBABILITY,
-  CACHE_WARMING_MAX_AGE_MS,
-  CACHE_WARMING_MAX_IDLE_AGE_MS,
-  CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS,
-  evaluateCacheWarming,
-  getCacheWarmingDelayMs,
-  isCacheWarmingReplayable,
-  type CacheWarmingAction,
-  type CacheWarmingDecision,
-  type CacheWarmingPhase,
-  type CacheWarmingPricing,
-  type CacheWarmingReplayabilityInput,
-  type EvaluateCacheWarmingInput
-} from './cache-warming'
 export { createChatProvider } from './create-provider'
 export { discoverModels } from './discovery'
 export { ProviderError } from './transport/provider-error'
@@ -60,11 +45,14 @@ export type {
   ModelDiscoveryInput,
   ModelPricingMetadata,
   ModelReasoningCapabilities,
+  ProviderMetadata,
   ProviderPerformanceMetrics,
   ProviderContinuation,
   ProviderFinish,
   ProviderFinishReason,
+  ProviderProtocolCapabilities,
   ProviderTestResult,
+  ProviderStreamChunk,
   ProviderStreamPart,
   ProviderUsage,
   ThinkingEffort,

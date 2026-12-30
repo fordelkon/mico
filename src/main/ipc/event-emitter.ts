@@ -3,12 +3,12 @@ import {
   decodeToolOutputDeltaData,
   MAX_TOOL_OUTPUT_DELTA_CHARS,
   type ToolOutputDeltaData,
+  type TurnStreamChunk,
   type TurnStreamEvent
 } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import { type EventChannel, eventSchema, type IpcEventPayload } from '@shared/ipc/contracts'
 import type { SubagentDeltaFrame, SubagentIpcEvent } from '@shared/ipc/schemas/agents'
-import type { UIMessageChunk } from 'ai'
 import type { WebContents } from 'electron'
 import * as z from 'zod'
 
@@ -21,8 +21,8 @@ const DEFAULT_SUBAGENT_COALESCE_MAX_CHARS = 2_048
 const CODE_MODE_CONSOLE_MAX_CHUNK_CHARS = 16 * 1024
 
 type CoalesceableDeltaChunk =
-  | Extract<UIMessageChunk, { type: 'text-delta' }>
-  | Extract<UIMessageChunk, { type: 'reasoning-delta' }>
+  | Extract<TurnStreamChunk, { type: 'text-delta' }>
+  | Extract<TurnStreamChunk, { type: 'reasoning-delta' }>
 
 type ToolOutputDeltaChunk = {
   type: 'data-tool-output-delta'

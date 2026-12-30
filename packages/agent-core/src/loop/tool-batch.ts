@@ -1,8 +1,8 @@
 import type { ChatProviderToolResultPart } from '@mico/ai-providers'
 import { decodeToolOutputDeltaData } from '@mico/protocol'
-import type { UIMessageChunk } from 'ai'
 import type {
   AgentEvent,
+  AgentStreamChunk,
   ExecutionJournal,
   ToolBatchRequest,
   ToolCall,
@@ -33,7 +33,7 @@ interface BatchContext {
   journal?: ExecutionJournal
   onToolResult?: (trace: ToolExecutionTrace) => void
   onEvent?: (event: AgentEvent) => void
-  emit: (chunk: UIMessageChunk) => void
+  emit: (chunk: AgentStreamChunk) => void
   pauseTimer?: (reason: string) => () => void
 }
 
@@ -234,7 +234,7 @@ async function executeToolBatch(
 
 function emitToolResult(
   result: ChatProviderToolResultPart,
-  emit: (chunk: UIMessageChunk) => void
+  emit: (chunk: AgentStreamChunk) => void
 ): void {
   if (result.isError) {
     emit({

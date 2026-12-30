@@ -9,7 +9,7 @@ import {
   MAX_SKILL_DOCUMENT_BYTES,
   parseSkillDocument,
   unsafeKnowledgeReason
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import {
   type SkillCollision,
   type SkillLintWarning,

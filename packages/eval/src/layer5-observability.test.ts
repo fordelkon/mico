@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { NullableUsageSummary, TelemetrySpanEnd } from '@mico/agent-core'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import { createAgentSession } from '@mico/coding-agent'
+import { createAgentSession } from '@mico/agent-runtime'
 import type { ContextMeasurement } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import {

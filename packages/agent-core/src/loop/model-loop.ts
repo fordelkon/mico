@@ -2,22 +2,28 @@ import type {
   ChatProvider,
   ChatProviderMessage,
   ChatProviderStreamInput,
+  ChatProviderTool,
   ProviderUsage,
   ThinkingSelection
 } from '@mico/ai-providers'
 import { ProviderError } from '@mico/ai-providers'
-import type { UIMessageChunk } from 'ai'
 import {
   addProviderUsage,
   emptyAggregatedUsage,
   type AgentEvent,
+  type AgentRunResult,
   type AgentStep,
+  type AgentStopReason,
+  type AgentStreamChunk,
+  type AgentTool,
   type AggregatedUsage,
   type ExecutionJournal,
+  type FailureGuardOptions,
   type RetryEvent,
   type ToolExecutionPort,
   type ToolExecutionTrace
 } from '../contracts'
+import { ModelStepRetry } from '../model-step-retry'
 import {
   createChildTelemetryContext,
   createTelemetryId,
@@ -30,15 +36,20 @@ import {
   type TelemetrySpanStatus
 } from '../telemetry'
 import { readAssistantStream } from './assistant-stream'
-import { ModelStepRetry } from './model-step-retry'
 import { RepeatedToolFailures, ToolLoopError } from './repeated-tool-failures'
 import { prepareToolBatch } from './tool-batch'
+import { createToolExecutor } from './tool-executor'
 
 const MAX_OUTPUT_TOKEN_RECOVERIES = 1
 const OUTPUT_TOKEN_RECOVERY_MESSAGE =
   'Output token limit hit. Resume directly from where you stopped. Do not apologize or recap.'
 
-class OutputTokenLimitError extends Error {}
+class OutputTokenLimitError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'OutputTokenLimitError'
+  }
+}
 
 class StepLimitError extends Error {
   constructor(message: string) {
@@ -117,20 +128,21 @@ interface ModelLoopInput {
   provider: ChatProvider
   messages: readonly ChatProviderMessage[]
   registry?: ToolExecutionPort
-  thinkingEffort: ThinkingSelection
-  signal: AbortSignal
-  emit?: (chunk: UIMessageChunk) => void
+  thinkingEffort?: ThinkingSelection
+  signal?: AbortSignal
+  emit?: (chunk: AgentStreamChunk) => void
   onStep?: (step: AgentStep) => void
   onToolResult?: (trace: ToolExecutionTrace) => void
   onEvent?: (event: AgentEvent) => void
   journal?: ExecutionJournal
   /** Snapshot updates after the preceding step settles. Commit after request admission, once per logical step. */
   getSteering?: () => SteeringSnapshot | undefined
+  /** Prepare the model request for each logical step (Step 1..N). May be synchronous or asynchronous. */
   prepareStep?: (
     history: readonly ChatProviderMessage[],
     toolsAllowed: boolean,
     context: ModelLoopPrepareStepContext
-  ) => PreparedStepInput
+  ) => Promise<PreparedStepInput> | PreparedStepInput
   prepareNextStep?: (
     context: NextStepContext
   ) => Promise<ChatProviderMessage[] | void> | ChatProviderMessage[] | void
@@ -142,6 +154,8 @@ interface ModelLoopInput {
   onStepLimit?: (
     context: StepLimitContext
   ) => Promise<StepLimitDecision | void> | StepLimitDecision | void
+  /** Configure or disable the repeated-tool-failure loop breaker. */
+  failureGuard?: false | FailureGuardOptions
   maxSteps?: number
   maxAttempts?: number
   retryDelayMs?: number
@@ -152,18 +166,56 @@ interface ModelLoopInput {
   telemetry?: TelemetryContext
 }
 
+interface RunAgentInput {
+  readonly provider: ChatProvider
+  /** Single user prompt shorthand (appended after `system` / `messages` if provided). */
+  readonly prompt?: string
+  readonly messages?: readonly ChatProviderMessage[]
+  readonly system?: string
+  /** Simple declarative tools (automatically adapted to a `ToolExecutionPort`). */
+  readonly tools?: readonly AgentTool[]
+  /** Advanced batch executor port; overrides `tools` dispatch when provided. */
+  readonly registry?: ToolExecutionPort
+  readonly thinkingEffort?: ThinkingSelection
+  readonly signal?: AbortSignal
+  readonly limits?: {
+    readonly maxSteps?: number
+    readonly maxAttempts?: number
+    readonly retryDelayMs?: number
+    readonly maxRetryAfterMs?: number
+    readonly stepStallTimeoutMs?: number
+  }
+  readonly failureGuard?: false | FailureGuardOptions
+  readonly getSteering?: () => SteeringSnapshot | undefined
+  readonly prepareStep?: ModelLoopInput['prepareStep']
+  readonly onAfterStep?: ModelLoopInput['onAfterStep']
+  readonly onStepLimit?: ModelLoopInput['onStepLimit']
+  readonly onEvent?: (event: AgentEvent) => void
+  readonly emit?: (chunk: AgentStreamChunk) => void
+  readonly journal?: ExecutionJournal
+  readonly telemetry?: TelemetryContext
+}
+
 function buildStepEndEvent(step: AgentStep, usage: ProviderUsage | undefined): AgentEvent {
   return usage === undefined ? { type: 'step_end', step } : { type: 'step_end', step, usage }
 }
 
 function noopEmit(): void {}
 
-async function runModelLoop({
+function extractAssistantText(step: AgentStep | undefined): string {
+  if (!step) return ''
+  return step.assistant.parts
+    .filter((part) => part.type === 'text')
+    .map((part) => part.text)
+    .join('')
+}
+
+async function executeModelLoop({
   provider,
   messages,
   registry,
-  thinkingEffort,
-  signal,
+  thinkingEffort = 'none',
+  signal = new AbortController().signal,
   emit = noopEmit,
   onStep,
   onToolResult,
@@ -174,6 +226,7 @@ async function runModelLoop({
   prepareNextStep,
   onAfterStep,
   onStepLimit,
+  failureGuard,
   maxSteps,
   maxAttempts = 5,
   retryDelayMs = 1_000,
@@ -181,13 +234,16 @@ async function runModelLoop({
   stepStallTimeoutMs,
   onRetry,
   telemetry
-}: ModelLoopInput): Promise<void> {
+}: ModelLoopInput): Promise<AgentRunResult> {
   if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
     throw new RangeError('maxSteps must be a positive integer.')
   }
   signal.throwIfAborted()
   let history: ChatProviderMessage[] = [...messages]
+  const steps: AgentStep[] = []
+  const toolTraces: ToolExecutionTrace[] = []
   let totalUsage = emptyAggregatedUsage()
+  let stopReason: AgentStopReason = 'completed'
 
   const retry = new ModelStepRetry({
     maxAttempts,
@@ -204,7 +260,7 @@ async function runModelLoop({
       onEvent?.({ type: 'retry', ...event })
     }
   })
-  const failures = new RepeatedToolFailures()
+  const failures = failureGuard === false ? undefined : new RepeatedToolFailures(failureGuard)
   let toolsWithdrawn = false
   let stepLimitWrapUpUsed = false
   let outputTokenRecoveries = 0
@@ -315,7 +371,15 @@ async function runModelLoop({
         steering = responseCount > 0 ? getSteering?.() : undefined
         if (!steering?.texts.length) {
           emitAgentEnd()
-          return
+          return {
+            text: extractAssistantText(lastStep),
+            messages: [...history],
+            steps,
+            toolTraces,
+            usage: { ...totalUsage },
+            aborted: false,
+            stopReason
+          }
         }
         finished = false
       }
@@ -357,7 +421,7 @@ async function runModelLoop({
         : []
       if (steeringMessages.length) history = [...history, ...steeringMessages]
       const stepNumber = responseCount + 1
-      const toolsAllowed = !toolsWithdrawn && failures.toolsAllowed
+      const toolsAllowed = !toolsWithdrawn && (failures?.toolsAllowed ?? true)
       if (lastStep !== undefined && prepareNextStep !== undefined) {
         const nextHistory = await prepareNextStep({
           ...stepProgress(),
@@ -372,7 +436,8 @@ async function runModelLoop({
       currentStepNumber = stepNumber
       const prepareContext = { ...stepProgress(), step: stepNumber, toolsAllowed }
       // Projection runs once per logical step; retries reuse this exact request.
-      const preparedStep = prepareStep(history, toolsAllowed, prepareContext)
+      const preparedStep = await prepareStep(history, toolsAllowed, prepareContext)
+      signal.throwIfAborted()
       const request: ChatProviderStreamInput = {
         ...preparedStep,
         thinkingEffort: preparedStep.thinkingEffort ?? thinkingEffort,
@@ -418,7 +483,10 @@ async function runModelLoop({
             step: stepNumber,
             signal,
             journal,
-            onToolResult,
+            onToolResult: (trace) => {
+              toolTraces.push(trace)
+              onToolResult?.(trace)
+            },
             onEvent,
             emit,
             pauseTimer
@@ -426,8 +494,12 @@ async function runModelLoop({
         : []
       toolCallsCount += toolResults.length
       const step: AgentStep = { index: stepNumber, assistant, toolResults }
+      steps.push(step)
       const truncatedText = !batch && finishReason === 'length'
-      const prompt = batch && toolsAllowed ? failures.observe(batch.calls, toolResults) : undefined
+      const prompt =
+        batch && toolsAllowed && failures !== undefined
+          ? failures.observe(batch.calls, toolResults)
+          : undefined
       if (truncatedText && outputTokenRecoveries < MAX_OUTPUT_TOKEN_RECOVERIES) {
         step.continuationPrompt = OUTPUT_TOKEN_RECOVERY_MESSAGE
       } else if (prompt) {
@@ -452,8 +524,17 @@ async function runModelLoop({
       signal.throwIfAborted()
       lastStep = step
       if (afterDecision?.action === 'stop') {
+        stopReason = 'stopped_by_hook'
         emitAgentEnd()
-        return
+        return {
+          text: extractAssistantText(lastStep),
+          messages: [...history],
+          steps,
+          toolTraces,
+          usage: { ...totalUsage },
+          aborted: false,
+          stopReason
+        }
       }
       if (afterDecision?.disableTools) toolsWithdrawn = true
       if (truncatedText) {
@@ -473,7 +554,15 @@ async function runModelLoop({
       if (!batch && afterDecision?.action !== 'continue') {
         if (!getSteering) {
           emitAgentEnd()
-          return
+          return {
+            text: extractAssistantText(lastStep),
+            messages: [...history],
+            steps,
+            toolTraces,
+            usage: { ...totalUsage },
+            aborted: false,
+            stopReason
+          }
         }
         finished = true
       }
@@ -514,7 +603,68 @@ async function runModelLoop({
   }
 }
 
-export { runModelLoop, OutputTokenLimitError, StepLimitError }
+async function runModelLoop(input: ModelLoopInput): Promise<void> {
+  await executeModelLoop(input)
+}
+
+/**
+ * Policy-free, batteries-included Layer 1 agent execution loop.
+ * Accepts simple `prompt` + `tools[]` directly or full `messages` + `registry` + `prepareStep`,
+ * and returns the structured `AgentRunResult` (`text`, `messages`, `steps`, `toolTraces`, `usage`).
+ */
+async function runAgent(input: RunAgentInput): Promise<AgentRunResult> {
+  const initialMessages: ChatProviderMessage[] = []
+  if (input.system !== undefined && input.system.length > 0) {
+    initialMessages.push({ role: 'system', parts: [{ type: 'text', text: input.system }] })
+  }
+  if (input.messages) {
+    initialMessages.push(...input.messages)
+  }
+  if (input.prompt !== undefined) {
+    initialMessages.push({ role: 'user', parts: [{ type: 'text', text: input.prompt }] })
+  }
+
+  const providerTools: ChatProviderTool[] | undefined = input.tools?.length
+    ? input.tools.map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema
+      }))
+    : undefined
+  const registry =
+    input.registry ?? (input.tools?.length ? createToolExecutor(input.tools) : undefined)
+  const prepareStep: ModelLoopInput['prepareStep'] = input.prepareStep
+    ? input.prepareStep
+    : (history, toolsAllowed) => ({
+        messages: [...history],
+        tools: toolsAllowed ? providerTools : undefined,
+        collectPerformanceMetrics: true
+      })
+
+  return executeModelLoop({
+    provider: input.provider,
+    messages: initialMessages,
+    registry,
+    thinkingEffort: input.thinkingEffort,
+    signal: input.signal,
+    emit: input.emit,
+    onEvent: input.onEvent,
+    journal: input.journal,
+    getSteering: input.getSteering,
+    prepareStep,
+    onAfterStep: input.onAfterStep,
+    onStepLimit: input.onStepLimit,
+    failureGuard: input.failureGuard,
+    maxSteps: input.limits?.maxSteps,
+    maxAttempts: input.limits?.maxAttempts,
+    retryDelayMs: input.limits?.retryDelayMs,
+    maxRetryAfterMs: input.limits?.maxRetryAfterMs,
+    stepStallTimeoutMs: input.limits?.stepStallTimeoutMs,
+    telemetry: input.telemetry
+  })
+}
+
+export { runAgent, runModelLoop, OutputTokenLimitError, StepLimitError }
 export type {
   AfterStepContext,
   AfterStepDecision,
@@ -522,6 +672,8 @@ export type {
   ModelLoopPrepareStepContext,
   NextStepContext,
   PreparedStepInput,
+  RunAgentInput,
+  SteeringSnapshot,
   StepLimitContext,
   StepLimitDecision
 }

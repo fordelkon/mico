@@ -9,7 +9,7 @@ import {
   SKILL_ROOTS,
   skillCatalog,
   skillSettingsCatalog
-} from '@mico/coding-agent'
+} from '@mico/agent-runtime'
 import {
   type SkillCatalog,
   type SkillDocument,

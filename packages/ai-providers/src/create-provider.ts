@@ -56,7 +56,12 @@ function createChatProvider(
         targetModelId: configuration.modelId,
         normalizeToolCallId: descriptor.normalizeToolCallId
       })
-      const request = { ...input, messages }
+      const request = {
+        ...input,
+        messages,
+        thinkingEffort: input.thinkingEffort ?? 'none',
+        signal: input.signal ?? new AbortController().signal
+      }
       if (defaults) {
         if (defaults.maxTokens !== undefined) request.maxTokens ??= defaults.maxTokens
         if (defaults.temperature !== undefined) request.temperature ??= defaults.temperature
