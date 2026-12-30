@@ -1,5 +1,5 @@
-import type { FaultRule } from '../fault-probe'
 import type { EvalScenario } from '../types'
+import type { FaultRule } from '../types/core'
 
 /**
  * Pairs a self-contained coding benchmark scenario with the deterministic tool fault

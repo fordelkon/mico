@@ -31,15 +31,15 @@ import type {
   StaminaSurvivalMetrics,
   TapTestCounts,
   TranscriptAuditResult
-} from './types/core'
-import type { EvalDisclosureManifest } from './types/manifest'
+} from './core'
+import type { EvalDisclosureManifest } from './manifest'
 import type {
   BehavioralDriftReport,
   EvalContextBucketSummary,
   EvalTrialProfile,
   ReliabilityProfile,
   TrialProcessQuality
-} from './types/telemetry'
+} from './telemetry'
 
 /** Ordering assertion requiring `before` to be invoked before the first invocation of `after`. */
 interface EvalTrajectoryOrderRule {
