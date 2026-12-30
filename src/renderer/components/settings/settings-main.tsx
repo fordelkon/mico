@@ -2,15 +2,9 @@ import type { ContextMeasurement } from '@mico/protocol'
 import * as React from 'react'
 
 import type { SettingsDeepHit, SettingsPage } from './settings-catalog'
+import { type NavigateSettings, SettingsNavigationContext } from './settings-navigation'
 import { SettingsSearchTarget } from './settings-search-target'
 import { SettingsPageSkeleton } from './settings-shell'
-
-type NavigateSettings = (page: SettingsPage, hit?: SettingsDeepHit) => void
-const SettingsNavigationContext = React.createContext<NavigateSettings | undefined>(undefined)
-
-function useSettingsNavigation(): NavigateSettings | undefined {
-  return React.useContext(SettingsNavigationContext)
-}
 
 const ProvidersSettings = React.lazy(async () => {
   const module = await import('./providers/providers-settings')
@@ -291,5 +285,5 @@ const SettingsMain = React.memo(function SettingsMain({
   )
 })
 
-export { SettingsMain, useSettingsNavigation, type SettingsPage }
+export { SettingsMain }
 export default SettingsMain

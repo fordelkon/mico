@@ -4,7 +4,7 @@ import { ArrowRightIcon } from 'lucide-react'
 import type * as React from 'react'
 
 import { SettingsSegmentedControl, settingsRowListClass } from '../settings-controls'
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import { SettingsRow } from '../settings-row'
 import { SettingsCardAlert, SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
 

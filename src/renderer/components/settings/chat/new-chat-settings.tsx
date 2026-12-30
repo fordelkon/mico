@@ -16,7 +16,7 @@ import * as React from 'react'
 
 import { NewChatAccess } from '../new-chat-access'
 import { settingsRowListClass } from '../settings-controls'
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import { SettingsRow } from '../settings-row'
 import { SettingsCardAlert, SettingsRowsSkeleton, SettingsSectionCard } from '../settings-shell'
 

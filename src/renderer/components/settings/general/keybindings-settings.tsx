@@ -18,7 +18,7 @@ import * as React from 'react'
 
 import { useReadingPreferences } from '../appearances/reading-preferences'
 import { settingsRowListClass } from '../settings-controls'
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import { SettingsRow } from '../settings-row'
 import { SettingsPageShell, SettingsSectionCard } from '../settings-shell'
 

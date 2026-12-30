@@ -13,7 +13,7 @@ import type * as React from 'react'
 import type { PolicyPatch } from './agents/policy-page'
 import { settingsDeepHits } from './settings-catalog'
 import { SettingsSegmentedControl } from './settings-controls'
-import { useSettingsNavigation } from './settings-main'
+import { useSettingsNavigation } from './settings-navigation'
 import { SettingsRow } from './settings-row'
 import { SettingsCardAlert } from './settings-shell'
 

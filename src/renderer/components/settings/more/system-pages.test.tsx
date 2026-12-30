@@ -9,6 +9,7 @@ import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { SettingsMain } from '../settings-main'
+import type { NavigateSettings } from '../settings-navigation'
 import { DataSettings } from './data-settings'
 import { NetworkSettings } from './network-settings'
 import { UsageSettings } from './usage-settings'
@@ -63,7 +64,7 @@ it('user checks About when no command sandbox is available, then can review perm
       })
     }
   })
-  const navigate = vi.fn<() => void>()
+  const navigate = vi.fn<NavigateSettings>()
   render(<SettingsMain page="about" onNavigatePage={navigate} />)
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Review permissions' }))
   expect(navigate).toHaveBeenCalledWith('permissions')

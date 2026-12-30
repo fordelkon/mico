@@ -4,7 +4,7 @@ import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import * as React from 'react'
 
 import { SettingsNumberInput, settingsRowListClass } from '../settings-controls'
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import { SettingsRow } from '../settings-row'
 import { SettingsAdvancedDisclosure, SettingsSectionCard } from '../settings-shell'
 import {

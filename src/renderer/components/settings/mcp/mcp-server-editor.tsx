@@ -4,7 +4,7 @@ import { ArrowLeftIcon, CheckIcon, RefreshCwIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { SettingsNumberInput, SettingsSegmentedControl } from '../settings-controls'
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import { SettingsRow } from '../settings-row'
 import {
   SettingsAdvancedDisclosure,

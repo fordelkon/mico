@@ -17,6 +17,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NewChatSettings } from '../chat/new-chat-settings'
 import { SettingsMain } from '../settings-main'
+import type { NavigateSettings } from '../settings-navigation'
 import { GeneralSettings } from '../general/general-settings'
 import { GitSettings } from '../more/git-settings'
 import { HooksSettings } from '../more/hooks-settings'
@@ -146,7 +147,7 @@ describe('Settings alignment UI', () => {
     const { preferences } = createPreferencesFake({
       agents: AgentSettingsSchema.parse({ toolAccess: 'none' })
     })
-    const navigate = vi.fn<NonNullable<Parameters<typeof SettingsMain>[0]['onNavigatePage']>>()
+    const navigate = vi.fn<NavigateSettings>()
     stubWindowApi({ preferences, systemSettings: windowsDiagnostics('mxc') })
     render(<SettingsMain page="permissions" onNavigatePage={navigate} />)
     await user.click(await screen.findByRole('button', { name: 'Manage tools' }))

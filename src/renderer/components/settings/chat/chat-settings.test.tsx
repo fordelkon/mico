@@ -11,7 +11,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 
-import { SettingsMain, type SettingsPage } from '../settings-main'
+import { SettingsMain } from '../settings-main'
+import type { NavigateSettings } from '../settings-navigation'
 import { ChatSettings } from './chat-settings'
 
 it('user switches models when choosing thinking depth, then only compatible choices appear', async () => {
@@ -210,7 +211,7 @@ it('user opens chat settings when model lacks reasoning support, then thinking d
     }
   })
 
-  const navigate = vi.fn<(page: SettingsPage) => void>()
+  const navigate = vi.fn<NavigateSettings>()
   render(
     <ProviderLibraryProvider>
       <SettingsMain onNavigatePage={navigate} page="chat" />

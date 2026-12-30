@@ -17,7 +17,7 @@ import {
   SettingsSegmentedControl,
   settingsRowListClass
 } from '../settings-controls'
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import { SettingsRow } from '../settings-row'
 import { SettingsAdvancedDisclosure, SettingsSectionCard } from '../settings-shell'
 import { DEFAULT_AGENTS } from './agents-defaults'

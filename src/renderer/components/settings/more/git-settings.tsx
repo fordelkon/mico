@@ -2,7 +2,7 @@ import { Button, Field, FieldLabel, Input, RadioSelect, Textarea, Toggle } from 
 import { isWindowsPlatform } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import { settingsDeepHits } from '../settings-catalog'
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import type { GitPreferences } from '@shared/ipc/schemas/workspace-settings'
 import { Check, Copy } from 'lucide-react'
 import * as React from 'react'

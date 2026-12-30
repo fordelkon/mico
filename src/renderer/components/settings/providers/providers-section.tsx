@@ -1,7 +1,7 @@
 import type { ModelProvider } from '@shared/data/schemas/provider'
 import * as React from 'react'
 
-import { useSettingsNavigation } from '../settings-main'
+import { useSettingsNavigation } from '../settings-navigation'
 import { ProviderConnectionFields } from './provider-connection-fields'
 import { ProviderDetailPanel } from './provider-detail-panel'
 import { ProviderModelsSection } from './provider-models-section'
