@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
   <title id="title-05-mini-harness-roadmap">Mico · Integrating a host</title>
-  <desc id="desc-05-mini-harness-roadmap">Choose a session setup on the left. Follow each row through the runtime to its verification boundary.</desc>
+  <desc id="desc-05-mini-harness-roadmap">Follow a row from session setup to verification. The kernel accepts optional plugins. Desktop and headless hosts share the assembled runtime.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="161" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">HOST INTEGRATION · 05</text>
     <text x="209" y="34" class="title">Mico · Integrating a host</text>
-    <text x="36" y="58" class="subtitle">Choose a session setup on the left. Follow each row through the runtime to its verification boundary.</text>
+    <text x="36" y="58" class="subtitle">Follow a row from session setup to verification. The kernel accepts optional plugins. Desktop and headless hosts share the assembled runtime.</text>
     <rect x="36" y="74" width="108" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
     <text x="54" y="87.5" class="legend-label">1 · Entry points</text>
@@ -181,43 +181,46 @@
     <g id="n-provider">
       <rect x="52" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="182" width="60" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Provider</text>
-      <text x="66" y="218.5" class="node-title">Select a provider</text>
-      <text x="66" y="237.5" class="node-subtitle">Inject a configured provider into a session.</text>
-      <rect x="66" y="247.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="259.2" class="node-code">createChatProvider</text>
+      <rect x="66" y="182" width="50" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Kernel</text>
+      <text x="66" y="218.5" class="node-title">Open a kernel session</text>
+      <text x="66" y="237.5" class="node-subtitle">Give @mico/coding-agent a provider and the plugins you</text>
+      <text x="66" y="252.0" class="node-subtitle">need.</text>
+      <rect x="66" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="273.7" class="node-code">createSession</text>
     </g>
     <g id="n-l2">
       <rect x="52" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="346" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="66" y="348" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
-      <text x="66" y="384.5" class="node-title">Minimal session</text>
-      <text x="66" y="403.5" class="node-subtitle">Pass provider and cwd, then call prompt() on the session.</text>
-      <rect x="66" y="413.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="425.2" class="node-code">createAgentSession</text>
+      <text x="66" y="384.5" class="node-title">Open a default headless session</text>
+      <text x="66" y="403.5" class="node-subtitle">Pass provider and cwd to @mico/agent-runtime. Call</text>
+      <text x="66" y="418.0" class="node-subtitle">prompt() on the returned session.</text>
+      <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="439.7" class="node-code">createAgentSession</text>
     </g>
     <g id="n-l3">
       <rect x="52" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="512" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="66" y="514" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="526.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L3</text>
-      <text x="66" y="550.5" class="node-title">Workspace session</text>
-      <text x="66" y="569.5" class="node-subtitle">Configure tools, policy, context, storage and limits.</text>
-      <rect x="66" y="579.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="591.2" class="node-code">SessionOptions</text>
+      <text x="66" y="550.5" class="node-title">Configure a workspace session</text>
+      <text x="66" y="569.5" class="node-subtitle">Use the same factory with explicit tools, guidance, skills</text>
+      <text x="66" y="584.0" class="node-subtitle">and storage.</text>
+      <rect x="66" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="605.7" class="node-code">createAgentSession / SessionOptions</text>
     </g>
     <g id="n-l4">
       <rect x="52" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="678" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="66" y="680" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="692.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L4</text>
-      <text x="66" y="716.5" class="node-title">Desktop turn</text>
-      <text x="66" y="735.5" class="node-subtitle">Pass the window owner and the validated request into the</text>
-      <text x="66" y="750.0" class="node-subtitle">agent.</text>
+      <text x="66" y="716.5" class="node-title">Handle a desktop turn</text>
+      <text x="66" y="735.5" class="node-subtitle">Electron main validates the request and supplies the</text>
+      <text x="66" y="750.0" class="node-subtitle">window owner, policy and store.</text>
       <rect x="66" y="759.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="771.7" class="node-code">SessionHost</text>
+      <text x="72" y="771.7" class="node-code">SessionHost / CodingAgent</text>
     </g>
     <g id="n-l5">
       <rect x="52" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -225,107 +228,132 @@
       <rect x="66" y="846" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L5</text>
       <text x="66" y="882.5" class="node-title">Evaluation fixture</text>
-      <text x="66" y="901.5" class="node-subtitle">Isolate the workspace and script a model response.</text>
-      <rect x="66" y="911.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="923.2" class="node-code">createTestHarness</text>
+      <text x="66" y="901.5" class="node-subtitle">Use a trusted fixture from @mico/agent-runtime/testing or</text>
+      <text x="66" y="916.0" class="node-subtitle">@mico/eval.</text>
+      <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="937.7" class="node-code">createTestHarness</text>
+    </g>
+    <g id="n-plugin-policy">
+      <rect x="452" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="182" width="56" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Plugins</text>
+      <text x="466" y="218.5" class="node-title">Check the host policy</text>
+      <text x="466" y="237.5" class="node-subtitle">The kernel checks host policy and restrictions from the</text>
+      <text x="466" y="252.0" class="node-subtitle">selected plugins.</text>
+      <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="273.7" class="node-code">KernelToolRegistry / PolicyGate</text>
     </g>
     <g id="n-policy">
-      <rect x="452" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="453" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="182" width="50" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Policy</text>
-      <text x="466" y="218.5" class="node-title">Check authority</text>
-      <text x="466" y="237.5" class="node-subtitle">The registry prepares a call before applying permission</text>
-      <text x="466" y="252.0" class="node-subtitle">policy.</text>
-      <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="273.7" class="node-code">authorizeTool</text>
+      <rect x="452" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="346" width="3.5" height="132" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="348" width="50" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="360.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Policy</text>
+      <text x="466" y="384.5" class="node-title">Check authority</text>
+      <text x="466" y="403.5" class="node-subtitle">The governance plugin checks each prepared call.</text>
+      <text x="466" y="418.0" class="node-subtitle">Approval requests are denied by default.</text>
+      <rect x="466" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="439.7" class="node-code">authorizeTool</text>
     </g>
     <g id="n-history">
-      <rect x="452" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="453" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="392" width="54" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="404.2" class="node-badge" fill="var(--tone-amber-badge-fg)">History</text>
-      <text x="466" y="428.5" class="node-title">Choose a branch</text>
-      <text x="466" y="447.5" class="node-subtitle">In-memory sessions retain the active leaf and optional</text>
-      <text x="466" y="462.0" class="node-subtitle">JSONL history.</text>
-      <rect x="466" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="483.7" class="node-code">SessionTree</text>
+      <rect x="452" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="512" width="3.5" height="132" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="514" width="54" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="526.2" class="node-badge" fill="var(--tone-amber-badge-fg)">History</text>
+      <text x="466" y="550.5" class="node-title">Choose a branch</text>
+      <text x="466" y="569.5" class="node-subtitle">In-memory sessions retain the active leaf and optional</text>
+      <text x="466" y="584.0" class="node-subtitle">JSONL history.</text>
+      <rect x="466" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="605.7" class="node-code">SessionTree</text>
     </g>
     <g id="n-journal">
-      <rect x="452" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="453" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="466" y="602" width="56" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="474" y="614.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Journal</text>
-      <text x="466" y="638.5" class="node-title">Record a run</text>
-      <text x="466" y="657.5" class="node-subtitle">A desktop handle journals steps, starts and settlements.</text>
-      <rect x="466" y="667.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="679.2" class="node-code">SqliteSessionStore</text>
+      <rect x="452" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="678" width="3.5" height="132" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="680" width="56" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="692.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Journal</text>
+      <text x="466" y="716.5" class="node-title">Record a run</text>
+      <text x="466" y="735.5" class="node-subtitle">A desktop handle journals steps, starts and settlements.</text>
+      <rect x="466" y="745.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="757.2" class="node-code">SqliteSessionStore</text>
     </g>
     <g id="n-trials">
-      <rect x="452" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="453" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="812" width="48" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="824.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Trials</text>
-      <text x="466" y="848.5" class="node-title">Exercise the same loop</text>
-      <text x="466" y="867.5" class="node-subtitle">Tests use a scripted provider and default to</text>
-      <text x="466" y="882.0" class="node-subtitle">auto-approval.</text>
-      <rect x="466" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="903.7" class="node-code">createAgentSession</text>
+      <rect x="452" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="453" y="844" width="3.5" height="132" rx="1.75" fill="var(--tone-amber-stroke)"/>
+      <rect x="466" y="846" width="48" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="858.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Trials</text>
+      <text x="466" y="882.5" class="node-title">Exercise the same loop</text>
+      <text x="466" y="901.5" class="node-subtitle">Tests use a scripted provider and default to</text>
+      <text x="466" y="916.0" class="node-subtitle">auto-approval.</text>
+      <rect x="466" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="937.7" class="node-code">createAgentSession</text>
+    </g>
+    <g id="n-kernel-test">
+      <rect x="852" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="182" width="74" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Kernel test</text>
+      <text x="866" y="218.5" class="node-title">Test a plugin in isolation</text>
+      <text x="866" y="237.5" class="node-subtitle">Use @mico/coding-agent/testing with a scripted provider</text>
+      <text x="866" y="252.0" class="node-subtitle">and a temporary workspace.</text>
+      <rect x="866" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="273.7" class="node-code">createKernelTestHarness</text>
     </g>
     <g id="n-tools">
-      <rect x="852" y="172" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="853" y="180" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="182" width="46" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Tools</text>
-      <text x="866" y="218.5" class="node-title">Check a denial</text>
-      <text x="866" y="237.5" class="node-subtitle">Inspect the recorded result and verify the target remains</text>
-      <text x="866" y="252.0" class="node-subtitle">unchanged.</text>
-      <rect x="866" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="273.7" class="node-code">prepareToolBatch</text>
+      <rect x="852" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="346" width="3.5" height="132" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="348" width="46" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="360.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Tools</text>
+      <text x="866" y="384.5" class="node-title">Check a denial</text>
+      <text x="866" y="403.5" class="node-subtitle">Inspect the recorded result and verify the target remains</text>
+      <text x="866" y="418.0" class="node-subtitle">unchanged.</text>
+      <rect x="866" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="439.7" class="node-code">prepareToolBatch</text>
     </g>
     <g id="n-replay">
-      <rect x="852" y="382" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="853" y="390" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="392" width="52" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="404.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Replay</text>
-      <text x="866" y="428.5" class="node-title">Verify tree integrity</text>
-      <text x="866" y="447.5" class="node-subtitle">Check parents, branch selection and rollback after a</text>
-      <text x="866" y="462.0" class="node-subtitle">rejected write.</text>
-      <rect x="866" y="471.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="483.7" class="node-code">SessionTree</text>
+      <rect x="852" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="512" width="3.5" height="132" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="514" width="52" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="526.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Replay</text>
+      <text x="866" y="550.5" class="node-title">Verify tree integrity</text>
+      <text x="866" y="569.5" class="node-subtitle">Check parents, branch selection and rollback after a</text>
+      <text x="866" y="584.0" class="node-subtitle">rejected write.</text>
+      <rect x="866" y="593.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="605.7" class="node-code">SessionTree</text>
     </g>
     <g id="n-recovery">
-      <rect x="852" y="592" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="853" y="600" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="602" width="65" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="614.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Recovery</text>
-      <text x="866" y="638.5" class="node-title">Inspect missing outcomes</text>
-      <text x="866" y="657.5" class="node-subtitle">A started tool with no settlement blocks retry of the</text>
-      <text x="866" y="672.0" class="node-subtitle">affected turn.</text>
-      <rect x="866" y="681.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="693.7" class="node-code">recoverInterruptedRuns</text>
+      <rect x="852" y="670" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="678" width="3.5" height="132" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="680" width="65" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="692.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Recovery</text>
+      <text x="866" y="716.5" class="node-title">Inspect missing outcomes</text>
+      <text x="866" y="735.5" class="node-subtitle">A started tool with no settlement blocks retry of the</text>
+      <text x="866" y="750.0" class="node-subtitle">affected turn.</text>
+      <rect x="866" y="759.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="771.7" class="node-code">recoverInterruptedRuns</text>
     </g>
     <g id="n-evidence">
-      <rect x="852" y="802" width="336" height="186" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
-      <rect x="853" y="810" width="3.5" height="170" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="812" width="65" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="824.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Evidence</text>
-      <text x="866" y="848.5" class="node-title">Run local checks</text>
-      <text x="866" y="867.5" class="node-subtitle">Select an explicit offline suite. Compare the report with</text>
-      <text x="866" y="882.0" class="node-subtitle">the expected outcome.</text>
-      <rect x="866" y="891.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="903.7" class="node-code">pnpm eval --suite context-offline</text>
+      <rect x="852" y="836" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
+      <rect x="853" y="844" width="3.5" height="132" rx="1.75" fill="var(--tone-violet-stroke)"/>
+      <rect x="866" y="846" width="65" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="858.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Evidence</text>
+      <text x="866" y="882.5" class="node-title">Run local checks</text>
+      <text x="866" y="901.5" class="node-subtitle">Select an explicit offline suite. Compare the report with</text>
+      <text x="866" y="916.0" class="node-subtitle">the expected outcome.</text>
+      <rect x="866" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="872" y="937.7" class="node-code">pnpm eval --suite context-offline</text>
     </g>
   </g>
   <g id="diagram-edges">
-    <path id="e1-l2-vfs" d="M 388 412 L 410 412 Q 420 412 420 402 L 420 275 Q 420 265 430 265 L 452 265" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
-    <path id="e2-l3-tree" d="M 388 578 L 410 578 Q 420 578 420 568 L 420 485 Q 420 475 430 475 L 452 475" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
-    <path id="e3-l4-tel" d="M 388 744 L 410 744 Q 420 744 420 734 L 420 695 Q 420 685 430 685 L 452 685" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
-    <path id="e4-l5-sub" d="M 388 910 L 412.5 910 Q 420 910 420 902.5 L 420 902.5 Q 420 895 427.5 895 L 452 895" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
-    <path id="e5-vfs-wt" d="M 788 265 L 852 265" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
-    <path id="e6-tree-mem" d="M 788 475 L 852 475" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
-    <path id="e7-tel-eval" d="M 788 685 L 852 685" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
-    <path id="e8-sub-parked" d="M 788 895 L 852 895" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e-kernel-policy" d="M 388 246 L 452 246" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e1-l2-vfs" d="M 388 412 L 452 412" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e2-l3-tree" d="M 388 578 L 452 578" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e3-l4-tel" d="M 388 744 L 452 744" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e4-l5-sub" d="M 388 910 L 452 910" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
+    <path id="e-kernel-test" d="M 788 246 L 852 246" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e5-vfs-wt" d="M 788 412 L 852 412" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e6-tree-mem" d="M 788 578 L 852 578" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e7-tel-eval" d="M 788 744 L 852 744" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e8-sub-parked" d="M 788 910 L 852 910" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
   </g>
   <g id="diagram-edge-labels">
   </g>
@@ -349,6 +377,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1020" x2="1204" y2="1020" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1041" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1041" text-anchor="end" class="footer-text">13 components · 25 verified source files</text>
+    <text x="1204" y="1041" text-anchor="end" class="footer-text">15 components · 37 verified source files</text>
   </g>
 </svg>

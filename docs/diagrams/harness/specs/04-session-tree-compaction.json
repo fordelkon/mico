@@ -2,12 +2,12 @@
   "id": "04-session-tree-compaction",
   "diagramType": "tree-lifecycle",
   "title": {
-    "en": "Append-Only SessionTree, JsonlSessionStore & Cut-Point Compaction",
-    "zh": "只追加 SessionTree、JsonlSessionStore 与安全切点压缩"
+    "en": "Session history, branching and compaction",
+    "zh": "会话历史、分支与压缩"
   },
   "subtitle": {
-    "en": "Branch history without erasing it. At a safe cut, summarize completed work, preserve bounded evidence and replay the retained tail.",
-    "zh": "分支保留历史。压缩从安全切点生成已完成工作的摘要，按预算保留证据，并回放后续消息。"
+    "en": "The kernel supplies the tree and safe cuts. The runtime coordinates compaction and the host stores the result.",
+    "zh": "内核提供会话树并计算安全切点，运行时协调压缩，宿主保存结果。"
   },
   "direction": "LR",
   "canvas": {
@@ -61,8 +61,8 @@
     {
       "id": "grp-session-tree",
       "label": {
-        "en": "Append-Only SessionTree — Branching, Labels, Context Edits & Compaction Nodes",
-        "zh": "只追加 SessionTree — 无损分支、标签、非破坏编辑与压缩节点"
+        "en": "@mico/coding-agent · SessionTree, branches and replay edits",
+        "zh": "@mico/coding-agent · 会话树、分支与重放编辑"
       },
       "badge": {
         "en": "TREE",
@@ -95,8 +95,8 @@
     {
       "id": "grp-cut-point",
       "label": {
-        "en": "Cut-Point Compaction Pipeline — Zero Split Tool Pairs, File Ops & Pinned Constraints",
-        "zh": "安全切点压缩流水线 — 永不拆散工具配对、文件清单与硬约束传承"
+        "en": "@mico/agent-runtime · Coordinate a safe cut, verify the summary and commit",
+        "zh": "@mico/agent-runtime · 选择安全切点、校验摘要并提交"
       },
       "badge": {
         "en": "COMPACT",
@@ -307,7 +307,7 @@
       },
       "subtitle": {
         "en": "Replaces or omits targetId in replay without mutating original node.",
-        "zh": "在重放投影中替换或屏蔽 targetId，同时保留原始节点不可变。"
+        "zh": "在重放时替换或隐藏目标。原始节点保持不变。"
       },
       "code": "appendContextEdit / appendBranchSummary",
       "sources": ["packages/coding-agent/src/session/session-tree.ts"],
@@ -342,20 +342,22 @@
         "zh": "L3 JSONL · L4 SQLite"
       },
       "title": {
-        "en": "JSONL & MVCC sessions.db",
-        "zh": "JSONL 与 MVCC 会话库"
+        "en": "Headless and desktop stores",
+        "zh": "无头与桌面存储"
       },
       "subtitle": {
-        "en": "L3 queued JSONL; L4 0001_mvcc_session_store (nodes, ledger, leases, folds, blobs).",
-        "zh": "L3 串行 JSONL；L4 sessions.db 节点、账本、租约、约束、折叠与 CAS 块。"
+        "en": "Headless sessions can append JSONL. Desktop sessions persist to SQLite.",
+        "zh": "无头会话可追加写入 JSONL。桌面会话保存到 SQLite。"
       },
-      "code": "0001_mvcc_session_store / mvcc.ts",
+      "code": "JsonlSessionStore / SqliteSessionStore",
       "sources": [
         "packages/coding-agent/src/session/jsonl-session-store.ts",
         "src/main/data/sessions/migrations.ts",
         "src/main/data/mvcc.ts",
         "src/main/data/cas-blob-store.ts",
-        "src/main/ai/session/sqlite-session-store.ts"
+        "src/main/ai/session/sqlite-session-store.ts",
+        "packages/agent-runtime/src/session/memory-session-store.ts",
+        "src/main/data/artifact-handle-store.ts"
       ],
       "symbols": [
         "JsonlSessionStore",
@@ -388,43 +390,28 @@
       "role": "gate",
       "tone": "rose",
       "badge": {
-        "en": "Rollback · Bi-Temporal",
-        "zh": "回滚 · 双时态 MVCC"
+        "en": "JSONL · Write failure",
+        "zh": "JSONL · 写入失败"
       },
       "title": {
-        "en": "Tree Rollback & memory.db",
-        "zh": "树回滚与双时态记忆库"
+        "en": "Roll back a failed append",
+        "zh": "回滚写入失败的节点"
       },
       "subtitle": {
-        "en": "L3 ROLLBACK_ENTRY; L4 bi-temporal MVCC memory.db (asOf / rollback).",
-        "zh": "L3 写失败级联回滚；L4 双时态 MVCC memory.db（asOf/rollback）。"
+        "en": "Remove the failed entry and its dependent subtree from memory.",
+        "zh": "从内存移除写入失败的节点及其子树。"
       },
-      "code": "ROLLBACK_ENTRY / Memories.asOf",
+      "code": "ROLLBACK_ENTRY",
       "sources": [
         "packages/coding-agent/src/session/jsonl-session-store.ts",
-        "packages/coding-agent/src/session/session-tree.ts",
-        "src/main/data/memory/database.ts",
-        "src/main/data/memory/migrations.ts",
-        "src/main/ai/memory/memories.ts",
-        "src/main/ai/memory/models/MemoryStoreMvcc.tla"
+        "packages/coding-agent/src/session/session-tree.ts"
       ],
-      "symbols": [
-        "ROLLBACK_ENTRY",
-        "JsonlSessionStore",
-        "SessionTree",
-        "MemoryDatabase",
-        "memoryMigrations",
-        "Memories"
-      ],
+      "symbols": ["ROLLBACK_ENTRY", "JsonlSessionStore", "SessionTree"],
       "invariants": {
         "en": [
-          "L3 ROLLBACK_ENTRY cascades removal to children, labels, context_edits & compactions on JSONL IO failure so memory never diverges from disk.",
-          "L4 bi-temporal MVCC memory.db (0001_memory_mvcc_bitemporal) appends immutable memory_versions with valid_from_at/valid_to_at & commit_seq, enabling asOf() queries and non-destructive rollback()."
+          "If a JSONL append fails, the in-memory tree removes the failed entry and its descendants. The write error reaches the caller."
         ],
-        "zh": [
-          "L3 磁盘写入异常时级联回滚子节点、标签、编辑与压缩记录，防止内存会话树与磁盘分裂。",
-          "L4 双时态 MVCC memory.db（0001_memory_mvcc_bitemporal）追加不可变 memory_versions 与 commit_seq，支持 asOf() 时点查询与无损 rollback()。"
-        ]
+        "zh": ["追加写入 JSONL 失败后，会话树会移除未写入的节点及其后代。调用方会收到写入错误。"]
       },
       "x": 932,
       "y": 408,
@@ -441,19 +428,18 @@
         "zh": "1 · 触发判断"
       },
       "title": {
-        "en": "shouldTriggerCompaction",
-        "zh": "双源水位触发器"
+        "en": "When to compact",
+        "zh": "何时压缩"
       },
       "subtitle": {
-        "en": "Dual watermark, cache-rebuild ROI gate & 3-failure breaker.",
-        "zh": "双源水位、缓存重建 ROI 门禁与 3 次连续失败熔断。"
+        "en": "Check the input limit, cache cost and recent compaction failures.",
+        "zh": "检查输入上限、重建缓存成本与近期压缩失败情况。"
       },
-      "code": "shouldTriggerCompaction / ROI",
+      "code": "shouldTriggerCompaction",
       "sources": [
-        "packages/coding-agent/src/context/compaction/cut-point.ts",
-        "packages/coding-agent/src/runtime/compaction/compactor.ts",
-        "packages/coding-agent/src/runtime/compaction/automatic.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/coding-agent/src/context/compaction/economics.ts",
+        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
+        "packages/agent-runtime/src/runtime/compaction/automatic.ts",
         "packages/protocol/src/context-budget.ts"
       ],
       "symbols": [
@@ -524,19 +510,18 @@
         "zh": "3 · 跨轮切分"
       },
       "title": {
-        "en": "Summarizer & Validator",
-        "zh": "共享摘要器与确定性校验"
+        "en": "Generate and verify a summary",
+        "zh": "生成并校验摘要"
       },
       "subtitle": {
-        "en": "Hot-cache or 32k JSONL batches + validateCompactionSummary gate.",
-        "zh": "热缓存或 32k 分批摘要，经 validateCompactionSummary 门禁。"
+        "en": "Reuse a cached prefix or summarize bounded batches. Verify the result.",
+        "zh": "复用前缀或分批生成摘要，再核对结果。"
       },
-      "code": "generate / validateCompactionSummary",
+      "code": "validateCompactionSummary",
       "sources": [
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/context/compaction/cut-point.ts",
-        "packages/coding-agent/src/runtime/compaction/compactor.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
+        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
         "packages/coding-agent/src/context/compaction/summary-input.ts"
       ],
       "symbols": [
@@ -571,23 +556,25 @@
         "zh": "4 · 写压缩节点"
       },
       "title": {
-        "en": "Compaction Commit & Ext Hooks",
-        "zh": "压缩提交与扩展钩子"
+        "en": "Commit a checkpoint",
+        "zh": "提交检查点"
       },
       "subtitle": {
-        "en": "Commits L3 tree / L4 checkpoint with onBeforeCompact & onAfterCompact.",
-        "zh": "提交 L3 树节点与 L4 检查点，均贯通 onBeforeCompact 与 onAfterCompact。"
+        "en": "Append a tree entry or save a verified desktop checkpoint.",
+        "zh": "追加会话树节点，或记录桌面检查点及其来源摘要。"
       },
       "code": "appendCompaction / SessionCompactor",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/types.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/coding-agent/src/runtime/compaction/compactor.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
-        "packages/coding-agent/src/runtime/coding-agent.ts",
+        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
+        "packages/agent-runtime/src/runtime/coding-agent.ts",
         "src/main/data/sessions/migrations.ts",
-        "src/main/data/cas-blob-store.ts"
+        "src/main/data/cas-blob-store.ts",
+        "packages/agent-runtime/src/session/memory-session-store.ts",
+        "src/main/ai/session/journal/checkpoints.ts",
+        "src/main/data/artifact-handle-store.ts"
       ],
       "symbols": [
         "CompactionTreeEntry",
@@ -617,15 +604,19 @@
         "zh": "提取 · 文件与硬约束"
       },
       "title": {
-        "en": "TypeCompact 5-Class & Evidence",
-        "zh": "TypeCompact 五类分诊与证据"
+        "en": "Extract verified evidence",
+        "zh": "提取已核实的证据"
       },
       "subtitle": {
-        "en": "5-class triage, file ops, 16 CAS landmarks & verified dead ends.",
-        "zh": "五类知识分诊、文件清单、16 条 CAS 地标与已验证死胡同。"
+        "en": "Keep constraints, file changes, failed attempts and up to 16 handles.",
+        "zh": "保留约束、文件变更、失败尝试和至多 16 个句柄。"
       },
-      "code": "TypeCompact(5) / landmarks(16) / deadEnds",
-      "sources": ["packages/coding-agent/src/context/compaction/cut-point.ts"],
+      "code": "extractTypedConstraints",
+      "sources": [
+        "packages/coding-agent/src/context/compaction/constraint-triage.ts",
+        "packages/coding-agent/src/context/compaction/history-extractors.ts",
+        "packages/coding-agent/src/context/compaction/section-parsers.ts"
+      ],
       "symbols": [
         "classifyKnowledgeEntry",
         "extractTypedConstraints",
@@ -638,12 +629,12 @@
       ],
       "invariants": {
         "en": [
-          "5-class TypeCompact triage (constraint | procedural | preference | belief | episodic) extracts user-only rules while skipping attributed guidance, tool output & fenced code.",
-          "Deterministically extracts sorted file ops, up to 16 <eviction-landmarks> CAS handles (MAX_EVICTION_LANDMARKS = 16), and <verified-dead-ends> confirmed tool failures."
+          "Classify constraints from user messages. Skip attributed guidance, tool output and fenced code.",
+          "Collect file operations, verified failed attempts and up to 16 observation handles."
         ],
         "zh": [
-          "TypeCompact 五类分诊（constraint/procedural/preference/belief/episodic）提取纯用户硬约束，跳过外部指引、工具输出与代码块。",
-          "确定性提取有序文件清单、最多 16 条 <eviction-landmarks> CAS 句柄（MAX_EVICTION_LANDMARKS = 16）与 <verified-dead-ends> 失败尝试。"
+          "从用户消息中分类并提取约束。跳过带来源说明的指引、工具输出与围栏代码块。",
+          "收集文件操作、已验证的失败尝试和至多 16 个观测句柄。"
         ]
       },
       "x": 52,
@@ -661,16 +652,16 @@
         "zh": "注入 · 确定性区块"
       },
       "title": {
-        "en": "Rebuild XML Blocks & Validate",
-        "zh": "重建确定性区块与摘要校验"
+        "en": "Rebuild structured sections",
+        "zh": "重建结构化区块"
       },
       "subtitle": {
-        "en": "Strip spoofed tags; attach constraints, files, dead ends & landmarks.",
-        "zh": "剥离伪造标签；附加硬约束、文件、死胡同与 16 条地标并校验。"
+        "en": "Remove untrusted tags and restore evidence from the source record.",
+        "zh": "去除不可信标签，根据原始记录恢复证据。"
       },
-      "code": "format/strip XML + validateCompactionSummary",
+      "code": "validateCompactionSummary",
       "sources": [
-        "packages/coding-agent/src/context/compaction/cut-point.ts",
+        "packages/coding-agent/src/context/compaction/section-parsers.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts"
       ],
       "symbols": [
@@ -707,21 +698,22 @@
         "zh": "首轮 -> 多轮传承"
       },
       "title": {
-        "en": "Multi-Round Carry-Forward",
-        "zh": "跨多轮压缩无缝传承"
+        "en": "Reuse verified evidence",
+        "zh": "复用已核实的证据"
       },
       "subtitle": {
-        "en": "Carry forward constraints, files, dead ends & 16 pinned CAS handles.",
-        "zh": "跨轮结转硬约束、文件清单、死胡同与 16 条钉住 CAS 句柄。"
+        "en": "Carry forward constraints, files, failed attempts and pinned handles.",
+        "zh": "后续压缩沿用约束、文件记录、失败尝试与固定的句柄。"
       },
-      "code": "parseOps / landmarks(16) / deadEnds",
+      "code": "parseEvictionLandmarksSection",
       "sources": [
         "packages/coding-agent/src/session/types.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/coding-agent/src/runtime/compaction/compactor.ts",
-        "packages/coding-agent/src/workspace/sources.ts",
-        "packages/coding-agent/src/context/compaction/cut-point.ts",
-        "src/main/data/cas-blob-store.ts"
+        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
+        "src/main/data/cas-blob-store.ts",
+        "packages/coding-agent/src/context/compaction/section-parsers.ts",
+        "packages/coding-agent/src/context/compaction/constraint-triage.ts",
+        "src/main/data/artifact-handle-store.ts"
       ],
       "symbols": [
         "parseFileOperationsSection",

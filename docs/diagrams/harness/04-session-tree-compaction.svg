@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1060" width="1240" height="1060" role="img" aria-labelledby="title-04-session-tree-compaction desc-04-session-tree-compaction">
-  <title id="title-04-session-tree-compaction">Append-Only SessionTree, JsonlSessionStore &amp; Cut-Point Compaction</title>
-  <desc id="desc-04-session-tree-compaction">Branch history without erasing it. At a safe cut, summarize completed work, preserve bounded evidence and replay the retained tail.</desc>
+  <title id="title-04-session-tree-compaction">Session history, branching and compaction</title>
+  <desc id="desc-04-session-tree-compaction">The kernel supplies the tree and safe cuts. The runtime coordinates compaction and the host stores the result.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -159,8 +159,8 @@
   <g id="diagram-header">
     <rect x="36" y="18" width="159" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">TREE &amp; LIFECYCLE · 04</text>
-    <text x="207" y="34" class="title">Append-Only SessionTree, JsonlSessionStore &amp; Cut-Point Compaction</text>
-    <text x="36" y="58" class="subtitle">Branch history without erasing it. At a safe cut, summarize completed work, preserve bounded evidence and replay the retained tail.</text>
+    <text x="207" y="34" class="title">Session history, branching and compaction</text>
+    <text x="36" y="58" class="subtitle">The kernel supplies the tree and safe cuts. The runtime coordinates compaction and the host stores the result.</text>
     <rect x="36" y="74" width="158" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">Append-Only Tree Nodes</text>
@@ -261,34 +261,34 @@
       <rect x="933" y="182" width="3.5" height="152" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="946" y="184" width="135" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="954" y="196.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L3 JSONL · L4 SQLite</text>
-      <text x="946" y="220.5" class="node-title">JSONL &amp; MVCC sessions.db</text>
-      <text x="946" y="239.5" class="node-subtitle">L3 queued JSONL; L4</text>
-      <text x="946" y="254.0" class="node-subtitle">0001_mvcc_session_store (nodes, ledger,</text>
-      <text x="946" y="268.5" class="node-subtitle">leases, folds, blobs).</text>
-      <rect x="946" y="278.0" width="230" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="952" y="290.2" class="node-code">0001_mvcc_session_store / mvcc.ts</text>
+      <text x="946" y="220.5" class="node-title">Headless and desktop stores</text>
+      <text x="946" y="239.5" class="node-subtitle">Headless sessions can append JSONL.</text>
+      <text x="946" y="254.0" class="node-subtitle">Desktop sessions persist to SQLite.</text>
+      <rect x="946" y="263.5" width="230" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="952" y="275.7" class="node-code">JsonlSessionStore /</text>
+      <text x="952" y="288.7" class="node-code">SqliteSessionStore</text>
     </g>
     <g id="n-jsonl-rollback">
       <rect x="932" y="408" width="256" height="168" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="933" y="416" width="3.5" height="152" rx="1.75" fill="var(--tone-rose-stroke)"/>
-      <rect x="946" y="418" width="139" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
-      <text x="954" y="430.2" class="node-badge" fill="var(--tone-rose-badge-fg)">Rollback · Bi-Temporal</text>
-      <text x="946" y="454.5" class="node-title">Tree Rollback &amp; memory.db</text>
-      <text x="946" y="473.5" class="node-subtitle">L3 ROLLBACK_ENTRY; L4 bi-temporal</text>
-      <text x="946" y="488.0" class="node-subtitle">MVCC memory.db (asOf / rollback).</text>
+      <rect x="946" y="418" width="131" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="954" y="430.2" class="node-badge" fill="var(--tone-rose-badge-fg)">JSONL · Write failure</text>
+      <text x="946" y="454.5" class="node-title">Roll back a failed append</text>
+      <text x="946" y="473.5" class="node-subtitle">Remove the failed entry and its dependent</text>
+      <text x="946" y="488.0" class="node-subtitle">subtree from memory.</text>
       <rect x="946" y="497.5" width="230" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="952" y="509.7" class="node-code">ROLLBACK_ENTRY / Memories.asOf</text>
+      <text x="952" y="509.7" class="node-code">ROLLBACK_ENTRY</text>
     </g>
     <g id="n-trigger">
       <rect x="52" y="668" width="258" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="66" y="678" width="71" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">1 · Trigger</text>
-      <text x="66" y="714.5" class="node-title">shouldTriggerCompaction</text>
-      <text x="66" y="733.5" class="node-subtitle">Dual watermark, cache-rebuild ROI gate &amp;</text>
-      <text x="66" y="748.0" class="node-subtitle">3-failure breaker.</text>
+      <text x="66" y="714.5" class="node-title">When to compact</text>
+      <text x="66" y="733.5" class="node-subtitle">Check the input limit, cache cost and</text>
+      <text x="66" y="748.0" class="node-subtitle">recent compaction failures.</text>
       <rect x="66" y="757.5" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="769.7" class="node-code">shouldTriggerCompaction / ROI</text>
+      <text x="72" y="769.7" class="node-code">shouldTriggerCompaction</text>
     </g>
     <g id="n-cut-point">
       <rect x="344" y="668" width="274" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -306,21 +306,20 @@
       <rect x="653" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="666" y="678" width="88" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="674" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">3 · Split Turn</text>
-      <text x="666" y="714.5" class="node-title">Summarizer &amp; Validator</text>
-      <text x="666" y="733.5" class="node-subtitle">Hot-cache or 32k JSONL batches +</text>
-      <text x="666" y="748.0" class="node-subtitle">validateCompactionSummary gate.</text>
-      <rect x="666" y="757.5" width="232" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="672" y="769.7" class="node-code">generate /</text>
-      <text x="672" y="782.7" class="node-code">validateCompactionSummary</text>
+      <text x="666" y="714.5" class="node-title">Generate and verify a summary</text>
+      <text x="666" y="733.5" class="node-subtitle">Reuse a cached prefix or summarize</text>
+      <text x="666" y="748.0" class="node-subtitle">bounded batches. Verify the result.</text>
+      <rect x="666" y="757.5" width="232" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="672" y="769.7" class="node-code">validateCompactionSummary</text>
     </g>
     <g id="n-compaction-node">
       <rect x="944" y="668" width="244" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="945" y="676" width="3.5" height="128" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="958" y="678" width="69" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="966" y="690.2" class="node-badge" fill="var(--tone-violet-badge-fg)">4 · Commit</text>
-      <text x="958" y="714.5" class="node-title">Compaction Commit &amp; Ext Hooks</text>
-      <text x="958" y="733.5" class="node-subtitle">Commits L3 tree / L4 checkpoint with</text>
-      <text x="958" y="748.0" class="node-subtitle">onBeforeCompact &amp; onAfterCompact.</text>
+      <text x="958" y="714.5" class="node-title">Commit a checkpoint</text>
+      <text x="958" y="733.5" class="node-subtitle">Append a tree entry or save a verified</text>
+      <text x="958" y="748.0" class="node-subtitle">desktop checkpoint.</text>
       <rect x="958" y="757.5" width="218" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="964" y="769.7" class="node-code">appendCompaction /</text>
       <text x="964" y="782.7" class="node-code">SessionCompactor</text>
@@ -330,33 +329,33 @@
       <rect x="53" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="66" y="862" width="132" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Extract · Ops &amp; Rules</text>
-      <text x="66" y="898.5" class="node-title">TypeCompact 5-Class &amp; Evidence</text>
-      <text x="66" y="917.5" class="node-subtitle">5-class triage, file ops, 16 CAS landmarks &amp; verified dead</text>
-      <text x="66" y="932.0" class="node-subtitle">ends.</text>
+      <text x="66" y="898.5" class="node-title">Extract verified evidence</text>
+      <text x="66" y="917.5" class="node-subtitle">Keep constraints, file changes, failed attempts and up to 16</text>
+      <text x="66" y="932.0" class="node-subtitle">handles.</text>
       <rect x="66" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="953.7" class="node-code">TypeCompact(5) / landmarks(16) / deadEnds</text>
+      <text x="72" y="953.7" class="node-code">extractTypedConstraints</text>
     </g>
     <g id="n-format-ops">
       <rect x="444" y="852" width="354" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="445" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="458" y="862" width="117" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="466" y="874.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Tag · Deterministic</text>
-      <text x="458" y="898.5" class="node-title">Rebuild XML Blocks &amp; Validate</text>
-      <text x="458" y="917.5" class="node-subtitle">Strip spoofed tags; attach constraints, files, dead ends &amp;</text>
-      <text x="458" y="932.0" class="node-subtitle">landmarks.</text>
+      <text x="458" y="898.5" class="node-title">Rebuild structured sections</text>
+      <text x="458" y="917.5" class="node-subtitle">Remove untrusted tags and restore evidence from the source</text>
+      <text x="458" y="932.0" class="node-subtitle">record.</text>
       <rect x="458" y="941.5" width="328" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="464" y="953.7" class="node-code">format/strip XML + validateCompactionSummary</text>
+      <text x="464" y="953.7" class="node-code">validateCompactionSummary</text>
     </g>
     <g id="n-carry-forward">
       <rect x="836" y="852" width="352" height="144" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="837" y="860" width="3.5" height="128" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="850" y="862" width="116" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="858" y="874.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">1st -&gt; 2nd+ Rounds</text>
-      <text x="850" y="898.5" class="node-title">Multi-Round Carry-Forward</text>
-      <text x="850" y="917.5" class="node-subtitle">Carry forward constraints, files, dead ends &amp; 16 pinned CAS</text>
+      <text x="850" y="898.5" class="node-title">Reuse verified evidence</text>
+      <text x="850" y="917.5" class="node-subtitle">Carry forward constraints, files, failed attempts and pinned</text>
       <text x="850" y="932.0" class="node-subtitle">handles.</text>
       <rect x="850" y="941.5" width="326" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="856" y="953.7" class="node-code">parseOps / landmarks(16) / deadEnds</text>
+      <text x="856" y="953.7" class="node-code">parseEvictionLandmarksSection</text>
     </g>
   </g>
   <g id="diagram-edges">
@@ -393,7 +392,7 @@
     <g id="grp-session-tree-header">
       <rect x="48" y="134" width="48" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
       <text x="57" y="147.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">TREE</text>
-      <text x="105" y="148" class="group-label">Append-Only SessionTree — Branching, Labels, Context Edits &amp; Compaction Nodes</text>
+      <text x="105" y="148" class="group-label">@mico/coding-agent · SessionTree, branches and replay edits</text>
     </g>
     <g id="grp-jsonl-store-header">
       <rect x="928" y="134" width="48" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
@@ -403,12 +402,12 @@
     <g id="grp-cut-point-header">
       <rect x="48" y="630" width="72" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="643.5" class="group-badge" fill="var(--tone-violet-badge-fg)">COMPACT</text>
-      <text x="129" y="644" class="group-label">Cut-Point Compaction Pipeline — Zero Split Tool Pairs, File Ops &amp; Pinned Constraints</text>
+      <text x="129" y="644" class="group-label">@mico/agent-runtime · Coordinate a safe cut, verify the summary and commit</text>
     </g>
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1026" x2="1204" y2="1026" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1047" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 components · 19 verified source files</text>
+    <text x="1204" y="1047" text-anchor="end" class="footer-text">15 components · 21 verified source files</text>
   </g>
 </svg>

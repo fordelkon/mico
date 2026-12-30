@@ -2,12 +2,12 @@
   "id": "02-execution-workflow",
   "diagramType": "workflow",
   "title": {
-    "en": "Turn Lifecycle, Fail-Closed Security Gates & Tool Batching",
-    "zh": "Turn 生命周期、失败关闭安全闸门与工具批处理"
+    "en": "How a desktop turn reaches a tool and settles",
+    "zh": "桌面回合如何执行工具并结算"
   },
   "subtitle": {
-    "en": "Step-by-step execution from turn admission through runModelLoop, truncated-call guard, extension interception, authorization, and real-time journaling.",
-    "zh": "从 Turn 准入、runModelLoop、截断调用防护、扩展拦截、权限重校验到实时日志落盘与下一轮转向的完整执行闭环。"
+    "en": "SessionHost supplies policy and storage. CodingAgent admits the turn, the model loop schedules work and the registry authorizes each call.",
+    "zh": "SessionHost 注入策略与存储。CodingAgent 检查回合准入，模型循环调度工具，注册表逐次鉴权。"
   },
   "direction": "TB",
   "canvas": {
@@ -61,8 +61,8 @@
     {
       "id": "grp-stage-1",
       "label": {
-        "en": "Stage 1 · Turn Admission, Model Step Loop & Output Truncation Guard",
-        "zh": "阶段 1 · Turn 准入、模型步进循环与截断输出防护"
+        "en": "Runtime admission and model loop · @mico/agent-runtime and @mico/agent-core",
+        "zh": "运行时准入与模型循环 · @mico/agent-runtime 和 @mico/agent-core"
       },
       "badge": {
         "en": "STEP 1–3",
@@ -78,8 +78,8 @@
     {
       "id": "grp-stage-2",
       "label": {
-        "en": "Stage 2 · Fail-Closed Extension Gate, Concurrency Batching & Path Authorization",
-        "zh": "阶段 2 · 失败关闭扩展拦截、并发重分批与路径权限重校验"
+        "en": "Interception and policy · Kernel execution primitives and @mico/plugin-governance",
+        "zh": "拦截与权限检查 · 内核执行原语和 @mico/plugin-governance"
       },
       "badge": {
         "en": "GATES 4–6",
@@ -95,8 +95,8 @@
     {
       "id": "grp-stage-3",
       "label": {
-        "en": "Stage 3 · Serialized Mutation / Process-Group Bash & Real-Time Settlement",
-        "zh": "阶段 3 · 写队列串行化 / 进程组 Bash 与实时日志结算"
+        "en": "Workspace execution, observation recovery and desktop journal",
+        "zh": "工作区执行、观测恢复与桌面日志"
       },
       "badge": {
         "en": "EXEC 7–9",
@@ -112,8 +112,8 @@
     {
       "id": "grp-stage-4",
       "label": {
-        "en": "Stage 4 · Steering Commit, Next-Step Preparation & Follow-Up Closure",
-        "zh": "阶段 4 · 转向快照提交、下一步上下文准备与追问收尾"
+        "en": "Steering, preparation of the next step and follow-up delivery",
+        "zh": "转向指令、下一步准备与追问投递"
       },
       "badge": {
         "en": "LOOP 10–12",
@@ -138,28 +138,31 @@
         "zh": "1 · 准入检查"
       },
       "title": {
-        "en": "Turn Admission & Auto-Compact",
-        "zh": "Turn 准入与预算预压缩"
+        "en": "Turn admission",
+        "zh": "回合准入"
       },
       "subtitle": {
-        "en": "Reserve budget, rank skills/MCP/memory via Hybrid BM25 & lint/trust gate.",
-        "zh": "预留预算，经混合 BM25 与技能 lint/信任评级装配上下文。"
+        "en": "Check policy and input size before starting a run.",
+        "zh": "记录新运行之前先检查策略和输入预算。"
       },
-      "code": "previewTurn / hybrid-bm25 / lint+trust",
+      "code": "createAgentPolicy / previewTurn / beginTurn",
       "sources": [
-        "packages/coding-agent/src/runtime/turn/executor.ts",
-        "packages/coding-agent/src/runtime/turn/settlement.ts",
-        "packages/coding-agent/src/runtime/session-runtime.ts",
-        "packages/coding-agent/src/runtime/turn/admission.ts",
-        "packages/coding-agent/src/runtime/turn/context.ts",
-        "packages/coding-agent/src/runtime/compaction/automatic.ts",
+        "packages/agent-runtime/src/runtime/turn/executor.ts",
+        "packages/agent-runtime/src/runtime/turn/settlement.ts",
+        "packages/agent-runtime/src/runtime/session-runtime.ts",
+        "packages/agent-runtime/src/runtime/turn/admission.ts",
+        "packages/agent-runtime/src/runtime/turn/context.ts",
+        "packages/agent-runtime/src/runtime/compaction/automatic.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
-        "packages/coding-agent/src/skills/lint.ts",
-        "packages/coding-agent/src/skills/trust.ts",
-        "packages/coding-agent/src/ports/thread-store.ts",
+        "packages/plugin-knowledge/src/skills/lint.ts",
+        "packages/plugin-knowledge/src/skills/trust.ts",
+        "packages/agent-runtime/src/ports/thread-store.ts",
         "packages/protocol/src/types/turn.ts",
         "src/main/ai/session/stores/turn-handle.ts",
-        "packages/protocol/src/context-budget.ts"
+        "packages/protocol/src/context-budget.ts",
+        "src/main/ai/session/session-host.ts",
+        "src/main/ai/session/agent-policy.ts",
+        "packages/agent-runtime/src/runtime/turn/policy.ts"
       ],
       "symbols": [
         "TurnExecutor",
@@ -171,18 +174,19 @@
         "resolveModelInputLimit",
         "searchHybridBm25",
         "lintSkillDocument",
-        "gradeSkillTrust"
+        "gradeSkillTrust",
+        "createAgentPolicy"
       ],
       "invariants": {
         "en": [
-          "TurnSource identifies new, queued and retry requests. Only a newly admitted run receives an execution handle.",
-          "For a new turn, the known window minus output replaces the 48,000-token fallback; on hard overflow, tries at most one eligible compaction before rejecting.",
-          "Hybrid BM25 (negative-trigger splitting, CJK bigrams, abstention) ranks skills, MCP tools & memory; 6-rule skills/lint + skills/trust (REJECT auto-disables model invocation) gate untrusted skills."
+          "SessionHost resolves the desktop policy for each turn. Scheduled read-only runs cannot open a window approval prompt.",
+          "Admission prepares the projected input and can try one eligible compaction before rejecting a new turn for overflow. Only an admitted run receives a handle.",
+          "The knowledge plugin checks skill metadata and trust. Retrieval uses the kernel’s hybrid BM25 search."
         ],
         "zh": [
-          "TurnSource 区分新请求、排队消息和重试请求。只有新接纳的运行才能取得执行句柄。",
-          "新回合采用已知窗口减去输出预留（未知时回退 48,000 token）；硬超限时最多尝试一次合规压缩，仍超限则拒绝。",
-          "混合 BM25（负向触发切分、CJK 二元组与弃权机制）统一排序技能、MCP 与记忆；6 规则 skills/lint 与 skills/trust（REJECT 自动禁用模型调用）守卫技能入口。"
+          "SessionHost 为每一轮解析桌面策略。计划只读任务无法弹出窗口审批。",
+          "准入阶段计算输入预算。新回合超限时，若符合条件可先尝试一次压缩。只有获准的运行才取得句柄。",
+          "知识插件检查技能元数据和可信度。检索使用内核提供的混合 BM25 搜索。"
         ]
       },
       "x": 82,
@@ -200,8 +204,8 @@
         "zh": "2 · 模型循环"
       },
       "title": {
-        "en": "runModelLoop & Retry Guards",
-        "zh": "runModelLoop 与重试熔断"
+        "en": "Model loop and retries",
+        "zh": "模型循环与重试"
       },
       "subtitle": {
         "en": "Enforces maxSteps, transient backoff via ModelStepRetry & RepeatedToolFailures.",
@@ -210,7 +214,7 @@
       "code": "runModelLoop / ModelStepRetry / RepeatedToolFailures",
       "sources": [
         "packages/agent-core/src/loop/model-loop.ts",
-        "packages/agent-core/src/loop/model-step-retry.ts",
+        "packages/agent-core/src/execution/model-step-retry.ts",
         "packages/agent-core/src/loop/assistant-stream.ts",
         "packages/agent-core/src/loop/repeated-tool-failures.ts"
       ],
@@ -224,11 +228,11 @@
       "invariants": {
         "en": [
           "RepeatedToolFailures uses a sliding window to catch cross-tool oscillation; cached tool withdrawal keeps request.tools + toolChoice: 'none'.",
-          "Only retries safe transient provider errors before side effects commit."
+          "Eligible provider failures can retry only before the first stream chunk. The turn shares a single retry budget."
         ],
         "zh": [
           "RepeatedToolFailures 以滑动窗口捕获跨工具交替振荡；开启缓存时撤回工具保留工具声明并附加 toolChoice: 'none'。",
-          "仅在无副作用阶段对瞬态协议错误执行退避重试。"
+          "只有在首个流分片到达前，符合条件的模型服务错误才可重试。整个回合共用重试预算。"
         ]
       },
       "x": 468,
@@ -288,19 +292,20 @@
         "zh": "4 · 失败关闭"
       },
       "title": {
-        "en": "ExtensionRunner & ToolInterceptors",
-        "zh": "统一扩展拦截器与超时闸门"
+        "en": "Extension tool review",
+        "zh": "扩展检查工具调用"
       },
       "subtitle": {
-        "en": "toToolInterceptors() + cooperative hookTimeoutMs; throw or timeout blocks.",
-        "zh": "toToolInterceptors() 对接 ToolRegistry 协作式 hookTimeoutMs；异常或超时即阻断。"
+        "en": "Review a copy of the input. Hook failures and timeouts block the call.",
+        "zh": "检查输入副本。钩子报错或超时会阻止调用。"
       },
-      "code": "toToolInterceptors() / hookTimeoutMs (fail-closed)",
+      "code": "toToolInterceptors / runToolCall",
       "sources": [
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
-        "packages/coding-agent/src/tools/registry.ts",
-        "packages/coding-agent/src/tools/execution/interceptors.ts"
+        "packages/plugin-governance/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/execution/interceptors.ts",
+        "packages/agent-runtime/src/runtime/turn/tool-wiring.ts"
       ],
       "symbols": [
         "ExtensionRunner",
@@ -339,14 +344,15 @@
         "zh": "修改后重分类并发批处理"
       },
       "subtitle": {
-        "en": "Re-evaluates isConcurrencySafe after modify; parallel reads, serial writes.",
-        "zh": "拦截修改入参后重新评估 isConcurrencySafe；只读并行、写操作串行。"
+        "en": "Recheck modified inputs. Adjacent safe reads can overlap. Writes run in order.",
+        "zh": "修改入参后重新检查。相邻的安全读取可并发，写操作按序执行。"
       },
-      "code": "executeBatch -> partitionResolvedCalls",
+      "code": "ToolBatchScheduler / isConcurrencySafe",
       "sources": [
         "packages/coding-agent/src/tools/execution/batch.ts",
-        "packages/coding-agent/src/tools/registry.ts",
-        "packages/coding-agent/src/tools/bash-tool.ts"
+        "packages/plugin-governance/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/bash-tool.ts",
+        "packages/plugin-governance/src/shell/analyzed-command.ts"
       ],
       "symbols": ["ToolRegistry", "executeBatch", "isConcurrencySafe", "isReadOnlyBashCommand"],
       "invariants": {
@@ -370,30 +376,36 @@
       "role": "gate",
       "tone": "rose",
       "badge": {
-        "en": "6 · TOCTOU Gate",
+        "en": "6 · Approval",
         "zh": "6 · 权限与路径"
       },
       "title": {
-        "en": "Path Policy & authorizeTool",
-        "zh": "路径边界、审批与重校验"
+        "en": "Authorization and revalidation",
+        "zh": "审批与执行前复核"
       },
       "subtitle": {
-        "en": "Path/TOCTOU checks, Lethal Trifecta guard & 60s warm-TTL vs destructive MCP.",
-        "zh": "路径复验、Lethal Trifecta 护栏与 MCP 60s 热 TTL/破坏性复验。"
+        "en": "Recheck file targets after approval. Refresh the MCP catalog for destructive calls.",
+        "zh": "审批后复核文件目标。破坏性 MCP 调用先刷新目录。"
       },
-      "code": "authorizeTool / Lethal Trifecta / McpServers",
+      "code": "authorizeTool / revalidateToolCatalog",
       "sources": [
         "packages/coding-agent/src/workspace/fs/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/coding-agent/src/governance/policy/evaluator.ts",
-        "packages/coding-agent/src/runtime/turn/context.ts",
-        "packages/coding-agent/src/runtime/session-runtime.ts",
+        "packages/plugin-governance/src/policy/evaluator.ts",
+        "packages/agent-runtime/src/runtime/turn/context.ts",
+        "packages/agent-runtime/src/runtime/session-runtime.ts",
         "src/main/ai/session/approvals.ts",
         "src/renderer/hooks/chat/conversation-transcript.ts",
         "src/renderer/hooks/chat/pending-approvals.ts",
-        "packages/coding-agent/src/tools/mcp-tools.ts",
+        "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
         "src/main/ai/mcp/servers.ts",
-        "src/main/ai/mcp/models/McpCallRevalidation.tla"
+        "src/main/ai/mcp/models/McpCallRevalidation.tla",
+        "packages/plugin-governance/src/shell/analyzed-command.ts",
+        "packages/plugin-governance/src/policy/taint-gate.ts",
+        "packages/agent-runtime/src/runtime/turn/taint-trifecta.ts",
+        "packages/agent-runtime/src/bridges/code-mode.ts",
+        "packages/plugin-subagents/src/orchestration/child-dispatch.ts",
+        "src/main/ai/mcp/revalidation.ts"
       ],
       "symbols": [
         "resolveWorkspacePath",
@@ -407,18 +419,20 @@
         "createMcpTools",
         "presentMcpCallOutput",
         "DEFAULT_CATALOG_TTL_MS",
-        "McpServers"
+        "McpServers",
+        "revalidateToolCatalog",
+        "createCodeModeBinding"
       ],
       "invariants": {
         "en": [
-          "Guards NFKC-normalized protected paths (.husky/.github/.npmrc) & Bash intent; target.revalidate() aborts if canonical file identity changed during approval wait.",
-          "Lethal Trifecta guardrail escalates external write MCP calls to explicit approval whenever a session both read private data/memory and ingested untrusted external output.",
-          "MCP pools use a 60s warm-TTL fast-path only for clean non-destructive calls; destructive tools always force live catalog revalidation + outbound Presenter firewall redaction."
+          "Revalidate a file target after approval. A changed canonical target blocks the operation.",
+          "The runtime uses the current registry for both direct and nested RunCode calls. A worker receives its own restricted registry.",
+          "After private reads and untrusted input, an external write can require human approval. Destructive MCP calls always check a fresh catalog. Eligible calls can reuse a matching clean catalog for up to 60 seconds by default."
         ],
         "zh": [
-          "NFKC 归一化守护保护路径与 Bash 意图；审批等待后复验规范路径，目标身份变更即中止。",
-          "Lethal Trifecta 护栏：会话同时读取私密数据/记忆并摄取不可信外部输出后，外部写 MCP 调用强制升级为显式审批。",
-          "MCP 连接池仅对非破坏性且未脏目录启用 60 秒热 TTL 复用；破坏性工具每次强制全量实时目录复验并经 Presenter 防火墙脱敏。"
+          "审批后复核文件目标。规范路径指向的目标发生变化时阻断操作。",
+          "直接调用与 RunCode 内部调用均按当前权限范围检查。子代理使用独立的受限注册表。",
+          "读取私有数据并接收不可信输入后，对外写入可能需要人工审批。破坏性 MCP 调用必须重新读取目录。符合条件的调用默认可在 60 秒内复用一致且未失效的目录。"
         ]
       },
       "x": 854,
@@ -436,21 +450,22 @@
         "zh": "7 · 隔离执行"
       },
       "title": {
-        "en": "File Queue & Process-Group Bash",
-        "zh": "写队列与进程组 Bash"
+        "en": "Files and shell commands",
+        "zh": "文件写入与命令执行"
       },
       "subtitle": {
-        "en": "Per-file canonical write queue + detached Bash tree SIGTERM->SIGKILL cleanup.",
-        "zh": "同路径写串行队列防竞态，Bash 独立进程组确保超时/取消整树终止。"
+        "en": "Serialize writes to the same target and stop the process tree on cancellation.",
+        "zh": "同一路径按序写入。取消命令时终止相关进程树。"
       },
       "code": "withFileMutationQueue / terminateProcessTree",
       "sources": [
         "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
-        "packages/coding-agent/src/tools/operations/index.ts",
-        "packages/coding-agent/src/tools/operations/bash.ts",
-        "packages/coding-agent/src/tools/operations/sandbox.ts",
+        "packages/plugin-governance/src/operations/index.ts",
+        "packages/plugin-governance/src/operations/bash.ts",
+        "packages/plugin-governance/src/operations/sandbox.ts",
         "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/coding-agent/src/tools/bash-tool.ts"
+        "packages/coding-agent/src/tools/bash-tool.ts",
+        "packages/plugin-governance/src/operations/seatbelt.ts"
       ],
       "symbols": [
         "withFileMutationQueue",
@@ -460,12 +475,12 @@
       ],
       "invariants": {
         "en": [
-          "Distinct files edit concurrently; same canonical path serializes cleanly; optional macOS Seatbelt (sandbox: 'seatbelt') confines writes to workspace + /tmp.",
-          "Unix kills -pid process group (SIGTERM then SIGKILL); Windows invokes taskkill /t."
+          "The mutation queue serializes writes to the same canonical file. Governance selects the platform sandbox for shell commands.",
+          "On cancellation, Unix signals the process group and Windows uses taskkill /t."
         ],
         "zh": [
-          "不同文件并发修改，相同规范路径严格排队写盘；可选 macOS Seatbelt（sandbox: 'seatbelt'）将写操作隔离于工作区与 /tmp。",
-          "Unix 杀进程组 -pid（先 SIGTERM 后 SIGKILL），Windows 调用 taskkill /t。"
+          "写入队列按规范文件路径串行处理写操作。治理插件为命令选择对应平台的沙箱。",
+          "取消时，Unix 向进程组发送信号，Windows 使用 taskkill /t。"
         ]
       },
       "x": 82,
@@ -483,24 +498,26 @@
         "zh": "8 · 实时回调"
       },
       "title": {
-        "en": "Post-Hook & onExecutionSettled",
-        "zh": "后置钩子与实时结算"
+        "en": "Results and observations",
+        "zh": "工具结果与观测"
       },
       "subtitle": {
-        "en": "onToolResult, log-crusher, CAS ReadToolResult (FTS5/line/regex) & live settle.",
-        "zh": "onToolResult、log-crusher、CAS 句柄检索（FTS5/行/正则）与结算。"
+        "en": "The context plugin shortens large results. ReadToolResult can recover details.",
+        "zh": "上下文插件缩短大段结果。需要时可调用 ReadToolResult 恢复细节。"
       },
       "code": "runToolResult / log-crusher / ReadToolResult",
       "sources": [
         "packages/agent-core/src/loop/tool-batch.ts",
-        "packages/coding-agent/src/tools/registry.ts",
+        "packages/plugin-governance/src/tools/registry.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "packages/coding-agent/src/context/log-crusher.ts",
-        "packages/coding-agent/src/context/smart-crusher.ts",
-        "packages/coding-agent/src/tools/read-tool-result.ts",
+        "packages/plugin-context/src/observations/log-crusher.ts",
+        "packages/plugin-context/src/observations/smart-crusher.ts",
+        "packages/plugin-context/src/tools/read-tool-result.ts",
         "src/main/data/cas-blob-store.ts",
         "packages/coding-agent/src/workspace/file-activity.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-command.ts"
+        "packages/plugin-context/src/extensions/verification-command.ts",
+        "src/main/data/artifact-handle-store.ts",
+        "packages/agent-runtime/src/runtime/turn/tool-wiring.ts"
       ],
       "symbols": [
         "runToolResult",
@@ -540,23 +557,25 @@
         "zh": "9 · 持久日志"
       },
       "title": {
-        "en": "ExecutionJournal & Event Log",
-        "zh": "执行日志与崩溃恢复门禁"
+        "en": "Journal and recovery",
+        "zh": "执行日志与恢复"
       },
       "subtitle": {
-        "en": "Persists session_nodes, MVCC tool_ledger & CAS artifacts in sessions.db.",
-        "zh": "在 sessions.db 落盘 session_nodes、MVCC tool_ledger 与 CAS 产物。"
+        "en": "Record starts before side effects and settlements before publishing results.",
+        "zh": "在副作用发生前记录启动，在发布工具结果前记录结算。"
       },
       "code": "ExecutionJournal / tool_ledger / CasBlobStore",
       "sources": [
-        "packages/agent-core/src/contracts.ts",
+        "packages/agent-core/src/execution/contracts.ts",
         "src/main/ai/session/runs.ts",
         "src/main/ai/session/journal/event-log.ts",
         "src/main/ai/session/journal/tool-journal.ts",
         "src/main/ai/session/sqlite-session-store.ts",
         "src/main/data/sessions/migrations.ts",
         "src/main/data/cas-blob-store.ts",
-        "src/main/data/mvcc.ts"
+        "src/main/data/mvcc.ts",
+        "src/main/ai/session/stores/turn-handle.ts",
+        "src/main/ai/session/tool-recovery.ts"
       ],
       "symbols": [
         "ExecutionJournal",
@@ -568,12 +587,12 @@
       ],
       "invariants": {
         "en": [
-          "tool_ledger tracks accepted -> started -> settled/reconciled with an O(1) partial index; SessionRuns blocks retry if any started call lacks settlement.",
-          "Durability write failures escape directly instead of fabricating tool errors; MVCC leases fence concurrent session writers."
+          "The tool ledger distinguishes accepted, started and settled calls. A start with an unknown outcome blocks retry until reconciliation.",
+          "A failed journal write surfaces to the caller. Leases prevent concurrent session writes."
         ],
         "zh": [
-          "tool_ledger 记录 accepted -> started -> settled/reconciled 并以部分索引 O(1) 检出未知结果；已启动但未结算的工具禁止自动重试。",
-          "持久化失败直接上抛，严禁伪装成普通工具错误继续推理；MVCC 租约隔离并发写入。"
+          "工具日志区分已接受、已启动与已结算的调用。已启动但结果未知的调用须核实后才能重试。",
+          "日志写入失败会传递给调用方。租约防止并发写入同一会话。"
         ]
       },
       "x": 854,
@@ -598,9 +617,9 @@
         "en": "getSteering snapshots mid-turn user guidance; commits once at step admission.",
         "zh": "getSteering 捕获中途用户指令，仅在下一步模型请求准入时提交一次。"
       },
-      "code": "getSteering() -> { texts, apply() }",
+      "code": "getSteering / apply",
       "sources": [
-        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/agent-runtime/src/runtime/turn/executor.ts",
         "packages/agent-core/src/loop/model-loop.ts",
         "src/main/ai/session/journal/steering.ts"
       ],
@@ -626,22 +645,23 @@
         "zh": "11 · 步间准备"
       },
       "title": {
-        "en": "prepareNextStep & Mid-Compact",
-        "zh": "步间上下文变换与压缩"
+        "en": "Prepare the next step",
+        "zh": "准备下一个模型步骤"
       },
       "subtitle": {
-        "en": "Extensions, FoldContext overlays, Stage-3 snip & mid-step compaction.",
-        "zh": "应用扩展、FoldContext 折叠、阶段 3 剪裁与步间安全压缩。"
+        "en": "Apply extensions and folds, check the budget and compact if eligible.",
+        "zh": "应用扩展和折叠，检查预算，在符合条件时压缩。"
       },
       "code": "prepareNextStep / FoldContext / runAfterModelStep",
       "sources": [
-        "packages/coding-agent/src/runtime/turn/executor.ts",
-        "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-        "packages/coding-agent/src/runtime/compaction/automatic.ts",
-        "packages/coding-agent/src/context/compression/snip-and-archive.ts",
-        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/agent-runtime/src/runtime/turn/executor.ts",
+        "packages/agent-runtime/src/runtime/turn/step-preparer.ts",
+        "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+        "packages/plugin-context/src/context/compression/snip-and-archive.ts",
+        "packages/plugin-context/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "packages/coding-agent/src/extensions/builtin/reasoning-sandwich.ts"
+        "packages/plugin-context/src/extensions/reasoning-sandwich.ts",
+        "packages/plugin-context/src/context/provider-input.ts"
       ],
       "symbols": [
         "prepareNextStep",
@@ -682,9 +702,9 @@
       },
       "code": "FollowUpQueue / SessionFollowUps",
       "sources": [
-        "packages/coding-agent/src/runtime/turn/executor.ts",
-        "packages/coding-agent/src/presentation/display.ts",
-        "packages/coding-agent/src/presentation/tool-trace-presentation.ts",
+        "packages/agent-runtime/src/runtime/turn/executor.ts",
+        "packages/agent-runtime/src/presentation/display.ts",
+        "packages/agent-runtime/src/presentation/tool-trace-presentation.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "src/renderer/hooks/chat/use-chat-sessions.ts",
         "src/renderer/hooks/chat/follow-up-queue.ts",

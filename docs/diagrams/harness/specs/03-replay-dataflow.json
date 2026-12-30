@@ -2,12 +2,12 @@
   "id": "03-replay-dataflow",
   "diagramType": "data-flow",
   "title": {
-    "en": "Replay Projection, Cross-Provider Normalization, Budgeting & Prompt Caching",
-    "zh": "重放投影、跨协议归一化、预算裁剪与提示词缓存数据流"
+    "en": "Replay, context limits and provider caching",
+    "zh": "历史重放、上下文限制与模型服务缓存"
   },
   "subtitle": {
-    "en": "Request-only projections preserve durable facts intact while scrubbing foreign reasoning, deduplicating observations, negotiating features, and normalizing cache usage.",
-    "zh": "单次请求级投影在完整保全持久化事实的前提下，完成跨模型推理清洗、观测句柄去重、特性试探协商与四协议提示词缓存归一化。"
+    "en": "The runtime reads the active history. The context plugin limits the request and each provider adapter translates it to the target protocol.",
+    "zh": "运行时读取当前分支历史，上下文插件控制请求大小，各模型适配器将请求转为对应协议。"
   },
   "direction": "LR",
   "canvas": {
@@ -28,8 +28,8 @@
       "role": "loop",
       "tone": "teal",
       "label": {
-        "en": "Stage 2 · Budget & Negotiation",
-        "zh": "阶段 2 · 预算与协商"
+        "en": "Stage 2 · Request preparation",
+        "zh": "阶段 2 · 请求准备"
       }
     },
     {
@@ -53,8 +53,8 @@
     {
       "id": "grp-col-1",
       "label": {
-        "en": "Sources & Hygiene",
-        "zh": "源日志与跨协议清洗"
+        "en": "Stored history",
+        "zh": "已保存的历史"
       },
       "badge": {
         "en": "1",
@@ -70,8 +70,8 @@
     {
       "id": "grp-col-2",
       "label": {
-        "en": "Budget & Negotiation",
-        "zh": "预算裁剪与试探协商"
+        "en": "Request preparation",
+        "zh": "请求准备"
       },
       "badge": {
         "en": "2",
@@ -104,8 +104,8 @@
     {
       "id": "grp-col-4",
       "label": {
-        "en": "Stream & Usage",
-        "zh": "归一化流与缓存指标"
+        "en": "Stream and outcome",
+        "zh": "响应流与结果"
       },
       "badge": {
         "en": "4",
@@ -147,7 +147,9 @@
         "src/main/ai/session/journal/event-log.ts",
         "src/main/ai/session/journal/event-integrity.ts",
         "src/main/data/canonical-json.ts",
-        "src/main/ai/session/journal/tool-journal.ts"
+        "src/main/ai/session/journal/tool-journal.ts",
+        "src/main/data/artifact-handle-store.ts",
+        "packages/agent-runtime/src/session/memory-session-store.ts"
       ],
       "symbols": [
         "SessionTree",
@@ -160,11 +162,11 @@
       "invariants": {
         "en": [
           "sessions.db (0001_mvcc_session_store) assigns monotonic tx_id & sequence numbers, pairs tool_ledger starts/settlements, and deduplicates payloads into gzip CAS blobs.",
-          "Stored observations remain complete on disk; only per-request projections shorten them."
+          "Shortening a request leaves the stored history intact. A saved observation can be read by handle while it remains available to the session."
         ],
         "zh": [
           "sessions.db（0001_mvcc_session_store）分配单调 tx_id 与序号，在 tool_ledger 配对启动/结算，并将大载荷去重存入 gzip CAS 块。",
-          "磁盘记录永久保全完整观测内容，裁剪仅发生在请求投影层。"
+          "缩短请求不会改写已保存的历史。会话可通过句柄读取仍可访问的观测。"
         ]
       },
       "x": 50,
@@ -192,10 +194,11 @@
       "code": "buildReplayBindings / ReplayAnchors",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/src/context/replay-anchors.ts",
+        "packages/plugin-context/src/context/replay-anchors.ts",
         "src/main/ai/session/journal/replay.ts",
         "src/main/ai/session/journal/checkpoints.ts",
-        "packages/coding-agent/src/context/provider-messages.ts"
+        "packages/coding-agent/src/context/provider-messages.ts",
+        "packages/agent-runtime/src/runtime/turn/step-preparer.ts"
       ],
       "symbols": [
         "buildReplayBindings",
@@ -220,37 +223,47 @@
       "h": 196
     },
     {
-      "id": "n-transform-messages",
+      "id": "n-read-tool-result",
       "group": "grp-col-1",
-      "role": "gate",
-      "tone": "rose",
+      "role": "loop",
+      "tone": "teal",
       "badge": {
-        "en": "Hygiene · Cross-Model",
-        "zh": "清洗 · 跨模型"
+        "en": "Recovery · Paged",
+        "zh": "按需恢复 · 分页"
       },
       "title": {
-        "en": "transformMessages",
-        "zh": "跨协议消息清洗"
+        "en": "Recover a tool result",
+        "zh": "恢复工具结果"
       },
       "subtitle": {
-        "en": "Strips foreign reasoning, closes orphaned tool-calls & sanitizes protocol tool IDs.",
-        "zh": "跨模型剥离异源推理、为孤立 tool-call 补齐错误结果并规范化工具 ID。"
+        "en": "Page by handle or search observations visible to this session and branch.",
+        "zh": "按句柄分页，或搜索当前会话与分支可见的观测。"
       },
-      "code": "transformMessages / clampPromptCacheKey",
+      "code": "ReadToolResult / ObservationBackingStore",
       "sources": [
-        "packages/ai-providers/src/create-provider.ts",
-        "packages/ai-providers/src/replay/transform-messages.ts",
-        "packages/ai-providers/src/replay/identifiers.ts"
+        "packages/plugin-context/src/tools/read-tool-result.ts",
+        "packages/plugin-context/src/observations/observations.ts",
+        "src/main/data/cas-blob-store.ts",
+        "src/main/data/artifact-handle-store.ts",
+        "src/main/data/sessions/branch-history.ts"
       ],
-      "symbols": ["transformMessages", "clampPromptCacheKey", "safeParseJsonObject"],
+      "symbols": [
+        "createReadToolResult",
+        "TurnObservations",
+        "ObservationBackingStore",
+        "ArtifactHandleStore",
+        "CasBlobStore",
+        "computeArtifactHandle",
+        "splitsPair"
+      ],
       "invariants": {
         "en": [
-          "Foreign provider/model reasoning blocks and continuations are stripped safely.",
-          "Clamps & hashes toolCallIds to protocol ceilings (40/64 chars) without collisions."
+          "Desktop storage links content-addressed blobs to session runs. Search checks the session and branch history before returning hits.",
+          "Use a 24-character hexadecimal handle for UTF-16 paging, line ranges of up to 400 lines or regular expressions. A query searches indexed chunks with FTS5."
         ],
         "zh": [
-          "切换模型或厂商时自动剥离不兼容的推理块与续传标识。",
-          "按协议上限（40/64 字符）确定性哈希收敛 toolCallId，零冲突。"
+          "桌面存储将按内容寻址的数据块关联到会话运行。检索结果受会话和分支历史的可见范围限制。",
+          "用 24 位十六进制句柄按 UTF-16 偏移分页、读取至多 400 行或按正则筛选。关键词查询通过 FTS5 搜索已索引的分块。"
         ]
       },
       "x": 50,
@@ -268,25 +281,27 @@
         "zh": "预算 · 句柄去重"
       },
       "title": {
-        "en": "Stage 1–4 Projection & EMA",
-        "zh": "四阶段裁剪与 EMA 校准"
+        "en": "Request budget",
+        "zh": "请求预算"
       },
       "subtitle": {
-        "en": "EMA [0.6, 1.8], 8-bucket breakdown, smart/log-crusher, snip & FoldContext.",
-        "zh": "EMA [0.6, 1.8]、8 桶归因、双压缩器、阶段 3 剪裁与 FoldContext。"
+        "en": "Calibrate estimates, shorten large results and apply folds to the request.",
+        "zh": "校准输入估算，缩短大段结果，并将折叠应用到请求。"
       },
       "code": "prepareTurnInput / updateTokenCalibration",
       "sources": [
-        "packages/coding-agent/src/context/provider-input.ts",
-        "packages/coding-agent/src/context/observations.ts",
+        "packages/plugin-context/src/context/provider-input.ts",
+        "packages/plugin-context/src/observations/observations.ts",
         "packages/coding-agent/src/context/context-estimator.ts",
         "packages/protocol/src/types/context-measurement.ts",
-        "packages/coding-agent/src/context/smart-crusher.ts",
-        "packages/coding-agent/src/context/log-crusher.ts",
-        "packages/coding-agent/src/tools/fold-context-tool.ts",
-        "packages/coding-agent/src/runtime/turn/context.ts",
-        "packages/coding-agent/src/memory/reference.ts",
-        "packages/coding-agent/src/context/optional-input.ts"
+        "packages/plugin-context/src/observations/smart-crusher.ts",
+        "packages/plugin-context/src/observations/log-crusher.ts",
+        "packages/plugin-context/src/tools/fold-context-tool.ts",
+        "packages/agent-runtime/src/runtime/turn/context.ts",
+        "packages/plugin-knowledge/src/memory/reference.ts",
+        "packages/plugin-context/src/context/optional-input.ts",
+        "packages/plugin-context/src/context/compression/snip-and-archive.ts",
+        "packages/agent-runtime/src/runtime/turn/step-preparer.ts"
       ],
       "symbols": [
         "prepareTurnInput",
@@ -319,45 +334,37 @@
       "h": 196
     },
     {
-      "id": "n-read-tool-result",
+      "id": "n-transform-messages",
       "group": "grp-col-2",
-      "role": "loop",
-      "tone": "teal",
+      "role": "gate",
+      "tone": "rose",
       "badge": {
-        "en": "Recovery · Paged",
-        "zh": "按需恢复 · 分页"
+        "en": "Hygiene · Cross-Model",
+        "zh": "清洗 · 跨模型"
       },
       "title": {
-        "en": "CAS ReadToolResult & FTS5",
-        "zh": "CAS 句柄与 FTS5 检索"
+        "en": "transformMessages",
+        "zh": "跨协议消息清洗"
       },
       "subtitle": {
-        "en": "CAS ObservationBackingStore: 24-hex handle, FTS5 query, lines & regex.",
-        "zh": "CAS ObservationBackingStore 支持 24 位句柄、FTS5、行切片与正则。"
+        "en": "Strips foreign reasoning, closes orphaned tool-calls & sanitizes protocol tool IDs.",
+        "zh": "跨模型剥离异源推理、为孤立 tool-call 补齐错误结果并规范化工具 ID。"
       },
-      "code": "ReadToolResult / ObservationBackingStore",
+      "code": "transformMessages / clampPromptCacheKey",
       "sources": [
-        "packages/coding-agent/src/tools/read-tool-result.ts",
-        "packages/coding-agent/src/context/observations.ts",
-        "src/main/data/cas-blob-store.ts"
+        "packages/ai-providers/src/create-provider.ts",
+        "packages/ai-providers/src/replay/transform-messages.ts",
+        "packages/ai-providers/src/replay/identifiers.ts"
       ],
-      "symbols": [
-        "createReadToolResult",
-        "TurnObservations",
-        "ObservationBackingStore",
-        "ArtifactHandleStore",
-        "CasBlobStore",
-        "computeArtifactHandle",
-        "splitsPair"
-      ],
+      "symbols": ["transformMessages", "clampPromptCacheKey", "safeParseJsonObject"],
       "invariants": {
         "en": [
-          "Desktop backs TurnObservations with SQLite CAS blobs + 4 KiB FTS5 chunks (artifact_handles / artifact_chunks_fts), surviving compaction via pinned handles.",
-          "Supports UTF-16 surrogate-safe offset/limit/find paging, 1-based lineStart/lineEnd slicing (max 400 lines), regex filtering, and cross-session FTS5 query."
+          "Foreign provider/model reasoning blocks and continuations are stripped safely.",
+          "Clamps & hashes toolCallIds to protocol ceilings (40/64 chars) without collisions."
         ],
         "zh": [
-          "桌面端以 SQLite CAS 块与 4 KiB FTS5 分块表（artifact_handles / artifact_chunks_fts）支撑 TurnObservations，压缩后仍可通过钉住句柄取回。",
-          "支持 UTF-16 代理对安全偏移分页、1-based 行切片（最多 400 行）、正则过滤及跨会话 FTS5 关键词检索。"
+          "切换模型或厂商时自动剥离不兼容的推理块与续传标识。",
+          "按协议上限（40/64 字符）确定性哈希收敛 toolCallId，零冲突。"
         ]
       },
       "x": 348,
@@ -371,21 +378,23 @@
       "role": "gate",
       "tone": "amber",
       "badge": {
-        "en": "Negotiate · 2xx Commit",
-        "zh": "协商 · 成功提交"
+        "en": "Protocol options",
+        "zh": "协议选项"
       },
       "title": {
-        "en": "request-negotiator",
-        "zh": "无污染特性试探协商"
+        "en": "Adapter request options",
+        "zh": "适配器请求选项"
       },
       "subtitle": {
-        "en": "Probe-reject-remember on 400/422; commits disables only on 2xx—no cache poisoning.",
-        "zh": "遇 400/422 试探降级，仅在 2xx 成功时固化，绝不误禁用缓存特性。"
+        "en": "Anthropic and OpenAI negotiate optional fields. Ollama uses native options.",
+        "zh": "Anthropic 和 OpenAI 协商可选字段。Ollama 使用原生选项。"
       },
-      "code": "createRequestNegotiator",
+      "code": "createRequestNegotiator / options",
       "sources": [
         "packages/ai-providers/src/transport/request-negotiator.ts",
-        "packages/ai-providers/src/transport/provider-error.ts"
+        "packages/ai-providers/src/transport/provider-error.ts",
+        "packages/ai-providers/src/adapters/ollama.ts",
+        "packages/ai-providers/src/create-provider.ts"
       ],
       "symbols": [
         "createRequestNegotiator",
@@ -423,7 +432,7 @@
       },
       "subtitle": {
         "en": "Up to 4-point cache_control, tool_choice none, x-session-id & redacted_thinking.",
-        "zh": "至多 4 断点 cache_control、tool_choice none、x-session-id 与 redacted_thinking。"
+        "zh": "最多四处缓存标记，支持会话标识和脱敏推理内容。"
       },
       "code": "anthropic-compatible.ts",
       "sources": [
@@ -470,7 +479,7 @@
       "code": "openai-responses.ts",
       "sources": [
         "packages/ai-providers/src/adapters/openai-responses.ts",
-        "packages/coding-agent/src/context/replay-anchors.ts"
+        "packages/plugin-context/src/context/replay-anchors.ts"
       ],
       "symbols": [
         "createOpenAIResponsesProvider",
@@ -571,51 +580,6 @@
       "h": 146
     },
     {
-      "id": "n-stream-guard",
-      "group": "grp-col-4",
-      "role": "harness",
-      "tone": "emerald",
-      "badge": {
-        "en": "Output · Stream",
-        "zh": "输出 · 流式守卫"
-      },
-      "title": {
-        "en": "withProviderFinish & Repair",
-        "zh": "完结守卫与流组装"
-      },
-      "subtitle": {
-        "en": "Acyclic create-provider factory, repairJsonString & terminal finish guard.",
-        "zh": "无环 create-provider 工厂、工具参数 JSON 修复与终端 finish 守卫。"
-      },
-      "code": "createChatProvider / withProviderFinish",
-      "sources": [
-        "packages/ai-providers/src/create-provider.ts",
-        "packages/ai-providers/src/streaming/tool-calls.ts",
-        "packages/ai-providers/src/streaming/sequencer.ts"
-      ],
-      "symbols": [
-        "createChatProvider",
-        "withProviderFinish",
-        "createToolCallAssembler",
-        "repairJsonString",
-        "createStreamSequencer"
-      ],
-      "invariants": {
-        "en": [
-          "Acyclic create-provider.ts wraps adapters with withProviderFinish (raising incomplete_stream if no ProviderFinish arrives); enforced by ai-providers !-> index.",
-          "All transport exceptions normalize through throwNormalizedTransportError."
-        ],
-        "zh": [
-          "无环 create-provider.ts 为适配器挂载 withProviderFinish（缺省 ProviderFinish 即抛 incomplete_stream），由 ai-providers !-> index 规则强制约束。",
-          "所有传输异常统一经 throwNormalizedTransportError 归一化。"
-        ]
-      },
-      "x": 950,
-      "y": 172,
-      "w": 240,
-      "h": 196
-    },
-    {
       "id": "n-provider-usage",
       "group": "grp-col-4",
       "role": "harness",
@@ -634,8 +598,8 @@
       },
       "code": "ProviderUsage / ProviderPerformanceMetrics",
       "sources": [
-        "packages/ai-providers/src/contracts.ts",
-        "packages/agent-core/src/contracts.ts",
+        "packages/ai-providers/src/provider/contracts.ts",
+        "packages/agent-core/src/execution/contracts.ts",
         "packages/coding-agent/src/context/context-estimator.ts",
         "packages/protocol/src/types/context-measurement.ts"
       ],
@@ -654,6 +618,51 @@
         "zh": [
           "一致拆分未命中 inputTokens 与缓存命中 cachedInputTokens，并反馈驱动 updateTokenCalibration EMA（[0.6, 1.8]）与 cacheHitRate。",
           "通过 addProviderUsage 跨步汇总为整轮 AggregatedUsage，配合无正文 8 桶 ContextTokenBreakdown 观测上下文分布。"
+        ]
+      },
+      "x": 950,
+      "y": 172,
+      "w": 240,
+      "h": 196
+    },
+    {
+      "id": "n-stream-guard",
+      "group": "grp-col-4",
+      "role": "harness",
+      "tone": "emerald",
+      "badge": {
+        "en": "Output · Stream",
+        "zh": "输出 · 流式守卫"
+      },
+      "title": {
+        "en": "Check the final event",
+        "zh": "检查流结束事件"
+      },
+      "subtitle": {
+        "en": "Every adapter must emit a provider finish event. Missing events fail the stream.",
+        "zh": "所有适配器都须提供模型服务结束事件。缺失时报告流未完成。"
+      },
+      "code": "withProviderFinish",
+      "sources": [
+        "packages/ai-providers/src/create-provider.ts",
+        "packages/ai-providers/src/streaming/tool-calls.ts",
+        "packages/ai-providers/src/streaming/sequencer.ts"
+      ],
+      "symbols": [
+        "createChatProvider",
+        "withProviderFinish",
+        "createToolCallAssembler",
+        "repairJsonString",
+        "createStreamSequencer"
+      ],
+      "invariants": {
+        "en": [
+          "The provider factory checks every adapter stream. A missing finish raises incomplete_stream.",
+          "Transport errors pass through throwNormalizedTransportError."
+        ],
+        "zh": [
+          "模型服务工厂检查每种适配器的响应流。缺少结束事件时抛出 incomplete_stream。",
+          "传输错误由 throwNormalizedTransportError 统一处理。"
         ]
       },
       "x": 950,
@@ -713,13 +722,18 @@
       "tone": "slate"
     },
     {
-      "id": "e2-replay-transform",
+      "id": "e2-replay-inspect",
       "from": "n-replay-bindings",
-      "to": "n-transform-messages",
+      "to": "n-read-tool-result",
       "fromSide": "bottom",
       "toSide": "top",
-      "style": "solid",
-      "tone": "slate"
+      "style": "dashed",
+      "tone": "slate",
+      "label": {
+        "en": "Inspect by handle",
+        "zh": "按句柄查阅"
+      },
+      "labelPos": [171, 618]
     },
     {
       "id": "e3-replay-budget",
@@ -732,36 +746,22 @@
       "waypoints": [[320, 502], [320, 270]]
     },
     {
-      "id": "e4-budget-read",
+      "id": "e4-budget-transform",
       "from": "n-provider-input",
-      "to": "n-read-tool-result",
+      "to": "n-transform-messages",
       "fromSide": "bottom",
       "toSide": "top",
-      "style": "dashed",
-      "tone": "teal",
-      "label": {
-        "en": "24-hex Handle",
-        "zh": "24位观测句柄"
-      },
-      "labelPos": [469, 386]
+      "style": "solid",
+      "tone": "teal"
     },
     {
       "id": "e5-transform-neg",
       "from": "n-transform-messages",
       "to": "n-negotiator",
-      "fromSide": "right",
-      "toSide": "left",
-      "style": "solid",
-      "tone": "amber"
-    },
-    {
-      "id": "e6-budget-neg",
-      "from": "n-read-tool-result",
-      "to": "n-negotiator",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "solid",
-      "tone": "teal"
+      "tone": "amber"
     },
     {
       "id": "e7-neg-anth",
@@ -772,7 +772,7 @@
       "fromOffset": 0.25,
       "style": "solid",
       "tone": "indigo",
-      "waypoints": [[618, 685], [618, 248]]
+      "waypoints": [[606, 685], [606, 248]]
     },
     {
       "id": "e8-neg-resp",
@@ -783,7 +783,7 @@
       "fromOffset": 0.42,
       "style": "solid",
       "tone": "indigo",
-      "waypoints": [[618, 719], [618, 420]]
+      "waypoints": [[614, 719], [614, 420]]
     },
     {
       "id": "e9-neg-compat",
@@ -794,7 +794,7 @@
       "fromOffset": 0.6,
       "style": "solid",
       "tone": "indigo",
-      "waypoints": [[618, 755], [618, 592]]
+      "waypoints": [[622, 755], [622, 592]]
     },
     {
       "id": "e10-neg-ollama",
@@ -805,7 +805,7 @@
       "fromOffset": 0.78,
       "style": "solid",
       "tone": "indigo",
-      "waypoints": [[618, 790], [618, 761]]
+      "waypoints": [[630, 790], [630, 761]]
     },
     {
       "id": "e11-anth-stream",
@@ -813,10 +813,10 @@
       "to": "n-stream-guard",
       "fromSide": "right",
       "toSide": "left",
-      "toOffset": 0.35,
+      "toOffset": 0.2,
       "style": "solid",
       "tone": "emerald",
-      "waypoints": [[922, 248], [922, 240]]
+      "waypoints": [[928, 248], [928, 443]]
     },
     {
       "id": "e12-resp-stream",
@@ -824,53 +824,58 @@
       "to": "n-stream-guard",
       "fromSide": "right",
       "toSide": "left",
-      "toOffset": 0.65,
+      "toOffset": 0.4,
       "style": "solid",
       "tone": "emerald",
-      "waypoints": [[922, 420], [922, 300]]
+      "waypoints": [[916, 420], [916, 482]]
     },
     {
-      "id": "e13-compat-usage",
+      "id": "e13-compat-stream",
       "from": "n-openai-compat",
-      "to": "n-provider-usage",
+      "to": "n-stream-guard",
       "fromSide": "right",
       "toSide": "left",
-      "toOffset": 0.5,
+      "toOffset": 0.6,
       "style": "solid",
       "tone": "emerald",
-      "waypoints": [[922, 592], [922, 502]]
+      "waypoints": [[916, 592], [916, 522]]
     },
     {
-      "id": "e14-ollama-usage",
+      "id": "e14-ollama-stream",
       "from": "n-ollama",
-      "to": "n-provider-usage",
+      "to": "n-stream-guard",
       "fromSide": "right",
       "toSide": "left",
-      "toOffset": 0.78,
+      "toOffset": 0.8,
       "style": "solid",
       "tone": "emerald",
-      "waypoints": [[922, 761], [922, 557]]
+      "waypoints": [[928, 761], [928, 561]]
     },
     {
       "id": "e15-stream-usage",
       "from": "n-stream-guard",
       "to": "n-provider-usage",
-      "fromSide": "bottom",
-      "toSide": "top",
+      "fromSide": "top",
+      "toSide": "bottom",
       "style": "solid",
-      "tone": "emerald"
+      "tone": "emerald",
+      "label": {
+        "en": "Finish",
+        "zh": "已完成"
+      },
+      "labelPos": [1070, 386]
     },
     {
-      "id": "e16-usage-err",
-      "from": "n-provider-usage",
+      "id": "e16-stream-err",
+      "from": "n-stream-guard",
       "to": "n-provider-error",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "dashed",
       "tone": "rose",
       "label": {
-        "en": "Failure Path",
-        "zh": "异常归一化通道"
+        "en": "Stream error",
+        "zh": "响应流错误"
       },
       "labelPos": [1070, 618]
     }

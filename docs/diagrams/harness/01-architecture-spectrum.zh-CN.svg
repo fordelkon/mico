@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1294" width="1240" height="1294" role="img" aria-labelledby="title-01-architecture-spectrum desc-01-architecture-spectrum">
   <title id="title-01-architecture-spectrum">Mico · 编程智能体架构（L0–L5）</title>
-  <desc id="desc-01-architecture-spectrum">桌面与无界面会话共用 CodingAgent。宿主提供存储与审批策略。</desc>
+  <desc id="desc-01-architecture-spectrum">桌面与无头会话共用 CodingAgent。要自行选择插件，可直接调用内核的 createSession。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,25 +160,25 @@
     <rect x="36" y="18" width="91" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">架构全景 · 01</text>
     <text x="139" y="34" class="title">Mico · 编程智能体架构（L0–L5）</text>
-    <text x="36" y="58" class="subtitle">桌面与无界面会话共用 CodingAgent。宿主提供存储与审批策略。</text>
+    <text x="36" y="58" class="subtitle">桌面与无头会话共用 CodingAgent。要自行选择插件，可直接调用内核的 createSession。</text>
     <rect x="36" y="74" width="91" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
-    <text x="54" y="87.5" class="legend-label">L0 协议基座</text>
-    <rect x="135" y="74" width="100" height="20" rx="10" fill="var(--tone-teal-group)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+    <text x="54" y="87.5" class="legend-label">L0 模型服务</text>
+    <rect x="135" y="74" width="89" height="20" rx="10" fill="var(--tone-teal-group)" stroke="var(--tone-teal-border)" stroke-width="1"/>
     <circle cx="145" cy="84" r="3.5" fill="var(--tone-teal-stroke)"/>
-    <text x="153" y="87.5" class="legend-label">L1 无策略核心</text>
-    <rect x="243" y="74" width="91" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
-    <circle cx="253" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
-    <text x="261" y="87.5" class="legend-label">L2 最小会话</text>
-    <rect x="342" y="74" width="103" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
-    <circle cx="352" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
-    <text x="360" y="87.5" class="legend-label">L3 工作区配置</text>
-    <rect x="453" y="74" width="103" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
-    <circle cx="463" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
-    <text x="471" y="87.5" class="legend-label">L4 桌面运行时</text>
-    <rect x="564" y="74" width="125" height="20" rx="10" fill="var(--tone-rose-group)" stroke="var(--tone-rose-border)" stroke-width="1"/>
-    <circle cx="574" cy="84" r="3.5" fill="var(--tone-rose-stroke)"/>
-    <text x="582" y="87.5" class="legend-label">L5 验证与边界守护</text>
+    <text x="153" y="87.5" class="legend-label">L1 模型循环</text>
+    <rect x="232" y="74" width="91" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+    <circle cx="242" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
+    <text x="250" y="87.5" class="legend-label">L2 默认会话</text>
+    <rect x="331" y="74" width="103" height="20" rx="10" fill="var(--tone-violet-group)" stroke="var(--tone-violet-border)" stroke-width="1"/>
+    <circle cx="341" cy="84" r="3.5" fill="var(--tone-violet-stroke)"/>
+    <text x="349" y="87.5" class="legend-label">L3 工作区配置</text>
+    <rect x="442" y="74" width="91" height="20" rx="10" fill="var(--tone-amber-group)" stroke="var(--tone-amber-border)" stroke-width="1"/>
+    <circle cx="452" cy="84" r="3.5" fill="var(--tone-amber-stroke)"/>
+    <text x="460" y="87.5" class="legend-label">L4 桌面宿主</text>
+    <rect x="541" y="74" width="68" height="20" rx="10" fill="var(--tone-rose-group)" stroke="var(--tone-rose-border)" stroke-width="1"/>
+    <circle cx="551" cy="84" r="3.5" fill="var(--tone-rose-stroke)"/>
+    <text x="559" y="87.5" class="legend-label">L5 验证</text>
     <line x1="36" y1="106" x2="1204" y2="106" stroke="var(--hairline)" stroke-width="1"/>
   </g>
   <g id="diagram-groups">
@@ -229,11 +229,11 @@
       <rect x="53" y="406" width="3.5" height="126" rx="1.75" fill="var(--tone-teal-stroke)"/>
       <rect x="66" y="408" width="87" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="74" y="420.2" class="node-badge" fill="var(--tone-teal-badge-fg)">L1 · 执行循环</text>
-      <text x="66" y="444.5" class="node-title">runModelLoop 循环引擎</text>
-      <text x="66" y="463.5" class="node-subtitle">多步工具循环、瞬态重试、重复失败熔断与输</text>
-      <text x="66" y="478.0" class="node-subtitle">出截断恢复。</text>
+      <text x="66" y="444.5" class="node-title">模型循环</text>
+      <text x="66" y="463.5" class="node-subtitle">runAgent 驱动循环。ModelStepRetry 处理符</text>
+      <text x="66" y="478.0" class="node-subtitle">合重试条件的流错误。</text>
       <rect x="66" y="487.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="499.7" class="node-code">runModelLoop / ModelStepRetry</text>
+      <text x="72" y="499.7" class="node-code">runAgent / runModelLoop</text>
     </g>
     <g id="n-assistant-stream">
       <rect x="332" y="398" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -250,9 +250,9 @@
       <rect x="613" y="406" width="3.5" height="126" rx="1.75" fill="var(--tone-teal-stroke)"/>
       <rect x="626" y="408" width="87" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="634" y="420.2" class="node-badge" fill="var(--tone-teal-badge-fg)">L1 · 抽象端口</text>
-      <text x="626" y="444.5" class="node-title">核心端口与单步生成</text>
-      <text x="626" y="463.5" class="node-subtitle">ToolExecutionPort、ExecutionJournal 日志</text>
-      <text x="626" y="478.0" class="node-subtitle">契约与单步 TextGeneration。</text>
+      <text x="626" y="444.5" class="node-title">执行接口与文本生成</text>
+      <text x="626" y="463.5" class="node-subtitle">宿主注入工具与日志。TextGeneration 执行无</text>
+      <text x="626" y="478.0" class="node-subtitle">工具文本生成。</text>
       <rect x="626" y="487.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="632" y="499.7" class="node-code">ToolExecutionPort /</text>
       <text x="632" y="512.7" class="node-code">ExecutionJournal</text>
@@ -265,30 +265,28 @@
       <text x="66" y="674.5" class="node-title">createAgentSession</text>
       <text x="66" y="693.5" class="node-subtitle">最小工具和提示配置，默认拒绝审批请求。</text>
       <rect x="66" y="703.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="715.2" class="node-code">minimal · deny-all</text>
+      <text x="72" y="715.2" class="node-code">@mico/agent-runtime</text>
     </g>
     <g id="n-tool-sdk">
       <rect x="332" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="333" y="636" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="346" y="638" width="89" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="354" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · 工具引擎</text>
-      <text x="346" y="674.5" class="node-title">工具 SDK、注册表与权限</text>
-      <text x="346" y="693.5" class="node-subtitle">ToolProfile 工具集、并发批处理、</text>
-      <text x="346" y="708.0" class="node-subtitle">ToolInterceptors、路径边界与写队列。</text>
-      <rect x="346" y="717.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="729.7" class="node-code">createWorkspaceTools / ToolRegistry</text>
+      <text x="346" y="674.5" class="node-title">工具注册表 ToolRegistry</text>
+      <text x="346" y="693.5" class="node-subtitle">运行时组装工具，治理插件校验权限与路径。</text>
+      <rect x="346" y="703.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="715.2" class="node-code">@mico/plugin-governance</text>
     </g>
-    <g id="n-prompt-engine">
+    <g id="n-kernel">
       <rect x="612" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="613" y="636" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="626" y="638" width="101" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="634" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · 提示词装配</text>
-      <text x="626" y="674.5" class="node-title">动态系统提示词引擎</text>
-      <text x="626" y="693.5" class="node-subtitle">信任分层 buildSystemPrompt 与 user 角色</text>
-      <text x="626" y="708.0" class="node-subtitle">buildAttributedContextMessages。</text>
-      <rect x="626" y="717.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="729.7" class="node-code">buildSystemPrompt /</text>
-      <text x="632" y="742.7" class="node-code">buildAttributedContextMessages</text>
+      <rect x="626" y="638" width="99" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="634" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">内核 · 独立入口</text>
+      <text x="626" y="674.5" class="node-title">createSession</text>
+      <text x="626" y="693.5" class="node-subtitle">显式选择插件。内核通过 runAgent 使用独立</text>
+      <text x="626" y="708.0" class="node-subtitle">的工具注册表。</text>
+      <rect x="626" y="717.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="632" y="729.7" class="node-code">@mico/coding-agent</text>
     </g>
     <g id="n-workspace-options">
       <rect x="52" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -298,7 +296,7 @@
       <text x="66" y="904.5" class="node-title">工作区选项</text>
       <text x="66" y="923.5" class="node-subtitle">分别启用项目指引、技能与 JSONL 历史。</text>
       <rect x="66" y="933.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="945.2" class="node-code">SessionOptions</text>
+      <text x="72" y="945.2" class="node-code">createAgentSession / SessionOptions</text>
     </g>
     <g id="n-session-tree">
       <rect x="332" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -311,17 +309,15 @@
       <rect x="346" y="947.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="352" y="959.7" class="node-code">SessionTree / findSafeCutPoint</text>
     </g>
-    <g id="n-extension-runner">
+    <g id="n-capabilities">
       <rect x="612" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="613" y="866" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="626" y="868" width="101" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="634" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · 扩展运行时</text>
-      <text x="626" y="904.5" class="node-title">类型化扩展运行时</text>
-      <text x="626" y="923.5" class="node-subtitle">9 个生命周期钩子、失败关闭</text>
-      <text x="626" y="938.0" class="node-subtitle">ToolInterceptors、自定义工具与提示词。</text>
-      <rect x="626" y="947.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="959.7" class="node-code">defineExtension /</text>
-      <text x="632" y="972.7" class="node-code">toToolInterceptors</text>
+      <rect x="626" y="868" width="89" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="634" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · 能力组合</text>
+      <text x="626" y="904.5" class="node-title">五个能力插件</text>
+      <text x="626" y="923.5" class="node-subtitle">治理、Code Mode、上下文、知识和子代理。</text>
+      <rect x="626" y="933.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="632" y="945.2" class="node-code">@mico/plugin-*</text>
     </g>
     <g id="n-coding-agent">
       <rect x="52" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -329,20 +325,19 @@
       <rect x="66" y="1098" width="89" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="74" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · 会话编排</text>
       <text x="66" y="1134.5" class="node-title">CodingAgent 与 TurnExecutor</text>
-      <text x="66" y="1153.5" class="node-subtitle">上下文、审批、RunCode 与子智能体。</text>
+      <text x="66" y="1153.5" class="node-subtitle">处理回合准入、准备上下文并结算工具结果。</text>
       <rect x="66" y="1163.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="1175.2" class="node-code">CodingAgent / SessionCompactor</text>
+      <text x="72" y="1175.2" class="node-code">@mico/agent-runtime</text>
     </g>
     <g id="n-main-runtime">
       <rect x="332" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="333" y="1096" width="3.5" height="126" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="346" y="1098" width="78" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="354" y="1110.2" class="node-badge" fill="var(--tone-amber-badge-fg)">L4 · 主进程</text>
-      <text x="346" y="1134.5" class="node-title">桌面宿主与四库 MVCC</text>
-      <text x="346" y="1153.5" class="node-subtitle">四 WAL 库、MVCC 租约、CAS+FTS5 与审批</text>
-      <text x="346" y="1168.0" class="node-subtitle">。</text>
-      <rect x="346" y="1177.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="1189.7" class="node-code">SessionHost / CasBlobStore / mvcc</text>
+      <text x="346" y="1134.5" class="node-title">桌面宿主 SessionHost</text>
+      <text x="346" y="1153.5" class="node-subtitle">注入 SQLite 存储、回合策略与窗口审批。</text>
+      <rect x="346" y="1163.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="1175.2" class="node-code">SqliteSessionStore / ToolApprovals</text>
     </g>
     <g id="n-contracts-ui">
       <rect x="612" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -372,23 +367,22 @@
       <rect x="961" y="406" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
       <rect x="974" y="408" width="99" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="420.2" class="node-badge" fill="var(--tone-rose-badge-fg)">门禁 · 架构规则</text>
-      <text x="974" y="444.5" class="node-title">进程与包边界 ESLint</text>
-      <text x="974" y="463.5" class="node-subtitle">强制进程边界、main/ai/mcp 方向与无</text>
-      <text x="974" y="478.0" class="node-subtitle">环内部包依赖图规则。</text>
+      <text x="974" y="444.5" class="node-title">导入规则</text>
+      <text x="974" y="463.5" class="node-subtitle">插件间相互独立，内核不引入 Electron</text>
+      <text x="974" y="478.0" class="node-subtitle">和完整运行时。</text>
       <rect x="974" y="487.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="499.7" class="node-code">scripts/lint/architecture.mjs</text>
+      <text x="980" y="499.7" class="node-code">architecture/process-imports</text>
     </g>
     <g id="n-ops-seam">
       <rect x="960" y="628" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="961" y="636" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
       <rect x="974" y="638" width="99" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="650.2" class="node-badge" fill="var(--tone-rose-badge-fg)">接缝 · 注入操作</text>
-      <text x="974" y="674.5" class="node-title">可注入工具操作接缝</text>
-      <text x="974" y="693.5" class="node-subtitle">可替换读写、搜索、进程组 Bash 操作</text>
-      <text x="974" y="708.0" class="node-subtitle">接口与权限校验。</text>
-      <rect x="974" y="717.5" width="202" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="729.7" class="node-code">WorkspaceOperations /</text>
-      <text x="980" y="742.7" class="node-code">authorizeTool</text>
+      <text x="974" y="674.5" class="node-title">工作区操作接口</text>
+      <text x="974" y="693.5" class="node-subtitle">向内核工具集注入文件、搜索和命令执</text>
+      <text x="974" y="708.0" class="node-subtitle">行能力。</text>
+      <rect x="974" y="717.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="980" y="729.7" class="node-code">tools.operations</text>
     </g>
     <g id="n-test-harness">
       <rect x="960" y="858" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -396,10 +390,9 @@
       <rect x="974" y="868" width="66" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="880.2" class="node-badge" fill="var(--tone-rose-badge-fg)">L5 · 验证</text>
       <text x="974" y="904.5" class="node-title">@mico/eval</text>
-      <text x="974" y="923.5" class="node-subtitle">隔离会话、离线探针和单独运行的</text>
-      <text x="974" y="938.0" class="node-subtitle">TLA+ 检查。</text>
-      <rect x="974" y="947.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="980" y="959.7" class="node-code">createTestHarness</text>
+      <text x="974" y="923.5" class="node-subtitle">在临时目录中用预设响应测试会话。</text>
+      <rect x="974" y="933.0" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="980" y="945.2" class="node-code">createTestHarness</text>
     </g>
     <g id="n-contract-boundary">
       <rect x="960" y="1088" width="228" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -417,9 +410,11 @@
     <path id="e-l0-l1-stream" d="M 184 310 L 184 398" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
     <path id="e-l0-l1-ctrl" d="M 464 310 L 464 398" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
     <path id="e-l1-l2-loop" d="M 184 540 L 184 628" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
-    <path id="e-l1-l2-port" d="M 744 540 L 744 559 Q 744 569 734 569 L 474 569 Q 464 569 464 579 L 464 628" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+    <path id="e-l1-l2-port" d="M 744 540 L 744 628" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
     <path id="e-l2-l3-runtime" d="M 184 770 L 184 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
-    <path id="e-l2-l3-ext" d="M 464 770 L 464 789 Q 464 799 474 799 L 734 799 Q 744 799 744 809 L 744 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e-l2-l3-tools" d="M 464 770 L 464 789 Q 464 799 474 799 L 668 799 Q 678 799 678 809 L 678 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e-kernel-plugins" d="M 810 770 L 810 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
+    <path id="e-workspace-tree" d="M 316 929 L 332 929" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
     <path id="e-l3-l4-agent" d="M 184 1000 L 184 1088" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
     <path id="e-l3-l4-replay" d="M 464 1000 L 464 1088" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-violet)"/>
     <path id="e-l4-agent-main" d="M 316 1159 L 332 1159" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-amber)"/>
@@ -429,6 +424,7 @@
     <path id="e-l5-ops-l2" d="M 960 699 L 876 699" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-rose)"/>
     <path id="e-l5-test-l3" d="M 960 929 L 876 929" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-rose)"/>
     <path id="e-l5-contract-l4" d="M 960 1159 L 876 1159" fill="none" stroke="var(--tone-rose-stroke)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-rose)"/>
+    <path id="e-l2-governance" d="M 316 699 L 332 699" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
   </g>
   <g id="diagram-edge-labels">
     <g id="e-l0-l1-stream-label">
@@ -444,16 +440,20 @@
       <text x="184" y="572.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">循环事件与步进</text>
     </g>
     <g id="e-l1-l2-port-label">
-      <rect x="561" y="559" width="87" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-teal-border)" stroke-width="1"/>
-      <text x="604" y="572.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">工具执行端口</text>
+      <rect x="701" y="559" width="87" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+      <text x="744" y="572.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">工具执行接口</text>
     </g>
     <g id="e-l2-l3-runtime-label">
       <rect x="152" y="789" width="64" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
       <text x="184" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">会话选项</text>
     </g>
-    <g id="e-l2-l3-ext-label">
-      <rect x="555" y="789" width="99" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
-      <text x="604" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">工具拦截器桥接</text>
+    <g id="e-l2-l3-tools-label">
+      <rect x="534" y="789" width="75" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="571" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">工作区工具</text>
+    </g>
+    <g id="e-kernel-plugins-label">
+      <rect x="767" y="789" width="87" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="810" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">按需选择插件</text>
     </g>
     <g id="e-l3-l4-agent-label">
       <rect x="147" y="1019" width="75" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-violet-border)" stroke-width="1"/>
@@ -468,37 +468,37 @@
     <g id="grp-l0-header">
       <rect x="48" y="134" width="32" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
       <text x="57" y="147.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">L0</text>
-      <text x="89" y="148" class="group-label">@mico/ai-providers — 零第三方 SDK 多协议 Provider 基座</text>
+      <text x="89" y="148" class="group-label">@mico/ai-providers · 协议适配与流式传输</text>
     </g>
     <g id="grp-l1-header">
       <rect x="48" y="364" width="30" height="20" rx="6" fill="var(--tone-teal-badge-bg)"/>
       <text x="57" y="377.5" class="group-badge" fill="var(--tone-teal-badge-fg)">L1</text>
-      <text x="87" y="378" class="group-label">@mico/agent-core — 无策略代理循环（禁止 Node 内置模块）</text>
+      <text x="87" y="378" class="group-label">@mico/agent-core · 模型步进、工具调度与遥测</text>
     </g>
     <g id="grp-l2-header">
       <rect x="48" y="594" width="32" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
       <text x="57" y="607.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
-      <text x="89" y="608" class="group-label">@mico/coding-agent · 默认会话、工具与提示词</text>
+      <text x="89" y="608" class="group-label">会话入口 · 使用 @mico/agent-runtime 默认配置或直接调用 @mico/coding-agent</text>
     </g>
     <g id="grp-l3-header">
       <rect x="48" y="824" width="32" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="837.5" class="group-badge" fill="var(--tone-violet-badge-fg)">L3</text>
-      <text x="89" y="838" class="group-label">@mico/coding-agent · 工作区配置、历史与扩展</text>
+      <text x="89" y="838" class="group-label">@mico/agent-runtime · 工作区配置、历史与五个能力插件</text>
     </g>
     <g id="grp-l4-header">
       <rect x="48" y="1054" width="32" height="20" rx="6" fill="var(--tone-amber-badge-bg)"/>
       <text x="57" y="1067.5" class="group-badge" fill="var(--tone-amber-badge-fg)">L4</text>
-      <text x="89" y="1068" class="group-label">桌面产品运行时 — CodingAgent 与 Electron 主进程 / 预加载 / 渲染进程</text>
+      <text x="89" y="1068" class="group-label">Electron · 共用运行时、主进程、预加载与渲染进程</text>
     </g>
     <g id="grp-l5-header">
       <rect x="956" y="134" width="32" height="20" rx="6" fill="var(--tone-rose-badge-bg)"/>
       <text x="965" y="147.5" class="group-badge" fill="var(--tone-rose-badge-fg)">L5</text>
-      <text x="997" y="148" class="group-label">正交验证与边界守护轨</text>
+      <text x="997" y="148" class="group-label">验证与契约</text>
     </g>
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 116 处已校验源码路径</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 136 处已校验源码路径</text>
   </g>
 </svg>

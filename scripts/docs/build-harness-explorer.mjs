@@ -1817,7 +1817,7 @@ a:focus-visible,
   margin: 0 2px;
 }
 
-/* Right-Hand Archify Inspector Drawer */
+/* Inspector drawer */
 .inspector {
   width: 384px;
   flex-shrink: 0;

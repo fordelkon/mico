@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1140" width="1240" height="1140" role="img" aria-labelledby="title-02-execution-workflow desc-02-execution-workflow">
-  <title id="title-02-execution-workflow">Turn Lifecycle, Fail-Closed Security Gates &amp; Tool Batching</title>
-  <desc id="desc-02-execution-workflow">Step-by-step execution from turn admission through runModelLoop, truncated-call guard, extension interception, authorization, and real-time journaling.</desc>
+  <title id="title-02-execution-workflow">How a desktop turn reaches a tool and settles</title>
+  <desc id="desc-02-execution-workflow">SessionHost supplies policy and storage. CodingAgent admits the turn, the model loop schedules work and the registry authorizes each call.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -159,8 +159,8 @@
   <g id="diagram-header">
     <rect x="36" y="18" width="109" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">WORKFLOW · 02</text>
-    <text x="157" y="34" class="title">Turn Lifecycle, Fail-Closed Security Gates &amp; Tool Batching</text>
-    <text x="36" y="58" class="subtitle">Step-by-step execution from turn admission through runModelLoop, truncated-call guard, extension interception, authorization, and real-time journaling.</text>
+    <text x="157" y="34" class="title">How a desktop turn reaches a tool and settles</text>
+    <text x="36" y="58" class="subtitle">SessionHost supplies policy and storage. CodingAgent admits the turn, the model loop schedules work and the registry authorizes each call.</text>
     <rect x="36" y="74" width="119" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">Admission &amp; Prep</text>
@@ -190,18 +190,17 @@
       <rect x="83" y="194" width="3.5" height="126" rx="1.75" fill="var(--tone-indigo-stroke)"/>
       <rect x="96" y="196" width="86" height="18" rx="5" fill="var(--tone-indigo-badge-bg)"/>
       <text x="104" y="208.2" class="node-badge" fill="var(--tone-indigo-badge-fg)">1 · Admission</text>
-      <text x="96" y="232.5" class="node-title">Turn Admission &amp; Auto-Compact</text>
-      <text x="96" y="251.5" class="node-subtitle">Reserve budget, rank skills/MCP/memory via Hybrid</text>
-      <text x="96" y="266.0" class="node-subtitle">BM25 &amp; lint/trust gate.</text>
-      <rect x="96" y="275.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="102" y="287.7" class="node-code">previewTurn / hybrid-bm25 / lint+trust</text>
+      <text x="96" y="232.5" class="node-title">Turn admission</text>
+      <text x="96" y="251.5" class="node-subtitle">Check policy and input size before starting a run.</text>
+      <rect x="96" y="261.0" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="273.2" class="node-code">createAgentPolicy / previewTurn / beginTurn</text>
     </g>
     <g id="n-model-loop">
       <rect x="468" y="186" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="469" y="194" width="3.5" height="126" rx="1.75" fill="var(--tone-teal-stroke)"/>
       <rect x="482" y="196" width="88" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="490" y="208.2" class="node-badge" fill="var(--tone-teal-badge-fg)">2 · Core Loop</text>
-      <text x="482" y="232.5" class="node-title">runModelLoop &amp; Retry Guards</text>
+      <text x="482" y="232.5" class="node-title">Model loop and retries</text>
       <text x="482" y="251.5" class="node-subtitle">Enforces maxSteps, transient backoff via ModelStepRetry</text>
       <text x="482" y="266.0" class="node-subtitle">&amp; RepeatedToolFailures.</text>
       <rect x="482" y="275.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
@@ -225,12 +224,11 @@
       <rect x="83" y="432" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
       <rect x="96" y="434" width="99" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="104" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">4 · Fail-Closed</text>
-      <text x="96" y="470.5" class="node-title">ExtensionRunner &amp; ToolInterceptors</text>
-      <text x="96" y="489.5" class="node-subtitle">toToolInterceptors() + cooperative hookTimeoutMs;</text>
-      <text x="96" y="504.0" class="node-subtitle">throw or timeout blocks.</text>
-      <rect x="96" y="513.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="102" y="525.7" class="node-code">toToolInterceptors() / hookTimeoutMs</text>
-      <text x="102" y="538.7" class="node-code">(fail-closed)</text>
+      <text x="96" y="470.5" class="node-title">Extension tool review</text>
+      <text x="96" y="489.5" class="node-subtitle">Review a copy of the input. Hook failures and timeouts</text>
+      <text x="96" y="504.0" class="node-subtitle">block the call.</text>
+      <rect x="96" y="513.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="102" y="525.7" class="node-code">toToolInterceptors / runToolCall</text>
     </g>
     <g id="n-batch-partition">
       <rect x="468" y="424" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -238,30 +236,30 @@
       <rect x="482" y="434" width="82" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="490" y="446.2" class="node-badge" fill="var(--tone-amber-badge-fg)">5 · Batching</text>
       <text x="482" y="470.5" class="node-title">ToolRegistry.executeBatch</text>
-      <text x="482" y="489.5" class="node-subtitle">Re-evaluates isConcurrencySafe after modify; parallel</text>
-      <text x="482" y="504.0" class="node-subtitle">reads, serial writes.</text>
+      <text x="482" y="489.5" class="node-subtitle">Recheck modified inputs. Adjacent safe reads can</text>
+      <text x="482" y="504.0" class="node-subtitle">overlap. Writes run in order.</text>
       <rect x="482" y="513.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="525.7" class="node-code">executeBatch -&gt; partitionResolvedCalls</text>
+      <text x="488" y="525.7" class="node-code">ToolBatchScheduler / isConcurrencySafe</text>
     </g>
     <g id="n-auth-path">
       <rect x="854" y="424" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-rose-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="855" y="432" width="3.5" height="126" rx="1.75" fill="var(--tone-rose-stroke)"/>
-      <rect x="868" y="434" width="106" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
-      <text x="876" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">6 · TOCTOU Gate</text>
-      <text x="868" y="470.5" class="node-title">Path Policy &amp; authorizeTool</text>
-      <text x="868" y="489.5" class="node-subtitle">Path/TOCTOU checks, Lethal Trifecta guard &amp; 60s</text>
-      <text x="868" y="504.0" class="node-subtitle">warm-TTL vs destructive MCP.</text>
+      <rect x="868" y="434" width="82" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
+      <text x="876" y="446.2" class="node-badge" fill="var(--tone-rose-badge-fg)">6 · Approval</text>
+      <text x="868" y="470.5" class="node-title">Authorization and revalidation</text>
+      <text x="868" y="489.5" class="node-subtitle">Recheck file targets after approval. Refresh the MCP</text>
+      <text x="868" y="504.0" class="node-subtitle">catalog for destructive calls.</text>
       <rect x="868" y="513.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="874" y="525.7" class="node-code">authorizeTool / Lethal Trifecta / McpServers</text>
+      <text x="874" y="525.7" class="node-code">authorizeTool / revalidateToolCatalog</text>
     </g>
     <g id="n-mutation-exec">
       <rect x="82" y="662" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="83" y="670" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="96" y="672" width="88" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="104" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">7 · Execution</text>
-      <text x="96" y="708.5" class="node-title">File Queue &amp; Process-Group Bash</text>
-      <text x="96" y="727.5" class="node-subtitle">Per-file canonical write queue + detached Bash tree</text>
-      <text x="96" y="742.0" class="node-subtitle">SIGTERM-&gt;SIGKILL cleanup.</text>
+      <text x="96" y="708.5" class="node-title">Files and shell commands</text>
+      <text x="96" y="727.5" class="node-subtitle">Serialize writes to the same target and stop the process</text>
+      <text x="96" y="742.0" class="node-subtitle">tree on cancellation.</text>
       <rect x="96" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="102" y="763.7" class="node-code">withFileMutationQueue / terminateProcessTree</text>
     </g>
@@ -270,9 +268,9 @@
       <rect x="469" y="670" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="482" y="672" width="90" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="490" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">8 · Settlement</text>
-      <text x="482" y="708.5" class="node-title">Post-Hook &amp; onExecutionSettled</text>
-      <text x="482" y="727.5" class="node-subtitle">onToolResult, log-crusher, CAS ReadToolResult (FTS5/</text>
-      <text x="482" y="742.0" class="node-subtitle">line/regex) &amp; live settle.</text>
+      <text x="482" y="708.5" class="node-title">Results and observations</text>
+      <text x="482" y="727.5" class="node-subtitle">The context plugin shortens large results.</text>
+      <text x="482" y="742.0" class="node-subtitle">ReadToolResult can recover details.</text>
       <rect x="482" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="488" y="763.7" class="node-code">runToolResult / log-crusher / ReadToolResult</text>
     </g>
@@ -281,9 +279,9 @@
       <rect x="855" y="670" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="868" y="672" width="87" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="876" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">9 · Durability</text>
-      <text x="868" y="708.5" class="node-title">ExecutionJournal &amp; Event Log</text>
-      <text x="868" y="727.5" class="node-subtitle">Persists session_nodes, MVCC tool_ledger &amp; CAS</text>
-      <text x="868" y="742.0" class="node-subtitle">artifacts in sessions.db.</text>
+      <text x="868" y="708.5" class="node-title">Journal and recovery</text>
+      <text x="868" y="727.5" class="node-subtitle">Record starts before side effects and settlements before</text>
+      <text x="868" y="742.0" class="node-subtitle">publishing results.</text>
       <rect x="868" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="874" y="763.7" class="node-code">ExecutionJournal / tool_ledger / CasBlobStore</text>
     </g>
@@ -296,16 +294,16 @@
       <text x="96" y="965.5" class="node-subtitle">getSteering snapshots mid-turn user guidance; commits</text>
       <text x="96" y="980.0" class="node-subtitle">once at step admission.</text>
       <rect x="96" y="989.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="102" y="1001.7" class="node-code">getSteering() -&gt; { texts, apply() }</text>
+      <text x="102" y="1001.7" class="node-code">getSteering / apply</text>
     </g>
     <g id="n-prepare-next">
       <rect x="468" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="469" y="908" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="482" y="910" width="88" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="490" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">11 · Next Step</text>
-      <text x="482" y="946.5" class="node-title">prepareNextStep &amp; Mid-Compact</text>
-      <text x="482" y="965.5" class="node-subtitle">Extensions, FoldContext overlays, Stage-3 snip &amp;</text>
-      <text x="482" y="980.0" class="node-subtitle">mid-step compaction.</text>
+      <text x="482" y="946.5" class="node-title">Prepare the next step</text>
+      <text x="482" y="965.5" class="node-subtitle">Apply extensions and folds, check the budget and</text>
+      <text x="482" y="980.0" class="node-subtitle">compact if eligible.</text>
       <rect x="482" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="488" y="1001.7" class="node-code">prepareNextStep / FoldContext /</text>
       <text x="488" y="1014.7" class="node-code">runAfterModelStep</text>
@@ -358,27 +356,27 @@
     <g id="grp-stage-1-header">
       <rect x="76" y="152" width="68" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
       <text x="85" y="165.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">STEP 1–3</text>
-      <text x="153" y="166" class="group-label">Stage 1 · Turn Admission, Model Step Loop &amp; Output Truncation Guard</text>
+      <text x="153" y="166" class="group-label">Runtime admission and model loop · @mico/agent-runtime and @mico/agent-core</text>
     </g>
     <g id="grp-stage-2-header">
       <rect x="76" y="390" width="78" height="20" rx="6" fill="var(--tone-rose-badge-bg)"/>
       <text x="85" y="403.5" class="group-badge" fill="var(--tone-rose-badge-fg)">GATES 4–6</text>
-      <text x="163" y="404" class="group-label">Stage 2 · Fail-Closed Extension Gate, Concurrency Batching &amp; Path Authorization</text>
+      <text x="163" y="404" class="group-label">Interception and policy · Kernel execution primitives and @mico/plugin-governance</text>
     </g>
     <g id="grp-stage-3-header">
       <rect x="76" y="628" width="71" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
       <text x="85" y="641.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">EXEC 7–9</text>
-      <text x="156" y="642" class="group-label">Stage 3 · Serialized Mutation / Process-Group Bash &amp; Real-Time Settlement</text>
+      <text x="156" y="642" class="group-label">Workspace execution, observation recovery and desktop journal</text>
     </g>
     <g id="grp-stage-4-header">
       <rect x="76" y="866" width="79" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="85" y="879.5" class="group-badge" fill="var(--tone-violet-badge-fg)">LOOP 10–12</text>
-      <text x="164" y="880" class="group-label">Stage 4 · Steering Commit, Next-Step Preparation &amp; Follow-Up Closure</text>
+      <text x="164" y="880" class="group-label">Steering, preparation of the next step and follow-up delivery</text>
     </g>
   </g>
   <g id="diagram-footer">
     <line x1="36" y1="1106" x2="1204" y2="1106" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1127" class="footer-text">Mico Harness Architecture · Grounded in Mico workspace source</text>
-    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 61 verified source files</text>
+    <text x="1204" y="1127" text-anchor="end" class="footer-text">12 components · 75 verified source files</text>
   </g>
 </svg>

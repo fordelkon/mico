@@ -6,8 +6,8 @@
     "zh": "Mico · 接入会话宿主"
   },
   "subtitle": {
-    "en": "Choose a session setup on the left. Follow each row through the runtime to its verification boundary.",
-    "zh": "从左侧选择会话配置，沿各行查看执行路径和验证位置。"
+    "en": "Follow a row from session setup to verification. The kernel accepts optional plugins. Desktop and headless hosts share the assembled runtime.",
+    "zh": "沿每一行从会话入口追踪到验证。内核支持按需选择插件，桌面和无头宿主共用完整运行时。"
   },
   "direction": "LR",
   "canvas": {
@@ -101,27 +101,32 @@
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "Provider",
-        "zh": "模型服务"
+        "en": "Kernel",
+        "zh": "独立内核"
       },
       "title": {
-        "en": "Select a provider",
-        "zh": "选择模型服务"
+        "en": "Open a kernel session",
+        "zh": "创建内核会话"
       },
       "subtitle": {
-        "en": "Inject a configured provider into a session.",
-        "zh": "把配置好的模型服务传入会话。"
+        "en": "Give @mico/coding-agent a provider and the plugins you need.",
+        "zh": "向 @mico/coding-agent 传入模型服务和所需的插件。"
       },
-      "code": "createChatProvider",
+      "code": "createSession",
       "sources": [
         "packages/ai-providers/src/create-provider.ts",
-        "packages/ai-providers/src/provider-registry.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts"
+        "packages/coding-agent/src/kernel/session.ts",
+        "packages/coding-agent/src/kernel/types.ts",
+        "packages/coding-agent/src/kernel/tools.ts"
       ],
-      "symbols": ["createChatProvider"],
+      "symbols": ["createChatProvider", "createSession", "CoreToolPreset"],
       "invariants": {
-        "en": ["The stream must end with a provider finish event."],
-        "zh": ["响应流必须提供结束事件。"]
+        "en": [
+          "createSession accepts a provider or resolver. The default store is in memory. Use tools.preset = \"readonly\" to offer Read, Glob and Grep in a workspace."
+        ],
+        "zh": [
+          "createSession 接受模型服务或解析函数，默认使用内存存储。将 tools.preset 设为 \"readonly\" 可在工作区提供 Read、Glob 和 Grep。"
+        ]
       },
       "x": 52,
       "y": 172,
@@ -138,18 +143,18 @@
         "zh": "L2"
       },
       "title": {
-        "en": "Minimal session",
-        "zh": "最小会话"
+        "en": "Open a default headless session",
+        "zh": "打开默认无头会话"
       },
       "subtitle": {
-        "en": "Pass provider and cwd, then call prompt() on the session.",
-        "zh": "传入 provider 和 cwd，再调用会话的 prompt()。"
+        "en": "Pass provider and cwd to @mico/agent-runtime. Call prompt() on the returned session.",
+        "zh": "向 @mico/agent-runtime 传入 provider 和 cwd。对返回的会话调用 prompt()。"
       },
       "code": "createAgentSession",
       "sources": [
-        "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/agent-session.ts",
-        "packages/coding-agent/src/runtime/coding-agent.ts"
+        "packages/agent-runtime/src/presets/create-agent-session.ts",
+        "packages/agent-runtime/src/runtime/agent-session.ts",
+        "packages/agent-runtime/src/runtime/coding-agent.ts"
       ],
       "symbols": ["createAgentSession", "openAgentSession", "CodingAgent"],
       "invariants": {
@@ -175,23 +180,27 @@
         "zh": "L3"
       },
       "title": {
-        "en": "Workspace session",
-        "zh": "工作区会话"
+        "en": "Configure a workspace session",
+        "zh": "配置工作区会话"
       },
       "subtitle": {
-        "en": "Configure tools, policy, context, storage and limits.",
-        "zh": "配置 tools、policy、context、storage 和 limits。"
+        "en": "Use the same factory with explicit tools, guidance, skills and storage.",
+        "zh": "使用同一工厂，显式配置工具、项目指引、技能与存储。"
       },
-      "code": "SessionOptions",
+      "code": "createAgentSession / SessionOptions",
       "sources": [
-        "packages/coding-agent/src/presets/session-options.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/workspace-tools.ts"
+        "packages/agent-runtime/src/presets/session-options.ts",
+        "packages/agent-runtime/src/presets/create-agent-session.ts",
+        "packages/agent-runtime/src/runtime/workspace-tools.ts"
       ],
       "symbols": ["SessionOptions", "createAgentSession"],
       "invariants": {
-        "en": ["Set storage.sessionFile to save the session tree as JSONL."],
-        "zh": ["按需设置 storage.sessionFile，以 JSONL 格式保存会话树。"]
+        "en": [
+          "Use tools.profile = \"read-only\" for built-in Read, Glob and Grep. Set storage.sessionFile to save the tree as JSONL."
+        ],
+        "zh": [
+          "将 tools.profile 设为 \"read-only\" 可选择 Read、Glob、Grep 内置工具。设置 storage.sessionFile 后将会话树保存为 JSONL。"
+        ]
       },
       "x": 52,
       "y": 504,
@@ -208,20 +217,22 @@
         "zh": "L4"
       },
       "title": {
-        "en": "Desktop turn",
-        "zh": "桌面回合"
+        "en": "Handle a desktop turn",
+        "zh": "处理桌面回合"
       },
       "subtitle": {
-        "en": "Pass the window owner and the validated request into the agent.",
-        "zh": "将窗口归属和已校验的请求交给智能体。"
+        "en": "Electron main validates the request and supplies the window owner, policy and store.",
+        "zh": "Electron 主进程校验请求，提供所属窗口、策略与存储。"
       },
-      "code": "SessionHost",
+      "code": "SessionHost / CodingAgent",
       "sources": [
         "src/main/ai/session/session-host.ts",
         "src/main/ipc/handlers/chat.ts",
-        "src/main/ipc/define-channel.ts"
+        "src/main/ipc/define-channel.ts",
+        "src/main/ai/session/agent-policy.ts",
+        "packages/agent-runtime/src/runtime/coding-agent.ts"
       ],
-      "symbols": ["SessionHost"],
+      "symbols": ["SessionHost", "CodingAgent", "createAgentPolicy"],
       "invariants": {
         "en": ["The requesting window owns approval decisions."],
         "zh": ["发起请求的窗口持有审批权。"]
@@ -245,22 +256,64 @@
         "zh": "评测夹具"
       },
       "subtitle": {
-        "en": "Isolate the workspace and script a model response.",
-        "zh": "隔离工作区并编排模型响应。"
+        "en": "Use a trusted fixture from @mico/agent-runtime/testing or @mico/eval.",
+        "zh": "使用 @mico/agent-runtime/testing 或 @mico/eval 提供的受控测试夹具。"
       },
       "code": "createTestHarness",
-      "sources": ["packages/coding-agent/src/testing.ts", "packages/eval/src/index.ts"],
+      "sources": ["packages/agent-runtime/src/testing.ts", "packages/eval/src/index.ts"],
       "symbols": ["createTestHarness"],
       "invariants": {
         "en": [
-          "Import createTestHarness from @mico/coding-agent/testing or @mico/eval. Call cleanup() to dispose of the session and remove the temporary files."
+          "@mico/eval re-exports createTestHarness from @mico/agent-runtime/testing. Call cleanup() to dispose of the session and remove temporary files."
         ],
         "zh": [
-          "从 @mico/coding-agent/testing 或 @mico/eval 导入 createTestHarness。调用 cleanup() 释放会话并删除临时文件。"
+          "@mico/eval 从 @mico/agent-runtime/testing 重新导出 createTestHarness。调用 cleanup() 释放会话并删除临时文件。"
         ]
       },
       "x": 52,
       "y": 836,
+      "w": 336,
+      "h": 148
+    },
+    {
+      "id": "n-plugin-policy",
+      "group": "grp-phase-b",
+      "role": "roadmap",
+      "tone": "amber",
+      "badge": {
+        "en": "Plugins",
+        "zh": "插件"
+      },
+      "title": {
+        "en": "Check the host policy",
+        "zh": "检查宿主策略"
+      },
+      "subtitle": {
+        "en": "The kernel checks host policy and restrictions from the selected plugins.",
+        "zh": "内核应用宿主策略和所选插件施加的限制。"
+      },
+      "code": "KernelToolRegistry / PolicyGate",
+      "sources": [
+        "packages/coding-agent/src/kernel/tools.ts",
+        "packages/coding-agent/src/kernel/plugin.ts",
+        "packages/coding-agent/src/kernel/policy.ts",
+        "packages/plugin-governance/src/plugin.ts",
+        "packages/plugin-code-mode/src/plugin.ts",
+        "packages/plugin-context/src/plugin.ts",
+        "packages/plugin-knowledge/src/plugin.ts",
+        "packages/plugin-subagents/src/plugin.ts"
+      ],
+      "symbols": ["KernelToolRegistry", "composePolicyGate", "PluginHost"],
+      "invariants": {
+        "en": [
+          "Governance, Code Mode, context, knowledge and subagents each expose an AgentPlugin factory. A plugin cannot override a host denial."
+        ],
+        "zh": [
+          "治理、Code Mode、上下文、知识、子代理各自提供 AgentPlugin 工厂。插件无法覆盖宿主的拒绝决定。"
+        ]
+      },
+      "x": 452,
+      "y": 172,
       "w": 336,
       "h": 148
     },
@@ -278,13 +331,14 @@
         "zh": "检查授权"
       },
       "subtitle": {
-        "en": "The registry prepares a call before applying permission policy.",
-        "zh": "注册表准备工具调用，再应用权限策略。"
+        "en": "The governance plugin checks each prepared call. Approval requests are denied by default.",
+        "zh": "治理插件检查准备好的调用。默认拒绝需要审批的请求。"
       },
       "code": "authorizeTool",
       "sources": [
-        "packages/coding-agent/src/tools/registry.ts",
-        "packages/coding-agent/src/governance/policy/evaluator.ts"
+        "packages/plugin-governance/src/tools/registry.ts",
+        "packages/plugin-governance/src/policy/evaluator.ts",
+        "packages/agent-runtime/src/presets/create-agent-session.ts"
       ],
       "symbols": ["authorizeTool"],
       "invariants": {
@@ -292,9 +346,9 @@
         "zh": ["被拒绝的操作不产生执行启动记录。"]
       },
       "x": 452,
-      "y": 172,
+      "y": 338,
       "w": 336,
-      "h": 186
+      "h": 148
     },
     {
       "id": "n-history",
@@ -316,8 +370,8 @@
       "code": "SessionTree",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/src/session/memory-session-store.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts"
+        "packages/agent-runtime/src/session/memory-session-store.ts",
+        "packages/agent-runtime/src/presets/create-agent-session.ts"
       ],
       "symbols": ["SessionTree"],
       "invariants": {
@@ -325,15 +379,15 @@
         "zh": ["切换分支会改变重放前缀。"]
       },
       "x": 452,
-      "y": 382,
+      "y": 504,
       "w": 336,
-      "h": 186
+      "h": 148
     },
     {
       "id": "n-journal",
       "group": "grp-phase-b",
       "role": "harness",
-      "tone": "emerald",
+      "tone": "amber",
       "badge": {
         "en": "Journal",
         "zh": "日志"
@@ -358,9 +412,9 @@
         "zh": ["最终工具结果须先持久化再发布。"]
       },
       "x": 452,
-      "y": 592,
+      "y": 670,
       "w": 336,
-      "h": 186
+      "h": 148
     },
     {
       "id": "n-trials",
@@ -381,9 +435,9 @@
       },
       "code": "createAgentSession",
       "sources": [
-        "packages/coding-agent/src/testing.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/agent-session.ts"
+        "packages/agent-runtime/src/testing.ts",
+        "packages/agent-runtime/src/presets/create-agent-session.ts",
+        "packages/agent-runtime/src/runtime/agent-session.ts"
       ],
       "symbols": ["createTestHarness", "createAgentSession", "openAgentSession"],
       "invariants": {
@@ -391,9 +445,45 @@
         "zh": ["自动批准仅用于受控夹具。"]
       },
       "x": 452,
-      "y": 802,
+      "y": 836,
       "w": 336,
-      "h": 186
+      "h": 148
+    },
+    {
+      "id": "n-kernel-test",
+      "group": "grp-phase-c",
+      "role": "extension",
+      "tone": "violet",
+      "badge": {
+        "en": "Kernel test",
+        "zh": "内核测试"
+      },
+      "title": {
+        "en": "Test a plugin in isolation",
+        "zh": "独立验证插件"
+      },
+      "subtitle": {
+        "en": "Use @mico/coding-agent/testing with a scripted provider and a temporary workspace.",
+        "zh": "通过 @mico/coding-agent/testing 在临时工作区中使用预设模型响应。"
+      },
+      "code": "createKernelTestHarness",
+      "sources": [
+        "packages/coding-agent/src/testing.ts",
+        "packages/coding-agent/src/kernel/session.ts"
+      ],
+      "symbols": ["createKernelTestHarness", "createSession"],
+      "invariants": {
+        "en": [
+          "The helper defaults to automatic approval for trusted fixtures. Set policy explicitly to test a refusal. Finish with cleanup()."
+        ],
+        "zh": [
+          "助手默认自动批准，仅用于可信夹具。测试拒绝路径时需显式设置 policy。结束时调用 cleanup()。"
+        ]
+      },
+      "x": 852,
+      "y": 172,
+      "w": 336,
+      "h": 148
     },
     {
       "id": "n-tools",
@@ -415,8 +505,8 @@
       "code": "prepareToolBatch",
       "sources": [
         "packages/agent-core/src/loop/tool-batch.ts",
-        "packages/coding-agent/src/governance/policy/evaluator.ts",
-        "packages/coding-agent/src/tools/registry.ts"
+        "packages/plugin-governance/src/policy/evaluator.ts",
+        "packages/plugin-governance/src/tools/registry.ts"
       ],
       "symbols": ["prepareToolBatch"],
       "invariants": {
@@ -424,9 +514,9 @@
         "zh": ["没有启动记录的工具也可能有错误结果。"]
       },
       "x": 852,
-      "y": 172,
+      "y": 338,
       "w": 336,
-      "h": 186
+      "h": 148
     },
     {
       "id": "n-replay",
@@ -448,7 +538,8 @@
       "code": "SessionTree",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/models/SessionTree.tla"
+        "packages/coding-agent/models/SessionTree.tla",
+        "packages/coding-agent/src/session/jsonl-session-store.ts"
       ],
       "symbols": ["SessionTree"],
       "invariants": {
@@ -456,9 +547,9 @@
         "zh": ["JSONL 解析需要在有限状态模型之外单独验证。"]
       },
       "x": 852,
-      "y": 382,
+      "y": 504,
       "w": 336,
-      "h": 186
+      "h": 148
     },
     {
       "id": "n-recovery",
@@ -489,9 +580,9 @@
         "zh": ["先核对外部状态，再决定如何继续。"]
       },
       "x": 852,
-      "y": 592,
+      "y": 670,
       "w": 336,
-      "h": 186
+      "h": 148
     },
     {
       "id": "n-evidence",
@@ -522,12 +613,21 @@
         "zh": ["省略套件名会选中收费基线。"]
       },
       "x": 852,
-      "y": 802,
+      "y": 836,
       "w": 336,
-      "h": 186
+      "h": 148
     }
   ],
   "edges": [
+    {
+      "id": "e-kernel-policy",
+      "from": "n-provider",
+      "to": "n-plugin-policy",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "solid",
+      "tone": "emerald"
+    },
     {
       "id": "e1-l2-vfs",
       "from": "n-l2",
@@ -535,8 +635,7 @@
       "fromSide": "right",
       "toSide": "left",
       "style": "solid",
-      "tone": "emerald",
-      "waypoints": [[420, 412], [420, 265]]
+      "tone": "emerald"
     },
     {
       "id": "e2-l3-tree",
@@ -545,8 +644,7 @@
       "fromSide": "right",
       "toSide": "left",
       "style": "solid",
-      "tone": "emerald",
-      "waypoints": [[420, 578], [420, 475]]
+      "tone": "emerald"
     },
     {
       "id": "e3-l4-tel",
@@ -555,8 +653,7 @@
       "fromSide": "right",
       "toSide": "left",
       "style": "solid",
-      "tone": "emerald",
-      "waypoints": [[420, 744], [420, 685]]
+      "tone": "emerald"
     },
     {
       "id": "e4-l5-sub",
@@ -565,8 +662,16 @@
       "fromSide": "right",
       "toSide": "left",
       "style": "dashed",
-      "tone": "emerald",
-      "waypoints": [[420, 910], [420, 895]]
+      "tone": "emerald"
+    },
+    {
+      "id": "e-kernel-test",
+      "from": "n-plugin-policy",
+      "to": "n-kernel-test",
+      "fromSide": "right",
+      "toSide": "left",
+      "style": "dashed",
+      "tone": "amber"
     },
     {
       "id": "e5-vfs-wt",
