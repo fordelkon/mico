@@ -9,7 +9,7 @@
     "parentHref": "mico-architecture.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
+      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
     },
     "views": [
       {
@@ -38,7 +38,7 @@
         "id": "stream",
         "label": "流式契约",
         "focus": ["chat", "finish", "collect"],
-        "note": "适配器把原生事件转换为流式片段。核心接收回复前，包装层会检查结束信号。"
+        "note": "适配器随事件到达逐步输出片段。流结束时，包装层检查是否收到 provider-finish。"
       }
     ],
     "legend": {
@@ -61,51 +61,59 @@
   "components": [
     {
       "id": "models",
+      "icon": "cache",
       "type": "external",
       "label": "桌面模型管理",
       "sublabel": "Models · ProviderCache",
       "tag": "src/main/ai",
-      "explanation": "桌面宿主查找已配置的模型，全部配置匹配时复用服务实例。列出模型是独立操作。",
+      "explanation": "会话使用已保存的模型或全局选择。只有完整配置匹配时，ProviderCache 才会复用现有服务实例。模型发现单独运行。",
       "sources": [
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 225,
-          "end_line": 234
+          "line": 416,
+          "end_line": 420
         },
         {
           "path": "src/main/ai/models/provider-cache.ts",
           "line": 25,
-          "end_line": 40
+          "end_line": 41
         },
         {
           "path": "src/main/ai/models/models.ts",
           "line": 268,
-          "end_line": 274
+          "end_line": 278
         }
       ]
     },
     {
       "id": "discovery",
+      "icon": "search",
       "type": "backend",
       "label": "模型发现",
       "sublabel": "discoverModels",
       "tag": "GET models 或 api/tags",
-      "explanation": "描述符提供地址、请求头和解析器。发现流程通过 safeProviderFetch 发起请求，跳过无效或重复的 ID，仅保留每个 ID 的首条记录。带密钥的 Anthropic 请求收到 401 时，可改用 Bearer 认证重试一次。",
+      "explanation": "描述符提供地址、请求头和解析器。模型发现按非空 ID 去重，保留首条记录。带密钥的 Anthropic 请求收到 401 时，可改用 Bearer 认证重试一次。",
       "sources": [
         {
           "path": "packages/ai-providers/src/discovery.ts",
-          "line": 30,
-          "end_line": 51
+          "line": 38,
+          "end_line": 59
+        },
+        {
+          "path": "packages/ai-providers/src/discovery.ts",
+          "line": 13,
+          "end_line": 26
         },
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 302,
-          "end_line": 305
+          "line": 314,
+          "end_line": 330
         }
       ]
     },
     {
       "id": "registry",
+      "icon": "gateway",
       "type": "backend",
       "label": "协议注册表",
       "sublabel": "providerDescriptors",
@@ -114,8 +122,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 259,
-          "end_line": 327
+          "line": 232,
+          "end_line": 246
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 281,
+          "end_line": 350
         }
       ]
     },
@@ -125,62 +138,69 @@
       "label": "服务实例工厂",
       "sublabel": "createChatProvider",
       "tag": "create-provider.ts",
-      "explanation": "选中的描述符使用包装后的 fetch 创建适配器。工厂公开服务商和模型标识，并包装 stream 方法。",
+      "explanation": "createChatProvider 为选中的适配器提供包装后的 fetch。每次调用 stream 时，工厂根据模型配置补全请求中缺少的选项，再把请求交给适配器。",
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 27,
-          "end_line": 50
+          "end_line": 52
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 65,
+          "end_line": 95
         }
       ]
     },
     {
       "id": "step",
+      "icon": "ai",
       "type": "external",
       "label": "模型步骤",
       "sublabel": "ModelStepRetry",
       "tag": "@mico/agent-core",
-      "explanation": "调用方提供准备好的消息与工具定义。只有首个片段到达前发生且符合条件的错误，才可在剩余预算内重试。",
+      "explanation": "模型循环每步只准备一次请求。只有在首个片段到达前发生暂时性故障且还有重试额度时，ModelStepRetry 才能重试。",
       "sources": [
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 98,
-          "end_line": 104
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 436,
+          "end_line": 453
         },
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 143,
-          "end_line": 170
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 100,
+          "end_line": 109
         },
         {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 93,
-          "end_line": 106
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 190,
+          "end_line": 217
         }
       ]
     },
     {
       "id": "replay",
+      "icon": "filter",
       "type": "backend",
       "label": "规范化历史",
       "sublabel": "transformMessages",
       "tag": "ChatProvider.stream",
-      "explanation": "每次流式调用只规范化一次历史。保留匹配的推理与续传信息，重映射成对的工具 ID，丢弃未配对的结果，并为缺失结果的调用补上错误记录。调用方保留原始历史。",
+      "explanation": "每次流式调用都会复制历史，保留匹配的推理与续传信息，并重映射成对的工具 ID。没有对应调用的结果会被丢弃，缺少结果的调用会补上一条错误记录。",
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 52,
-          "end_line": 59
+          "end_line": 64
         },
         {
           "path": "packages/ai-providers/src/replay/transform-messages.ts",
-          "line": 87,
-          "end_line": 122
+          "line": 95,
+          "end_line": 154
         },
         {
           "path": "packages/ai-providers/src/replay/transform-messages.ts",
-          "line": 183,
-          "end_line": 239
+          "line": 177,
+          "end_line": 247
         }
       ]
     },
@@ -195,17 +215,17 @@
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
           "line": 256,
-          "end_line": 280
+          "end_line": 265
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 309,
-          "end_line": 334
+          "line": 297,
+          "end_line": 318
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 463,
-          "end_line": 481
+          "line": 490,
+          "end_line": 509
         }
       ]
     },
@@ -219,18 +239,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 328,
-          "end_line": 346
+          "line": 320,
+          "end_line": 353
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 467
+          "line": 400,
+          "end_line": 427
         },
         {
-          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
-          "line": 155,
-          "end_line": 177
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 436,
+          "end_line": 475
         }
       ],
       "drilldowns": [
@@ -251,18 +271,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 495,
-          "end_line": 506
+          "line": 618,
+          "end_line": 623
         },
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 657,
-          "end_line": 674
+          "line": 654,
+          "end_line": 689
         },
         {
-          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
-          "line": 358,
-          "end_line": 381
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 703,
+          "end_line": 730
         }
       ]
     },
@@ -276,13 +296,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 180,
-          "end_line": 220
+          "line": 203,
+          "end_line": 231
         },
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 242,
-          "end_line": 287
+          "line": 240,
+          "end_line": 265
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 288,
+          "end_line": 295
         }
       ]
     },
@@ -292,42 +317,48 @@
       "label": "检查结束信号",
       "sublabel": "withProviderFinish",
       "tag": "ProviderStreamPart",
-      "explanation": "逐个转发收到的片段。适配器结束时若未发出 provider-finish，则抛出 incomplete_stream。结束事件可携带结束原因、用量和续传信息。",
+      "explanation": "ProviderStreamPart 包括 @mico/protocol 定义的增量片段和 provider-finish 记录。包装层立即转发每个片段，若流结束时仍未收到结束记录，则抛出 incomplete_stream。",
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         },
         {
-          "path": "packages/ai-providers/src/contracts.ts",
-          "line": 61,
-          "end_line": 66
+          "path": "packages/ai-providers/src/provider/contracts.ts",
+          "line": 44,
+          "end_line": 56
+        },
+        {
+          "path": "packages/protocol/src/types/stream.ts",
+          "line": 4,
+          "end_line": 28
         }
       ]
     },
     {
       "id": "collect",
+      "icon": "bot",
       "type": "external",
       "label": "汇总单次回复",
       "sublabel": "readAssistantStream",
       "tag": "@mico/agent-core",
-      "explanation": "核心收集回复文本、推理内容和工具请求。工具输入错误会转为校验结果。执行循环决定派发哪些调用。",
+      "explanation": "代理核心汇总文本、推理和工具请求，并将无效参数转为校验结果。模型循环先记录该步骤，再派发符合条件的调用。",
       "sources": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 118,
-          "end_line": 142
+          "line": 147,
+          "end_line": 176
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 184,
-          "end_line": 229
+          "line": 178,
+          "end_line": 221
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 447,
-          "end_line": 470
+          "line": 462,
+          "end_line": 494
         }
       ],
       "drilldowns": [
@@ -348,13 +379,18 @@
       "citations": [
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 225,
+          "line": 232,
           "end_line": 234
         },
         {
+          "path": "src/main/ai/models/models.ts",
+          "line": 268,
+          "end_line": 275
+        },
+        {
           "path": "packages/ai-providers/src/discovery.ts",
-          "line": 30,
-          "end_line": 51
+          "line": 38,
+          "end_line": 46
         }
       ]
     },
@@ -366,14 +402,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/models/provider-cache.ts",
-          "line": 25,
-          "end_line": 40
+          "path": "src/main/ai/models/models.ts",
+          "line": 233,
+          "end_line": 234
         },
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 232,
-          "end_line": 234
+          "line": 416,
+          "end_line": 420
+        },
+        {
+          "path": "src/main/ai/models/provider-cache.ts",
+          "line": 25,
+          "end_line": 35
         }
       ]
     },
@@ -386,13 +427,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/discovery.ts",
-          "line": 30,
-          "end_line": 51
+          "line": 43,
+          "end_line": 56
         },
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 259,
-          "end_line": 327
+          "line": 257,
+          "end_line": 265
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 317,
+          "end_line": 330
         }
       ]
     },
@@ -407,6 +453,11 @@
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 34,
           "end_line": 38
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 248,
+          "end_line": 266
         }
       ]
     },
@@ -419,13 +470,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 27,
-          "end_line": 50
+          "line": 43,
+          "end_line": 58
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 91,
+          "end_line": 95
         }
       ]
     },
@@ -437,13 +488,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 98
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 100,
+          "end_line": 107
+        },
+        {
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 145,
+          "end_line": 151
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 52,
-          "end_line": 58
+          "end_line": 64
         }
       ]
     },
@@ -454,13 +511,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 291,
+          "end_line": 296
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 256,
-          "end_line": 280
+          "line": 283,
+          "end_line": 310
         }
       ]
     },
@@ -472,13 +534,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 256,
-          "end_line": 280
+          "line": 411,
+          "end_line": 413
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-responses.ts",
+          "line": 476,
+          "end_line": 509
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -490,13 +557,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 328,
-          "end_line": 346
+          "line": 320,
+          "end_line": 344
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 263,
+          "end_line": 283
         }
       ]
     },
@@ -509,13 +581,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 328,
-          "end_line": 346
+          "line": 400,
+          "end_line": 410
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 474,
+          "end_line": 483
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -526,13 +603,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
         },
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 495,
-          "end_line": 506
+          "line": 507,
+          "end_line": 529
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 323,
+          "end_line": 341
         }
       ]
     },
@@ -544,13 +626,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 495,
-          "end_line": 506
+          "line": 574,
+          "end_line": 589
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 703,
+          "end_line": 730
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -561,13 +648,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 347,
+          "end_line": 349
         },
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 180,
-          "end_line": 220
+          "line": 203,
+          "end_line": 211
         }
       ]
     },
@@ -579,13 +671,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 180,
-          "end_line": 220
+          "line": 240,
+          "end_line": 245
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 291,
+          "end_line": 295
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -598,13 +695,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 94,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 103,
-          "end_line": 128
+          "line": 112,
+          "end_line": 125
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 134,
+          "end_line": 146
         }
       ]
     }
@@ -631,7 +733,7 @@
       "title": "返回模型步骤结果",
       "items": [
         "适配器逐步输出文本、推理内容和工具输入。结束事件提供结束原因及可用的用量数据。",
-        "代理核心汇总回复，编程代理负责权限检查与执行。"
+        "代理核心汇总回复。桌面端的 @mico/agent-runtime 使用 @mico/plugin-governance 提供的工具注册表。"
       ]
     }
   ]

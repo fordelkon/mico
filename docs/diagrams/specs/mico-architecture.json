@@ -30,12 +30,12 @@
         "id": "execution",
         "label": "Model and tools",
         "focus": ["desktop_host", "coding_agent", "agent_core", "ai_providers", "host_services"],
-        "note": "Desktop and headless turns share CodingAgent. Open its map to compare the stores and approval policies."
+        "note": "SessionHost supplies SQLite and approvals. The runtime combines five plugins with shared kernel tools and the model loop."
       }
     ],
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
+      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
     },
     "legend": {
       "entries": {
@@ -70,8 +70,8 @@
       "sources": [
         {
           "path": "src/renderer/App.tsx",
-          "line": 379,
-          "end_line": 383
+          "line": 446,
+          "end_line": 456
         },
         {
           "path": "packages/ui/src/index.ts",
@@ -92,18 +92,18 @@
       "sources": [
         {
           "path": "src/renderer/App.tsx",
-          "line": 79,
-          "end_line": 88
+          "line": 97,
+          "end_line": 106
         },
         {
           "path": "src/renderer/App.tsx",
-          "line": 291,
-          "end_line": 335
+          "line": 345,
+          "end_line": 393
         },
         {
           "path": "src/renderer/main.tsx",
-          "line": 33,
-          "end_line": 36
+          "line": 38,
+          "end_line": 41
         }
       ]
     },
@@ -119,20 +119,21 @@
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 215
+          "line": 235,
+          "end_line": 245
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 320,
-          "end_line": 325
+          "line": 372,
+          "end_line": 377
         },
         {
           "path": "src/renderer/api/desktop-client.ts",
           "line": 13,
           "end_line": 30
         }
-      ]
+      ],
+      "icon": "messagebus"
     },
     {
       "id": "arch_lint",
@@ -142,24 +143,25 @@
       "tag": "scripts/lint",
       "pos": [50, 236],
       "size": [276, 72],
-      "explanation": "Lint enforces the six-package dependency graph. Only the renderer API gateway can access window.api in production renderer code.",
+      "explanation": "Lint checks package imports and restricts the runtime to the desktop modules that compose it. Plugins cannot import sibling plugins or the assembled runtime.",
       "sources": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 16,
-          "end_line": 26
+          "line": 22,
+          "end_line": 66
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 443,
-          "end_line": 447
+          "line": 268,
+          "end_line": 273
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 464,
-          "end_line": 477
+          "line": 557,
+          "end_line": 587
         }
-      ]
+      ],
+      "icon": "filter"
     },
     {
       "id": "shared_contracts",
@@ -173,20 +175,21 @@
       "sources": [
         {
           "path": "src/shared/IpcChannel.ts",
-          "line": 67,
-          "end_line": 74
+          "line": 69,
+          "end_line": 76
         },
         {
           "path": "src/shared/ipc/contracts.ts",
-          "line": 288,
-          "end_line": 299
+          "line": 293,
+          "end_line": 304
         },
         {
           "path": "src/preload/desktop-api.ts",
           "line": 1,
           "end_line": 2
         }
-      ]
+      ],
+      "icon": "doc"
     },
     {
       "id": "preload_bridge",
@@ -200,20 +203,21 @@
       "sources": [
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 71,
-          "end_line": 101
+          "line": 87,
+          "end_line": 122
         },
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 113,
-          "end_line": 136
+          "line": 146,
+          "end_line": 169
         },
         {
           "path": "src/preload/index.ts",
           "line": 5,
           "end_line": 9
         }
-      ]
+      ],
+      "icon": "gateway"
     },
     {
       "id": "desktop_shell",
@@ -227,45 +231,46 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 172,
-          "end_line": 187
+          "line": 173,
+          "end_line": 188
         },
         {
           "path": "src/main/main.ts",
-          "line": 228,
-          "end_line": 235
+          "line": 233,
+          "end_line": 240
         },
         {
           "path": "src/main/main.ts",
-          "line": 359,
-          "end_line": 379
+          "line": 364,
+          "end_line": 384
         }
-      ]
+      ],
+      "icon": "frontend"
     },
     {
       "id": "desktop_host",
       "type": "backend",
       "label": "Session host",
-      "sublabel": "SessionHost · Grants · Agents",
+      "sublabel": "SessionHost · Turn policy",
       "tag": "src/main/ai/session",
       "pos": [446, 420],
       "size": [276, 72],
-      "explanation": "SessionHost injects a SQLite runtime and a window approval callback. It also coordinates stored grants and subagent updates.",
+      "explanation": "SessionHost binds a turn to the desktop store and the requesting window. createAgentPolicy selects tools, worker limits and approval rules. Unattended reports cannot request interactive approval.",
       "sources": [
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 358,
-          "end_line": 381
+          "line": 489,
+          "end_line": 495
         },
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 435,
-          "end_line": 456
+          "line": 592,
+          "end_line": 625
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 697,
-          "end_line": 719
+          "path": "src/main/ai/session/agent-policy.ts",
+          "line": 171,
+          "end_line": 202
         }
       ],
       "drilldowns": [
@@ -274,7 +279,8 @@
           "label": "Trace a request",
           "diagram_type": "workflow"
         }
-      ]
+      ],
+      "icon": "server"
     },
     {
       "id": "ipc_gate",
@@ -302,7 +308,8 @@
           "line": 149,
           "end_line": 179
         }
-      ]
+      ],
+      "icon": "lock"
     },
     {
       "id": "session_store",
@@ -316,18 +323,18 @@
       "sources": [
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "line": 410,
+          "end_line": 435
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 398,
-          "end_line": 417
+          "line": 513,
+          "end_line": 532
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 489,
-          "end_line": 497
+          "line": 526,
+          "end_line": 538
         }
       ],
       "drilldowns": [
@@ -336,7 +343,8 @@
           "label": "Inspect tool recovery",
           "diagram_type": "workflow"
         }
-      ]
+      ],
+      "icon": "doc"
     },
     {
       "id": "sqlite_store",
@@ -351,12 +359,12 @@
         {
           "path": "src/main/main.ts",
           "line": 80,
-          "end_line": 91
+          "end_line": 92
         },
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 125
+          "line": 119,
+          "end_line": 126
         },
         {
           "path": "src/main/ai/models/models.ts",
@@ -380,31 +388,32 @@
       "tag": "src/main/ai",
       "pos": [842, 584],
       "size": [276, 72],
-      "explanation": "Main supplies Models, Memories and McpServers to SessionHost. IPC handles workspace actions separately. Models manages provider settings, model discovery and a cache of live providers.",
+      "explanation": "Main supplies models, memory and MCP connections to SessionHost. Workspace, memory and MCP adapters use kernel primitives and knowledge tools directly.",
       "sources": [
         {
           "path": "src/main/main.ts",
           "line": 118,
-          "end_line": 154
+          "end_line": 139
         },
         {
-          "path": "src/main/ai/models/models.ts",
-          "line": 225,
-          "end_line": 234
+          "path": "src/main/main.ts",
+          "line": 162,
+          "end_line": 172
         },
         {
-          "path": "src/main/ipc/register.ts",
-          "line": 86,
-          "end_line": 106
+          "path": "scripts/lint/architecture.mjs",
+          "line": 268,
+          "end_line": 273
         }
-      ]
+      ],
+      "icon": "tool"
     },
     {
       "id": "coding_agent",
       "type": "backend",
-      "label": "@mico/coding-agent",
+      "label": "@mico/agent-runtime",
       "sublabel": "CodingAgent · TurnExecutor",
-      "tag": "packages/coding-agent",
+      "tag": "Kernel tools + 5 plugins",
       "emphasis": true,
       "pos": [50, 768],
       "size": [276, 72],
@@ -425,24 +434,25 @@
           "diagram_type": "workflow"
         }
       ],
-      "explanation": "CodingAgent checks the budget and opens a turn through the supplied store. Both host configurations run the same loop.",
+      "explanation": "The desktop and headless hosts both start turns on CodingAgent. The runtime assembles tool capabilities, admits a turn through the selected store and runs the model loop.",
       "sources": [
         {
-          "path": "src/main/ai/session/agent-policy.ts",
-          "line": 256,
-          "end_line": 282
+          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "line": 19,
+          "end_line": 73
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 690,
-          "end_line": 719
+          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 459
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 734,
-          "end_line": 753
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 790,
+          "end_line": 809
         }
-      ]
+      ],
+      "icon": "bot"
     },
     {
       "id": "agent_core",
@@ -456,15 +466,16 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 447,
-          "end_line": 470
+          "line": 462,
+          "end_line": 485
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 195,
-          "end_line": 230
+          "line": 167,
+          "end_line": 201
         }
-      ]
+      ],
+      "icon": "sync"
     },
     {
       "id": "ai_providers",
@@ -488,8 +499,8 @@
         },
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 259,
-          "end_line": 329
+          "line": 281,
+          "end_line": 351
         }
       ],
       "drilldowns": [
@@ -498,7 +509,8 @@
           "label": "Compare four protocols",
           "diagram_type": "architecture"
         }
-      ]
+      ],
+      "icon": "cloud"
     }
   ],
   "boundaries": [
@@ -540,13 +552,13 @@
       "citations": [
         {
           "path": "src/renderer/App.tsx",
-          "line": 79,
-          "end_line": 88
+          "line": 446,
+          "end_line": 456
         },
         {
-          "path": "src/renderer/App.tsx",
-          "line": 379,
-          "end_line": 383
+          "path": "packages/ui/src/index.ts",
+          "line": 1,
+          "end_line": 5
         }
       ]
     },
@@ -559,13 +571,13 @@
       "citations": [
         {
           "path": "src/renderer/App.tsx",
-          "line": 79,
-          "end_line": 88
+          "line": 97,
+          "end_line": 106
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 215
+          "line": 235,
+          "end_line": 245
         }
       ]
     },
@@ -583,8 +595,8 @@
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 320,
-          "end_line": 325
+          "line": 372,
+          "end_line": 377
         }
       ]
     },
@@ -597,13 +609,18 @@
       "citations": [
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 71,
-          "end_line": 101
+          "line": 217,
+          "end_line": 220
         },
         {
           "path": "src/shared/IpcChannel.ts",
-          "line": 67,
-          "end_line": 74
+          "line": 261,
+          "end_line": 267
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 366,
+          "end_line": 369
         }
       ]
     },
@@ -616,8 +633,13 @@
       "citations": [
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 120,
-          "end_line": 124
+          "line": 146,
+          "end_line": 159
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 261,
+          "end_line": 267
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
@@ -641,9 +663,9 @@
           "end_line": 90
         },
         {
-          "path": "src/shared/IpcChannel.ts",
-          "line": 67,
-          "end_line": 74
+          "path": "src/shared/ipc/contracts.ts",
+          "line": 293,
+          "end_line": 304
         }
       ]
     },
@@ -656,8 +678,8 @@
       "citations": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 72
+          "line": 60,
+          "end_line": 75
         }
       ]
     },
@@ -670,14 +692,14 @@
       "toSide": "top",
       "citations": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 358,
-          "end_line": 378
+          "path": "src/main/main.ts",
+          "line": 119,
+          "end_line": 139
         },
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 154
+          "line": 162,
+          "end_line": 172
         }
       ]
     },
@@ -690,14 +712,14 @@
       "toSide": "top",
       "citations": [
         {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 64,
-          "end_line": 90
+          "path": "src/main/ipc/register.ts",
+          "line": 94,
+          "end_line": 100
         },
         {
-          "path": "src/main/main.ts",
-          "line": 172,
-          "end_line": 187
+          "path": "src/main/ipc/handlers/desktop.ts",
+          "line": 82,
+          "end_line": 96
         }
       ]
     },
@@ -708,14 +730,14 @@
       "label": "settings",
       "citations": [
         {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 64,
-          "end_line": 90
+          "path": "src/main/ipc/register.ts",
+          "line": 94,
+          "end_line": 107
         },
         {
-          "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 154
+          "path": "src/main/ipc/handlers/workspaces.ts",
+          "line": 34,
+          "end_line": 48
         }
       ]
     },
@@ -727,13 +749,13 @@
       "citations": [
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 358,
-          "end_line": 378
+          "line": 385,
+          "end_line": 393
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 611,
+          "end_line": 625
         }
       ]
     },
@@ -744,14 +766,19 @@
       "label": "run events",
       "citations": [
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "path": "src/main/main.ts",
+          "line": 80,
+          "end_line": 89
         },
         {
           "path": "src/main/main.ts",
-          "line": 80,
-          "end_line": 91
+          "line": 166,
+          "end_line": 172
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 410,
+          "end_line": 435
         }
       ]
     },
@@ -763,13 +790,13 @@
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 154
+          "line": 119,
+          "end_line": 155
         },
         {
           "path": "src/main/main.ts",
           "line": 80,
-          "end_line": 91
+          "end_line": 92
         }
       ]
     },
@@ -784,13 +811,18 @@
       "citations": [
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 435,
-          "end_line": 457
+          "line": 489,
+          "end_line": 495
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 61,
-          "end_line": 64
+          "line": 60,
+          "end_line": 75
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "line": 384,
+          "end_line": 413
         }
       ]
     },
@@ -802,14 +834,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 734,
-          "end_line": 753
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 794,
+          "end_line": 813
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 447,
-          "end_line": 470
+          "line": 462,
+          "end_line": 485
         }
       ]
     },
@@ -822,12 +854,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 93,
-          "end_line": 103
+          "line": 102,
+          "end_line": 112
         },
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 98
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 99,
+          "end_line": 107
         }
       ]
     },
@@ -859,13 +892,13 @@
       "citations": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 16,
-          "end_line": 26
+          "line": 22,
+          "end_line": 36
         },
         {
-          "path": "src/shared/IpcChannel.ts",
-          "line": 67,
-          "end_line": 74
+          "path": "scripts/lint/architecture.mjs",
+          "line": 547,
+          "end_line": 568
         }
       ]
     },
@@ -880,13 +913,18 @@
       "citations": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 16,
-          "end_line": 26
+          "line": 38,
+          "end_line": 54
         },
         {
-          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 357,
-          "end_line": 370
+          "path": "scripts/lint/architecture.mjs",
+          "line": 268,
+          "end_line": 273
+        },
+        {
+          "path": "scripts/lint/architecture.mjs",
+          "line": 580,
+          "end_line": 592
         }
       ]
     },
@@ -906,6 +944,11 @@
           "path": "src/main/ipc/renderer-sender-gate.ts",
           "line": 40,
           "end_line": 64
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 366,
+          "end_line": 369
         }
       ]
     },
@@ -918,13 +961,13 @@
       "citations": [
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 74,
-          "end_line": 92
+          "line": 90,
+          "end_line": 128
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 215
+          "line": 235,
+          "end_line": 245
         }
       ]
     }
@@ -948,10 +991,10 @@
     },
     {
       "dot": "violet",
-      "title": "Trace a model step",
+      "title": "Find the owner",
       "items": [
-        "Main separates workspace containment from approval mode. CodingAgent combines both with the selected tools and context.",
-        "The import rules at the left check these boundaries during linting."
+        "Main owns turn policy and persistence. The runtime connects the kernel and five capability plugins.",
+        "Open @mico/agent-runtime to compare the desktop, headless and kernel entry points."
       ]
     }
   ]

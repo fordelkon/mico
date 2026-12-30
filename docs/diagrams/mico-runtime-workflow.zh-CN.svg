@@ -1304,7 +1304,7 @@ opened. The complete license is preserved in
         <text x="54" y="74" class="t-heading" font-size="10" font-weight="600">01 / 渲染进程</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="176" width="996" height="104" rx="10" class="c-lane" stroke-width="1"/>
-        <text x="54" y="198" class="t-heading" font-size="10" font-weight="600">02 / 桌面 IPC</text>
+        <text x="54" y="198" class="t-heading" font-size="10" font-weight="600">02 / Electron IPC</text>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="300" width="996" height="104" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="322" class="t-heading" font-size="10" font-weight="600">03 / 代理运行时</text>
@@ -1388,20 +1388,19 @@ opened. The complete license is preserved in
           <text x="913" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">移除监听器</text>
         </g>
 
-        <g id="node-verify" data-node-id="verify" data-node-label="核实发送方" tabindex="0" role="button" aria-label="聚焦核实发送方，主框架、URL 与输入, 桌面 IPC › 请求准入" aria-pressed="false" data-node-kind="security" data-node-sublabel="主框架、URL 与输入" data-node-context="桌面 IPC › 请求准入" data-node-card="">
-          <title>核实发送方 · 主框架、URL 与输入 · 桌面 IPC › 请求准入</title>
+        <g id="node-verify" data-node-id="verify" data-node-label="核实发送方" tabindex="0" role="button" aria-label="聚焦核实发送方，主框架、URL 与输入, Electron IPC › 请求准入" aria-pressed="false" data-node-kind="security" data-node-sublabel="主框架、URL 与输入" data-node-context="Electron IPC › 请求准入" data-node-card="">
+          <title>核实发送方 · 主框架、URL 与输入 · Electron IPC › 请求准入</title>
           <rect x="48" y="217" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="48" y="217" width="144" height="52" rx="8" class="c-security" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(57 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
+          <g aria-hidden="true" data-semantic-sigil="gateway" class="semantic-sigil s-security" transform="translate(57 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M2 14V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v10M5 14V5h6v9M1 14h5m4 0h5"/>
           </g>
           <text data-node-label="" x="77" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">核实发送方</text>
           <text x="77" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">主框架、URL 与输入</text>
         </g>
 
-        <g id="node-relay" data-node-id="relay" data-node-label="推送回合事件" tabindex="0" role="button" aria-label="聚焦推送回合事件，chat:turn-event, 桌面 IPC › 完成或停止" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="chat:turn-event" data-node-context="桌面 IPC › 完成或停止" data-node-card="">
-          <title>推送回合事件 · chat:turn-event · 桌面 IPC › 完成或停止</title>
+        <g id="node-relay" data-node-id="relay" data-node-label="推送回合事件" tabindex="0" role="button" aria-label="聚焦推送回合事件，chat:turn-event, Electron IPC › 完成或停止" aria-pressed="false" data-node-kind="messagebus" data-node-sublabel="chat:turn-event" data-node-context="Electron IPC › 完成或停止" data-node-card="">
+          <title>推送回合事件 · chat:turn-event · Electron IPC › 完成或停止</title>
           <rect x="702" y="217" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="702" y="217" width="144" height="52" rx="8" class="c-messagebus" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="messagebus" class="semantic-sigil s-messagebus" transform="translate(711 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
@@ -1414,13 +1413,12 @@ opened. The complete license is preserved in
           <text x="731" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">chat:turn-event</text>
         </g>
 
-        <g id="node-match" data-node-id="match" data-node-label="匹配请求方" tabindex="0" role="button" aria-label="聚焦匹配请求方，窗口与请求, 桌面 IPC › 完成或停止" aria-pressed="false" data-node-kind="security" data-node-sublabel="窗口与请求" data-node-context="桌面 IPC › 完成或停止" data-node-card="">
-          <title>匹配请求方 · 窗口与请求 · 桌面 IPC › 完成或停止</title>
+        <g id="node-match" data-node-id="match" data-node-label="匹配请求方" tabindex="0" role="button" aria-label="聚焦匹配请求方，窗口与请求, Electron IPC › 完成或停止" aria-pressed="false" data-node-kind="security" data-node-sublabel="窗口与请求" data-node-context="Electron IPC › 完成或停止" data-node-card="">
+          <title>匹配请求方 · 窗口与请求 · Electron IPC › 完成或停止</title>
           <rect x="884" y="217" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="884" y="217" width="144" height="52" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-12;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(893 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
+          <g aria-hidden="true" data-semantic-sigil="key" class="semantic-sigil s-security" transform="translate(893 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M7.1 7.4a3.9 3.9 0 1 1 2.1 2.1l-1.6 1.6H5.5v2.1L4.3 14.4H1.6v-2.7Z"/><circle cx="11.1" cy="4.8" r=".9" class="sigil-fill"/>
           </g>
           <text data-node-label="" x="913" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">匹配请求方</text>
           <text x="913" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">窗口与请求</text>
@@ -1431,8 +1429,8 @@ opened. The complete license is preserved in
           <title>检查上下文 · 历史与预算 · 代理运行时 › 请求准入</title>
           <rect x="168" y="341" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="168" y="341" width="144" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(177 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          <g aria-hidden="true" data-semantic-sigil="brain" class="semantic-sigil s-backend" transform="translate(177 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M8 4a2.3 2.3 0 0 0-4.6 0 2.8 2.8 0 0 0-1 4.7 3.1 3.1 0 0 0 1.5 4.4A2.2 2.2 0 0 0 8 12V4a2.3 2.3 0 0 1 4.6 0 2.8 2.8 0 0 1 1 4.7 3.1 3.1 0 0 1-1.5 4.4A2.2 2.2 0 0 1 8 12M3.4 4q0 1.5 1.5 2M12.6 4q0 1.5-1.5 2M4 10q2 0 2-2m6 2q-2 0-2-2"/>
           </g>
           <text data-node-label="" x="197" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="95">检查上下文</text>
           <text x="197" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="95">历史与预算</text>
@@ -1448,8 +1446,8 @@ opened. The complete license is preserved in
           <title>流式回复 · runModelLoop · 代理运行时 › 流式响应与循环</title>
           <rect x="344" y="341" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="344" y="341" width="144" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(353 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          <g aria-hidden="true" data-semantic-sigil="ai" class="semantic-sigil s-backend" transform="translate(353 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M6.5 3.5C7.1 7.1 8.4 8.4 12 9c-3.6.6-4.9 1.9-5.5 5.5C5.9 10.9 4.6 9.6 1 9c3.6-.6 4.9-1.9 5.5-5.5ZM12.5 1.5v4m-2-2h4"/>
           </g>
           <text data-node-label="" x="373" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="95">流式回复</text>
           <text x="373" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="95">runModelLoop</text>
@@ -1465,8 +1463,8 @@ opened. The complete license is preserved in
           <title>处理工具调用 · 工具注册表 · 代理运行时 › 流式响应与循环</title>
           <rect x="526" y="341" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="526" y="341" width="144" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(535 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          <g aria-hidden="true" data-semantic-sigil="tool" class="semantic-sigil s-backend" transform="translate(535 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M9.1 9.6 4.7 14a1.9 1.9 0 0 1-2.7-2.7l4.4-4.4a4.2 4.2 0 0 1 5-5.3L8.8 4.2l3 3 2.6-2.6a4.2 4.2 0 0 1-5.3 5Z"/>
           </g>
           <text data-node-label="" x="555" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="95">处理工具调用</text>
           <text x="555" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="95">工具注册表</text>
@@ -1481,8 +1479,9 @@ opened. The complete license is preserved in
           <title>发出完成事件 · ActiveTurn · 代理运行时 › 完成或停止</title>
           <rect x="702" y="341" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="702" y="341" width="144" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(711 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          <g aria-hidden="true" data-semantic-sigil="success" class="semantic-sigil s-backend" transform="translate(711 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <circle cx="8" cy="8" r="5.3"/>
+            <path d="m5.2 8 1.8 1.8 3.8-4"/>
           </g>
           <text data-node-label="" x="731" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">发出完成事件</text>
           <text x="731" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">ActiveTurn</text>
@@ -1540,9 +1539,9 @@ opened. The complete license is preserved in
           <title>保存取消状态 · run_cancelled · SQLite 会话存储 › 完成或停止</title>
           <rect x="884" y="465" width="144" height="52" rx="8" class="c-mask"/>
           <rect x="884" y="465" width="144" height="52" rx="8" class="c-database" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-14;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(893 485) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <ellipse cx="8" cy="4" rx="5" ry="2"/>
-            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+          <g aria-hidden="true" data-semantic-sigil="stop" class="semantic-sigil s-database" transform="translate(893 485) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <circle cx="8" cy="8" r="5.3"/>
+            <rect x="6.1" y="6.1" width="3.8" height="3.8" rx=".5" class="sigil-fill"/>
           </g>
           <text data-node-label="" x="913" y="486.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">保存取消状态</text>
           <text x="913" y="503" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">run_cancelled</text>

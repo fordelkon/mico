@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en" data-theme="dark" data-preset="classic">
 <head>
+  <!-- Mico documentation edition. Viewer controls are limited to the published diagrams. -->
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="dark light">
@@ -3119,41 +3120,6 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
       font-size: 0.5rem;
     }
     .diagram-guide-feedback:empty { display: none; }
-    .diagram-guide-credit {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.6rem;
-      padding: 0.46rem 0.9rem 0.56rem;
-      border-top: 1px solid color-mix(in srgb, var(--toolbar-border) 74%, transparent);
-      color: var(--text-faint);
-      font-size: 0.5rem;
-      letter-spacing: 0.02em;
-      text-decoration: none;
-    }
-    .diagram-guide-credit-link {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.28rem;
-      flex: none;
-      opacity: 0.72;
-      transition: opacity 120ms ease, color 120ms ease;
-    }
-    .diagram-guide-star {
-      width: 0.62rem;
-      height: 0.62rem;
-      background: currentColor;
-      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z' fill='none' stroke='black' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z' fill='none' stroke='black' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E") center / contain no-repeat;
-    }
-    .diagram-guide-credit:hover .diagram-guide-star,
-    .diagram-guide-credit:focus-visible .diagram-guide-star {
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z' stroke='black' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z' stroke='black' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E");
-    }
-    .diagram-guide-credit:hover .diagram-guide-credit-link,
-    .diagram-guide-credit:focus-visible .diagram-guide-credit-link { opacity: 1; color: var(--cloud-stroke); }
-    .diagram-guide-credit:focus-visible { outline: 2px solid var(--cloud-stroke); outline-offset: -2px; }
     @keyframes archify-guide-in {
       from { opacity: 0; transform: translateY(-5px) scale(0.985); }
       to { opacity: 1; transform: translateY(0) scale(1); }
@@ -4140,497 +4106,6 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
     .toolbar #btn-return[hidden] { display: none !important; }
     .toolbar .return-icon { font-size: 0.75rem; line-height: 1; }
 
-    /* Colophon footer: Archify mark on the left, centered GitHub Star pill-in-pill
-       with hover card, and Feedback popover on the right. Excluded from exports,
-       print, embed and Presentation Stage. */
-    .page-feedback {
-      display: grid;
-      grid-template-columns: 1fr auto 1fr;
-      align-items: center;
-      gap: 0.75rem 1.25rem;
-      width: 100%;
-      max-width: var(--archify-reader-width, 1440px);
-      margin: 1.5rem auto 0;
-      padding: 1rem 0 0;
-      border-top: 1px solid color-mix(in srgb, var(--panel-border) 75%, transparent);
-      color: var(--text-muted);
-      font-size: 0.8125rem;
-      line-height: 1.4;
-    }
-    .page-feedback-brand {
-      justify-self: start;
-      display: inline-flex;
-      align-items: center;
-      gap: 0.625rem;
-      min-width: 0;
-      color: var(--text);
-      text-decoration: none;
-    }
-    .page-feedback-brand:hover .page-feedback-name { color: var(--frontend-stroke); }
-    .page-feedback-mark {
-      display: inline-block;
-      width: 2rem;
-      height: 2rem;
-      border-radius: 0.5625rem;
-      box-shadow: inset 0 0 0 1px var(--panel-border);
-      background: var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 360' fill='none'%3E%3Cpath d='M151 94 81 164C67 178 60 191 60 212V248H97V212C97 204 100 199 106 193L179 120Z' fill='%230856F5'/%3E%3Cpath d='M238 135C252 132 261 126 270 116L321 167C334 180 339 194 339 213V248H303V213C303 204 300 199 294 193Z' fill='%231DBBB7'/%3E%3Crect x='146' y='16' width='110' height='104' rx='30' fill='%230856F5'/%3E%3Crect x='18' y='238' width='110' height='104' rx='28' fill='%230856F5'/%3E%3Crect x='274' y='238' width='108' height='104' rx='28' fill='%231DBBB7'/%3E%3C/svg%3E") center / 1.1875rem 1.07rem no-repeat;
-      flex-shrink: 0;
-    }
-    .page-feedback-words {
-      display: grid;
-      gap: 0.25rem;
-      min-width: 0;
-    }
-    .page-feedback-name {
-      font-size: 0.84375rem;
-      font-weight: 650;
-      line-height: 1;
-      letter-spacing: -0.01em;
-      color: var(--text);
-      transition: color 0.15s ease;
-    }
-    .page-feedback-tagline {
-      font-size: 0.71875rem;
-      line-height: 1.3;
-      color: var(--text-muted);
-    }
-    .page-feedback-menu {
-      justify-self: end;
-      position: relative;
-    }
-    .page-feedback-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.375rem;
-      height: 1.875rem;
-      padding: 0 0.75rem;
-      border: 1px solid var(--panel-border);
-      border-radius: 999px;
-      background: color-mix(in srgb, var(--panel) 85%, transparent);
-      color: var(--text);
-      font-size: 0.75rem;
-      font-weight: 500;
-      line-height: 1;
-      text-decoration: none;
-      cursor: pointer;
-      user-select: none;
-      list-style: none;
-      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
-    }
-    .page-feedback-btn::-webkit-details-marker { display: none; }
-    .page-feedback-btn:hover,
-    .page-feedback-menu[open] > .page-feedback-btn {
-      border-color: color-mix(in srgb, var(--text) 28%, var(--panel-border));
-      background: var(--panel);
-    }
-    .page-feedback-icon,
-    .page-feedback-item-icon {
-      display: inline-block;
-      flex-shrink: 0;
-      background: currentColor;
-      -webkit-mask: var(--fb-glyph) center / contain no-repeat;
-      mask: var(--fb-glyph) center / contain no-repeat;
-    }
-    .page-feedback-icon { width: 0.8125rem; height: 0.8125rem; color: var(--text-muted); }
-    .page-feedback-btn:hover .page-feedback-icon,
-    .page-feedback-menu[open] > .page-feedback-btn .page-feedback-icon { color: var(--text); }
-    .page-feedback-icon[data-icon="chat"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.6L3.5 14v-2.3h-1a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z'/%3E%3C/svg%3E"); }
-    .page-feedback-item-icon { width: 0.9375rem; height: 0.9375rem; color: var(--text-muted); margin-top: 0.0625rem; }
-    .page-feedback-item-icon[data-icon="issue"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Ccircle cx='8' cy='8' r='1.2' fill='black' stroke='none'/%3E%3C/svg%3E"); }
-    .page-feedback-item-icon[data-icon="mail"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='3.2' width='12' height='9.6' rx='1.6'/%3E%3Cpath d='m2.6 4.2 5.4 4.1 5.4-4.1'/%3E%3C/svg%3E"); }
-    .page-feedback-item-icon[data-icon="copy"] { --fb-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7'/%3E%3C/svg%3E"); }
-    .page-feedback-menu:not([open]) > .page-feedback-popover { display: none; }
-    .page-feedback-popover {
-      position: absolute;
-      bottom: calc(100% + 0.5rem);
-      inset-inline-end: 0;
-      z-index: 40;
-      width: 15rem;
-      padding: 0.375rem;
-      border: 1px solid var(--panel-border);
-      border-radius: 0.875rem;
-      background: var(--toolbar-menu-bg, var(--panel));
-      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
-      backdrop-filter: blur(12px);
-    }
-    html[data-theme="light"] .page-feedback-popover {
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
-    }
-    .page-feedback-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 0.625rem;
-      width: 100%;
-      padding: 0.5rem 0.625rem;
-      border: 0;
-      border-radius: 0.5625rem;
-      background: transparent;
-      color: var(--text);
-      font: inherit;
-      text-align: start;
-      text-decoration: none;
-      cursor: pointer;
-      transition: background-color 0.12s ease;
-    }
-    .page-feedback-item:hover,
-    .page-feedback-item:focus-visible {
-      background: color-mix(in srgb, var(--text) 7%, transparent);
-    }
-    .page-feedback-item-copy {
-      display: flex;
-      flex-direction: column;
-      gap: 0.125rem;
-      min-width: 0;
-    }
-    .page-feedback-item-copy strong {
-      font-size: 0.78125rem;
-      font-weight: 550;
-      line-height: 1.3;
-      color: var(--text);
-    }
-    .page-feedback-item-copy span {
-      font-size: 0.71875rem;
-      line-height: 1.3;
-      color: var(--text-muted);
-      overflow-wrap: anywhere;
-    }
-    .page-feedback-copy.is-copied .page-feedback-item-copy strong,
-    .page-feedback-copy.is-copied .page-feedback-item-icon {
-      color: var(--backend-stroke, #16a34a);
-    }
-    .page-feedback-divider {
-      height: 1px;
-      margin: 0.25rem 0.5rem;
-      background: color-mix(in srgb, var(--panel-border) 80%, transparent);
-    }
-    .page-feedback-star-wrap {
-      justify-self: center;
-      position: relative;
-      display: inline-flex;
-    }
-    .page-feedback-star {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.5625rem;
-      padding: 0.1875rem 0.25rem 0.1875rem 0.75rem;
-      border: 1px solid color-mix(in srgb, var(--panel-border) 88%, transparent);
-      border-radius: 999px;
-      background: color-mix(in srgb, var(--panel) 70%, transparent);
-      color: var(--text-muted);
-      font-size: 0.75rem;
-      line-height: 1;
-      text-decoration: none;
-      white-space: nowrap;
-      cursor: pointer;
-      transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
-    }
-    .page-feedback-star:hover {
-      border-color: color-mix(in srgb, #e2a421 55%, var(--panel-border));
-      background: var(--panel);
-      color: var(--text);
-    }
-    .page-feedback-gh {
-      display: inline-block;
-      width: 0.875rem;
-      height: 0.875rem;
-      flex-shrink: 0;
-      background: currentColor;
-      opacity: 0.78;
-      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z'/%3E%3C/svg%3E") center / contain no-repeat;
-      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='black' d='M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z'/%3E%3C/svg%3E") center / contain no-repeat;
-    }
-    .page-feedback-star:hover .page-feedback-gh { opacity: 1; }
-    .page-feedback-star-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.3125rem;
-      height: 1.625rem;
-      padding: 0 0.6875rem;
-      border: 1px solid color-mix(in srgb, #e2a421 38%, var(--panel-border));
-      border-radius: 999px;
-      background: color-mix(in srgb, #e2a421 12%, var(--panel));
-      color: var(--text);
-      font-size: 0.75rem;
-      font-weight: 600;
-      transition: border-color 0.15s ease, background-color 0.15s ease;
-    }
-    .page-feedback-star:hover .page-feedback-star-pill {
-      border-color: color-mix(in srgb, #e2a421 68%, var(--panel-border));
-      background: color-mix(in srgb, #e2a421 20%, var(--panel));
-    }
-    .page-feedback-star-arrow { opacity: 0.55; font-size: 0.6875rem; }
-    .page-feedback-star-tip {
-      position: absolute;
-      bottom: calc(100% + 0.5rem);
-      left: 50%;
-      z-index: 40;
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-      width: 16rem;
-      max-width: calc(100vw - 2rem);
-      padding: 0.625rem 0.75rem;
-      border: 1px solid var(--panel-border);
-      border-radius: 0.875rem;
-      background: var(--toolbar-menu-bg, var(--panel));
-      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
-      backdrop-filter: blur(12px);
-      text-align: start;
-      pointer-events: none;
-      opacity: 0;
-      visibility: hidden;
-      transform: translate(-50%, 4px);
-      transition: opacity 0.16s ease, transform 0.16s ease, visibility 0.16s;
-    }
-    html[data-theme="light"] .page-feedback-star-tip {
-      box-shadow: 0 12px 28px rgba(15, 23, 42, 0.12), 0 2px 6px rgba(15, 23, 42, 0.05);
-    }
-    .page-feedback-star-tip strong {
-      font-size: 0.78125rem;
-      font-weight: 600;
-      line-height: 1.3;
-      color: var(--text);
-    }
-    .page-feedback-star-tip span {
-      font-size: 0.71875rem;
-      line-height: 1.45;
-      color: var(--text-muted);
-    }
-    .page-feedback-star-wrap:is(:hover, :focus-within) .page-feedback-star-tip {
-      opacity: 1;
-      visibility: visible;
-      transform: translate(-50%, 0);
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .page-feedback-star-tip { transform: translateX(-50%); transition: opacity 0.12s ease, visibility 0.12s; }
-    }
-    .page-feedback-star .diagram-guide-star { width: 0.8125rem; height: 0.8125rem; color: #e2a421; }
-    .page-feedback-star:hover .diagram-guide-star {
-      -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z' stroke='black' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E");
-      mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.6l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.4l-3.8 2 .7-4.3-3.1-3 4.3-.6z' stroke='black' stroke-width='1.3' stroke-linejoin='round'/%3E%3C/svg%3E");
-    }
-    .page-feedback :is(a, summary, button):focus-visible { outline: 2px solid var(--frontend-stroke); outline-offset: 2px; }
-    html[data-embed="true"] .page-feedback,
-    html[data-present="true"] .page-feedback { display: none; }
-    @media (max-width: 960px) {
-      .page-feedback { display: flex; flex-wrap: wrap; justify-content: space-between; }
-    }
-    @media (max-width: 560px) {
-      .page-feedback-popover { inset-inline-end: auto; inset-inline-start: 0; }
-      .page-feedback-star-tip { left: 0; transform: translateY(4px); }
-      .page-feedback-star-wrap:is(:hover, :focus-within) .page-feedback-star-tip { transform: translateY(0); }
-    }
-    @media (forced-colors: active) {
-      .page-feedback-star .diagram-guide-star { forced-color-adjust: none; background: LinkText; }
-      .page-feedback-gh, .page-feedback-icon, .page-feedback-item-icon { forced-color-adjust: none; background: ButtonText; }
-    }
-
-    #code-analysis-dialog {
-      --analysis-accent: var(--frontend-stroke);
-      box-sizing: border-box;
-      width: min(35rem, calc(100% - 2rem));
-      max-width: none;
-      max-height: calc(100% - 2rem);
-      margin: auto;
-      overflow: auto;
-      padding: clamp(1.125rem, 4vw, 1.625rem);
-      border: 1px solid color-mix(in srgb, var(--panel-border) 80%, var(--analysis-accent));
-      border-radius: 1.125rem;
-      background: var(--panel);
-      background-image:
-        radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--analysis-accent) 11%, transparent), transparent 62%),
-        linear-gradient(var(--toolbar-menu-bg), var(--toolbar-menu-bg));
-      color: var(--text);
-      box-shadow: 0 1.5rem 4rem -1rem rgba(2, 6, 23, 0.45), 0 0 0 1px color-mix(in srgb, var(--text) 4%, transparent) inset;
-      font-size: 0.875rem;
-      line-height: 1.55;
-      overflow-wrap: anywhere;
-    }
-    #code-analysis-dialog[open] { animation: analysis-info-in 180ms cubic-bezier(.2, .8, .2, 1); }
-    #code-analysis-dialog::backdrop { background: rgba(2, 6, 23, 0.5); backdrop-filter: blur(3px); }
-    @keyframes analysis-info-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
-    @media (prefers-reduced-motion: reduce) { #code-analysis-dialog[open] { animation: none; } }
-    .analysis-info-header {
-      display: flex;
-      align-items: center;
-      gap: 0.875rem;
-    }
-    .analysis-info-mark {
-      flex: 0 0 auto;
-      display: grid;
-      place-items: center;
-      width: 3rem;
-      height: 3rem;
-      border-radius: 0.875rem;
-      color: var(--analysis-accent);
-      background:
-        linear-gradient(135deg, color-mix(in srgb, var(--analysis-accent) 18%, transparent), color-mix(in srgb, var(--backend-stroke) 12%, transparent));
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--analysis-accent) 28%, transparent) inset;
-    }
-    .analysis-info-mark::before {
-      content: "";
-      width: 2.25rem;
-      height: 2.25rem;
-      background: currentColor;
-      -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='24' cy='24' r='17' stroke-width='1.25' opacity='.4'/%3E%3Ccircle cx='24' cy='24' r='9.5' stroke-width='1.25' opacity='.6'/%3E%3Cpath d='M24 24V7M24 24l14.7 8.5M24 24 9.3 32.5M24 24l8.2-6.6M24 24l-8.2-6.6M24 24v9.5' stroke-width='1.5'/%3E%3Cg fill='black' stroke='none'%3E%3Ccircle cx='24' cy='7' r='2.6'/%3E%3Ccircle cx='38.7' cy='32.5' r='2.6'/%3E%3Ccircle cx='9.3' cy='32.5' r='2.6'/%3E%3Ccircle cx='32.2' cy='17.4' r='1.8'/%3E%3Ccircle cx='15.8' cy='17.4' r='1.8'/%3E%3Ccircle cx='24' cy='33.5' r='1.8'/%3E%3Ccircle cx='24' cy='24' r='3.4'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
-      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='24' cy='24' r='17' stroke-width='1.25' opacity='.4'/%3E%3Ccircle cx='24' cy='24' r='9.5' stroke-width='1.25' opacity='.6'/%3E%3Cpath d='M24 24V7M24 24l14.7 8.5M24 24 9.3 32.5M24 24l8.2-6.6M24 24l-8.2-6.6M24 24v9.5' stroke-width='1.5'/%3E%3Cg fill='black' stroke='none'%3E%3Ccircle cx='24' cy='7' r='2.6'/%3E%3Ccircle cx='38.7' cy='32.5' r='2.6'/%3E%3Ccircle cx='9.3' cy='32.5' r='2.6'/%3E%3Ccircle cx='32.2' cy='17.4' r='1.8'/%3E%3Ccircle cx='15.8' cy='17.4' r='1.8'/%3E%3Ccircle cx='24' cy='33.5' r='1.8'/%3E%3Ccircle cx='24' cy='24' r='3.4'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat;
-    }
-    .analysis-info-heading { min-width: 0; }
-    .analysis-info-header h2 {
-      margin: 0 0 0.3rem;
-      font-size: 1.1875rem;
-      font-weight: 650;
-      letter-spacing: -0.01em;
-      line-height: 1.25;
-    }
-    .analysis-info-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.375rem;
-      margin: 0;
-      padding: 0.125rem 0.5rem;
-      border-radius: 0.625rem;
-      color: var(--text-muted);
-      background: color-mix(in srgb, var(--text) 6%, transparent);
-      font-size: 0.75rem;
-      line-height: 1.4;
-    }
-    .analysis-info-badge::before {
-      content: "";
-      width: 0.375rem;
-      height: 0.375rem;
-      border-radius: 50%;
-      background: var(--backend-stroke);
-      box-shadow: 0 0 0 3px color-mix(in srgb, var(--backend-stroke) 22%, transparent);
-    }
-    .analysis-info-header form { margin-inline-start: auto; align-self: flex-start; }
-    .analysis-info-features {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.625rem;
-      margin: 1.25rem 0;
-      padding: 0;
-      list-style: none;
-    }
-    .analysis-info-features li {
-      display: flex;
-      flex-direction: column;
-      gap: 0.5rem;
-      padding: 0.8125rem 0.875rem 0.875rem;
-      border: 1px solid color-mix(in srgb, var(--panel-border) 85%, transparent);
-      border-radius: 0.75rem;
-      background: color-mix(in srgb, var(--text) 3%, transparent);
-      color: var(--text);
-      font-size: 0.8125rem;
-      line-height: 1.5;
-    }
-    .analysis-info-copy { display: flex; flex-direction: column; gap: 0.125rem; min-width: 0; }
-    .analysis-info-copy strong { font-size: 0.875rem; font-weight: 650; color: var(--text); }
-    .analysis-info-copy > span { color: var(--text-muted); }
-    .analysis-info-features li[data-feature="star"] { --feature: var(--frontend-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='8.5' opacity='.45'/%3E%3Cpath d='M12 12V3.5M12 12l7.4 4.2M12 12l-7.4 4.2'/%3E%3Ccircle cx='12' cy='12' r='2' fill='black'/%3E%3C/svg%3E"); }
-    .analysis-info-features li[data-feature="model"] { --feature: var(--database-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3 20 7.5v9L12 21l-8-4.5v-9z'/%3E%3Cpath d='M4 7.5 12 12l8-4.5M12 12v9'/%3E%3C/svg%3E"); }
-    .analysis-info-features li[data-feature="counts"] { --feature: var(--messagebus-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='6' width='12' height='12' rx='2.5'/%3E%3Ccircle cx='17.5' cy='6.5' r='3.5' fill='black'/%3E%3C/svg%3E"); }
-    .analysis-info-features li[data-feature="fix"] { --feature: var(--backend-stroke); --feature-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m8 8-4 4 4 4M16 8l4 4-4 4'/%3E%3Cpath d='M13.5 5 10.5 19' opacity='.6'/%3E%3C/svg%3E"); }
-    .analysis-info-icon {
-      display: grid;
-      place-items: center;
-      width: 1.875rem;
-      height: 1.875rem;
-      border-radius: 0.5625rem;
-      background: color-mix(in srgb, var(--feature) 16%, transparent);
-    }
-    .analysis-info-icon::before {
-      content: "";
-      width: 1.125rem;
-      height: 1.125rem;
-      background: var(--feature);
-      -webkit-mask: var(--feature-icon) center / contain no-repeat;
-      mask: var(--feature-icon) center / contain no-repeat;
-    }
-    .analysis-info-start {
-      padding-top: 1.125rem;
-      border-top: 1px solid color-mix(in srgb, var(--panel-border) 85%, transparent);
-    }
-    .analysis-info-start p { margin: 0; }
-    .analysis-info-ask {
-      margin-bottom: 0.5rem !important;
-      color: var(--text-muted);
-      font-size: 0.8125rem;
-    }
-    .analysis-info-bubble {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.75rem;
-      padding: 0.75rem 0.75rem 0.75rem 1rem;
-      border: 1px solid color-mix(in srgb, var(--analysis-accent) 32%, var(--panel-border));
-      border-radius: 0.875rem 0.875rem 0.875rem 0.25rem;
-      background: color-mix(in srgb, var(--analysis-accent) 8%, transparent);
-    }
-    .analysis-info-prompt { flex: 1 1 14rem; min-width: 0; }
-    .analysis-info-start q {
-      font-size: 0.9375rem;
-      font-weight: 650;
-      color: var(--text);
-    }
-    .analysis-info-start q:lang(zh) { quotes: "「" "」"; }
-    #code-analysis-dialog button {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 0.4rem;
-      min-height: 2.75rem;
-      border: 1px solid var(--panel-border);
-      border-radius: 0.625rem;
-      background: var(--toolbar-menu-bg);
-      color: var(--text);
-      padding: 0.375rem 0.875rem;
-      font: inherit;
-      font-weight: 600;
-      cursor: pointer;
-    }
-    #code-analysis-dialog .analysis-info-glyph {
-      width: 1.125rem;
-      height: 1.125rem;
-      flex: 0 0 auto;
-      background: currentColor;
-      -webkit-mask: var(--glyph) center / contain no-repeat;
-      mask: var(--glyph) center / contain no-repeat;
-    }
-    #code-analysis-dialog .analysis-info-close .analysis-info-glyph { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 5l10 10M15 5 5 15'/%3E%3C/svg%3E"); }
-    #code-analysis-copy .analysis-info-glyph { --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='7' y='7' width='9' height='9' rx='2'/%3E%3Cpath d='M13 4.5H6A1.5 1.5 0 0 0 4.5 6v7'/%3E%3C/svg%3E"); }
-    #code-analysis-dialog button:focus-visible { outline: 2px solid var(--analysis-accent); outline-offset: 2px; }
-    #code-analysis-dialog #code-analysis-copy {
-      border-color: transparent;
-      background: var(--text);
-      color: var(--toolbar-menu-bg);
-    }
-    #code-analysis-dialog #code-analysis-copy:hover { background: color-mix(in srgb, var(--text) 86%, var(--toolbar-menu-bg)); }
-    #code-analysis-dialog .analysis-info-close {
-      min-width: 2.75rem;
-      padding: 0;
-      border-color: transparent;
-      background: transparent;
-      color: var(--text-muted);
-    }
-    #code-analysis-dialog .analysis-info-close:hover { background: color-mix(in srgb, var(--text) 8%, transparent); color: var(--text); }
-    #code-analysis-copy-status { color: var(--backend-stroke); font-size: 0.8125rem; font-weight: 600; }
-    #code-analysis-copy-status:not(:empty) { margin-top: 0.5rem; }
-    @media (max-width: 30rem) {
-      .analysis-info-features { grid-template-columns: 1fr; }
-      .analysis-info-features li { flex-direction: row; align-items: flex-start; gap: 0.75rem; }
-      .analysis-info-icon { flex: 0 0 auto; }
-      .analysis-info-bubble #code-analysis-copy { flex: 1 1 100%; }
-    }@media (forced-colors: active) {
-      #code-analysis-dialog .analysis-info-glyph,
-      .analysis-info-mark::before,
-      .analysis-info-icon::before,
-      .analysis-info-badge::before { forced-color-adjust: none; background: CanvasText; }
-      #code-analysis-dialog #code-analysis-copy .analysis-info-glyph { background: ButtonText; }
-      #code-analysis-dialog .analysis-info-close { border-color: ButtonText; }
-    }
-
-
     /* Tools share one quiet capsule; the capsule is drawn inside the 44px row
        so the controls keep their hit area without a tall visible box. */
     .toolbar-group {
@@ -5419,7 +4894,6 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         margin-left: auto;
         margin-bottom: 1rem;
       }
-      .toolbar:has(> #code-analysis-info),
       .toolbar:has(> #btn-return) { flex-wrap: wrap; }
       .header { margin-bottom: 1.25rem; padding-right: 0; }
       html[data-preset="signal-flow"] .header,
@@ -7554,14 +7028,14 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
       </div>
     </div>
 
-    <script id="archify-explanations-data" type="application/json">{"filter":"runModelLoop records the accepted assistant response before dispatch. Invalid calls get error results. If tools are disabled or the model reaches its output limit, the loop withholds the entire batch from the registry.","skipped":"The loop settles calls it filters out. For requests that reach ToolRegistry, a blocked hook, invalid input, unavailable tool or permission failure yields a result without invoking onExecutionStarted.","settle":"SqliteSessionStore writes the settlement and trace in one transaction. The loop then publishes the result. Journal errors propagate to the caller. A failed write cannot stand in for a tool result.","replay":"The loop walks the assistant's original tool calls to assemble the next model input. When a session reloads, replayToolResults reconstructs that same order from the journal.","batch":"The scheduler takes a frozen copy of each input. Adjacent calls can overlap only if each tool marks its own input safe. A serial call separates the groups on either side.","review":"A hook can block, request approval or change arguments. A timeout or hook failure blocks the call. In a parallel group the scheduler reviews each input in order and rechecks concurrency after a rewrite.","policy":"The host selects containment and approval independently. A policy block stops the call. Matching rules or durable grants can allow it when review is not forced.","start":"ToolRegistry invokes onExecutionStarted. The loop sends the step index, call ID and timestamp through the run handle. The desktop store must commit the start before the registry invokes the operation.","execute":"The registry records a start before execution. An MCP call checks server revision and catalog freshness. Destructive tools force a live catalog read.","approval":"The owning window decides. File targets are checked again after approval. Changed inputs require a fresh preparation step.","unknown":"An unmatched start can mean a workspace or external service changed. Calls with no start can be reported as unexecuted. Reconstruct the outcome from the journal before considering retry.","stop":"An unsettled start prevents retry of the affected turn. Check external state before deciding how to proceed. Mid-turn compaction also skips unresolved work."}</script>
+    <script id="archify-explanations-data" type="application/json">{"filter":"@mico/agent-core records the model step before dispatch. prepareToolBatch converts malformed calls to error results. When tools are disabled or the response hits the output limit, it withholds the entire batch.","skipped":"The loop settles filtered calls immediately. ToolRegistry also returns an error before starting an unavailable tool, a blocked call or an operation that fails validation or authorization.","settle":"The desktop run handle writes each settlement and trace in one SQLite transaction. The loop publishes that result once the write succeeds. A journal failure propagates to the caller.","replay":"The live loop pairs results by toolCallId and returns them in the original call order. A missing result stops the loop. On reload, replayToolResults walks the recorded assistant calls in the same order.","batch":"ToolRegistry in @mico/plugin-governance passes calls to the @mico/coding-agent scheduler. It freezes inputs and lets adjacent safe calls overlap. Each exclusive call waits for earlier reads and holds back later ones.","review":"A hook can block, request approval or change arguments. A timeout or hook failure blocks the call. In a parallel group the scheduler reviews each input in order and rechecks concurrency after a rewrite.","policy":"@mico/plugin-governance checks the prepared operation against policy. A hard block ends the call. When per-call review is optional, a matching session rule or durable grant can authorize it. Dispatch rechecks that the grant is still active.","start":"For a model tool call, ToolRegistry invokes onExecutionStarted. The desktop run handle commits the step index, call ID and time before the operation can begin.","execute":"The registry runs the prepared operation. For RunCode, @mico/agent-runtime binds nested preflight and execution to the same registry. If a worker lacks either capability, @mico/plugin-subagents removes RunCode from its tools.","approval":"Only the requesting window can respond. The policy rechecks the file target after approval. If the user edits the input, the registry reruns the hook and validates the new operation.","unknown":"On restart the Electron host marks started calls without a settlement as unknown_pending_reconcile. Replay distinguishes these calls from ones that never started. Inspect the workspace or external system to establish what changed.","stop":"An unknown outcome blocks retry of the affected turn. The runtime skips mid-turn compaction, and the desktop store rejects a mid-turn checkpoint while the session has unsettled calls."}</script>
 
-    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"https://github.com/fordelkon/mico","revision":"c34dc454e961a9e835db97f503d1cab6b568c850","shortRevision":"c34dc45","label":"fordelkon/mico","href":"https://github.com/fordelkon/mico/tree/c34dc454e961a9e835db97f503d1cab6b568c850"},"referenceCount":62,"nodes":{"filter":[{"path":"packages/agent-core/src/loop/model-loop.ts","line":447,"endLine":470,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/model-loop.ts#L447-L470"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":71,"endLine":103,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L71-L103"}],"skipped":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":77,"endLine":103,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L77-L103"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1188,"endLine":1218,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1188-L1218"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1283,"endLine":1298,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1283-L1298"}],"settle":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":195,"endLine":230,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L195-L230"},{"path":"src/main/ai/session/stores/turn-handle.ts","line":360,"endLine":370,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/stores/turn-handle.ts#L360-L370"},{"path":"src/main/ai/session/journal/tool-journal.ts","line":312,"endLine":337,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/journal/tool-journal.ts#L312-L337"}],"replay":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":258,"endLine":285,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L258-L285"},{"path":"packages/coding-agent/src/session/tool-replay.ts","line":7,"endLine":29,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/session/tool-replay.ts#L7-L29"}],"batch":[{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":149,"endLine":173,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/batch.ts#L149-L173"},{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":193,"endLine":211,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/batch.ts#L193-L211"},{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":149,"endLine":152,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/interceptors.ts#L149-L152"}],"review":[{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":159,"endLine":205,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/interceptors.ts#L159-L205"},{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":162,"endLine":175,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/batch.ts#L162-L175"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1199,"endLine":1218,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1199-L1218"}],"policy":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1239,"endLine":1278,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1239-L1278"},{"path":"packages/coding-agent/src/governance/policy/evaluator.ts","line":307,"endLine":389,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/governance/policy/evaluator.ts#L307-L389"},{"path":"packages/coding-agent/src/governance/policy/evaluator.ts","line":400,"endLine":474,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/governance/policy/evaluator.ts#L400-L474"}],"start":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1321,"endLine":1335,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1321-L1335"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":174,"endLine":184,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L174-L184"},{"path":"src/main/ai/session/stores/turn-handle.ts","line":360,"endLine":370,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/stores/turn-handle.ts#L360-L370"}],"execute":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1321,"endLine":1335,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1321-L1335"},{"path":"src/main/ai/mcp/revalidation.ts","line":179,"endLine":212,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/mcp/revalidation.ts#L179-L212"},{"path":"packages/coding-agent/src/tools/mcp-tools.ts","line":1146,"endLine":1169,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/mcp-tools.ts#L1146-L1169"}],"approval":[{"path":"src/main/ai/session/approvals.ts","line":338,"endLine":368,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/approvals.ts#L338-L368"},{"path":"packages/coding-agent/src/governance/policy/evaluator.ts","line":549,"endLine":563,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/governance/policy/evaluator.ts#L549-L563"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1250,"endLine":1278,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1250-L1278"}],"unknown":[{"path":"src/main/ai/session/journal/tool-journal.ts","line":398,"endLine":417,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/journal/tool-journal.ts#L398-L417"},{"path":"src/main/ai/session/runs.ts","line":423,"endLine":445,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/runs.ts#L423-L445"}],"stop":[{"path":"src/main/ai/session/runs.ts","line":489,"endLine":497,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/runs.ts#L489-L497"},{"path":"packages/coding-agent/src/runtime/turn/executor.ts","line":581,"endLine":600,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/runtime/turn/executor.ts#L581-L600"}]},"claims":[{"path":"/edges/0","text":"Eligible","sources":[{"path":"packages/agent-core/src/loop/model-loop.ts","line":447,"endLine":470,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/model-loop.ts#L447-L470"},{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":149,"endLine":173,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/batch.ts#L149-L173"}],"edgeKey":"0"},{"path":"/edges/1","text":"Invalid, disabled or truncated","sources":[{"path":"packages/agent-core/src/loop/model-loop.ts","line":447,"endLine":470,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/model-loop.ts#L447-L470"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":77,"endLine":103,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L77-L103"}],"edgeKey":"1"},{"path":"/edges/2","text":"","sources":[{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":149,"endLine":173,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/batch.ts#L149-L173"},{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":159,"endLine":205,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/interceptors.ts#L159-L205"}],"edgeKey":"2"},{"path":"/edges/3","text":"Hook blocks","sources":[{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":159,"endLine":205,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/interceptors.ts#L159-L205"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":77,"endLine":103,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L77-L103"}],"edgeKey":"3"},{"path":"/edges/4","text":"","sources":[{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":159,"endLine":205,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/execution/interceptors.ts#L159-L205"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1239,"endLine":1278,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1239-L1278"}],"edgeKey":"4"},{"path":"/edges/5","text":"Invalid or denied","sources":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1239,"endLine":1278,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1239-L1278"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":77,"endLine":103,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L77-L103"}],"edgeKey":"5"},{"path":"/edges/6","text":"Allowed","sources":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1239,"endLine":1278,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1239-L1278"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1321,"endLine":1335,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1321-L1335"}],"edgeKey":"6"},{"path":"/edges/7","text":"Ask","sources":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1239,"endLine":1278,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1239-L1278"},{"path":"src/main/ai/session/approvals.ts","line":338,"endLine":368,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/approvals.ts#L338-L368"}],"edgeKey":"7"},{"path":"/edges/8","text":"Decision","sources":[{"path":"src/main/ai/session/approvals.ts","line":338,"endLine":368,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/approvals.ts#L338-L368"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1239,"endLine":1278,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1239-L1278"}],"edgeKey":"8"},{"path":"/edges/9","text":"Saved","sources":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1321,"endLine":1335,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1321-L1335"},{"path":"packages/coding-agent/src/tools/registry.ts","line":1321,"endLine":1335,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1321-L1335"}],"edgeKey":"9"},{"path":"/edges/10","text":"Success or error","sources":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1321,"endLine":1335,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1321-L1335"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":195,"endLine":230,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L195-L230"}],"edgeKey":"10"},{"path":"/edges/11","text":"Error result","sources":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":77,"endLine":103,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L77-L103"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":195,"endLine":230,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L195-L230"}],"edgeKey":"11"},{"path":"/edges/12","text":"All done","sources":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":195,"endLine":230,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L195-L230"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":258,"endLine":285,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/agent-core/src/loop/tool-batch.ts#L258-L285"}],"edgeKey":"12"},{"path":"/edges/13","text":"Missing result on recovery","sources":[{"path":"packages/coding-agent/src/tools/registry.ts","line":1321,"endLine":1335,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/packages/coding-agent/src/tools/registry.ts#L1321-L1335"},{"path":"src/main/ai/session/journal/tool-journal.ts","line":398,"endLine":417,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/journal/tool-journal.ts#L398-L417"}],"edgeKey":"13"},{"path":"/edges/14","text":"Unsafe","sources":[{"path":"src/main/ai/session/journal/tool-journal.ts","line":398,"endLine":417,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/journal/tool-journal.ts#L398-L417"},{"path":"src/main/ai/session/runs.ts","line":489,"endLine":497,"href":"https://github.com/fordelkon/mico/blob/c34dc454e961a9e835db97f503d1cab6b568c850/src/main/ai/session/runs.ts#L489-L497"}],"edgeKey":"14"}]}</script>
-    <script id="archify-i18n-data" type="application/json">{"locale":"en","messages":{"viewer.kind.frontend":"Frontend","viewer.kind.backend":"Backend","viewer.kind.database":"Database","viewer.kind.cloud":"Cloud","viewer.kind.security":"Security","viewer.kind.messagebus":"Message bus","viewer.kind.external":"External","viewer.kind.neutral":"Neutral","viewer.kind.node":"Node","viewer.kind.start":"Start","viewer.kind.active":"Active","viewer.kind.waiting":"Waiting","viewer.kind.decision":"Decision","viewer.kind.success":"Success","viewer.kind.failure":"Failure","viewer.toolbar.actions":"Diagram actions","viewer.diagnosis.button":"Code Analysis","viewer.diagnosis.title":"Architecture Diagnosis","viewer.diagnosis.local":"Built into Archify, runs locally","viewer.diagnosis.starMapTitle":"Radial star map","viewer.diagnosis.starMap":"Explore dependencies across files and functions in a radial star map.","viewer.diagnosis.modelTitle":"Rotatable 3D model","viewer.diagnosis.model":"Rotate a 3D model to see how modules connect.","viewer.diagnosis.countsTitle":"Issues per component","viewer.diagnosis.counts":"See issue counts on each component in this diagram, including the most crowded areas, dependency cycles, and dependencies the diagram doesn’t show.","viewer.diagnosis.findingsTitle":"Source and AI fixes","viewer.diagnosis.findings":"Open the source behind each finding and hand it to an AI as a fix task.","viewer.diagnosis.ask":"Ask your AI assistant:","viewer.diagnosis.prompt":"Use Archify to create an architecture diagram for this project and start Architecture Diagnosis.","viewer.diagnosis.copy":"Copy prompt","viewer.theme.toggle.title":"Toggle theme (T)","viewer.theme.toggle":"Toggle color theme","viewer.theme.dark":"Dark","viewer.theme.light":"Light","viewer.preset.choose.title":"Choose visual style (S cycles)","viewer.preset.choose":"Choose visual style","viewer.preset.style":"Style","viewer.preset.menu":"Visual style","viewer.preset.identity":"Visual identity","viewer.preset.cycles":"to cycle","viewer.preset.classic":"Classic","viewer.preset.classic.short":"Classic","viewer.preset.classic.hint":"Stable technical default","viewer.preset.flow":"Signal Flow","viewer.preset.flow.short":"Flow","viewer.preset.flow.hint":"Motion-forward presentation","viewer.preset.blueprint":"Blueprint","viewer.preset.blueprint.hint":"Engineering review","viewer.preset.editorial":"Editorial","viewer.preset.editorial.hint":"Publication and launch notes","viewer.preset.group.technical":"Engineering \u0026 editorial","viewer.preset.group.handdrawn":"Hand-drawn \u0026 illustrated","viewer.preset.sketch":"Sketch","viewer.preset.sketch.hint":"Whiteboard \u0026 chalkboard","viewer.preset.pastel":"Pastel","viewer.preset.pastel.hint":"Soft modern sketch","viewer.preset.playbook":"Playbook","viewer.preset.playbook.hint":"Crisp illustrated cards","viewer.preset.notebook":"Notebook","viewer.preset.notebook.hint":"Graph paper \u0026 ink wash","viewer.preset.badge.signalFlow":"SIGNAL FLOW","viewer.preset.badge.blueprint":"BLUEPRINT / REV 01","viewer.preset.badge.editorial":"EDITORIAL / FIELD NOTE","viewer.preset.badge.editorialPlate":"ARCHIFY / PLATE 04","viewer.preset.current":"Visual style: {style}. Choose visual style","viewer.motion.live":"Live","viewer.motion.still":"Still","viewer.motion.pause":"Pause motion","viewer.motion.resume":"Resume motion","viewer.motion.reduced":"Motion paused by reduced-motion preference","viewer.motion.hidden":"Motion paused while this page is hidden","viewer.motion.yielding":"Pause motion; currently yielding to {owner}","viewer.motion.yielding.title":"Live preview enabled · yielding to {owner}","viewer.owner.route":"Route Probe","viewer.owner.lens":"Semantic Lens","viewer.owner.relationship":"Relationship Preview","viewer.owner.intent":"Intent Trace","viewer.owner.focus":"semantic focus","viewer.owner.legend":"legend preview","viewer.owner.reader":"reader interaction","viewer.present.enter":"Enter presentation stage","viewer.present.enter.title":"Presentation stage (F)","viewer.present.exit":"Exit presentation stage","viewer.present.exit.title":"Exit presentation stage (F or Escape)","viewer.present.present":"Present","viewer.present.exit.label":"Exit","viewer.export.button":"Export","viewer.export.button.title":"Export diagram (E)","viewer.export.diagram":"Export diagram","viewer.export.menu":"Export","viewer.export.subtitle":"Portable, clean outputs","viewer.export.share":"Share","viewer.export.shareCard":"Share Card","viewer.export.routeShareCard":"Route Share Card","viewer.export.reachShareCard":"Reach Share Card","viewer.export.copyDiagram":"Copy diagram","viewer.export.clipboardPng":"PNG to clipboard","viewer.export.raster":"Raster images","viewer.export.image":"Image","viewer.export.lossless":"Lossless image","viewer.export.compact":"Compact image","viewer.export.modern":"Modern image","viewer.export.vectorMotion":"Vector and motion","viewer.export.vectorMotion.heading":"Vector \u0026 motion","viewer.export.editable":"Editable vector","viewer.export.svg.auto":"SVG · Auto","viewer.export.svg.auto.hint":"Matches host theme","viewer.export.svg.light":"SVG · Light","viewer.export.svg.light.hint":"Always light","viewer.export.svg.dark":"SVG · Dark","viewer.export.svg.dark.hint":"Always dark","viewer.export.excalidraw":"Excalidraw (.excalidraw)","viewer.export.excalidraw.hint":"Editable shapes and text","viewer.export.motion6s":"6s motion","viewer.export.unsupported":"Not supported by this browser","viewer.export.clipboardUnsupported":"Clipboard image write not supported by this browser","viewer.export.clipboardUnsupported.short":"Clipboard image write not supported in this browser.","viewer.export.motionUnavailable":"Motion capture unavailable in this browser","viewer.export.webmUnavailable":"WebM unavailable in this browser","viewer.export.failed":"Export failed: {message}","viewer.export.unknownVariant":"Unknown Share Card variant: {variant}","viewer.export.routeRequired":"Trace a route before exporting a Route Share Card","viewer.export.reachRequired":"Trace authored reach before exporting a Reach Share Card","viewer.export.unknown":"unknown","viewer.export.routeFailed":"Route Share Card export failed: {message}","viewer.export.reachFailed":"Reach Share Card export failed: {message}","viewer.export.copyFailed":"Copy failed: {message}","viewer.export.copiedPng":"Copied PNG to clipboard","viewer.export.downloadedRoute":"Downloaded Route Share Card","viewer.export.downloadedReach":"Downloaded Reach Share Card","viewer.export.downloadedWebm":"Downloaded WebM","viewer.export.recording":"Recording 6 seconds of motion…","viewer.export.card.routeSummary.one":"Path: {source} → {target} · {count} step","viewer.export.card.routeSummary.other":"Path: {source} → {target} · {count} steps","viewer.export.card.reachSummary":"Authored {direction} from {origin} · {nodes} · {links} · max {hops}","viewer.export.card.node.one":"{count} node","viewer.export.card.node.other":"{count} nodes","viewer.export.card.link.one":"{count} link","viewer.export.card.link.other":"{count} links","viewer.export.card.hop.one":"{count} hop","viewer.export.card.hop.other":"{count} hops","viewer.export.card.routeBadge":"ARCHIFY · ROUTE · {hops}","viewer.export.card.reachBadge":"ARCHIFY · {direction} REACH","viewer.export.direction.upstream":"Upstream","viewer.export.direction.downstream":"Downstream","viewer.export.error.canvasUnavailable":"Canvas unavailable for {label}","viewer.export.error.contextUnavailable":"2D canvas context unavailable for {label}","viewer.export.error.toBlobUnavailable":"canvas.toBlob unavailable for {label}","viewer.export.error.toBlobNull":"canvas.toBlob returned no data for {label}","viewer.export.error.variantsCombined":"Share Card variants cannot be combined","viewer.export.error.viewerState":"Share Card export could not remove temporary viewer state","viewer.export.error.routeState":"Route Card export could not preserve the resolved route safely","viewer.export.error.reachState":"Reach Card export could not preserve authored reach safely","viewer.export.error.webmRequirements":"WebM motion export requires a trace animation and browser MediaRecorder support","viewer.export.error.mediaRecorder":"MediaRecorder failed","viewer.export.error.emptyWebm":"MediaRecorder produced an empty WebM","viewer.export.error.webmBackground":"SVG background could not be loaded for WebM export","viewer.guide.title":"Explore this system","viewer.focus.selectedNodes":"{count} selected nodes","viewer.guide.eyebrow":"Diagram guide","viewer.guide.close":"Close diagram guide","viewer.guide.inspecting":"Inspecting compiled semantics","viewer.guide.actions":"Diagram exploration actions","viewer.guide.find":"Find any node","viewer.guide.find.hint":"Search labels, responsibilities, kinds, and stable IDs.","viewer.guide.route":"Trace a route","viewer.guide.route.aria":"Trace a directed route","viewer.guide.route.hint":"Ask how two semantic nodes connect in authored direction.","viewer.guide.map":"See the whole system","viewer.guide.map.hint":"Open Semantic Radar with a live viewport and stable nodes.","viewer.guide.lens":"Compare semantic kinds","viewer.guide.lens.hint":"Count roles, reveal their traffic, and compare direct authored links.","viewer.guide.present":"Enter Presentation Stage","viewer.guide.present.hint":"Give the live diagram the viewport without changing export.","viewer.guide.shortcuts":"Additional keyboard shortcuts","viewer.guide.shortcut.export":"Export","viewer.guide.shortcut.theme":"Theme","viewer.guide.shortcut.style":"Style","viewer.guide.shortcut.reset":"Reset","viewer.guide.shortcut.zoomIn":"Zoom in","viewer.guide.shortcut.zoomOut":"Zoom out","viewer.guide.shortcut.close":"Close","viewer.guide.credit":"Find Archify useful? A star on GitHub helps","viewer.guide.star":"Star","viewer.feedback.label":"Feedback and support","viewer.feedback.tagline":"Turn anything you want to understand, plan, or share into an interactive visual.","viewer.feedback.trigger":"Feedback","viewer.feedback.issue":"Open an issue","viewer.feedback.issueHint":"Bug report or suggestion","viewer.feedback.email":"Send email","viewer.feedback.copyEmail":"Copy email address","viewer.feedback.starPrompt":"If Archify helped you","viewer.feedback.star":"Star","viewer.feedback.starLabel":"Star Archify on GitHub","viewer.feedback.starTitle":"Support Archify on GitHub","viewer.feedback.starBody":"Every star helps us keep building and sharing it openly.","viewer.guide.facts":"{nodes} · {relationships}","viewer.guide.fact.node.one":"{count} semantic node","viewer.guide.fact.node.other":"{count} semantic nodes","viewer.guide.fact.relationship.one":"{count} relationship","viewer.guide.fact.relationship.other":"{count} relationships","viewer.guide.open":"Open diagram guide","viewer.finder.title":"Find a node","viewer.finder.close":"Close node finder","viewer.finder.placeholder":"Search labels or IDs","viewer.finder.search":"Search diagram nodes","viewer.finder.results":"Diagram nodes","viewer.finder.empty":"No matching nodes","viewer.finder.result.focus":"Focus {label}","viewer.finder.result.routeStart":"Choose {label} as route start","viewer.finder.result.routeTarget":"Choose {label} as route destination, {links}","viewer.finder.status.empty":"No matching nodes","viewer.finder.status.count.one":"{count} matching node","viewer.finder.status.count.other":"{count} matching nodes","viewer.finder.noun.nodes":"nodes","viewer.finder.link.one":"{count} link","viewer.finder.link.other":"{count} links","viewer.finder.result.focus.one":"Focus {label}, {count} related connection","viewer.finder.result.focus.other":"Focus {label}, {count} related connections","viewer.finder.status.filtered":"{visible} of {available} {noun}","viewer.finder.status.all":"{available} {noun}","viewer.passport.eyebrow":"Semantic passport","viewer.passport.metadata":"Node metadata","viewer.passport.evidence":"Verified source evidence","viewer.passport.verified":"Verified source","viewer.passport.verificationScope":"Verified against local Git at the pinned revision. Remote access has not been checked.","viewer.passport.payload":"Payload","viewer.passport.payload.role.request":"Request","viewer.passport.payload.role.response":"Response","viewer.passport.payload.role.flow":"Flow","viewer.passport.payload.diff":"{added} added · {removed} removed · {modified} changed · {unchanged} unchanged","viewer.passport.payload.unchanged":"{count} unchanged fields","viewer.passport.payload.sample":"Sample payload (read-only)","viewer.passport.payload.after":"Payload after this change (read-only)","viewer.passport.payload.before":"Payload before this change (read-only)","viewer.passport.payload.field.added":"Added {path}: {after}","viewer.passport.payload.field.removed":"Removed {path}: {before}","viewer.passport.payload.field.modified":"Changed {path}: {before} → {after}","viewer.passport.payload.field.unchanged":"{path}: {after}","viewer.passport.reach":"Authored reach","viewer.passport.reach.trace":"Trace authored reachability","viewer.passport.upstream":"Upstream","viewer.passport.downstream":"Downstream","viewer.passport.upstream.trace":"Trace upstream authored reachability","viewer.passport.downstream.trace":"Trace downstream authored reachability","viewer.passport.close":"Close semantic passport","viewer.passport.move":"Move semantic passport. Drag, use arrow keys, or press Home to reset.","viewer.passport.copy":"Copy link","viewer.passport.copy.focus":"Copy link to focused node","viewer.passport.relations":"Relations","viewer.passport.relations.show":"Show connected relationships","viewer.passport.relations.hide":"Hide connected relationships","viewer.passport.relations.list":"Connected relationships","viewer.passport.copyRelation":"Copy relation","viewer.passport.copyNode":"Copy node","viewer.passport.copyPinned":"Copy link to pinned relationship","viewer.passport.copySource":"Copy link to source node","viewer.passport.copy.focused.success":"Focused node link copied","viewer.passport.copy.pinned.success":"Pinned relationship link copied","viewer.passport.copy.focused.failed":"Could not copy focused node link","viewer.passport.copy.pinned.failed":"Could not copy pinned relationship link","viewer.passport.relationship.none":"No connected relationships","viewer.passport.relationship.count.one":"{count} relation","viewer.passport.relationship.count.other":"{count} relations","viewer.passport.relationship.show.one":"Show {count} connected relationship","viewer.passport.relationship.show.other":"Show {count} connected relationships","viewer.passport.relationship.summary":"{out} outgoing · {in} incoming{loops}","viewer.passport.relationship.loops":" · {count} loop","viewer.passport.relationship.explorer":"Direct relationship explorer","viewer.passport.relationship.help":"Use arrow keys to explore relationships. Press Enter or Space to pin details; Escape clears.","viewer.passport.relationship.loopsBack":"loops back","viewer.passport.relationship.connectsTo":"connects to","viewer.passport.relationship.connectsFrom":"connects from","viewer.passport.relationship.pinned":"Pinned relationship · {from} → {to} · {label}","viewer.passport.relationship.inspect":"Inspect relationship {index} of {total}: {from} to {to}, {label}. Press Enter for details.","viewer.passport.relationship.group.out":"Outgoing","viewer.passport.relationship.group.in":"Incoming","viewer.passport.relationship.group.loop":"Self loops","viewer.passport.relationship.row":"{group}: {relationship}, {neighbor}","viewer.passport.relationship.direction.out":"OUT →","viewer.passport.relationship.direction.in":"← IN","viewer.passport.relationship.direction.loop":"LOOP","viewer.passport.sourceCount.one":"{count} verified source reference","viewer.passport.sourceCount.other":"{count} verified source references","viewer.passport.repository.open":"Open verified repository revision {revision}","viewer.passport.source.open":"Open verified source {path} at revision {revision}","viewer.passport.source.openLink":"Open ↗","viewer.passport.reach.upstream.one":"Trace {count} upstream authored node","viewer.passport.reach.upstream.other":"Trace {count} upstream authored nodes","viewer.passport.reach.downstream.one":"Trace {count} downstream authored node","viewer.passport.reach.downstream.other":"Trace {count} downstream authored nodes","viewer.passport.reach.noUpstream":"No upstream authored nodes","viewer.passport.reach.noDownstream":"No downstream authored nodes","viewer.passport.reach.status":"{direction} · {nodes} nodes · {links} links · max {hops} hops","viewer.route.eyebrow":"Path","viewer.route.start":"Click where the path starts","viewer.route.start.find":"Find start","viewer.route.start.find.aria":"Find a route start","viewer.route.copy":"Copy link","viewer.route.copy.aria":"Copy link to traced route","viewer.route.clear":"Clear","viewer.route.clear.aria":"Clear route probe","viewer.route.traced":"Path","viewer.route.pickTwo":"Click two nodes on the diagram","viewer.route.pickOne":"Click a node on the diagram","viewer.route.controls":"Route journey controls","viewer.route.previous":"Previous route position","viewer.route.play":"Play route journey","viewer.route.pause":"Pause route journey","viewer.route.replay":"Replay route journey","viewer.route.next":"Next route position","viewer.route.journey":"Journey","viewer.route.pause.label":"Pause","viewer.route.replay.label":"Replay","viewer.route.overview":"Overview","viewer.route.overview.aria":"Show complete route overview","viewer.route.instructions":"Click a start, then an end. Paths follow the arrows.","viewer.route.destination":"Where does the path from {label} end?","viewer.route.destination.find":"Find target","viewer.route.destination.find.aria":"Find a reachable route destination","viewer.route.differentDestination":"Choose a different destination","viewer.route.distinct":"Pick two different nodes.","viewer.route.unreachable":"Cannot reach {label} from here","viewer.route.unreachable.detail":"{target} cannot be reached from {source} along the arrows. Pick a highlighted node.","viewer.route.start.instructions":"Next, pick the end. Only nodes you can reach will light up.","viewer.route.copy.success":"Traced route link copied","viewer.route.copy.failed":"Could not copy traced route link","viewer.route.position":"Route position {index} of {total}: {label}","viewer.route.step":"Step {index} of {total} · {phase} · {label}","viewer.route.motionRequired":"Automatic journey requires Live motion","viewer.route.trigger.clear":"Clear traced route","viewer.route.overview.status":"{nodes} · {hops} · shortest path","viewer.route.overview.node.one":"{count} node","viewer.route.overview.node.other":"{count} nodes","viewer.route.overview.hop.one":"{count} step","viewer.route.overview.hop.other":"{count} steps","viewer.route.phase.playing":"Playing","viewer.route.phase.complete":"Complete","viewer.route.phase.inspecting":"Inspecting","viewer.route.destination.count.one":"{count} reachable node is highlighted. Click it.","viewer.route.destination.count.other":"{count} reachable nodes are highlighted. Click one.","viewer.route.noOutgoing":"No arrows lead out of this node. Clear it and pick another start.","viewer.route.result.title":"{source} to {target}","viewer.route.finder.source.title":"Choose route start","viewer.route.finder.source.placeholder":"Search route sources","viewer.route.finder.source.empty":"No matching route sources","viewer.route.finder.source.results":"Nodes that can start a route","viewer.route.finder.source.noun":"route sources","viewer.route.finder.source.badge":"start","viewer.route.finder.target.title":"Destination from {label}","viewer.route.finder.target.placeholder":"Search reachable destinations","viewer.route.finder.target.empty":"No matching reachable destinations","viewer.route.finder.target.results":"Reachable route destinations","viewer.route.finder.target.noun":"reachable destinations","viewer.route.hop.one":"{count} hop","viewer.route.hop.other":"{count} hops","viewer.lens.eyebrow":"Semantic lens","viewer.lens.title":"Compare system roles","viewer.lens.close":"Close semantic lens","viewer.lens.instruction":"Choose up to two semantic kinds. One reveals its real traffic; two compare only direct authored relationships.","viewer.lens.kinds":"Semantic kinds","viewer.lens.choose":"Choose a kind to inspect its nodes and touching relationships.","viewer.lens.copy":"Copy link to semantic lens","viewer.lens.clear":"Clear semantic lens","viewer.lens.open":"Open semantic lens","viewer.lens.openActive":"Open active semantic lens","viewer.lens.legend":"Semantic legend","viewer.lens.legend.inspect.one":"Inspect {label}, {count} node","viewer.lens.legend.inspect.other":"Inspect {label}, {count} nodes","viewer.lens.kind.count.one":"{label}, {count} node","viewer.lens.kind.count.other":"{label}, {count} nodes","viewer.lens.compare.one":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationship","viewer.lens.compare.other":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationships","viewer.lens.single":"{nodes} · {relationships} · connected peers remain visible","viewer.lens.node.one":"{count} {label} node","viewer.lens.node.other":"{count} {label} nodes","viewer.lens.relationship.one":"{count} touching relationship","viewer.lens.relationship.other":"{count} touching relationships","viewer.radar.title":"Semantic radar","viewer.radar.building":"Building overview","viewer.radar.openFull":"Open full semantic radar","viewer.radar.open":"Open radar","viewer.radar.close":"Close semantic radar","viewer.radar.surface":"Diagram overview. Click a node to focus it, or use arrow keys to pan.","viewer.radar.click":"Click node","viewer.radar.drag":"Drag to pan","viewer.radar.space":"Semantic radar needs more MAP space.","viewer.radar.nodes":"Semantic diagram radar nodes","viewer.radar.focus":"Focus {label} from Semantic Radar","viewer.radar.status":"{count} nodes · {viewport}","viewer.radar.fullMap":"{count} nodes · full map","viewer.radar.compacted":"Radar compacted to avoid covering the Semantic Passport or MAP controls.","viewer.radar.cancelWaiting":"Cancel semantic radar waiting for more MAP space","viewer.radar.needsSpace":"Semantic radar needs more visible MAP space","viewer.radar.viewport.full":"full map","viewer.radar.viewport.width":"{percent}% width","viewer.radar.viewport.scale":"{percent}% viewport","viewer.nav.controls":"Diagram view controls","viewer.nav.route":"Trace a directed route","viewer.nav.route.title":"Trace route (R)","viewer.nav.route.short":"ROUTE","viewer.nav.radar":"Open semantic radar","viewer.nav.radar.title":"Semantic radar (M)","viewer.nav.radar.short":"MAP","viewer.nav.lens":"Open semantic lens","viewer.nav.lens.title":"Semantic lens (L)","viewer.nav.lens.short":"LENS","viewer.edit.button":"Edit","viewer.edit.hint":"Drag a node, hold Shift to snap, or double-click a label to edit it.","viewer.edit.undo":"Undo","viewer.edit.redo":"Redo","viewer.edit.reset":"Reset","viewer.edit.patch":"Download Patch","viewer.edit.done":"Done","viewer.edit.label":"Edit label","viewer.edit.hide":"Hide label","viewer.edit.show":"Show label","viewer.edit.locked":"Labels editable · Layout locked","viewer.edit.copy":"Copy patch","viewer.edit.import":"Apply patch","viewer.edit.files":"Patch files","viewer.edit.shortcuts":"Keyboard shortcuts","viewer.edit.text":"Edit text","viewer.edit.tone":"Node color","viewer.edit.resetNode":"Reset node","viewer.edit.resetEdge":"Reset edge","viewer.edit.style":"Line style","viewer.edit.dashed":"Dashed","viewer.edit.solid":"Solid","viewer.edit.align":"Align selection","viewer.edit.left":"Align left","viewer.edit.centerX":"Align horizontal centers","viewer.edit.centerY":"Align vertical centers","viewer.edit.distributeX":"Distribute horizontally","viewer.edit.distributeY":"Distribute vertically","viewer.edit.restore":"Restore draft","viewer.edit.discard":"Discard","viewer.edit.move":"Move and snap","viewer.edit.drag":"Drag","viewer.edit.grid":"Snap to 8 px grid","viewer.edit.free":"Move freely","viewer.edit.multi":"Toggle selection","viewer.edit.click":"Click","viewer.edit.marquee":"Select on blank canvas","viewer.edit.nudge":"Nudge 1 or 8 px","viewer.edit.pan":"Pan when zoomed","viewer.edit.space":"Space","viewer.edit.doubleClick":"Double-click","viewer.edit.field":"Next / previous field","viewer.edit.applied":"Patch applied","viewer.edit.invalid":"This patch is invalid or belongs to another diagram.","viewer.nav.find":"Find a node","viewer.nav.find.title":"Find a node (/)","viewer.outline.title":"Node index","viewer.rail.show":"Notes \u0026 index","viewer.rail.controls":"Side panel","viewer.rail.collapse":"Collapse side panel","viewer.rail.bottom":"Move panel below the diagram","viewer.rail.right":"Move panel beside the diagram","viewer.nav.guide":"Open diagram guide","viewer.nav.guide.title":"Diagram guide (?)","viewer.nav.zoomOut":"Zoom out","viewer.nav.zoomOut.title":"Zoom out (-)","viewer.nav.reset":"Reset diagram view","viewer.nav.reset.title":"Reset view (0)","viewer.nav.read":"READ","viewer.nav.zoomIn":"Zoom in","viewer.nav.zoomIn.title":"Zoom in (+)","viewer.nav.camera":"{hint}. Reset diagram view","viewer.nav.camera.title":"{semantic}{hint} · reset view (0)","viewer.nav.camera.semantic":"Semantic camera active · ","viewer.nav.level.map":"MAP","viewer.nav.level.read":"READ","viewer.nav.level.full":"FULL","viewer.nav.level.auto":"AUTO","viewer.nav.detail.map":"Zoom in to reveal relationship labels and node context","viewer.nav.detail.read":"Zoom in again to reveal tags and annotations","viewer.nav.detail.full":"Full diagram detail","viewer.intent.summary":"{label}. {out} outgoing, {in} incoming{loops}. {total} connections. Press Enter for details.","viewer.intent.loops":", {count} self loop","viewer.common.copied":"Copied","viewer.common.copyFailed":"Copy failed","viewer.common.copyLink":"Copy link","viewer.common.clear":"Clear","viewer.common.close":"Close","viewer.passport.explain":"Explain","viewer.passport.explain.show":"Show the explanation for this node","viewer.passport.explanation":"Explanation","viewer.passport.explanation.back":"{label} explanation. Activate to return to the passport","viewer.passport.explanation.backLink":"Back to passport","viewer.passport.drilldowns":"Child diagrams","viewer.passport.drilldowns.list":"Open a child diagram","viewer.passport.drilldowns.hint":"Ctrl+click or double-click opens the first entry","viewer.passport.drilldowns.open":"Open {label}","viewer.passport.back":"Back to parent","viewer.passport.back.aria":"Return to the parent diagram","viewer.nav.back":"Back","viewer.nav.back.title":"Return to the parent diagram"}}</script>
+    <script id="archify-source-evidence-data" type="application/json">{"schemaVersion":1,"verified":true,"repository":{"url":"https://github.com/fordelkon/mico","revision":"2d6a2dd183605fa1778431e0c56f0c5f5b932f50","shortRevision":"2d6a2dd","label":"fordelkon/mico","href":"https://github.com/fordelkon/mico/tree/2d6a2dd183605fa1778431e0c56f0c5f5b932f50"},"referenceCount":78,"nodes":{"filter":[{"path":"packages/agent-core/src/loop/model-loop.ts","line":471,"endLine":494,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/model-loop.ts#L471-L494"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":45,"endLine":78,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L45-L78"},{"path":"src/main/ai/session/stores/turn-handle.ts","line":410,"endLine":418,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/stores/turn-handle.ts#L410-L418"}],"skipped":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":181,"endLine":183,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L181-L183"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":911,"endLine":930,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L911-L930"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1064,"endLine":1087,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1064-L1087"}],"settle":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":167,"endLine":179,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L167-L179"},{"path":"src/main/ai/session/stores/turn-handle.ts","line":427,"endLine":447,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/stores/turn-handle.ts#L427-L447"},{"path":"src/main/ai/session/journal/tool-journal.ts","line":422,"endLine":443,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/journal/tool-journal.ts#L422-L443"}],"replay":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":220,"endLine":233,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L220-L233"},{"path":"src/main/ai/session/journal/tool-journal-replay.ts","line":262,"endLine":270,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/journal/tool-journal-replay.ts#L262-L270"},{"path":"packages/coding-agent/src/session/tool-replay.ts","line":7,"endLine":28,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/session/tool-replay.ts#L7-L28"}],"batch":[{"path":"packages/plugin-governance/src/tools/registry.ts","line":1220,"endLine":1235,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1220-L1235"},{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":43,"endLine":76,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/batch.ts#L43-L76"},{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":91,"endLine":111,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/batch.ts#L91-L111"}],"review":[{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":120,"endLine":165,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/interceptors.ts#L120-L165"},{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":61,"endLine":76,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/batch.ts#L61-L76"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":921,"endLine":944,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L921-L944"}],"policy":[{"path":"packages/plugin-governance/src/tools/registry.ts","line":991,"endLine":1018,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L991-L1018"},{"path":"packages/plugin-governance/src/policy/evaluator.ts","line":413,"endLine":445,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/policy/evaluator.ts#L413-L445"},{"path":"packages/plugin-governance/src/policy/evaluator.ts","line":496,"endLine":524,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/policy/evaluator.ts#L496-L524"}],"start":[{"path":"packages/plugin-governance/src/tools/registry.ts","line":1096,"endLine":1114,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1096-L1114"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":148,"endLine":149,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L148-L149"},{"path":"src/main/ai/session/stores/turn-handle.ts","line":419,"endLine":422,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/stores/turn-handle.ts#L419-L422"}],"execute":[{"path":"packages/agent-runtime/src/bridges/code-mode.ts","line":23,"endLine":58,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-runtime/src/bridges/code-mode.ts#L23-L58"},{"path":"packages/agent-runtime/src/bridges/index.ts","line":179,"endLine":193,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-runtime/src/bridges/index.ts#L179-L193"},{"path":"packages/plugin-subagents/src/orchestration/child-dispatch.ts","line":412,"endLine":426,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-subagents/src/orchestration/child-dispatch.ts#L412-L426"}],"approval":[{"path":"src/main/ai/session/approvals.ts","line":344,"endLine":354,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/approvals.ts#L344-L354"},{"path":"packages/plugin-governance/src/policy/evaluator.ts","line":635,"endLine":657,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/policy/evaluator.ts#L635-L657"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1020,"endLine":1044,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1020-L1044"}],"unknown":[{"path":"src/main/ai/session/runs.ts","line":448,"endLine":470,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/runs.ts#L448-L470"},{"path":"src/main/ai/session/journal/tool-journal.ts","line":512,"endLine":522,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/journal/tool-journal.ts#L512-L522"},{"path":"packages/coding-agent/src/session/tool-replay.ts","line":12,"endLine":25,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/session/tool-replay.ts#L12-L25"}],"stop":[{"path":"src/main/ai/session/runs.ts","line":523,"endLine":551,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/runs.ts#L523-L551"},{"path":"packages/agent-runtime/src/runtime/turn/executor.ts","line":600,"endLine":611,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-runtime/src/runtime/turn/executor.ts#L600-L611"},{"path":"src/main/ai/session/stores/compaction-repo.ts","line":204,"endLine":211,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/stores/compaction-repo.ts#L204-L211"}]},"claims":[{"path":"/edges/0","text":"Eligible","sources":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":193,"endLine":201,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L193-L201"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1220,"endLine":1235,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1220-L1235"},{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":48,"endLine":57,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/batch.ts#L48-L57"}],"edgeKey":"0"},{"path":"/edges/1","text":"Invalid, disabled or truncated","sources":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":51,"endLine":69,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L51-L69"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":181,"endLine":183,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L181-L183"}],"edgeKey":"1"},{"path":"/edges/2","text":"","sources":[{"path":"packages/coding-agent/src/tools/execution/batch.ts","line":60,"endLine":75,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/batch.ts#L60-L75"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1220,"endLine":1226,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1220-L1226"},{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":120,"endLine":134,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/interceptors.ts#L120-L134"}],"edgeKey":"2"},{"path":"/edges/3","text":"Hook blocks","sources":[{"path":"packages/coding-agent/src/tools/execution/interceptors.ts","line":157,"endLine":165,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/coding-agent/src/tools/execution/interceptors.ts#L157-L165"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":921,"endLine":930,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L921-L930"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1096,"endLine":1103,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1096-L1103"}],"edgeKey":"3"},{"path":"/edges/4","text":"","sources":[{"path":"packages/plugin-governance/src/tools/registry.ts","line":931,"endLine":954,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L931-L954"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":986,"endLine":1018,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L986-L1018"}],"edgeKey":"4"},{"path":"/edges/5","text":"Invalid or denied","sources":[{"path":"packages/plugin-governance/src/policy/evaluator.ts","line":611,"endLine":633,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/policy/evaluator.ts#L611-L633"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1064,"endLine":1087,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1064-L1087"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1096,"endLine":1103,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1096-L1103"}],"edgeKey":"5"},{"path":"/edges/6","text":"Allowed","sources":[{"path":"packages/plugin-governance/src/tools/registry.ts","line":1055,"endLine":1063,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1055-L1063"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":876,"endLine":885,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L876-L885"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1105,"endLine":1114,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1105-L1114"}],"edgeKey":"6"},{"path":"/edges/7","text":"Ask","sources":[{"path":"packages/plugin-governance/src/policy/evaluator.ts","line":562,"endLine":577,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/policy/evaluator.ts#L562-L577"},{"path":"packages/agent-runtime/src/runtime/turn/admission.ts","line":333,"endLine":348,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-runtime/src/runtime/turn/admission.ts#L333-L348"},{"path":"src/main/ai/session/approvals.ts","line":344,"endLine":354,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/approvals.ts#L344-L354"}],"edgeKey":"7"},{"path":"/edges/8","text":"Decision","sources":[{"path":"src/main/ai/session/approvals.ts","line":344,"endLine":354,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/approvals.ts#L344-L354"},{"path":"packages/plugin-governance/src/policy/evaluator.ts","line":608,"endLine":633,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/policy/evaluator.ts#L608-L633"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1020,"endLine":1044,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1020-L1044"}],"edgeKey":"8"},{"path":"/edges/9","text":"Saved","sources":[{"path":"src/main/ai/session/stores/turn-handle.ts","line":419,"endLine":422,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/stores/turn-handle.ts#L419-L422"},{"path":"src/main/ai/session/journal/tool-journal.ts","line":284,"endLine":306,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/journal/tool-journal.ts#L284-L306"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1109,"endLine":1114,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1109-L1114"}],"edgeKey":"9"},{"path":"/edges/10","text":"Success or error","sources":[{"path":"packages/plugin-governance/src/tools/registry.ts","line":1111,"endLine":1140,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1111-L1140"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1180,"endLine":1186,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1180-L1186"},{"path":"packages/agent-core/src/loop/tool-batch.ts","line":167,"endLine":179,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L167-L179"}],"edgeKey":"10"},{"path":"/edges/11","text":"Error result","sources":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":167,"endLine":183,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L167-L183"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1096,"endLine":1103,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1096-L1103"},{"path":"packages/plugin-governance/src/tools/registry.ts","line":1180,"endLine":1186,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1180-L1186"}],"edgeKey":"11"},{"path":"/edges/12","text":"All done","sources":[{"path":"packages/agent-core/src/loop/tool-batch.ts","line":220,"endLine":233,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/tool-batch.ts#L220-L233"},{"path":"packages/agent-core/src/loop/model-loop.ts","line":509,"endLine":514,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/agent-core/src/loop/model-loop.ts#L509-L514"}],"edgeKey":"12"},{"path":"/edges/13","text":"Missing result on recovery","sources":[{"path":"packages/plugin-governance/src/tools/registry.ts","line":1129,"endLine":1131,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/packages/plugin-governance/src/tools/registry.ts#L1129-L1131"},{"path":"src/main/ai/session/runs.ts","line":448,"endLine":466,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/runs.ts#L448-L466"},{"path":"src/main/ai/session/journal/tool-journal.ts","line":512,"endLine":522,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/journal/tool-journal.ts#L512-L522"}],"edgeKey":"13"},{"path":"/edges/14","text":"Unsafe","sources":[{"path":"src/main/ai/session/journal/tool-journal.ts","line":524,"endLine":534,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/journal/tool-journal.ts#L524-L534"},{"path":"src/main/ai/session/runs.ts","line":523,"endLine":537,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/runs.ts#L523-L537"},{"path":"src/main/ai/session/runs.ts","line":546,"endLine":552,"href":"https://github.com/fordelkon/mico/blob/2d6a2dd183605fa1778431e0c56f0c5f5b932f50/src/main/ai/session/runs.ts#L546-L552"}],"edgeKey":"14"}]}</script>
+    <script id="archify-i18n-data" type="application/json">{"locale":"en","messages":{"viewer.kind.frontend":"Frontend","viewer.kind.backend":"Backend","viewer.kind.database":"Database","viewer.kind.cloud":"Cloud","viewer.kind.security":"Security","viewer.kind.messagebus":"Message bus","viewer.kind.external":"External","viewer.kind.neutral":"Neutral","viewer.kind.node":"Node","viewer.kind.start":"Start","viewer.kind.active":"Active","viewer.kind.waiting":"Waiting","viewer.kind.decision":"Decision","viewer.kind.success":"Success","viewer.kind.failure":"Failure","viewer.toolbar.actions":"Diagram actions","viewer.theme.toggle.title":"Toggle theme (T)","viewer.theme.toggle":"Toggle color theme","viewer.theme.dark":"Dark","viewer.theme.light":"Light","viewer.preset.choose.title":"Choose visual style (S cycles)","viewer.preset.choose":"Choose visual style","viewer.preset.style":"Style","viewer.preset.menu":"Visual style","viewer.preset.identity":"Visual identity","viewer.preset.cycles":"to cycle","viewer.preset.classic":"Classic","viewer.preset.classic.short":"Classic","viewer.preset.classic.hint":"Stable technical default","viewer.preset.flow":"Signal Flow","viewer.preset.flow.short":"Flow","viewer.preset.flow.hint":"Motion-forward presentation","viewer.preset.blueprint":"Blueprint","viewer.preset.blueprint.hint":"Engineering review","viewer.preset.editorial":"Editorial","viewer.preset.editorial.hint":"Publication and launch notes","viewer.preset.group.technical":"Engineering & editorial","viewer.preset.group.handdrawn":"Hand-drawn & illustrated","viewer.preset.sketch":"Sketch","viewer.preset.sketch.hint":"Whiteboard & chalkboard","viewer.preset.pastel":"Pastel","viewer.preset.pastel.hint":"Soft modern sketch","viewer.preset.playbook":"Playbook","viewer.preset.playbook.hint":"Crisp illustrated cards","viewer.preset.notebook":"Notebook","viewer.preset.notebook.hint":"Graph paper & ink wash","viewer.preset.badge.signalFlow":"SIGNAL FLOW","viewer.preset.badge.blueprint":"BLUEPRINT / REV 01","viewer.preset.badge.editorial":"EDITORIAL / FIELD NOTE","viewer.preset.badge.editorialPlate":"ARCHIFY / PLATE 04","viewer.preset.current":"Visual style: {style}. Choose visual style","viewer.motion.live":"Live","viewer.motion.still":"Still","viewer.motion.pause":"Pause motion","viewer.motion.resume":"Resume motion","viewer.motion.reduced":"Motion paused by reduced-motion preference","viewer.motion.hidden":"Motion paused while this page is hidden","viewer.motion.yielding":"Pause motion; currently yielding to {owner}","viewer.motion.yielding.title":"Live preview enabled · yielding to {owner}","viewer.owner.route":"Route Probe","viewer.owner.lens":"Semantic Lens","viewer.owner.relationship":"Relationship Preview","viewer.owner.intent":"Intent Trace","viewer.owner.focus":"semantic focus","viewer.owner.legend":"legend preview","viewer.owner.reader":"reader interaction","viewer.present.enter":"Enter presentation stage","viewer.present.enter.title":"Presentation stage (F)","viewer.present.exit":"Exit presentation stage","viewer.present.exit.title":"Exit presentation stage (F or Escape)","viewer.present.present":"Present","viewer.present.exit.label":"Exit","viewer.export.button":"Export","viewer.export.button.title":"Export diagram (E)","viewer.export.diagram":"Export diagram","viewer.export.menu":"Export","viewer.export.subtitle":"Portable, clean outputs","viewer.export.share":"Share","viewer.export.shareCard":"Share Card","viewer.export.routeShareCard":"Route Share Card","viewer.export.reachShareCard":"Reach Share Card","viewer.export.copyDiagram":"Copy diagram","viewer.export.clipboardPng":"PNG to clipboard","viewer.export.raster":"Raster images","viewer.export.image":"Image","viewer.export.lossless":"Lossless image","viewer.export.compact":"Compact image","viewer.export.modern":"Modern image","viewer.export.vectorMotion":"Vector and motion","viewer.export.vectorMotion.heading":"Vector & motion","viewer.export.editable":"Editable vector","viewer.export.svg.auto":"SVG · Auto","viewer.export.svg.auto.hint":"Matches host theme","viewer.export.svg.light":"SVG · Light","viewer.export.svg.light.hint":"Always light","viewer.export.svg.dark":"SVG · Dark","viewer.export.svg.dark.hint":"Always dark","viewer.export.excalidraw":"Excalidraw (.excalidraw)","viewer.export.excalidraw.hint":"Editable shapes and text","viewer.export.motion6s":"6s motion","viewer.export.unsupported":"Not supported by this browser","viewer.export.clipboardUnsupported":"Clipboard image write not supported by this browser","viewer.export.clipboardUnsupported.short":"Clipboard image write not supported in this browser.","viewer.export.motionUnavailable":"Motion capture unavailable in this browser","viewer.export.webmUnavailable":"WebM unavailable in this browser","viewer.export.failed":"Export failed: {message}","viewer.export.unknownVariant":"Unknown Share Card variant: {variant}","viewer.export.routeRequired":"Trace a route before exporting a Route Share Card","viewer.export.reachRequired":"Trace authored reach before exporting a Reach Share Card","viewer.export.unknown":"unknown","viewer.export.routeFailed":"Route Share Card export failed: {message}","viewer.export.reachFailed":"Reach Share Card export failed: {message}","viewer.export.copyFailed":"Copy failed: {message}","viewer.export.copiedPng":"Copied PNG to clipboard","viewer.export.downloadedRoute":"Downloaded Route Share Card","viewer.export.downloadedReach":"Downloaded Reach Share Card","viewer.export.downloadedWebm":"Downloaded WebM","viewer.export.recording":"Recording 6 seconds of motion…","viewer.export.card.routeSummary.one":"Path: {source} → {target} · {count} step","viewer.export.card.routeSummary.other":"Path: {source} → {target} · {count} steps","viewer.export.card.reachSummary":"Authored {direction} from {origin} · {nodes} · {links} · max {hops}","viewer.export.card.node.one":"{count} node","viewer.export.card.node.other":"{count} nodes","viewer.export.card.link.one":"{count} link","viewer.export.card.link.other":"{count} links","viewer.export.card.hop.one":"{count} hop","viewer.export.card.hop.other":"{count} hops","viewer.export.card.routeBadge":"ARCHIFY · ROUTE · {hops}","viewer.export.card.reachBadge":"ARCHIFY · {direction} REACH","viewer.export.direction.upstream":"Upstream","viewer.export.direction.downstream":"Downstream","viewer.export.error.canvasUnavailable":"Canvas unavailable for {label}","viewer.export.error.contextUnavailable":"2D canvas context unavailable for {label}","viewer.export.error.toBlobUnavailable":"canvas.toBlob unavailable for {label}","viewer.export.error.toBlobNull":"canvas.toBlob returned no data for {label}","viewer.export.error.variantsCombined":"Share Card variants cannot be combined","viewer.export.error.viewerState":"Share Card export could not remove temporary viewer state","viewer.export.error.routeState":"Route Card export could not preserve the resolved route safely","viewer.export.error.reachState":"Reach Card export could not preserve authored reach safely","viewer.export.error.webmRequirements":"WebM motion export requires a trace animation and browser MediaRecorder support","viewer.export.error.mediaRecorder":"MediaRecorder failed","viewer.export.error.emptyWebm":"MediaRecorder produced an empty WebM","viewer.export.error.webmBackground":"SVG background could not be loaded for WebM export","viewer.guide.title":"Explore this system","viewer.focus.selectedNodes":"{count} selected nodes","viewer.guide.eyebrow":"Diagram guide","viewer.guide.close":"Close diagram guide","viewer.guide.inspecting":"Inspecting compiled semantics","viewer.guide.actions":"Diagram exploration actions","viewer.guide.find":"Find any node","viewer.guide.find.hint":"Search labels, responsibilities, kinds, and stable IDs.","viewer.guide.route":"Trace a route","viewer.guide.route.aria":"Trace a directed route","viewer.guide.route.hint":"Ask how two semantic nodes connect in authored direction.","viewer.guide.map":"See the whole system","viewer.guide.map.hint":"Open Semantic Radar with a live viewport and stable nodes.","viewer.guide.lens":"Compare semantic kinds","viewer.guide.lens.hint":"Count roles, reveal their traffic, and compare direct authored links.","viewer.guide.present":"Enter Presentation Stage","viewer.guide.present.hint":"Give the live diagram the viewport without changing export.","viewer.guide.shortcuts":"Additional keyboard shortcuts","viewer.guide.shortcut.export":"Export","viewer.guide.shortcut.theme":"Theme","viewer.guide.shortcut.style":"Style","viewer.guide.shortcut.reset":"Reset","viewer.guide.shortcut.zoomIn":"Zoom in","viewer.guide.shortcut.zoomOut":"Zoom out","viewer.guide.shortcut.close":"Close","viewer.guide.star":"Star","viewer.guide.facts":"{nodes} · {relationships}","viewer.guide.fact.node.one":"{count} semantic node","viewer.guide.fact.node.other":"{count} semantic nodes","viewer.guide.fact.relationship.one":"{count} relationship","viewer.guide.fact.relationship.other":"{count} relationships","viewer.guide.open":"Open diagram guide","viewer.finder.title":"Find a node","viewer.finder.close":"Close node finder","viewer.finder.placeholder":"Search labels or IDs","viewer.finder.search":"Search diagram nodes","viewer.finder.results":"Diagram nodes","viewer.finder.empty":"No matching nodes","viewer.finder.result.focus":"Focus {label}","viewer.finder.result.routeStart":"Choose {label} as route start","viewer.finder.result.routeTarget":"Choose {label} as route destination, {links}","viewer.finder.status.empty":"No matching nodes","viewer.finder.status.count.one":"{count} matching node","viewer.finder.status.count.other":"{count} matching nodes","viewer.finder.noun.nodes":"nodes","viewer.finder.link.one":"{count} link","viewer.finder.link.other":"{count} links","viewer.finder.result.focus.one":"Focus {label}, {count} related connection","viewer.finder.result.focus.other":"Focus {label}, {count} related connections","viewer.finder.status.filtered":"{visible} of {available} {noun}","viewer.finder.status.all":"{available} {noun}","viewer.passport.eyebrow":"Semantic passport","viewer.passport.metadata":"Node metadata","viewer.passport.evidence":"Verified source evidence","viewer.passport.verified":"Verified source","viewer.passport.verificationScope":"Verified against local Git at the pinned revision. Remote access has not been checked.","viewer.passport.payload":"Payload","viewer.passport.payload.role.request":"Request","viewer.passport.payload.role.response":"Response","viewer.passport.payload.role.flow":"Flow","viewer.passport.payload.diff":"{added} added · {removed} removed · {modified} changed · {unchanged} unchanged","viewer.passport.payload.unchanged":"{count} unchanged fields","viewer.passport.payload.sample":"Sample payload (read-only)","viewer.passport.payload.after":"Payload after this change (read-only)","viewer.passport.payload.before":"Payload before this change (read-only)","viewer.passport.payload.field.added":"Added {path}: {after}","viewer.passport.payload.field.removed":"Removed {path}: {before}","viewer.passport.payload.field.modified":"Changed {path}: {before} → {after}","viewer.passport.payload.field.unchanged":"{path}: {after}","viewer.passport.reach":"Authored reach","viewer.passport.reach.trace":"Trace authored reachability","viewer.passport.upstream":"Upstream","viewer.passport.downstream":"Downstream","viewer.passport.upstream.trace":"Trace upstream authored reachability","viewer.passport.downstream.trace":"Trace downstream authored reachability","viewer.passport.close":"Close semantic passport","viewer.passport.move":"Move semantic passport. Drag, use arrow keys, or press Home to reset.","viewer.passport.copy":"Copy link","viewer.passport.copy.focus":"Copy link to focused node","viewer.passport.relations":"Relations","viewer.passport.relations.show":"Show connected relationships","viewer.passport.relations.hide":"Hide connected relationships","viewer.passport.relations.list":"Connected relationships","viewer.passport.copyRelation":"Copy relation","viewer.passport.copyNode":"Copy node","viewer.passport.copyPinned":"Copy link to pinned relationship","viewer.passport.copySource":"Copy link to source node","viewer.passport.copy.focused.success":"Focused node link copied","viewer.passport.copy.pinned.success":"Pinned relationship link copied","viewer.passport.copy.focused.failed":"Could not copy focused node link","viewer.passport.copy.pinned.failed":"Could not copy pinned relationship link","viewer.passport.relationship.none":"No connected relationships","viewer.passport.relationship.count.one":"{count} relation","viewer.passport.relationship.count.other":"{count} relations","viewer.passport.relationship.show.one":"Show {count} connected relationship","viewer.passport.relationship.show.other":"Show {count} connected relationships","viewer.passport.relationship.summary":"{out} outgoing · {in} incoming{loops}","viewer.passport.relationship.loops":" · {count} loop","viewer.passport.relationship.explorer":"Direct relationship explorer","viewer.passport.relationship.help":"Use arrow keys to explore relationships. Press Enter or Space to pin details; Escape clears.","viewer.passport.relationship.loopsBack":"loops back","viewer.passport.relationship.connectsTo":"connects to","viewer.passport.relationship.connectsFrom":"connects from","viewer.passport.relationship.pinned":"Pinned relationship · {from} → {to} · {label}","viewer.passport.relationship.inspect":"Inspect relationship {index} of {total}: {from} to {to}, {label}. Press Enter for details.","viewer.passport.relationship.group.out":"Outgoing","viewer.passport.relationship.group.in":"Incoming","viewer.passport.relationship.group.loop":"Self loops","viewer.passport.relationship.row":"{group}: {relationship}, {neighbor}","viewer.passport.relationship.direction.out":"OUT →","viewer.passport.relationship.direction.in":"← IN","viewer.passport.relationship.direction.loop":"LOOP","viewer.passport.sourceCount.one":"{count} verified source reference","viewer.passport.sourceCount.other":"{count} verified source references","viewer.passport.repository.open":"Open verified repository revision {revision}","viewer.passport.source.open":"Open verified source {path} at revision {revision}","viewer.passport.source.openLink":"Open ↗","viewer.passport.reach.upstream.one":"Trace {count} upstream authored node","viewer.passport.reach.upstream.other":"Trace {count} upstream authored nodes","viewer.passport.reach.downstream.one":"Trace {count} downstream authored node","viewer.passport.reach.downstream.other":"Trace {count} downstream authored nodes","viewer.passport.reach.noUpstream":"No upstream authored nodes","viewer.passport.reach.noDownstream":"No downstream authored nodes","viewer.passport.reach.status":"{direction} · {nodes} nodes · {links} links · max {hops} hops","viewer.route.eyebrow":"Path","viewer.route.start":"Click where the path starts","viewer.route.start.find":"Find start","viewer.route.start.find.aria":"Find a route start","viewer.route.copy":"Copy link","viewer.route.copy.aria":"Copy link to traced route","viewer.route.clear":"Clear","viewer.route.clear.aria":"Clear route probe","viewer.route.traced":"Path","viewer.route.pickTwo":"Click two nodes on the diagram","viewer.route.pickOne":"Click a node on the diagram","viewer.route.controls":"Route journey controls","viewer.route.previous":"Previous route position","viewer.route.play":"Play route journey","viewer.route.pause":"Pause route journey","viewer.route.replay":"Replay route journey","viewer.route.next":"Next route position","viewer.route.journey":"Journey","viewer.route.pause.label":"Pause","viewer.route.replay.label":"Replay","viewer.route.overview":"Overview","viewer.route.overview.aria":"Show complete route overview","viewer.route.instructions":"Click a start, then an end. Paths follow the arrows.","viewer.route.destination":"Where does the path from {label} end?","viewer.route.destination.find":"Find target","viewer.route.destination.find.aria":"Find a reachable route destination","viewer.route.differentDestination":"Choose a different destination","viewer.route.distinct":"Pick two different nodes.","viewer.route.unreachable":"Cannot reach {label} from here","viewer.route.unreachable.detail":"{target} cannot be reached from {source} along the arrows. Pick a highlighted node.","viewer.route.start.instructions":"Next, pick the end. Only nodes you can reach will light up.","viewer.route.copy.success":"Traced route link copied","viewer.route.copy.failed":"Could not copy traced route link","viewer.route.position":"Route position {index} of {total}: {label}","viewer.route.step":"Step {index} of {total} · {phase} · {label}","viewer.route.motionRequired":"Automatic journey requires Live motion","viewer.route.trigger.clear":"Clear traced route","viewer.route.overview.status":"{nodes} · {hops} · shortest path","viewer.route.overview.node.one":"{count} node","viewer.route.overview.node.other":"{count} nodes","viewer.route.overview.hop.one":"{count} step","viewer.route.overview.hop.other":"{count} steps","viewer.route.phase.playing":"Playing","viewer.route.phase.complete":"Complete","viewer.route.phase.inspecting":"Inspecting","viewer.route.destination.count.one":"{count} reachable node is highlighted. Click it.","viewer.route.destination.count.other":"{count} reachable nodes are highlighted. Click one.","viewer.route.noOutgoing":"No arrows lead out of this node. Clear it and pick another start.","viewer.route.result.title":"{source} to {target}","viewer.route.finder.source.title":"Choose route start","viewer.route.finder.source.placeholder":"Search route sources","viewer.route.finder.source.empty":"No matching route sources","viewer.route.finder.source.results":"Nodes that can start a route","viewer.route.finder.source.noun":"route sources","viewer.route.finder.source.badge":"start","viewer.route.finder.target.title":"Destination from {label}","viewer.route.finder.target.placeholder":"Search reachable destinations","viewer.route.finder.target.empty":"No matching reachable destinations","viewer.route.finder.target.results":"Reachable route destinations","viewer.route.finder.target.noun":"reachable destinations","viewer.route.hop.one":"{count} hop","viewer.route.hop.other":"{count} hops","viewer.lens.eyebrow":"Semantic lens","viewer.lens.title":"Compare system roles","viewer.lens.close":"Close semantic lens","viewer.lens.instruction":"Choose up to two semantic kinds. One reveals its real traffic; two compare only direct authored relationships.","viewer.lens.kinds":"Semantic kinds","viewer.lens.choose":"Choose a kind to inspect its nodes and touching relationships.","viewer.lens.copy":"Copy link to semantic lens","viewer.lens.clear":"Clear semantic lens","viewer.lens.open":"Open semantic lens","viewer.lens.openActive":"Open active semantic lens","viewer.lens.legend":"Semantic legend","viewer.lens.legend.inspect.one":"Inspect {label}, {count} node","viewer.lens.legend.inspect.other":"Inspect {label}, {count} nodes","viewer.lens.kind.count.one":"{label}, {count} node","viewer.lens.kind.count.other":"{label}, {count} nodes","viewer.lens.compare.one":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationship","viewer.lens.compare.other":"{first} → {second}: {forward} · {second} → {first}: {reverse} · {count} direct relationships","viewer.lens.single":"{nodes} · {relationships} · connected peers remain visible","viewer.lens.node.one":"{count} {label} node","viewer.lens.node.other":"{count} {label} nodes","viewer.lens.relationship.one":"{count} touching relationship","viewer.lens.relationship.other":"{count} touching relationships","viewer.radar.title":"Semantic radar","viewer.radar.building":"Building overview","viewer.radar.openFull":"Open full semantic radar","viewer.radar.open":"Open radar","viewer.radar.close":"Close semantic radar","viewer.radar.surface":"Diagram overview. Click a node to focus it, or use arrow keys to pan.","viewer.radar.click":"Click node","viewer.radar.drag":"Drag to pan","viewer.radar.space":"Semantic radar needs more MAP space.","viewer.radar.nodes":"Semantic diagram radar nodes","viewer.radar.focus":"Focus {label} from Semantic Radar","viewer.radar.status":"{count} nodes · {viewport}","viewer.radar.fullMap":"{count} nodes · full map","viewer.radar.compacted":"Radar compacted to avoid covering the Semantic Passport or MAP controls.","viewer.radar.cancelWaiting":"Cancel semantic radar waiting for more MAP space","viewer.radar.needsSpace":"Semantic radar needs more visible MAP space","viewer.radar.viewport.full":"full map","viewer.radar.viewport.width":"{percent}% width","viewer.radar.viewport.scale":"{percent}% viewport","viewer.nav.controls":"Diagram view controls","viewer.nav.route":"Trace a directed route","viewer.nav.route.title":"Trace route (R)","viewer.nav.route.short":"ROUTE","viewer.nav.radar":"Open semantic radar","viewer.nav.radar.title":"Semantic radar (M)","viewer.nav.radar.short":"MAP","viewer.nav.lens":"Open semantic lens","viewer.nav.lens.title":"Semantic lens (L)","viewer.nav.lens.short":"LENS","viewer.edit.button":"Edit","viewer.edit.hint":"Drag a node, hold Shift to snap, or double-click a label to edit it.","viewer.edit.undo":"Undo","viewer.edit.redo":"Redo","viewer.edit.reset":"Reset","viewer.edit.patch":"Download Patch","viewer.edit.done":"Done","viewer.edit.label":"Edit label","viewer.edit.hide":"Hide label","viewer.edit.show":"Show label","viewer.edit.locked":"Labels editable · Layout locked","viewer.edit.copy":"Copy patch","viewer.edit.import":"Apply patch","viewer.edit.files":"Patch files","viewer.edit.shortcuts":"Keyboard shortcuts","viewer.edit.text":"Edit text","viewer.edit.tone":"Node color","viewer.edit.resetNode":"Reset node","viewer.edit.resetEdge":"Reset edge","viewer.edit.style":"Line style","viewer.edit.dashed":"Dashed","viewer.edit.solid":"Solid","viewer.edit.align":"Align selection","viewer.edit.left":"Align left","viewer.edit.centerX":"Align horizontal centers","viewer.edit.centerY":"Align vertical centers","viewer.edit.distributeX":"Distribute horizontally","viewer.edit.distributeY":"Distribute vertically","viewer.edit.restore":"Restore draft","viewer.edit.discard":"Discard","viewer.edit.move":"Move and snap","viewer.edit.drag":"Drag","viewer.edit.grid":"Snap to 8 px grid","viewer.edit.free":"Move freely","viewer.edit.multi":"Toggle selection","viewer.edit.click":"Click","viewer.edit.marquee":"Select on blank canvas","viewer.edit.nudge":"Nudge 1 or 8 px","viewer.edit.pan":"Pan when zoomed","viewer.edit.space":"Space","viewer.edit.doubleClick":"Double-click","viewer.edit.field":"Next / previous field","viewer.edit.applied":"Patch applied","viewer.edit.invalid":"This patch is invalid or belongs to another diagram.","viewer.nav.find":"Find a node","viewer.nav.find.title":"Find a node (/)","viewer.outline.title":"Node index","viewer.rail.show":"Notes & index","viewer.rail.controls":"Side panel","viewer.rail.collapse":"Collapse side panel","viewer.rail.bottom":"Move panel below the diagram","viewer.rail.right":"Move panel beside the diagram","viewer.nav.guide":"Open diagram guide","viewer.nav.guide.title":"Diagram guide (?)","viewer.nav.zoomOut":"Zoom out","viewer.nav.zoomOut.title":"Zoom out (-)","viewer.nav.reset":"Reset diagram view","viewer.nav.reset.title":"Reset view (0)","viewer.nav.read":"READ","viewer.nav.zoomIn":"Zoom in","viewer.nav.zoomIn.title":"Zoom in (+)","viewer.nav.camera":"{hint}. Reset diagram view","viewer.nav.camera.title":"{semantic}{hint} · reset view (0)","viewer.nav.camera.semantic":"Semantic camera active · ","viewer.nav.level.map":"MAP","viewer.nav.level.read":"READ","viewer.nav.level.full":"FULL","viewer.nav.level.auto":"AUTO","viewer.nav.detail.map":"Zoom in to reveal relationship labels and node context","viewer.nav.detail.read":"Zoom in again to reveal tags and annotations","viewer.nav.detail.full":"Full diagram detail","viewer.intent.summary":"{label}. {out} outgoing, {in} incoming{loops}. {total} connections. Press Enter for details.","viewer.intent.loops":", {count} self loop","viewer.common.copied":"Copied","viewer.common.copyFailed":"Copy failed","viewer.common.copyLink":"Copy link","viewer.common.clear":"Clear","viewer.common.close":"Close","viewer.passport.explain":"Explain","viewer.passport.explain.show":"Show the explanation for this node","viewer.passport.explanation":"Explanation","viewer.passport.explanation.back":"{label} explanation. Activate to return to the passport","viewer.passport.explanation.backLink":"Back to passport","viewer.passport.drilldowns":"Child diagrams","viewer.passport.drilldowns.list":"Open a child diagram","viewer.passport.drilldowns.hint":"Ctrl+click or double-click opens the first entry","viewer.passport.drilldowns.open":"Open {label}","viewer.passport.back":"Back to parent","viewer.passport.back.aria":"Return to the parent diagram","viewer.nav.back":"Back","viewer.nav.back.title":"Return to the parent diagram"}}</script>
     <!-- Main Diagram -->
     <div class="diagram-container" data-detail-level="read"
          data-preset-badge-editorial-plate="ARCHIFY / PLATE 04">
-      <svg viewBox="0 0 1144 528" data-layout-contract="readable-v2" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-parent-href="mico-coding-agent.html" data-quality-profile="showcase" data-node-ui="">
+      <svg viewBox="0 0 1146 528" data-layout-contract="readable-v2" role="img" lang="en" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-parent-href="mico-coding-agent.html" data-quality-profile="showcase" data-node-ui="">
         <title id="archify-diagram-title">Mico · Tool execution and recovery</title>
         <desc id="archify-diagram-description">A workflow diagram generated by Archify.</desc>
         <!-- Definitions -->
@@ -7620,54 +7094,54 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         <rect width="100%" height="100%" fill="url(#grid)" />
 
         <!-- Swimlanes -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1088" height="104" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-0" x="40" y="52" width="1090" height="104" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="74" class="t-heading" font-size="10" font-weight="600">01 / Model loop and journal</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="176" width="1088" height="104" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-1" x="40" y="176" width="1090" height="104" rx="10" class="c-lane" stroke-width="1"/>
         <text x="54" y="198" class="t-heading" font-size="10" font-weight="600">02 / Tool dispatch</text>
 
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="300" width="1088" height="104" rx="10" class="c-lane" stroke-width="1"/>
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-2-exception" x="46" y="306" width="1076" height="92" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="lane" data-composition-frame-id="lane-2" x="40" y="300" width="1090" height="104" rx="10" class="c-lane" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="exception-lane" data-composition-frame-id="lane-2-exception" x="46" y="306" width="1078" height="92" rx="8" class="c-security-group" stroke-width="1"/>
         <text x="54" y="322" class="t-security" font-size="10" font-weight="600">EX / Approval and recovery</text>
 
         <!-- Phase headers -->
         <path d="M 110 35 H 360" class="a-default phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
         <rect x="172.2" y="27" width="125.6" height="16" rx="8" class="c-mask phase-chip"/>
         <text x="235" y="38.5" class="t-muted" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Select and group calls</text>
-        <path d="M 451.99999999999994 35 H 711.5999999999999" class="a-security phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="511.79999999999995" y="27" width="140" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="581.8" y="38.5" class="t-security" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Authorize before starting</text>
-        <path d="M 797.5999999999999 35 H 1080" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
-        <rect x="878.4" y="27" width="120.8" height="16" rx="8" class="c-mask phase-chip"/>
-        <text x="938.8" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Execute and reconcile</text>
+        <path d="M 449.99999999999994 35 H 707.5999999999999" class="a-security phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="508.79999999999995" y="27" width="140" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="578.8" y="38.5" class="t-security" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Authorize before starting</text>
+        <path d="M 799.5999999999999 35 H 1082" class="a-emphasis phase-rule" stroke-width="1" stroke-linecap="round" fill="none"/>
+        <rect x="880.4" y="27" width="120.8" height="16" rx="8" class="c-mask phase-chip"/>
+        <text x="940.8" y="38.5" class="t-backend" font-size="8" font-weight="600" text-anchor="middle" letter-spacing=".04em">Execute and reconcile</text>
 
         <!-- Workflow groups -->
 
 
         <!-- Edge paths -->
-        <path data-edge-from="policy" data-edge-to="start" data-edge-label="Allowed" data-edge-key="0" data-edge-id="allow" data-edge-authored-index="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="564,243;615.6,243" d="M 564 243 L 615.6 243" class="a-emphasis" data-animate="edge" style="--step:3" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="policy" data-edge-to="approval" data-edge-label="Ask" data-edge-key="1" data-edge-id="ask" data-edge-authored-index="7" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="482,269;482,341" d="M 482 269 L 482 341" class="a-security" data-animate="edge" style="--step:9" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="review" data-edge-to="skipped" data-edge-label="Hook blocks" data-edge-key="2" data-edge-id="blocked" data-edge-authored-index="3" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="322,217;322,166;466,166;466,145" d="M 322 217 L 322 178 Q 322 166 334 166 L 460.75 166 Q 466 166 466 160.75 L 466 145" class="a-security" data-animate="edge" style="--step:10" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="execute" data-edge-to="settle" data-edge-label="Success or error" data-edge-key="3" data-edge-id="complete" data-edge-authored-index="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="835.6,217;835.6,145" d="M 835.6 217 L 835.6 145" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="approval" data-edge-to="policy" data-edge-label="Decision" data-edge-key="4" data-edge-id="decision" data-edge-authored-index="8" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="498,341;498,269" d="M 498 341 L 498 269" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="policy" data-edge-to="start" data-edge-label="Allowed" data-edge-key="0" data-edge-id="allow" data-edge-authored-index="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="560,243;611.6,243" d="M 560 243 L 611.6 243" class="a-emphasis" data-animate="edge" style="--step:3" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="policy" data-edge-to="approval" data-edge-label="Ask" data-edge-key="1" data-edge-id="ask" data-edge-authored-index="7" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="480,269;480,341" d="M 480 269 L 480 341" class="a-security" data-animate="edge" style="--step:9" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="review" data-edge-to="skipped" data-edge-label="Hook blocks" data-edge-key="2" data-edge-id="blocked" data-edge-authored-index="3" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="322,217;322,166;464,166;464,145" d="M 322 217 L 322 178 Q 322 166 334 166 L 458.75 166 Q 464 166 464 160.75 L 464 145" class="a-security" data-animate="edge" style="--step:10" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="execute" data-edge-to="settle" data-edge-label="Success or error" data-edge-key="3" data-edge-id="complete" data-edge-authored-index="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="837.6,217;837.6,145" d="M 837.6 217 L 837.6 145" class="a-emphasis" data-animate="edge" style="--step:5" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="approval" data-edge-to="policy" data-edge-label="Decision" data-edge-key="4" data-edge-id="decision" data-edge-authored-index="8" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="496,341;496,269" d="M 496 341 L 496 269" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="filter" data-edge-to="batch" data-edge-label="Eligible" data-edge-key="5" data-edge-id="dispatch" data-edge-authored-index="0" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="48,119;20,119;20,243;68,243" d="M 48 119 L 32 119 Q 20 119 20 131 L 20 231 Q 20 243 32 243 L 68 243" class="a-emphasis" data-animate="edge" style="--step:0" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="batch" data-edge-to="review" data-edge-key="6" data-edge-id="inspect" data-edge-authored-index="2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="228,243;260,243" d="M 228 243 L 260 243" class="a-emphasis" data-animate="edge" style="--step:1" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="start" data-edge-to="execute" data-edge-label="Saved" data-edge-key="7" data-edge-id="invoke" data-edge-authored-index="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="731.6,243;773.6,243" d="M 731.6 243 L 773.6 243" class="a-emphasis" data-animate="edge" style="--step:4" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="settle" data-edge-to="replay" data-edge-label="All done" data-edge-key="8" data-edge-id="ordered" data-edge-authored-index="12" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="907.6,119;964,119" d="M 907.6 119 L 964 119" class="a-emphasis" data-animate="edge" style="--step:6" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="start" data-edge-to="execute" data-edge-label="Saved" data-edge-key="7" data-edge-id="invoke" data-edge-authored-index="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="727.6,243;769.6,243" d="M 727.6 243 L 769.6 243" class="a-emphasis" data-animate="edge" style="--step:4" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="settle" data-edge-to="replay" data-edge-label="All done" data-edge-key="8" data-edge-id="ordered" data-edge-authored-index="12" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="909.6,119;966,119" d="M 909.6 119 L 966 119" class="a-emphasis" data-animate="edge" style="--step:6" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="review" data-edge-to="policy" data-edge-key="9" data-edge-id="prepare" data-edge-authored-index="4" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="384,243;416,243" d="M 384 243 L 416 243" class="a-emphasis" data-animate="edge" style="--step:2" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="unknown" data-edge-to="stop" data-edge-label="Unsafe" data-edge-key="10" data-edge-id="prevent-retry" data-edge-authored-index="14" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="907.6,367;972,367" d="M 907.6 367 L 972 367" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="policy" data-edge-to="skipped" data-edge-label="Invalid or denied" data-edge-key="11" data-edge-id="reject" data-edge-authored-index="5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="490,217;490,145" d="M 490 217 L 490 145" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="skipped" data-edge-to="settle" data-edge-label="Error result" data-edge-key="12" data-edge-id="skipped-result" data-edge-authored-index="11" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="560,119;763.6,119" d="M 560 119 L 763.6 119" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="execute" data-edge-to="unknown" data-edge-label="Missing result on recovery" data-edge-key="13" data-edge-id="unresolved" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="835.6,269;835.6,341" d="M 835.6 269 L 835.6 341" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="filter" data-edge-to="skipped" data-edge-label="Invalid, disabled or truncated" data-edge-key="14" data-edge-id="withhold" data-edge-authored-index="1" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="248,112;420,112" d="M 248 112 L 420 112" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="unknown" data-edge-to="stop" data-edge-label="Unsafe" data-edge-key="10" data-edge-id="prevent-retry" data-edge-authored-index="14" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="909.6,367;974,367" d="M 909.6 367 L 974 367" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="policy" data-edge-to="skipped" data-edge-label="Invalid or denied" data-edge-key="11" data-edge-id="reject" data-edge-authored-index="5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="488,217;488,145" d="M 488 217 L 488 145" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="skipped" data-edge-to="settle" data-edge-label="Error result" data-edge-key="12" data-edge-id="skipped-result" data-edge-authored-index="11" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="558,119;765.6,119" d="M 558 119 L 765.6 119" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="execute" data-edge-to="unknown" data-edge-label="Missing result on recovery" data-edge-key="13" data-edge-id="unresolved" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="837.6,269;837.6,341" d="M 837.6 269 L 837.6 341" class="a-dashed" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="filter" data-edge-to="skipped" data-edge-label="Invalid, disabled or truncated" data-edge-key="14" data-edge-id="withhold" data-edge-authored-index="1" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="248,112;418,112" d="M 248 112 L 418 112" class="a-security" data-animate="edge" style="--step:12" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
 
         <!-- Nodes -->
         <g id="node-filter" data-node-id="filter" data-node-label="Record step, filter calls" tabindex="0" role="button" aria-label="Focus Record step, filter calls, prepareToolBatch, Model loop and journal › Select and group calls" aria-pressed="false" data-node-kind="backend" data-node-sublabel="prepareToolBatch" data-node-context="Model loop and journal › Select and group calls" data-node-card="">
           <title>Record step, filter calls · prepareToolBatch · Model loop and journal › Select and group calls</title>
           <rect x="48" y="93" width="200" height="52" rx="8" class="c-mask"/>
           <rect x="48" y="93" width="200" height="52" rx="8" class="c-backend" data-animate="node" style="--step:0" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(57 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          <g aria-hidden="true" data-semantic-sigil="filter" class="semantic-sigil s-backend" transform="translate(57 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M1.5 2.5h13l-5 6v4l-3 1.5V8.5Z"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="77" y="114.5" class="t-primary" font-size="10.8" font-weight="600" text-anchor="start" data-card-width="165">Record step, filter calls</text>
           <text data-detail="context" x="77" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="165">prepareToolBatch</text>
@@ -7675,45 +7149,45 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
 
         <g id="node-skipped" data-node-id="skipped" data-node-label="Skip execution" tabindex="0" role="button" aria-label="Focus Skip execution, Error without a start, Model loop and journal › Authorize before starting" aria-pressed="false" data-node-kind="security" data-node-sublabel="Error without a start" data-node-context="Model loop and journal › Authorize before starting" data-node-card="">
           <title>Skip execution · Error without a start · Model loop and journal › Authorize before starting</title>
-          <rect x="420" y="93" width="140" height="52" rx="8" class="c-mask"/>
-          <rect x="420" y="93" width="140" height="52" rx="8" class="c-security" data-animate="node" style="--step:9" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(429 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="418" y="93" width="140" height="52" rx="8" class="c-mask"/>
+          <rect x="418" y="93" width="140" height="52" rx="8" class="c-security" data-animate="node" style="--step:9" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(427 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="449" y="114.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="105">Skip execution</text>
-          <text data-detail="context" x="449" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="105">Error without a start</text>
+          <text data-node-label="" data-detail-anchor="" x="447" y="114.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="105">Skip execution</text>
+          <text data-detail="context" x="447" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="105">Error without a start</text>
         </g>
 
         <g id="node-settle" data-node-id="settle" data-node-label="Save each result" tabindex="0" role="button" aria-label="Focus Save each result, Then publish the trace, Model loop and journal › Execute and reconcile" aria-pressed="false" data-node-kind="database" data-node-sublabel="Then publish the trace" data-node-context="Model loop and journal › Execute and reconcile" data-emphasis="" data-node-card="">
           <title>Save each result · Then publish the trace · Model loop and journal › Execute and reconcile</title>
-          <rect x="763.6" y="93" width="144" height="52" rx="8" class="c-mask"/>
-          <rect x="763.6" y="93" width="144" height="52" rx="8" class="c-database" data-animate="node" style="--step:6" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(772.6 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="765.6" y="93" width="144" height="52" rx="8" class="c-mask"/>
+          <rect x="765.6" y="93" width="144" height="52" rx="8" class="c-database" data-animate="node" style="--step:6" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(774.6 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="792.6" y="114.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">Save each result</text>
-          <text data-detail="context" x="792.6" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">Then publish the trace</text>
+          <text data-node-label="" data-detail-anchor="" x="794.6" y="114.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">Save each result</text>
+          <text data-detail="context" x="794.6" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">Then publish the trace</text>
         </g>
 
-        <g id="node-replay" data-node-id="replay" data-node-label="Restore call order" tabindex="0" role="button" aria-label="Focus Restore call order, orderToolResults, Model loop and journal › Execute and reconcile" aria-pressed="false" data-node-kind="backend" data-node-sublabel="orderToolResults" data-node-context="Model loop and journal › Execute and reconcile" data-node-card="">
-          <title>Restore call order · orderToolResults · Model loop and journal › Execute and reconcile</title>
-          <rect x="964" y="93" width="156" height="52" rx="8" class="c-mask"/>
-          <rect x="964" y="93" width="156" height="52" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(973 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+        <g id="node-replay" data-node-id="replay" data-node-label="Restore call order" tabindex="0" role="button" aria-label="Focus Restore call order, Match by toolCallId, Model loop and journal › Execute and reconcile" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Match by toolCallId" data-node-context="Model loop and journal › Execute and reconcile" data-node-card="">
+          <title>Restore call order · Match by toolCallId · Model loop and journal › Execute and reconcile</title>
+          <rect x="966" y="93" width="156" height="52" rx="8" class="c-mask"/>
+          <rect x="966" y="93" width="156" height="52" rx="8" class="c-backend" data-animate="node" style="--step:7" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="sync" class="semantic-sigil s-backend" transform="translate(975 113) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M2 6a6.3 6.3 0 0 1 10.4-2.5L14 5m0-3.5V5h-3.5M14 10a6.3 6.3 0 0 1-10.4 2.5L2 11m0 3.5V11h3.5"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="993" y="114.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="121">Restore call order</text>
-          <text data-detail="context" x="993" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="121">orderToolResults</text>
+          <text data-node-label="" data-detail-anchor="" x="995" y="114.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="121">Restore call order</text>
+          <text data-detail="context" x="995" y="131" class="t-muted" font-size="8" text-anchor="start" data-card-width="121">Match by toolCallId</text>
         </g>
 
         <g id="node-batch" data-node-id="batch" data-node-label="Freeze and group" tabindex="0" role="button" aria-label="Focus Freeze and group, ToolRegistry.executeBatch, Tool dispatch › Select and group calls" aria-pressed="false" data-node-kind="backend" data-node-sublabel="ToolRegistry.executeBatch" data-node-context="Tool dispatch › Select and group calls" data-node-card="">
           <title>Freeze and group · ToolRegistry.executeBatch · Tool dispatch › Select and group calls</title>
           <rect x="68" y="217" width="160" height="52" rx="8" class="c-mask"/>
           <rect x="68" y="217" width="160" height="52" rx="8" class="c-backend" data-animate="node" style="--step:1" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(77 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          <g aria-hidden="true" data-semantic-sigil="queue" class="semantic-sigil s-backend" transform="translate(77 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <rect x="1.5" y="4" width="3" height="8" rx="1"/><rect x="7" y="4" width="3" height="8" rx="1"/><path d="m12.6 5.5 2 2.5-2 2.5"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="97" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="125">Freeze and group</text>
           <text data-detail="context" x="97" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="125">ToolRegistry.executeBatch</text>
@@ -7731,97 +7205,97 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
           <text data-detail="context" x="289" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="89">beforeToolCall</text>
         </g>
 
-        <g id="node-policy" data-node-id="policy" data-node-label="Check permission" tabindex="0" role="button" aria-label="Focus Check permission, prepare · authorizeTool, Tool dispatch › Authorize before starting" aria-pressed="false" data-node-kind="security" data-node-sublabel="prepare · authorizeTool" data-node-context="Tool dispatch › Authorize before starting" data-node-card="">
-          <title>Check permission · prepare · authorizeTool · Tool dispatch › Authorize before starting</title>
-          <rect x="416" y="217" width="148" height="52" rx="8" class="c-mask"/>
-          <rect x="416" y="217" width="148" height="52" rx="8" class="c-security" data-animate="node" style="--step:3" stroke-width="1.5"/>
+        <g id="node-policy" data-node-id="policy" data-node-label="Check permission" tabindex="0" role="button" aria-label="Focus Check permission, authorizeTool, Tool dispatch › Authorize before starting" aria-pressed="false" data-node-kind="security" data-node-sublabel="authorizeTool" data-node-context="Tool dispatch › Authorize before starting" data-node-card="">
+          <title>Check permission · authorizeTool · Tool dispatch › Authorize before starting</title>
+          <rect x="416" y="217" width="144" height="52" rx="8" class="c-mask"/>
+          <rect x="416" y="217" width="144" height="52" rx="8" class="c-security" data-animate="node" style="--step:3" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(425 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="445" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="113">Check permission</text>
-          <text data-detail="context" x="445" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="113">prepare · authorizeTool</text>
+          <text data-node-label="" data-detail-anchor="" x="445" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">Check permission</text>
+          <text data-detail="context" x="445" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">authorizeTool</text>
         </g>
 
         <g id="node-start" data-node-id="start" data-node-label="Record start" tabindex="0" role="button" aria-label="Focus Record start, ExecutionJournal, Tool dispatch › Authorize before starting" aria-pressed="false" data-node-kind="database" data-node-sublabel="ExecutionJournal" data-node-context="Tool dispatch › Authorize before starting" data-node-card="">
           <title>Record start · ExecutionJournal · Tool dispatch › Authorize before starting</title>
-          <rect x="615.6" y="217" width="116" height="52" rx="8" class="c-mask"/>
-          <rect x="615.6" y="217" width="116" height="52" rx="8" class="c-database" data-animate="node" style="--step:4" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(624.6 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="611.6" y="217" width="116" height="52" rx="8" class="c-mask"/>
+          <rect x="611.6" y="217" width="116" height="52" rx="8" class="c-database" data-animate="node" style="--step:4" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(620.6 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="644.6" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="81">Record start</text>
-          <text data-detail="context" x="644.6" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="81">ExecutionJournal</text>
+          <text data-node-label="" data-detail-anchor="" x="640.6" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="81">Record start</text>
+          <text data-detail="context" x="640.6" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="81">ExecutionJournal</text>
         </g>
 
-        <g id="node-execute" data-node-id="execute" data-node-label="Run operation" tabindex="0" role="button" aria-label="Focus Run operation, prepared.execute, Tool dispatch › Execute and reconcile" aria-pressed="false" data-node-kind="backend" data-node-sublabel="prepared.execute" data-node-context="Tool dispatch › Execute and reconcile" data-node-card="">
-          <title>Run operation · prepared.execute · Tool dispatch › Execute and reconcile</title>
-          <rect x="773.6" y="217" width="124" height="52" rx="8" class="c-mask"/>
-          <rect x="773.6" y="217" width="124" height="52" rx="8" class="c-backend" data-animate="node" style="--step:5" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(782.6 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+        <g id="node-execute" data-node-id="execute" data-node-label="Run operation" tabindex="0" role="button" aria-label="Focus Run operation, Scoped tool registry, Tool dispatch › Execute and reconcile" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Scoped tool registry" data-node-context="Tool dispatch › Execute and reconcile" data-node-card="">
+          <title>Run operation · Scoped tool registry · Tool dispatch › Execute and reconcile</title>
+          <rect x="769.6" y="217" width="136" height="52" rx="8" class="c-mask"/>
+          <rect x="769.6" y="217" width="136" height="52" rx="8" class="c-backend" data-animate="node" style="--step:5" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="tool" class="semantic-sigil s-backend" transform="translate(778.6 237) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M9.1 9.6 4.7 14a1.9 1.9 0 0 1-2.7-2.7l4.4-4.4a4.2 4.2 0 0 1 5-5.3L8.8 4.2l3 3 2.6-2.6a4.2 4.2 0 0 1-5.3 5Z"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="802.6" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="89">Run operation</text>
-          <text data-detail="context" x="802.6" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="89">prepared.execute</text>
+          <text data-node-label="" data-detail-anchor="" x="798.6" y="238.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="101">Run operation</text>
+          <text data-detail="context" x="798.6" y="255" class="t-muted" font-size="8" text-anchor="start" data-card-width="101">Scoped tool registry</text>
         </g>
 
         <g id="node-approval" data-node-id="approval" data-node-label="Request approval" tabindex="0" role="button" aria-label="Focus Request approval, Recheck approved file paths, Approval and recovery › Authorize before starting" aria-pressed="false" data-node-kind="security" data-node-sublabel="Recheck approved file paths" data-node-context="Approval and recovery › Authorize before starting" data-node-card="">
           <title>Request approval · Recheck approved file paths · Approval and recovery › Authorize before starting</title>
-          <rect x="406" y="341" width="168" height="52" rx="8" class="c-mask"/>
-          <rect x="406" y="341" width="168" height="52" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(415 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="404" y="341" width="168" height="52" rx="8" class="c-mask"/>
+          <rect x="404" y="341" width="168" height="52" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(413 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="435" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="133">Request approval</text>
-          <text data-detail="context" x="435" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="133">Recheck approved file paths</text>
+          <text data-node-label="" data-detail-anchor="" x="433" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="133">Request approval</text>
+          <text data-detail="context" x="433" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="133">Recheck approved file paths</text>
         </g>
 
         <g id="node-unknown" data-node-id="unknown" data-node-label="Unknown outcome" tabindex="0" role="button" aria-label="Focus Unknown outcome, Unmatched start, Approval and recovery › Execute and reconcile" aria-pressed="false" data-node-kind="database" data-node-sublabel="Unmatched start" data-node-context="Approval and recovery › Execute and reconcile" data-node-card="">
           <title>Unknown outcome · Unmatched start · Approval and recovery › Execute and reconcile</title>
-          <rect x="763.6" y="341" width="144" height="52" rx="8" class="c-mask"/>
-          <rect x="763.6" y="341" width="144" height="52" rx="8" class="c-database" data-animate="node" style="--step:12" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(772.6 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="765.6" y="341" width="144" height="52" rx="8" class="c-mask"/>
+          <rect x="765.6" y="341" width="144" height="52" rx="8" class="c-database" data-animate="node" style="--step:12" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(774.6 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <ellipse cx="8" cy="4" rx="5" ry="2"/>
             <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="792.6" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">Unknown outcome</text>
-          <text data-detail="context" x="792.6" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">Unmatched start</text>
+          <text data-node-label="" data-detail-anchor="" x="794.6" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="109">Unknown outcome</text>
+          <text data-detail="context" x="794.6" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="109">Unmatched start</text>
         </g>
 
         <g id="node-stop" data-node-id="stop" data-node-label="Block retry" tabindex="0" role="button" aria-label="Focus Block retry, Inspect the workspace, Approval and recovery › Execute and reconcile" aria-pressed="false" data-node-kind="security" data-node-sublabel="Inspect the workspace" data-node-context="Approval and recovery › Execute and reconcile" data-node-card="">
           <title>Block retry · Inspect the workspace · Approval and recovery › Execute and reconcile</title>
-          <rect x="972" y="341" width="140" height="52" rx="8" class="c-mask"/>
-          <rect x="972" y="341" width="140" height="52" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(981 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
+          <rect x="974" y="341" width="140" height="52" rx="8" class="c-mask"/>
+          <rect x="974" y="341" width="140" height="52" rx="8" class="c-security" data-animate="node" style="--step:12" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="stop" class="semantic-sigil s-security" transform="translate(983 361) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <circle cx="8" cy="8" r="5.3"/>
+            <rect x="6.1" y="6.1" width="3.8" height="3.8" rx=".5" class="sigil-fill"/>
           </g>
-          <text data-node-label="" data-detail-anchor="" x="1001" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="105">Block retry</text>
-          <text data-detail="context" x="1001" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="105">Inspect the workspace</text>
+          <text data-node-label="" data-detail-anchor="" x="1003" y="362.5" class="t-primary" font-size="11" font-weight="600" text-anchor="start" data-card-width="105">Block retry</text>
+          <text data-detail="context" x="1003" y="379" class="t-muted" font-size="8" text-anchor="start" data-card-width="105">Inspect the workspace</text>
         </g>
 
         <!-- Edge labels -->
         <g data-detail="context" data-edge-from="policy" data-edge-to="start" data-edge-label="Allowed" data-edge-key="0" data-edge-id="allow" data-edge-authored-index="6">
-          <rect x="568" y="221" width="43.6" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="589.8" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">Allowed</text>
+          <rect x="564" y="221" width="43.6" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="585.8" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">Allowed</text>
         </g>
         <g data-detail="context" data-edge-from="policy" data-edge-to="approval" data-edge-label="Ask" data-edge-key="1" data-edge-id="ask" data-edge-authored-index="7">
-          <rect x="444" y="295" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="459" y="305" class="t-edge-security" font-size="8" text-anchor="middle">Ask</text>
+          <rect x="442" y="295" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="457" y="305" class="t-edge-security" font-size="8" text-anchor="middle">Ask</text>
         </g>
         <g data-detail="context" data-edge-from="review" data-edge-to="skipped" data-edge-label="Hook blocks" data-edge-key="2" data-edge-id="blocked" data-edge-authored-index="3">
-          <rect x="362.6" y="146" width="62.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="394" y="156" class="t-edge-security" font-size="8" text-anchor="middle">Hook blocks</text>
+          <rect x="361.6" y="146" width="62.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="393" y="156" class="t-edge-security" font-size="8" text-anchor="middle">Hook blocks</text>
         </g>
         <g data-detail="context" data-edge-from="execute" data-edge-to="settle" data-edge-label="Success or error" data-edge-key="3" data-edge-id="complete" data-edge-authored-index="10">
-          <rect x="843.6" y="171" width="86.8" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="887" y="181" class="t-edge-emphasis" font-size="8" text-anchor="middle">Success or error</text>
+          <rect x="845.6" y="171" width="86.8" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="889" y="181" class="t-edge-emphasis" font-size="8" text-anchor="middle">Success or error</text>
         </g>
         <g data-detail="context" data-edge-from="approval" data-edge-to="policy" data-edge-label="Decision" data-edge-key="4" data-edge-id="decision" data-edge-authored-index="8">
-          <rect x="506.00000000000006" y="295" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
-          <text x="530.2" y="305" class="t-edge-dashed" font-size="8" text-anchor="middle">Decision</text>
+          <rect x="504.00000000000006" y="295" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
+          <text x="528.2" y="305" class="t-edge-dashed" font-size="8" text-anchor="middle">Decision</text>
         </g>
         <g data-detail="context" data-edge-from="filter" data-edge-to="batch" data-edge-label="Eligible" data-edge-key="5" data-edge-id="dispatch" data-edge-authored-index="0">
           <rect x="22.000000000000004" y="158.5" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
@@ -7829,33 +7303,33 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
         </g>
 
         <g data-detail="context" data-edge-from="start" data-edge-to="execute" data-edge-label="Saved" data-edge-key="7" data-edge-id="invoke" data-edge-authored-index="9">
-          <rect x="735.6" y="221" width="34" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="752.6" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">Saved</text>
+          <rect x="731.6" y="221" width="34" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="748.6" y="231" class="t-edge-emphasis" font-size="8" text-anchor="middle">Saved</text>
         </g>
         <g data-detail="context" data-edge-from="settle" data-edge-to="replay" data-edge-label="All done" data-edge-key="8" data-edge-id="ordered" data-edge-authored-index="12">
-          <rect x="911.5999999999999" y="97" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="935.8" y="107" class="t-edge-emphasis" font-size="8" text-anchor="middle">All done</text>
+          <rect x="913.5999999999999" y="97" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="937.8" y="107" class="t-edge-emphasis" font-size="8" text-anchor="middle">All done</text>
         </g>
 
         <g data-detail="context" data-edge-from="unknown" data-edge-to="stop" data-edge-label="Unsafe" data-edge-key="10" data-edge-id="prevent-retry" data-edge-authored-index="14">
-          <rect x="920.4" y="347" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="939.8" y="357" class="t-edge-security" font-size="8" text-anchor="middle">Unsafe</text>
+          <rect x="922.4" y="347" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="941.8" y="357" class="t-edge-security" font-size="8" text-anchor="middle">Unsafe</text>
         </g>
         <g data-detail="context" data-edge-from="policy" data-edge-to="skipped" data-edge-label="Invalid or denied" data-edge-key="11" data-edge-id="reject" data-edge-authored-index="5">
-          <rect x="497.99999999999994" y="171" width="91.6" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="543.8" y="181" class="t-edge-security" font-size="8" text-anchor="middle">Invalid or denied</text>
+          <rect x="495.99999999999994" y="171" width="91.6" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="541.8" y="181" class="t-edge-security" font-size="8" text-anchor="middle">Invalid or denied</text>
         </g>
         <g data-detail="context" data-edge-from="skipped" data-edge-to="settle" data-edge-label="Error result" data-edge-key="12" data-edge-id="skipped-result" data-edge-authored-index="11">
           <rect x="628" y="99" width="67.6" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="661.8" y="109" class="t-edge-security" font-size="8" text-anchor="middle">Error result</text>
         </g>
         <g data-detail="context" data-edge-from="execute" data-edge-to="unknown" data-edge-label="Missing result on recovery" data-edge-key="13" data-edge-id="unresolved">
-          <rect x="768.2" y="295" width="134.8" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
-          <text x="835.6" y="305" class="t-edge-dashed" font-size="8" text-anchor="middle">Missing result on recovery</text>
+          <rect x="770.2" y="295" width="134.8" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
+          <text x="837.6" y="305" class="t-edge-dashed" font-size="8" text-anchor="middle">Missing result on recovery</text>
         </g>
         <g data-detail="context" data-edge-from="filter" data-edge-to="skipped" data-edge-label="Invalid, disabled or truncated" data-edge-key="14" data-edge-id="withhold" data-edge-authored-index="1">
-          <rect x="257" y="92" width="154" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="334" y="102" class="t-edge-security" font-size="8" text-anchor="middle">Invalid, disabled or truncated</text>
+          <rect x="256" y="92" width="154" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="333" y="102" class="t-edge-security" font-size="8" text-anchor="middle">Invalid, disabled or truncated</text>
         </g>
 
         <!-- Legend -->
@@ -7916,7 +7390,6 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
           <span><kbd>E</kbd> Export</span><span><kbd>T</kbd> Theme</span><span><kbd>S</kbd> Style</span><span><kbd>0</kbd> Reset</span><span><kbd>+</kbd> Zoom in</span><span><kbd>-</kbd> Zoom out</span><span><kbd>Esc</kbd> Close</span>
         </div>
         <p class="diagram-guide-feedback" id="diagram-guide-feedback" aria-live="polite"></p>
-        <a class="diagram-guide-credit" href="https://github.com/tt-a1i/archify" target="_blank" rel="noopener noreferrer"><span>Find Archify useful? A star on GitHub helps</span><span class="diagram-guide-credit-link"><span class="diagram-guide-star" aria-hidden="true"></span>Star <span aria-hidden="true">&#8599;</span></span></a>
       </div>
       <div class="node-finder no-print" id="node-finder" hidden role="dialog" aria-modal="false" aria-labelledby="node-finder-title">
         <div class="node-finder-head">
@@ -8091,11 +7564,11 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
       <div class="card">
         <div class="card-header">
           <div class="card-dot cyan"></div>
-          <h3>Parallel reads</h3>
+          <h3>Worker permissions</h3>
         </div>
         <ul>
-          <li>Two adjacent reads can overlap. A write between them forces the second read to wait.</li>
-          <li>A hook that rewrites an input can split a parallel group. It cannot move a read past an earlier write.</li>
+          <li>Each worker uses its own RunCode binding. A missing binding cannot expose the parent runner.</li>
+          <li>RunCode exposes MCP methods only when CallMcpTool is available and the worker policy permits them.</li>
         </ul>
       </div>
 
@@ -8180,59 +7653,6 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
   </div>
   <div id="direct-edit-status" class="edit-panel no-print" hidden role="status"></div>
 
-  <footer class="page-feedback no-print" aria-label="Feedback and support">
-    <a class="page-feedback-brand" href="https://github.com/tt-a1i/archify" target="_blank" rel="noopener noreferrer">
-      <span class="page-feedback-mark" aria-hidden="true"></span>
-      <span class="page-feedback-words">
-        <span class="page-feedback-name">Archify</span>
-        <span class="page-feedback-tagline">Turn anything you want to understand, plan, or share into an interactive visual.</span>
-      </span>
-    </a>
-    <span class="page-feedback-star-wrap">
-      <a class="page-feedback-star" href="https://github.com/tt-a1i/archify" target="_blank" rel="noopener noreferrer" aria-label="Star Archify on GitHub" aria-describedby="page-feedback-star-tip">
-        <span class="page-feedback-gh" aria-hidden="true"></span>
-        <span class="page-feedback-star-prompt">If Archify helped you</span>
-        <span class="page-feedback-star-pill">
-          <span class="diagram-guide-star" aria-hidden="true"></span>
-          <span>Star</span>
-          <span class="page-feedback-star-arrow" aria-hidden="true">&#8599;</span>
-        </span>
-      </a>
-      <span class="page-feedback-star-tip" id="page-feedback-star-tip" role="tooltip">
-        <strong>Support Archify on GitHub</strong>
-        <span>Every star helps us keep building and sharing it openly.</span>
-      </span>
-    </span>
-    <details class="page-feedback-menu" id="page-feedback-menu">
-      <summary class="page-feedback-btn">
-        <span class="page-feedback-icon" data-icon="chat" aria-hidden="true"></span>
-        <span>Feedback</span>
-      </summary>
-      <div class="page-feedback-popover" role="menu" aria-label="Feedback">
-        <a class="page-feedback-item" role="menuitem" href="https://github.com/tt-a1i/archify/issues/new/choose" target="_blank" rel="noopener noreferrer">
-          <span class="page-feedback-item-icon" data-icon="issue" aria-hidden="true"></span>
-          <span class="page-feedback-item-copy">
-            <strong>Open an issue</strong>
-            <span>Bug report or suggestion</span>
-          </span>
-        </a>
-        <a class="page-feedback-item" role="menuitem" href="mailto:2801884530@qq.com?subject=Archify%20feedback">
-          <span class="page-feedback-item-icon" data-icon="mail" aria-hidden="true"></span>
-          <span class="page-feedback-item-copy">
-            <strong>Send email</strong>
-            <span>2801884530@qq.com</span>
-          </span>
-        </a>
-        <div class="page-feedback-divider" role="separator"></div>
-        <button class="page-feedback-item page-feedback-copy" type="button" role="menuitem" data-copy-email="2801884530@qq.com">
-          <span class="page-feedback-item-icon" data-icon="copy" aria-hidden="true"></span>
-          <span class="page-feedback-item-copy">
-            <strong data-copy-label>Copy email address</strong>
-          </span>
-        </button>
-      </div>
-    </details>
-  </footer>
 
 
   <script>
@@ -8307,35 +7727,6 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
       return Promise.resolve(fallbackCopy());
     }
 
-    (function () {
-      var trigger = document.getElementById('code-analysis-info');
-      if (!trigger) return;
-      var dialog = document.getElementById('code-analysis-dialog');
-      var status = document.getElementById('code-analysis-copy-status');
-      trigger.addEventListener('click', function () {
-        status.textContent = '';
-        dialog.showModal();
-        trigger.setAttribute('aria-expanded', 'true');
-      });
-      dialog.addEventListener('close', function () {
-        trigger.setAttribute('aria-expanded', 'false');
-        trigger.focus({ preventScroll: true });
-      });
-      // Keep Viewer shortcuts outside the modal while allowing native dialog keys.
-      dialog.addEventListener('keydown', function (event) { event.stopPropagation(); });
-      dialog.addEventListener('click', function (event) {
-        if (event.target !== dialog) return;
-        var bounds = dialog.getBoundingClientRect();
-        if (event.clientX < bounds.left || event.clientX > bounds.right ||
-            event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close();
-      });
-      document.getElementById('code-analysis-copy').addEventListener('click', function () {
-        var prompt = document.getElementById('code-analysis-prompt').textContent;
-        copyReaderText(prompt, dialog).then(function (copied) {
-          status.textContent = viewerText(copied ? 'viewer.common.copied' : 'viewer.common.copyFailed');
-        });
-      });
-    })();
 
     (function () {
       var trigger = document.getElementById('btn-return');
@@ -8357,40 +7748,6 @@ Licensed under the SIL Open Font License, Version 1.1 (full text above).
       });
     })();
 
-    (function () {
-      var menu = document.getElementById('page-feedback-menu');
-      if (!menu) return;
-      var summary = menu.querySelector('summary');
-      var copyBtn = menu.querySelector('[data-copy-email]');
-      var copyTimer = null;
-      document.addEventListener('click', function (event) {
-        if (menu.open && !menu.contains(event.target)) menu.open = false;
-      });
-      menu.addEventListener('keydown', function (event) {
-        if (event.key === 'Escape' && menu.open) {
-          event.stopPropagation();
-          menu.open = false;
-          if (summary) summary.focus({ preventScroll: true });
-        }
-      });
-      if (copyBtn) {
-        var label = copyBtn.querySelector('[data-copy-label]');
-        var initialText = label ? label.textContent : '';
-        copyBtn.addEventListener('click', function () {
-          var email = copyBtn.getAttribute('data-copy-email') || '';
-          copyReaderText(email, menu).then(function (copied) {
-            if (!label) return;
-            label.textContent = viewerText(copied ? 'viewer.common.copied' : 'viewer.common.copyFailed');
-            copyBtn.classList.toggle('is-copied', Boolean(copied));
-            clearTimeout(copyTimer);
-            copyTimer = setTimeout(function () {
-              label.textContent = initialText;
-              copyBtn.classList.remove('is-copied');
-            }, 1800);
-          });
-        });
-      }
-    })();
 
     function hasDrawableGeometry(element) {
       if (!element || element.hasAttribute('data-ambient-flow-overlay')) return false;

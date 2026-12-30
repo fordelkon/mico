@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg data-layout-choice="%7B%22strategy%22%3A%22aligned-handoffs%22%2C%22candidates%22%3A%5B%7B%22strategy%22%3A%22ranked-lanes%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A57.62%2C%22crossings%22%3A0%2C%22bends%22%3A11%2C%22length%22%3A2682.8%2C%22stretch%22%3A1.01%7D%2C%7B%22strategy%22%3A%22aligned-handoffs%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A34.74%2C%22crossings%22%3A0%2C%22bends%22%3A3%2C%22length%22%3A1674.8%2C%22stretch%22%3A1.02%7D%2C%7B%22strategy%22%3A%22stepped-ranks-48%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A57.62%2C%22crossings%22%3A0%2C%22bends%22%3A11%2C%22length%22%3A2682.8%2C%22stretch%22%3A1.01%7D%2C%7B%22strategy%22%3A%22stepped-ranks-24%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A57.62%2C%22crossings%22%3A0%2C%22bends%22%3A11%2C%22length%22%3A2682.8%2C%22stretch%22%3A1.01%7D%2C%7B%22strategy%22%3A%22lanes-3%22%2C%22reversals%22%3A2%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A61.45%2C%22crossings%22%3A0%2C%22bends%22%3A14%2C%22length%22%3A4860.2%2C%22stretch%22%3A1.32%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22lanes-4%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22lane-bands%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A98.43%2C%22crossings%22%3A0%2C%22bends%22%3A15%2C%22length%22%3A3964%2C%22stretch%22%3A1.08%7D%2C%7B%22strategy%22%3A%22lane-columns%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A47.6%2C%22crossings%22%3A0%2C%22bends%22%3A14%2C%22length%22%3A3593%2C%22stretch%22%3A1.17%7D%2C%7B%22strategy%22%3A%22lane-serpentine%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22lane-balanced%22%2C%22reversals%22%3A2%2C%22startLag%22%3A0.08333333333333333%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A83.84%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A5803%2C%22stretch%22%3A1.4%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22lane-directions%22%2C%22reversals%22%3A1%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A71.71%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A5775%2C%22stretch%22%3A1.4%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22lane-staggered%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A161.76%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A7589%2C%22stretch%22%3A1.53%7D%2C%7B%22strategy%22%3A%22lane-compact%22%2C%22reversals%22%3A2%2C%22startLag%22%3A0.08333333333333333%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A83.15%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A5769%2C%22stretch%22%3A1.41%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22single-column-rescue%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22stepped-rail%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22split-lanes%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A150.31%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A7472%2C%22stretch%22%3A1.76%7D%5D%7D" viewBox="0 0 1189 636" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-parent-href="mico-architecture.zh-CN.html" data-quality-profile="showcase" data-node-ui="" style="--flow-cycle: 11.564s; width: 1189px; height: 636px; min-width: 0px;" width="1189" height="636" xmlns="http://www.w3.org/2000/svg"><style>
+<svg data-layout-choice="%7B%22strategy%22%3A%22aligned-handoffs%22%2C%22candidates%22%3A%5B%7B%22strategy%22%3A%22ranked-lanes%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A59.02%2C%22crossings%22%3A0%2C%22bends%22%3A11%2C%22length%22%3A2775.4%2C%22stretch%22%3A1.01%7D%2C%7B%22strategy%22%3A%22aligned-handoffs%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A34.78%2C%22crossings%22%3A0%2C%22bends%22%3A3%2C%22length%22%3A1674.8%2C%22stretch%22%3A1.02%7D%2C%7B%22strategy%22%3A%22stepped-ranks-48%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A59.02%2C%22crossings%22%3A0%2C%22bends%22%3A11%2C%22length%22%3A2775.4%2C%22stretch%22%3A1.01%7D%2C%7B%22strategy%22%3A%22stepped-ranks-24%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A59.02%2C%22crossings%22%3A0%2C%22bends%22%3A11%2C%22length%22%3A2775.4%2C%22stretch%22%3A1.01%7D%2C%7B%22strategy%22%3A%22lanes-3%22%2C%22reversals%22%3A2%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A61.45%2C%22crossings%22%3A0%2C%22bends%22%3A14%2C%22length%22%3A4860.2%2C%22stretch%22%3A1.32%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22lanes-4%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22lane-bands%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A98.43%2C%22crossings%22%3A0%2C%22bends%22%3A15%2C%22length%22%3A3964%2C%22stretch%22%3A1.08%7D%2C%7B%22strategy%22%3A%22lane-columns%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.142857142857143%2C%22narrowCards%22%3A0%2C%22score%22%3A47.6%2C%22crossings%22%3A0%2C%22bends%22%3A14%2C%22length%22%3A3593%2C%22stretch%22%3A1.17%7D%2C%7B%22strategy%22%3A%22lane-serpentine%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22lane-balanced%22%2C%22reversals%22%3A2%2C%22startLag%22%3A0.08333333333333333%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A83.84%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A5803%2C%22stretch%22%3A1.4%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22lane-directions%22%2C%22reversals%22%3A1%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A71.71%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A5775%2C%22stretch%22%3A1.4%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22lane-staggered%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A161.76%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A7589%2C%22stretch%22%3A1.53%7D%2C%7B%22strategy%22%3A%22lane-compact%22%2C%22reversals%22%3A2%2C%22startLag%22%3A0.08333333333333333%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A83.15%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A5769%2C%22stretch%22%3A1.41%2C%22rejected%22%3A%22composition%2Freading-order%22%7D%2C%7B%22strategy%22%3A%22single-column-rescue%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22stepped-rail%22%2C%22rejected%22%3A%22composition%2Fproper-crossing%22%7D%2C%7B%22strategy%22%3A%22split-lanes%22%2C%22reversals%22%3A0%2C%22startLag%22%3A0%2C%22laneErrors%22%3A0%2C%22handoffs%22%3A0%2C%22labels%22%3A14%2C%22strips%22%3A0%2C%22maxLines%22%3A1%2C%22minRatio%22%3A2.7142857142857144%2C%22narrowCards%22%3A0%2C%22score%22%3A150.31%2C%22crossings%22%3A0%2C%22bends%22%3A28%2C%22length%22%3A7472%2C%22stretch%22%3A1.76%7D%5D%7D" viewBox="0 0 1189 636" data-layout-contract="readable-v2" role="img" lang="zh-CN" aria-labelledby="archify-diagram-title archify-diagram-description" data-animation="trace" data-preset="classic" data-parent-href="mico-architecture.zh-CN.html" data-quality-profile="showcase" data-node-ui="" style="--flow-cycle: 11.564s; width: 1189px; height: 636px; min-width: 0px;" width="1189" height="636" xmlns="http://www.w3.org/2000/svg"><style>
 /*
 JetBrains Mono variable WOFF2 subsets from Google Fonts service revision v24.
 These fixed bytes are shared by the viewer and its SVG/raster exports.
@@ -1269,135 +1269,131 @@ opened. The complete license is preserved in
 
 
         <!-- Edge paths -->
-        <path data-edge-from="approve" data-edge-to="denied" data-edge-label="拒绝或变更" data-edge-key="0" data-edge-id="approve-denied" data-edge-authored-index="13" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="904.8,404;904.8,494" d="M 904.8 404 L 904.8 494" class="a-security" data-animate="edge" style="--step: 9;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="approve" data-edge-to="denied" data-edge-label="拒绝或变更" data-edge-key="0" data-edge-id="approve-denied" data-edge-authored-index="13" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="912.8,404;912.8,494" d="M 912.8 404 L 912.8 494" class="a-security" data-animate="edge" style="--step: 9;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="approve" data-edge-to="send" data-edge-label="批准并复验" data-edge-key="1" data-edge-id="approve-send" data-edge-authored-index="12" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="964.8,378;1038.8,378" d="M 964.8 378 L 1038.8 378" class="a-emphasis" data-animate="edge" style="--step: 7;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="budget" data-edge-to="compact" data-edge-label="超限" data-edge-key="2" data-edge-id="budget-compact" data-edge-authored-index="3" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="452.4,86;526.4,86" d="M 452.4 86 L 526.4 86" class="a-dashed" data-animate="edge" style="--step: 11;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="budget" data-edge-to="compact" data-edge-label="触发压缩" data-edge-key="2" data-edge-id="budget-compact" data-edge-authored-index="3" data-composition-routing="workflow-v2-auto" data-edge-role="branch" data-composition-points="468.4,86;542.4,86" d="M 468.4 86 L 542.4 86" class="a-dashed" data-animate="edge" style="--step: 11;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
         <path data-edge-from="budget" data-edge-to="oversize" data-edge-label="仍超限" data-edge-key="3" data-edge-id="budget-oversize" data-edge-authored-index="5" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="348.4,110;332.4,110;332.4,520;348.4,520" d="M 348.4 110 L 340.08 110 Q 332.4 110 332.4 117.68 L 332.4 516 Q 332.4 520 336.4 520 L 348.4 520" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="budget" data-edge-to="project" data-edge-label="可容纳" data-edge-key="4" data-edge-id="budget-project" data-edge-authored-index="2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="400.4,120;400.4,210" d="M 400.4 120 L 400.4 210" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="compact" data-edge-to="budget" data-edge-label="重测" data-edge-key="5" data-edge-id="compact-budget" data-edge-authored-index="4" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="526.4,102;452.4,102" d="M 526.4 102 L 452.4 102" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
-        <path data-edge-from="lookup" data-edge-to="precheck" data-edge-label="后续提议" data-edge-key="6" data-edge-id="lookup-precheck" data-edge-authored-index="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="746.8,262;746.8,352" d="M 746.8 262 L 746.8 352" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="budget" data-edge-to="project" data-edge-label="可容纳" data-edge-key="4" data-edge-id="budget-project" data-edge-authored-index="2" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="408.4,120;408.4,210" d="M 408.4 120 L 408.4 210" class="a-emphasis" data-animate="edge" style="--step: 2;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="compact" data-edge-to="budget" data-edge-label="重测" data-edge-key="5" data-edge-id="compact-budget" data-edge-authored-index="4" data-composition-routing="workflow-v2-auto" data-edge-role="return" data-composition-points="542.4,102;468.4,102" d="M 542.4 102 L 468.4 102" class="a-dashed" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+        <path data-edge-from="lookup" data-edge-to="precheck" data-edge-label="后续提议" data-edge-key="6" data-edge-id="lookup-precheck" data-edge-authored-index="9" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="762.8,262;762.8,352" d="M 762.8 262 L 762.8 352" class="a-emphasis" data-animate="edge" style="--step: 5;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
         <path data-edge-from="memory" data-edge-to="budget" data-edge-label="估算" data-edge-key="7" data-edge-id="memory-budget" data-edge-authored-index="1" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="302.4,94;348.4,94" d="M 302.4 94 L 348.4 94" class="a-emphasis" data-animate="edge" style="--step: 1;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="model" data-edge-to="lookup" data-edge-label="查找工具" data-edge-key="8" data-edge-id="model-lookup" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="630.4,236;694.8,236" d="M 630.4 236 L 694.8 236" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="precheck" data-edge-to="approve" data-edge-label="有效" data-edge-key="9" data-edge-id="precheck-approve" data-edge-authored-index="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="798.8,378;844.8,378" d="M 798.8 378 L 844.8 378" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="precheck" data-edge-to="denied" data-edge-label="无效" data-edge-key="10" data-edge-id="precheck-denied" data-edge-authored-index="11" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="746.8,404;746.8,520;844.8,520" d="M 746.8 404 L 746.8 508 Q 746.8 520 758.8 520 L 844.8 520" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
-        <path data-edge-from="project" data-edge-to="model" data-edge-label="步骤未超限" data-edge-key="11" data-edge-id="project-model" data-edge-authored-index="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="452.4,236;526.4,236" d="M 452.4 236 L 526.4 236" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
-        <path data-edge-from="project" data-edge-to="oversize" data-edge-label="步骤超限" data-edge-key="12" data-edge-id="project-oversize" data-edge-authored-index="7" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="400.4,262;400.4,494" d="M 400.4 262 L 400.4 494" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="model" data-edge-to="lookup" data-edge-label="查找工具" data-edge-key="8" data-edge-id="model-lookup" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="646.4,236;710.8,236" d="M 646.4 236 L 710.8 236" class="a-emphasis" data-animate="edge" style="--step: 4;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="precheck" data-edge-to="approve" data-edge-label="有效" data-edge-key="9" data-edge-id="precheck-approve" data-edge-authored-index="10" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="814.8,378;860.8,378" d="M 814.8 378 L 860.8 378" class="a-emphasis" data-animate="edge" style="--step: 6;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="precheck" data-edge-to="denied" data-edge-label="无效" data-edge-key="10" data-edge-id="precheck-denied" data-edge-authored-index="11" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="762.8,404;762.8,520;860.8,520" d="M 762.8 404 L 762.8 508 Q 762.8 520 774.8 520 L 860.8 520" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+        <path data-edge-from="project" data-edge-to="model" data-edge-label="步骤未超限" data-edge-key="11" data-edge-id="project-model" data-edge-authored-index="6" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="468.4,236;542.4,236" d="M 468.4 236 L 542.4 236" class="a-emphasis" data-animate="edge" style="--step: 3;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+        <path data-edge-from="project" data-edge-to="oversize" data-edge-label="步骤超限" data-edge-key="12" data-edge-id="project-oversize" data-edge-authored-index="7" data-composition-routing="workflow-v2-auto" data-edge-role="error" data-composition-points="408.4,262;408.4,494" d="M 408.4 262 L 408.4 494" class="a-security" data-animate="edge" style="--step: 12;" stroke-width="1.4" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
         <path data-edge-from="snapshot" data-edge-to="memory" data-edge-label="限定范围" data-edge-key="13" data-edge-id="snapshot-memory" data-edge-authored-index="0" data-composition-routing="workflow-v2-auto" data-edge-role="" data-composition-points="134,94;198.39999999999998,94" d="M 134 94 L 198.39999999999998 94" class="a-emphasis" data-animate="edge" style="--step: 0;" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
 
         <!-- Nodes -->
-        <g id="node-snapshot" data-node-id="snapshot" data-node-label="捕获本轮输入" tabindex="0" role="button" aria-label="聚焦捕获本轮输入，本地来源, 新回合" aria-pressed="false" data-node-kind="backend" data-node-sublabel="本地来源" data-node-context="新回合" data-node-card="">
-          <title>捕获本轮输入 · 本地来源 · 新回合</title>
+        <g id="node-snapshot" data-node-id="snapshot" data-node-label="捕获本轮输入" tabindex="0" role="button" aria-label="聚焦捕获本轮输入，工作区与 MCP, 新回合" aria-pressed="false" data-node-kind="backend" data-node-sublabel="工作区与 MCP" data-node-context="新回合" data-node-card="">
+          <title>捕获本轮输入 · 工作区与 MCP · 新回合</title>
           <rect x="30" y="68" width="104" height="52" rx="8" class="c-mask"/>
           <rect x="30" y="68" width="104" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 0; --flow-node-name: archify-relay-node-0;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(37.666666666666664 88.66666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
           <text data-node-label="" x="55" y="89.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">捕获本轮输入</text>
-          <text x="55" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">本地来源</text>
+          <text x="55" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">工作区与 MCP</text>
         </g>
 
-        <g id="node-memory" data-node-id="memory" data-node-label="召回记忆" tabindex="0" role="button" aria-label="聚焦召回记忆，作用域与修订号, 新回合" aria-pressed="false" data-node-kind="database" data-node-sublabel="作用域与修订号" data-node-context="新回合" data-node-card="">
-          <title>召回记忆 · 作用域与修订号 · 新回合</title>
+        <g id="node-memory" data-node-id="memory" data-node-label="召回记忆" tabindex="0" role="button" aria-label="聚焦召回记忆，每次尝试固定引用, 新回合" aria-pressed="false" data-node-kind="database" data-node-sublabel="每次尝试固定引用" data-node-context="新回合" data-node-card="">
+          <title>召回记忆 · 每次尝试固定引用 · 新回合</title>
           <rect x="198.39999999999998" y="68" width="104" height="52" rx="8" class="c-mask"/>
           <rect x="198.39999999999998" y="68" width="104" height="52" rx="8" class="c-database" data-animate="node" style="--step: 1; --flow-node-name: archify-relay-node-1;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(206.06666666666663 88.66666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <ellipse cx="8" cy="4" rx="5" ry="2"/>
-            <path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+          <g aria-hidden="true" data-semantic-sigil="brain" class="semantic-sigil s-database" transform="translate(206.06666666666663 88.66666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M8 4a2.3 2.3 0 0 0-4.6 0 2.8 2.8 0 0 0-1 4.7 3.1 3.1 0 0 0 1.5 4.4A2.2 2.2 0 0 0 8 12V4a2.3 2.3 0 0 1 4.6 0 2.8 2.8 0 0 1 1 4.7 3.1 3.1 0 0 1-1.5 4.4A2.2 2.2 0 0 1 8 12M3.4 4q0 1.5 1.5 2M12.6 4q0 1.5-1.5 2M4 10q2 0 2-2m6 2q-2 0-2-2"/>
           </g>
           <text data-node-label="" x="223.39999999999998" y="89.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">召回记忆</text>
-          <text x="223.39999999999998" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">作用域与修订号</text>
+          <text x="223.39999999999998" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">每次尝试固定引用</text>
         </g>
 
         <g id="node-budget" data-node-id="budget" data-node-label="检查输入预算" tabindex="0" role="button" aria-label="聚焦检查输入预算，预留输出空间, 新回合" aria-pressed="false" data-node-kind="security" data-node-sublabel="预留输出空间" data-node-context="新回合" data-node-card="">
           <title>检查输入预算 · 预留输出空间 · 新回合</title>
-          <rect x="348.4" y="68" width="104" height="52" rx="8" class="c-mask"/>
-          <rect x="348.4" y="68" width="104" height="52" rx="8" class="c-security" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(356.06666666666666 88.66666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
+          <rect x="348.4" y="68" width="120" height="52" rx="8" class="c-mask"/>
+          <rect x="348.4" y="68" width="120" height="52" rx="8" class="c-security" data-animate="node" style="--step: 2; --flow-node-name: archify-relay-node-2;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="chart" class="semantic-sigil s-security" transform="translate(356.06666666666666 88.66666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M2 2v11a1 1 0 0 0 1 1h11M5.5 11V8m3.6 3V3m3.6 8V6"/>
           </g>
-          <text data-node-label="" x="373.4" y="89.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">检查输入预算</text>
-          <text x="373.4" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">预留输出空间</text>
+          <text data-node-label="" x="373.4" y="89.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="90">检查输入预算</text>
+          <text x="373.4" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="90">预留输出空间</text>
         </g>
 
         <g id="node-compact" data-node-id="compact" data-node-label="尝试一次压缩" tabindex="0" role="button" aria-label="聚焦尝试一次压缩，可压缩的历史, 新回合" aria-pressed="false" data-node-kind="backend" data-node-sublabel="可压缩的历史" data-node-context="新回合" data-node-card="">
           <title>尝试一次压缩 · 可压缩的历史 · 新回合</title>
-          <rect x="526.4" y="68" width="104" height="52" rx="8" class="c-mask"/>
-          <rect x="526.4" y="68" width="104" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(534.0666666666666 88.66666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="542.4" y="68" width="104" height="52" rx="8" class="c-mask"/>
+          <rect x="542.4" y="68" width="104" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-3;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(550.0666666666666 88.66666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="551.4" y="89.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">尝试一次压缩</text>
-          <text x="551.4" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">可压缩的历史</text>
+          <text data-node-label="" x="567.4" y="89.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">尝试一次压缩</text>
+          <text x="567.4" y="106" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">可压缩的历史</text>
         </g>
 
-        <g id="node-project" data-node-id="project" data-node-label="组装模型输入" tabindex="0" role="button" aria-label="聚焦组装模型输入，按余量加入候选, 模型输入" aria-pressed="false" data-node-kind="backend" data-node-sublabel="按余量加入候选" data-node-context="模型输入" data-node-card="">
-          <title>组装模型输入 · 按余量加入候选 · 模型输入</title>
-          <rect x="348.4" y="210" width="104" height="52" rx="8" class="c-mask"/>
-          <rect x="348.4" y="210" width="104" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
+        <g id="node-project" data-node-id="project" data-node-label="组装模型输入" tabindex="0" role="button" aria-label="聚焦组装模型输入，prepareTurnInput, 模型输入" aria-pressed="false" data-node-kind="backend" data-node-sublabel="prepareTurnInput" data-node-context="模型输入" data-node-card="">
+          <title>组装模型输入 · prepareTurnInput · 模型输入</title>
+          <rect x="348.4" y="210" width="120" height="52" rx="8" class="c-mask"/>
+          <rect x="348.4" y="210" width="120" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 3; --flow-node-name: archify-relay-node-5;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(356.06666666666666 230.66666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
           </g>
-          <text data-node-label="" x="373.4" y="231.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">组装模型输入</text>
-          <text x="373.4" y="248" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">按余量加入候选</text>
+          <text data-node-label="" x="373.4" y="231.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="90">组装模型输入</text>
+          <text x="373.4" y="248" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="90">prepareTurnInput</text>
         </g>
 
         <g id="node-model" data-node-id="model" data-node-label="模型步骤" tabindex="0" role="button" aria-label="聚焦模型步骤，服务商流式响应, 模型输入" aria-pressed="false" data-node-kind="external" data-node-sublabel="服务商流式响应" data-node-context="模型输入" data-node-card="">
           <title>模型步骤 · 服务商流式响应 · 模型输入</title>
-          <rect x="526.4" y="210" width="104" height="52" rx="8" class="c-mask"/>
-          <rect x="526.4" y="210" width="104" height="52" rx="8" class="c-external" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(534.0666666666666 230.66666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
-            <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+          <rect x="542.4" y="210" width="104" height="52" rx="8" class="c-mask"/>
+          <rect x="542.4" y="210" width="104" height="52" rx="8" class="c-external" data-animate="node" style="--step: 4; --flow-node-name: archify-relay-node-6;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="ai" class="semantic-sigil s-external" transform="translate(550.0666666666666 230.66666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <path d="M6.5 3.5C7.1 7.1 8.4 8.4 12 9c-3.6.6-4.9 1.9-5.5 5.5C5.9 10.9 4.6 9.6 1 9c3.6-.6 4.9-1.9 5.5-5.5ZM12.5 1.5v4m-2-2h4"/>
           </g>
-          <text data-node-label="" x="551.4" y="231.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">模型步骤</text>
-          <text x="551.4" y="248" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">服务商流式响应</text>
+          <text data-node-label="" x="567.4" y="231.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">模型步骤</text>
+          <text x="567.4" y="248" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">服务商流式响应</text>
         </g>
 
         <g id="node-lookup" data-node-id="lookup" data-node-label="检索 MCP" tabindex="0" role="button" aria-label="聚焦检索 MCP，本地参数结构, 模型输入" aria-pressed="false" data-node-kind="backend" data-node-sublabel="本地参数结构" data-node-context="模型输入" data-node-card="">
           <title>检索 MCP · 本地参数结构 · 模型输入</title>
-          <rect x="694.8" y="210" width="104" height="52" rx="8" class="c-mask"/>
-          <rect x="694.8" y="210" width="104" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(702.4666666666666 230.66666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+          <rect x="710.8" y="210" width="104" height="52" rx="8" class="c-mask"/>
+          <rect x="710.8" y="210" width="104" height="52" rx="8" class="c-backend" data-animate="node" style="--step: 5; --flow-node-name: archify-relay-node-7;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="search" class="semantic-sigil s-backend" transform="translate(718.4666666666666 230.66666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <circle cx="6.8" cy="6.8" r="5.1"/><path d="m10.5 10.5 3.8 3.8"/>
           </g>
-          <text data-node-label="" x="719.8" y="231.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">检索 MCP</text>
-          <text x="719.8" y="248" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">本地参数结构</text>
+          <text data-node-label="" x="735.8" y="231.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">检索 MCP</text>
+          <text x="735.8" y="248" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">本地参数结构</text>
         </g>
 
-        <g id="node-precheck" data-node-id="precheck" data-node-label="校验调用" tabindex="0" role="button" aria-label="聚焦校验调用，版本与参数, MCP 调用" aria-pressed="false" data-node-kind="security" data-node-sublabel="版本与参数" data-node-context="MCP 调用" data-node-card="">
-          <title>校验调用 · 版本与参数 · MCP 调用</title>
-          <rect x="694.8" y="352" width="104" height="52" rx="8" class="c-mask"/>
-          <rect x="694.8" y="352" width="104" height="52" rx="8" class="c-security" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(702.4666666666666 372.6666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+        <g id="node-precheck" data-node-id="precheck" data-node-label="校验调用" tabindex="0" role="button" aria-label="聚焦校验调用，CallMcpTool, MCP 调用" aria-pressed="false" data-node-kind="security" data-node-sublabel="CallMcpTool" data-node-context="MCP 调用" data-node-card="">
+          <title>校验调用 · CallMcpTool · MCP 调用</title>
+          <rect x="710.8" y="352" width="104" height="52" rx="8" class="c-mask"/>
+          <rect x="710.8" y="352" width="104" height="52" rx="8" class="c-security" data-animate="node" style="--step: 6; --flow-node-name: archify-relay-node-8;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(718.4666666666666 372.6666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" x="719.8" y="373.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">校验调用</text>
-          <text x="719.8" y="390" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">版本与参数</text>
+          <text data-node-label="" x="735.8" y="373.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">校验调用</text>
+          <text x="735.8" y="390" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">CallMcpTool</text>
         </g>
 
         <g id="node-approve" data-node-id="approve" data-node-label="判断调用权限" tabindex="0" role="button" aria-label="聚焦判断调用权限，目标与参数, MCP 调用" aria-pressed="false" data-node-kind="frontend" data-node-sublabel="目标与参数" data-node-context="MCP 调用" data-node-card="">
           <title>判断调用权限 · 目标与参数 · MCP 调用</title>
-          <rect x="844.8" y="352" width="120" height="52" rx="8" class="c-mask"/>
-          <rect x="844.8" y="352" width="120" height="52" rx="8" class="c-frontend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(852.4666666666666 372.6666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+          <rect x="860.8" y="352" width="104" height="52" rx="8" class="c-mask"/>
+          <rect x="860.8" y="352" width="104" height="52" rx="8" class="c-frontend" data-animate="node" style="--step: 7; --flow-node-name: archify-relay-node-9;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="frontend" class="semantic-sigil s-frontend" transform="translate(868.4666666666666 372.6666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <rect x="2" y="3" width="12" height="10" rx="2"/>
             <path d="M2 6.5h12"/>
             <circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
             <circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="869.8" y="373.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="90">判断调用权限</text>
-          <text x="869.8" y="390" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="90">目标与参数</text>
+          <text data-node-label="" x="885.8" y="373.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">判断调用权限</text>
+          <text x="885.8" y="390" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">目标与参数</text>
         </g>
 
         <g id="node-send" data-node-id="send" data-node-label="发送 MCP 请求" tabindex="0" role="button" aria-label="聚焦发送 MCP 请求，先复验, MCP 调用" aria-pressed="false" data-node-kind="external" data-node-sublabel="先复验" data-node-context="MCP 调用" data-node-card="">
           <title>发送 MCP 请求 · 先复验 · MCP 调用</title>
           <rect x="1038.8" y="352" width="120" height="52" rx="8" class="c-mask"/>
           <rect x="1038.8" y="352" width="120" height="52" rx="8" class="c-external" data-animate="node" style="--step: 8; --flow-node-name: archify-relay-node-11;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="external" class="semantic-sigil s-external" transform="translate(1046.4666666666667 372.6666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
-            <path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+          <g aria-hidden="true" data-semantic-sigil="server" class="semantic-sigil s-external" transform="translate(1046.4666666666667 372.6666666666667) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <rect x="1.5" y="2" width="13" height="5" rx="1.5"/><rect x="1.5" y="9" width="13" height="5" rx="1.5"/><path d="M4.3 4.5h.6m-.6 7h.6"/>
           </g>
           <text data-node-label="" x="1063.8" y="373.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="90">发送 MCP 请求</text>
           <text x="1063.8" y="390" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="90">先复验</text>
@@ -1405,80 +1401,80 @@ opened. The complete license is preserved in
 
         <g id="node-oversize" data-node-id="oversize" data-node-label="停止模型请求" tabindex="0" role="button" aria-label="聚焦停止模型请求，不发送该步, 拦截" aria-pressed="false" data-node-kind="security" data-node-sublabel="不发送该步" data-node-context="拦截" data-node-card="">
           <title>停止模型请求 · 不发送该步 · 拦截</title>
-          <rect x="348.4" y="494" width="104" height="52" rx="8" class="c-mask"/>
-          <rect x="348.4" y="494" width="104" height="52" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
+          <rect x="348.4" y="494" width="120" height="52" rx="8" class="c-mask"/>
+          <rect x="348.4" y="494" width="120" height="52" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-4;" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(356.06666666666666 514.6666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
             <path d="m5.8 8 1.5 1.5 3-3"/>
           </g>
-          <text data-node-label="" x="373.4" y="515.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">停止模型请求</text>
-          <text x="373.4" y="532" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">不发送该步</text>
+          <text data-node-label="" x="373.4" y="515.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="90">停止模型请求</text>
+          <text x="373.4" y="532" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="90">不发送该步</text>
         </g>
 
-        <g id="node-denied" data-node-id="denied" data-node-label="不调用外部工具" tabindex="0" role="button" aria-label="聚焦不调用外部工具，返回失败结果, 拦截" aria-pressed="false" data-node-kind="security" data-node-sublabel="返回失败结果" data-node-context="拦截" data-node-card="">
-          <title>不调用外部工具 · 返回失败结果 · 拦截</title>
-          <rect x="844.8" y="494" width="120" height="52" rx="8" class="c-mask"/>
-          <rect x="844.8" y="494" width="120" height="52" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
-          <g aria-hidden="true" data-semantic-sigil="security" class="semantic-sigil s-security" transform="translate(852.4666666666666 514.6666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
-            <path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
-            <path d="m5.8 8 1.5 1.5 3-3"/>
+        <g id="node-denied" data-node-id="denied" data-node-label="阻止远程调用" tabindex="0" role="button" aria-label="聚焦阻止远程调用，返回失败结果, 拦截" aria-pressed="false" data-node-kind="security" data-node-sublabel="返回失败结果" data-node-context="拦截" data-node-card="">
+          <title>阻止远程调用 · 返回失败结果 · 拦截</title>
+          <rect x="860.8" y="494" width="104" height="52" rx="8" class="c-mask"/>
+          <rect x="860.8" y="494" width="104" height="52" rx="8" class="c-security" data-animate="node" style="--step: 12; --flow-node-name: archify-relay-node-10;" stroke-width="1.5"/>
+          <g aria-hidden="true" data-semantic-sigil="stop" class="semantic-sigil s-security" transform="translate(868.4666666666666 514.6666666666666) scale(0.6666666666666666)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+            <circle cx="8" cy="8" r="5.3"/>
+            <rect x="6.1" y="6.1" width="3.8" height="3.8" rx=".5" class="sigil-fill"/>
           </g>
-          <text data-node-label="" x="869.8" y="515.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="90">不调用外部工具</text>
-          <text x="869.8" y="532" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="90">返回失败结果</text>
+          <text data-node-label="" x="885.8" y="515.5" class="t-primary" font-size="12" font-weight="600" text-anchor="start" data-card-width="74">阻止远程调用</text>
+          <text x="885.8" y="532" class="t-muted" font-size="8.5" text-anchor="start" data-card-width="74">返回失败结果</text>
         </g>
 
         <!-- Edge labels -->
         <g data-edge-from="approve" data-edge-to="denied" data-edge-label="拒绝或变更" data-edge-key="0" data-edge-id="approve-denied" data-edge-authored-index="13">
-          <rect x="912.8" y="428" width="58" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="941.8" y="438" class="t-edge-security" font-size="8" text-anchor="middle">拒绝或变更</text>
+          <rect x="920.8" y="428" width="58" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="949.8" y="438" class="t-edge-security" font-size="8" text-anchor="middle">拒绝或变更</text>
         </g>
         <g data-edge-from="approve" data-edge-to="send" data-edge-label="批准并复验" data-edge-key="1" data-edge-id="approve-send" data-edge-authored-index="12">
           <rect x="972.8" y="358" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="1001.8" y="368" class="t-edge-emphasis" font-size="8" text-anchor="middle">批准并复验</text>
         </g>
-        <g data-edge-from="budget" data-edge-to="compact" data-edge-label="超限" data-edge-key="2" data-edge-id="budget-compact" data-edge-authored-index="3">
-          <rect x="474.4" y="66" width="30" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
-          <text x="489.4" y="76" class="t-edge-dashed" font-size="8" text-anchor="middle">超限</text>
+        <g data-edge-from="budget" data-edge-to="compact" data-edge-label="触发压缩" data-edge-key="2" data-edge-id="budget-compact" data-edge-authored-index="3">
+          <rect x="481.2" y="66" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
+          <text x="505.4" y="76" class="t-edge-dashed" font-size="8" text-anchor="middle">触发压缩</text>
         </g>
         <g data-edge-from="budget" data-edge-to="oversize" data-edge-label="仍超限" data-edge-key="3" data-edge-id="budget-oversize" data-edge-authored-index="5">
           <rect x="285.6" y="144" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
           <text x="305" y="154" class="t-edge-security" font-size="8" text-anchor="middle">仍超限</text>
         </g>
         <g data-edge-from="budget" data-edge-to="project" data-edge-label="可容纳" data-edge-key="4" data-edge-id="budget-project" data-edge-authored-index="2">
-          <rect x="408.4" y="144" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="427.79999999999995" y="154" class="t-edge-emphasis" font-size="8" text-anchor="middle">可容纳</text>
+          <rect x="416.4" y="144" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="435.79999999999995" y="154" class="t-edge-emphasis" font-size="8" text-anchor="middle">可容纳</text>
         </g>
         <g data-edge-from="compact" data-edge-to="budget" data-edge-label="重测" data-edge-key="5" data-edge-id="compact-budget" data-edge-authored-index="4">
-          <rect x="474.4" y="108" width="30" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
-          <text x="489.4" y="118" class="t-edge-dashed" font-size="8" text-anchor="middle">重测</text>
+          <rect x="490.4" y="108" width="30" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
+          <text x="505.4" y="118" class="t-edge-dashed" font-size="8" text-anchor="middle">重测</text>
         </g>
         <g data-edge-from="lookup" data-edge-to="precheck" data-edge-label="后续提议" data-edge-key="6" data-edge-id="lookup-precheck" data-edge-authored-index="9">
-          <rect x="754.8" y="286" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="779" y="296" class="t-edge-emphasis" font-size="8" text-anchor="middle">后续提议</text>
+          <rect x="770.8" y="286" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="795" y="296" class="t-edge-emphasis" font-size="8" text-anchor="middle">后续提议</text>
         </g>
         <g data-edge-from="memory" data-edge-to="budget" data-edge-label="估算" data-edge-key="7" data-edge-id="memory-budget" data-edge-authored-index="1">
           <rect x="310.4" y="74" width="30" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
           <text x="325.4" y="84" class="t-edge-emphasis" font-size="8" text-anchor="middle">估算</text>
         </g>
         <g data-edge-from="model" data-edge-to="lookup" data-edge-label="查找工具" data-edge-key="8" data-edge-id="model-lookup">
-          <rect x="638.3999999999999" y="216" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="662.5999999999999" y="226" class="t-edge-emphasis" font-size="8" text-anchor="middle">查找工具</text>
+          <rect x="654.3999999999999" y="216" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="678.5999999999999" y="226" class="t-edge-emphasis" font-size="8" text-anchor="middle">查找工具</text>
         </g>
         <g data-edge-from="precheck" data-edge-to="approve" data-edge-label="有效" data-edge-key="9" data-edge-id="precheck-approve" data-edge-authored-index="10">
-          <rect x="806.8" y="358" width="30" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="821.8" y="368" class="t-edge-emphasis" font-size="8" text-anchor="middle">有效</text>
+          <rect x="822.8" y="358" width="30" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="837.8" y="368" class="t-edge-emphasis" font-size="8" text-anchor="middle">有效</text>
         </g>
         <g data-edge-from="precheck" data-edge-to="denied" data-edge-label="无效" data-edge-key="10" data-edge-id="precheck-denied" data-edge-authored-index="11">
-          <rect x="780.8" y="500" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="795.8" y="510" class="t-edge-security" font-size="8" text-anchor="middle">无效</text>
+          <rect x="796.8" y="500" width="30" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="811.8" y="510" class="t-edge-security" font-size="8" text-anchor="middle">无效</text>
         </g>
         <g data-edge-from="project" data-edge-to="model" data-edge-label="步骤未超限" data-edge-key="11" data-edge-id="project-model" data-edge-authored-index="6">
-          <rect x="460.4" y="216" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
-          <text x="489.4" y="226" class="t-edge-emphasis" font-size="8" text-anchor="middle">步骤未超限</text>
+          <rect x="476.4" y="216" width="58" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+          <text x="505.4" y="226" class="t-edge-emphasis" font-size="8" text-anchor="middle">步骤未超限</text>
         </g>
         <g data-edge-from="project" data-edge-to="oversize" data-edge-label="步骤超限" data-edge-key="12" data-edge-id="project-oversize" data-edge-authored-index="7">
-          <rect x="376.2" y="368" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
-          <text x="400.4" y="378" class="t-edge-security" font-size="8" text-anchor="middle">步骤超限</text>
+          <rect x="384.2" y="368" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+          <text x="408.4" y="378" class="t-edge-security" font-size="8" text-anchor="middle">步骤超限</text>
         </g>
         <g data-edge-from="snapshot" data-edge-to="memory" data-edge-label="限定范围" data-edge-key="13" data-edge-id="snapshot-memory" data-edge-authored-index="0">
           <rect x="142" y="74" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>

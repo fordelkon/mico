@@ -9,7 +9,7 @@
     "parentHref": "mico-ai-providers.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
+      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
     },
     "legend": {
       "entries": {
@@ -32,7 +32,7 @@
         "id": "call",
         "label": "组装调用",
         "focus": ["events", "buffer", "reason", "identity", "parse", "available"],
-        "note": "适配器等待 tool_calls 和完整的调用标识，再逐个解析参数。代理收集有效输入，供后续检查。"
+        "note": "适配器等到 finish_reason 为 tool_calls，再逐一检查调用 ID 和名称并解析参数。代理核心收集有效输入，供后续检查。"
       },
       {
         "id": "rejected",
@@ -93,15 +93,21 @@
       "id": "events",
       "lane": "calls",
       "col": 0,
+      "icon": "download",
       "type": "external",
       "label": "读取 SSE",
       "sublabel": "逐个事件",
-      "explanation": "OpenAI 兼容适配器检查 HTTP 响应，读取服务端推送事件并校验 JSON 内容。每个事件可以同时携带多类数据。读取结束后转入下方路径。",
+      "explanation": "适配器检查 HTTP 响应并解析每个 SSE 事件，从首个候选项读取文本和工具调用增量。同一事件还可能携带用量或结束原因。",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 380,
+          "end_line": 387
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 400,
+          "end_line": 414
         }
       ]
     },
@@ -116,8 +122,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 420,
-          "end_line": 427
+          "line": 272,
+          "end_line": 280
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 428,
+          "end_line": 435
         },
         {
           "path": "packages/ai-providers/src/streaming/sequencer.ts",
@@ -130,6 +141,7 @@
       "id": "buffer",
       "lane": "calls",
       "col": 1,
+      "icon": "queue",
       "type": "backend",
       "label": "按索引缓冲",
       "sublabel": "拼接片段",
@@ -137,8 +149,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
+          "line": 388,
+          "end_line": 396
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 436,
+          "end_line": 460
         }
       ]
     },
@@ -146,20 +163,26 @@
       "id": "preview",
       "lane": "output",
       "col": 1,
+      "icon": "eye",
       "type": "messagebus",
       "label": "预览输入",
       "sublabel": "tool-input-delta",
-      "explanation": "组装器为每个调用 ID 发出一次 tool-input-start，然后转发已缓冲和新到达的参数片段用于展示。单个片段无法触发执行。",
+      "explanation": "组装器为每个调用 ID 发出一次 tool-input-start，再发送已缓冲和新到达的参数片段供展示。代理核心会丢弃没有对应进行中调用的预览片段。",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 437,
-          "end_line": 449
+          "line": 445,
+          "end_line": 458
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 110,
-          "end_line": 121
+          "line": 113,
+          "end_line": 124
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 68,
+          "end_line": 75
         }
       ]
     },
@@ -175,13 +198,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
+          "line": 412,
+          "end_line": 427
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 464
+          "line": 461,
+          "end_line": 475
         }
       ]
     },
@@ -197,8 +220,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 460,
-          "end_line": 464
+          "line": 468,
+          "end_line": 472
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 474,
+          "end_line": 483
         }
       ]
     },
@@ -214,8 +242,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
+          "line": 461,
+          "end_line": 467
         }
       ]
     },
@@ -223,20 +251,26 @@
       "id": "parse",
       "lane": "calls",
       "col": 4,
+      "icon": "filter",
       "type": "backend",
       "label": "解析参数",
       "sublabel": "是 JSON 对象？",
-      "explanation": "若 JSON 解析抛出异常，组装器会修复字符串内的控制字符和无效转义，再尝试一次。合法的 JSON 数组或标量仍无法通过对象校验。",
+      "explanation": "参数必须是 JSON 对象。如果出现语法错误，组装器会修复字符串内的控制字符和无效转义，再解析一次。数组和标量无法通过校验。",
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 10,
+          "end_line": 16
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 69,
+          "end_line": 83
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 125,
+          "end_line": 131
         }
       ]
     },
@@ -247,17 +281,22 @@
       "type": "messagebus",
       "label": "tool-input-error",
       "sublabel": "校验结果",
-      "explanation": "适配器发出包含原始输入和错误说明的片段。代理核心创建失败的工具结果供回放，流中的其他调用仍可完成。",
+      "explanation": "错误片段保留原始参数。代理核心记录空对象和配对的校验错误，供后续回放。其他调用仍可完成。",
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 131
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 184,
-          "end_line": 204
+          "line": 178,
+          "end_line": 198
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 45,
+          "end_line": 69
         }
       ]
     },
@@ -265,21 +304,27 @@
       "id": "available",
       "lane": "calls",
       "col": 5,
+      "icon": "tool",
       "type": "messagebus",
       "emphasis": true,
       "label": "tool-input-available",
       "sublabel": "候选调用",
-      "explanation": "适配器发出已解析的对象、调用 ID 和名称。代理核心收集调用并记录参数以供回放。模型服务不会执行工具。",
+      "explanation": "适配器发出已解析的对象、调用 ID 和名称。代理核心收集候选调用，供回放和派发检查使用。只有模型步骤完成后，工具才可能执行。",
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 129
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 205,
-          "end_line": 223
+          "line": 199,
+          "end_line": 221
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 45,
+          "end_line": 72
         }
       ]
     },
@@ -294,13 +339,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 402
+          "line": 400,
+          "end_line": 410
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 475
+          "line": 474,
+          "end_line": 483
         }
       ]
     },
@@ -316,13 +361,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
+          "line": 400,
+          "end_line": 404
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 407,
-          "end_line": 419
+          "line": 412,
+          "end_line": 427
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 474,
+          "end_line": 475
         }
       ]
     },
@@ -338,13 +388,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 454,
-          "end_line": 467
+          "line": 401,
+          "end_line": 404
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 461,
+          "end_line": 475
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 94,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -359,8 +414,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 475
+          "line": 476,
+          "end_line": 483
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/sequencer.ts",
+          "line": 22,
+          "end_line": 28
+        },
+        {
+          "path": "packages/ai-providers/src/provider/contracts.ts",
+          "line": 44,
+          "end_line": 49
         }
       ]
     },
@@ -368,20 +433,26 @@
       "id": "core",
       "lane": "consumer",
       "col": 2,
+      "icon": "ai",
       "type": "backend",
       "label": "代理核心",
       "sublabel": "检查结束原因",
-      "explanation": "代理核心拒绝 unknown 和 content-filter 两种结束原因。即便适配器已组装完整调用，达到 length 上限或禁用工具也会阻止派发。",
+      "explanation": "代理核心拒绝 unknown 和 content-filter 两种结束原因。模型循环记录步骤后，若结束原因为 length 或本步已禁用工具，完整调用也会直接生成错误结果，不会执行。",
       "sources": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 119,
-          "end_line": 144
+          "line": 134,
+          "end_line": 146
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 462,
+          "end_line": 483
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 71,
-          "end_line": 103
+          "line": 45,
+          "end_line": 72
         }
       ],
       "drilldowns": [
@@ -403,13 +474,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 405,
+          "end_line": 411
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 420,
-          "end_line": 427
+          "line": 428,
+          "end_line": 435
         }
       ]
     },
@@ -422,13 +493,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 405,
+          "end_line": 411
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
+          "line": 436,
+          "end_line": 443
         }
       ]
     },
@@ -441,13 +512,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
+          "line": 445,
+          "end_line": 457
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 437,
-          "end_line": 449
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 113,
+          "end_line": 124
         }
       ]
     },
@@ -459,13 +530,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
+          "line": 453,
+          "end_line": 471
         }
       ]
     },
@@ -478,13 +544,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
+          "line": 415,
+          "end_line": 420
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 460,
-          "end_line": 464
+          "line": 468,
+          "end_line": 472
         }
       ]
     },
@@ -497,13 +563,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
+          "line": 461,
+          "end_line": 467
         }
       ]
     },
@@ -516,13 +577,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
+          "line": 461,
+          "end_line": 466
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 125,
+          "end_line": 127
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 69,
+          "end_line": 83
         }
       ]
     },
@@ -536,13 +602,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 454,
-          "end_line": 467
+          "line": 461,
+          "end_line": 463
         }
       ]
     },
@@ -555,13 +616,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 69,
+          "end_line": 83
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 129
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 207,
+          "end_line": 218
         }
       ]
     },
@@ -575,13 +641,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 69,
+          "end_line": 83
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 131
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 178,
+          "end_line": 195
         }
       ]
     },
@@ -593,13 +664,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 400,
+          "end_line": 410
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 402
+          "line": 473,
+          "end_line": 475
         }
       ]
     },
@@ -610,13 +681,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 402
+          "line": 400,
+          "end_line": 404
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
+          "line": 474,
+          "end_line": 475
         }
       ]
     },
@@ -630,13 +701,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
+          "line": 401,
+          "end_line": 404
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 454,
-          "end_line": 467
+          "line": 474,
+          "end_line": 475
         }
       ]
     },
@@ -649,13 +720,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 475
+          "line": 474,
+          "end_line": 483
         }
       ]
     },
@@ -667,13 +733,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 475
+          "line": 480,
+          "end_line": 483
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 102,
+          "end_line": 107
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 119,
-          "end_line": 144
+          "line": 134,
+          "end_line": 146
         }
       ]
     }
@@ -692,7 +763,7 @@
       "title": "哪些调用可以执行？",
       "items": [
         "只有 tool-input-available 会向代理核心提供候选调用。预览片段无法触发执行。",
-        "无效对象会转为供模型读取的校验结果。其他调用仍可完成。"
+        "格式错误的参数会转为校验结果。其他调用仍可完成。"
       ]
     },
     {

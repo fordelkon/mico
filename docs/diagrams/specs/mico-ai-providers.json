@@ -9,7 +9,7 @@
     "parentHref": "mico-architecture.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
+      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
     },
     "views": [
       {
@@ -38,7 +38,7 @@
         "id": "stream",
         "label": "Stream contract",
         "focus": ["chat", "finish", "collect"],
-        "note": "The adapter converts native events into stream parts. The wrapper checks for a finish signal before the core accepts the reply."
+        "note": "Adapters emit chunks as events arrive. The wrapper checks for provider-finish at the end of the stream."
       }
     ],
     "legend": {
@@ -61,51 +61,59 @@
   "components": [
     {
       "id": "models",
+      "icon": "cache",
       "type": "external",
       "label": "Desktop models",
       "sublabel": "Models · ProviderCache",
       "tag": "src/main/ai",
-      "explanation": "The desktop host looks up a configured model and reuses its provider when the full configuration matches. Listing models is a separate action.",
+      "explanation": "A session uses its saved model or the global selection. ProviderCache reuses a live provider only when the full configuration matches. Discovery runs separately.",
       "sources": [
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 225,
-          "end_line": 234
+          "line": 416,
+          "end_line": 420
         },
         {
           "path": "src/main/ai/models/provider-cache.ts",
           "line": 25,
-          "end_line": 40
+          "end_line": 41
         },
         {
           "path": "src/main/ai/models/models.ts",
           "line": 268,
-          "end_line": 274
+          "end_line": 278
         }
       ]
     },
     {
       "id": "discovery",
+      "icon": "search",
       "type": "backend",
       "label": "Model discovery",
       "sublabel": "discoverModels",
       "tag": "GET models or api/tags",
-      "explanation": "The descriptor supplies the URL, headers and parser. Discovery uses safeProviderFetch, skips malformed or duplicate IDs and returns the first entry per ID. An Anthropic request with a key can retry a 401 once with bearer authentication.",
+      "explanation": "The descriptor supplies the URL, headers and parser. Discovery keeps the first entry for each nonempty ID. An Anthropic request with an API key can retry a 401 once with bearer authentication.",
       "sources": [
         {
           "path": "packages/ai-providers/src/discovery.ts",
-          "line": 30,
-          "end_line": 51
+          "line": 38,
+          "end_line": 59
+        },
+        {
+          "path": "packages/ai-providers/src/discovery.ts",
+          "line": 13,
+          "end_line": 26
         },
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 302,
-          "end_line": 305
+          "line": 314,
+          "end_line": 330
         }
       ]
     },
     {
       "id": "registry",
+      "icon": "gateway",
       "type": "backend",
       "label": "Protocol registry",
       "sublabel": "providerDescriptors",
@@ -114,8 +122,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 259,
-          "end_line": 327
+          "line": 232,
+          "end_line": 246
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 281,
+          "end_line": 350
         }
       ]
     },
@@ -125,62 +138,69 @@
       "label": "Provider factory",
       "sublabel": "createChatProvider",
       "tag": "create-provider.ts",
-      "explanation": "The selected descriptor constructs one adapter with a wrapped fetch function. The factory exposes provider and model identity and wraps the stream method.",
+      "explanation": "createChatProvider gives the selected adapter a guarded fetch function. Each stream call fills in missing request options from the model configuration and passes the result to the adapter.",
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 27,
-          "end_line": 50
+          "end_line": 52
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 65,
+          "end_line": 95
         }
       ]
     },
     {
       "id": "step",
+      "icon": "ai",
       "type": "external",
       "label": "Model step",
       "sublabel": "ModelStepRetry",
       "tag": "@mico/agent-core",
-      "explanation": "The caller supplies prepared messages and tool definitions. Only eligible failures before the first observed chunk can retry within the remaining budget.",
+      "explanation": "The model loop prepares the request once per step. ModelStepRetry can retry a transient failure only before the first chunk and within the remaining retry budget.",
       "sources": [
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 98,
-          "end_line": 104
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 436,
+          "end_line": 453
         },
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 143,
-          "end_line": 170
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 100,
+          "end_line": 109
         },
         {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 93,
-          "end_line": 106
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 190,
+          "end_line": 217
         }
       ]
     },
     {
       "id": "replay",
+      "icon": "filter",
       "type": "backend",
       "label": "Normalize history",
       "sublabel": "transformMessages",
       "tag": "ChatProvider.stream",
-      "explanation": "Each stream call normalizes history once. Keep matching reasoning and continuation data, remap paired tool IDs, drop unmatched results and close unanswered calls with synthetic errors. The caller retains its original history.",
+      "explanation": "Each stream call copies the history, keeps matching reasoning and continuation data, and remaps paired tool IDs. It drops unmatched results and adds error results for unanswered calls.",
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 52,
-          "end_line": 59
+          "end_line": 64
         },
         {
           "path": "packages/ai-providers/src/replay/transform-messages.ts",
-          "line": 87,
-          "end_line": 122
+          "line": 95,
+          "end_line": 154
         },
         {
           "path": "packages/ai-providers/src/replay/transform-messages.ts",
-          "line": 183,
-          "end_line": 239
+          "line": 177,
+          "end_line": 247
         }
       ]
     },
@@ -195,17 +215,17 @@
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
           "line": 256,
-          "end_line": 280
+          "end_line": 265
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 309,
-          "end_line": 334
+          "line": 297,
+          "end_line": 318
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 463,
-          "end_line": 481
+          "line": 490,
+          "end_line": 509
         }
       ]
     },
@@ -219,18 +239,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 328,
-          "end_line": 346
+          "line": 320,
+          "end_line": 353
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 467
+          "line": 400,
+          "end_line": 427
         },
         {
-          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
-          "line": 155,
-          "end_line": 177
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 436,
+          "end_line": 475
         }
       ],
       "drilldowns": [
@@ -251,18 +271,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 495,
-          "end_line": 506
+          "line": 618,
+          "end_line": 623
         },
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 657,
-          "end_line": 674
+          "line": 654,
+          "end_line": 689
         },
         {
-          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
-          "line": 358,
-          "end_line": 381
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 703,
+          "end_line": 730
         }
       ]
     },
@@ -276,13 +296,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 180,
-          "end_line": 220
+          "line": 203,
+          "end_line": 231
         },
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 242,
-          "end_line": 287
+          "line": 240,
+          "end_line": 265
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 288,
+          "end_line": 295
         }
       ]
     },
@@ -292,42 +317,48 @@
       "label": "Check completion",
       "sublabel": "withProviderFinish",
       "tag": "ProviderStreamPart",
-      "explanation": "Forward parts as they arrive. If the adapter ends without provider-finish, raise incomplete_stream. A finish event can carry a reason, usage and continuation metadata.",
+      "explanation": "ProviderStreamPart combines incremental chunks from @mico/protocol with a provider-finish record. The wrapper forwards each part immediately and raises incomplete_stream if the stream ends without that record.",
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         },
         {
-          "path": "packages/ai-providers/src/contracts.ts",
-          "line": 61,
-          "end_line": 66
+          "path": "packages/ai-providers/src/provider/contracts.ts",
+          "line": 44,
+          "end_line": 56
+        },
+        {
+          "path": "packages/protocol/src/types/stream.ts",
+          "line": 4,
+          "end_line": 28
         }
       ]
     },
     {
       "id": "collect",
+      "icon": "bot",
       "type": "external",
       "label": "Collect one reply",
       "sublabel": "readAssistantStream",
       "tag": "@mico/agent-core",
-      "explanation": "The core collects assistant text, reasoning and tool requests. A tool input error becomes a validation result. The loop decides what to dispatch.",
+      "explanation": "Agent core collects text, reasoning and tool requests. Invalid arguments become validation results. The model loop records the step before dispatching eligible calls.",
       "sources": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 118,
-          "end_line": 142
+          "line": 147,
+          "end_line": 176
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 184,
-          "end_line": 229
+          "line": 178,
+          "end_line": 221
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 447,
-          "end_line": 470
+          "line": 462,
+          "end_line": 494
         }
       ],
       "drilldowns": [
@@ -348,13 +379,18 @@
       "citations": [
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 225,
+          "line": 232,
           "end_line": 234
         },
         {
+          "path": "src/main/ai/models/models.ts",
+          "line": 268,
+          "end_line": 275
+        },
+        {
           "path": "packages/ai-providers/src/discovery.ts",
-          "line": 30,
-          "end_line": 51
+          "line": 38,
+          "end_line": 46
         }
       ]
     },
@@ -366,14 +402,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/models/provider-cache.ts",
-          "line": 25,
-          "end_line": 40
+          "path": "src/main/ai/models/models.ts",
+          "line": 233,
+          "end_line": 234
         },
         {
           "path": "src/main/ai/models/models.ts",
-          "line": 232,
-          "end_line": 234
+          "line": 416,
+          "end_line": 420
+        },
+        {
+          "path": "src/main/ai/models/provider-cache.ts",
+          "line": 25,
+          "end_line": 35
         }
       ]
     },
@@ -386,13 +427,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/discovery.ts",
-          "line": 30,
-          "end_line": 51
+          "line": 43,
+          "end_line": 56
         },
         {
           "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 259,
-          "end_line": 327
+          "line": 257,
+          "end_line": 265
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 317,
+          "end_line": 330
         }
       ]
     },
@@ -407,6 +453,11 @@
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 34,
           "end_line": 38
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 248,
+          "end_line": 266
         }
       ]
     },
@@ -419,13 +470,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 27,
-          "end_line": 50
+          "line": 43,
+          "end_line": 58
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 91,
+          "end_line": 95
         }
       ]
     },
@@ -437,13 +488,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 98
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 100,
+          "end_line": 107
+        },
+        {
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 145,
+          "end_line": 151
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 52,
-          "end_line": 58
+          "end_line": 64
         }
       ]
     },
@@ -454,13 +511,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 291,
+          "end_line": 296
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 256,
-          "end_line": 280
+          "line": 283,
+          "end_line": 310
         }
       ]
     },
@@ -472,13 +534,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-responses.ts",
-          "line": 256,
-          "end_line": 280
+          "line": 411,
+          "end_line": 413
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-responses.ts",
+          "line": 476,
+          "end_line": 509
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -490,13 +557,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 328,
-          "end_line": 346
+          "line": 320,
+          "end_line": 344
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 263,
+          "end_line": 283
         }
       ]
     },
@@ -509,13 +581,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 328,
-          "end_line": 346
+          "line": 400,
+          "end_line": 410
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 474,
+          "end_line": 483
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -526,13 +603,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
         },
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 495,
-          "end_line": 506
+          "line": 507,
+          "end_line": 529
+        },
+        {
+          "path": "packages/ai-providers/src/transport/request-negotiator.ts",
+          "line": 323,
+          "end_line": 341
         }
       ]
     },
@@ -544,13 +626,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
-          "line": 495,
-          "end_line": 506
+          "line": 574,
+          "end_line": 589
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/anthropic-compatible.ts",
+          "line": 703,
+          "end_line": 730
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -561,13 +648,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 59
+          "line": 94,
+          "end_line": 95
+        },
+        {
+          "path": "packages/ai-providers/src/provider-registry.ts",
+          "line": 347,
+          "end_line": 349
         },
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 180,
-          "end_line": 220
+          "line": 203,
+          "end_line": 211
         }
       ]
     },
@@ -579,13 +671,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/ollama.ts",
-          "line": 180,
-          "end_line": 220
+          "line": 240,
+          "end_line": 245
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/ollama.ts",
+          "line": 291,
+          "end_line": 295
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -598,13 +695,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 94,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 103,
-          "end_line": 128
+          "line": 112,
+          "end_line": 125
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 134,
+          "end_line": 146
         }
       ]
     }
@@ -631,7 +733,7 @@
       "title": "Return a model step",
       "items": [
         "Adapters stream text, reasoning and tool inputs. A finish event supplies the reason and available usage.",
-        "Agent core collects the reply. The coding agent handles permissions and execution."
+        "Agent core collects the reply. On desktop, @mico/agent-runtime uses the tool registry from @mico/plugin-governance."
       ]
     }
   ]

@@ -9,7 +9,7 @@
     "parentHref": "mico-architecture.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
+      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
     },
     "legend": {
       "mode": "hidden"
@@ -19,7 +19,7 @@
         "id": "admission",
         "label": "首个 token 返回前",
         "focus": ["send", "verify", "prepare", "begin", "stream"],
-        "note": "渲染进程先订阅再发送。主进程核实发送方，代理在创建新运行记录前检查上下文预算。"
+        "note": "渲染进程先订阅再发送。Electron 主进程校验请求，运行时在创建新运行记录前检查上下文预算。"
       },
       {
         "id": "iteration",
@@ -48,7 +48,7 @@
     },
     {
       "id": "ipc",
-      "label": "桌面 IPC"
+      "label": "Electron IPC"
     },
     {
       "id": "runtime",
@@ -101,22 +101,22 @@
       "type": "frontend",
       "label": "先监听再发送",
       "sublabel": "@renderer/api",
-      "explanation": "传输层先订阅事件，回合通过请求 ID 和会话 ID 关联所选模型与权限设置。",
+      "explanation": "渲染进程先通过 @renderer/api 订阅事件，再调用 startTurn。请求包含会话 ID、请求 ID、用户消息、思考强度和已选择的执行模式。",
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 215
+          "line": 235,
+          "end_line": 247
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 320,
-          "end_line": 325
+          "line": 344,
+          "end_line": 378
         },
         {
           "path": "src/renderer/api/desktop-client.ts",
-          "line": 13,
-          "end_line": 30
+          "line": 22,
+          "end_line": 33
         }
       ],
       "width": 144
@@ -126,24 +126,25 @@
       "lane": "ipc",
       "col": 0,
       "type": "security",
+      "icon": "gateway",
       "label": "核实发送方",
       "sublabel": "主框架、URL 与输入",
-      "explanation": "主进程校验发送方与参数。处理器先挂接子智能体事件，再接入回合流并将窗口归属传给 SessionHost.agent。",
+      "explanation": "Electron 主进程检查主框架、网址、窗口和请求参数。对话处理器先订阅子代理事件，再接入回合事件流，并以发送方 ID 标识归属。",
       "sources": [
         {
+          "path": "src/main/ipc/register.ts",
+          "line": 70,
+          "end_line": 84
+        },
+        {
           "path": "src/main/ipc/define-channel.ts",
-          "line": 63,
-          "end_line": 90
+          "line": 64,
+          "end_line": 74
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
           "line": 32,
-          "end_line": 46
-        },
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 72
+          "end_line": 45
         }
       ],
       "width": 144
@@ -153,24 +154,25 @@
       "lane": "runtime",
       "col": 1,
       "type": "backend",
+      "icon": "brain",
       "label": "检查上下文",
       "sublabel": "历史与预算",
-      "explanation": "新请求先从配置的窗口中预留输出空间，再估算必要输入。若超出硬性上限且有可压缩的历史，尝试压缩一次并重新检查。重试沿用原执行配置和检查点。",
+      "explanation": "SessionHost 向 @mico/agent-runtime 提供桌面策略。新回合开始前，运行时收集上下文并检查输入预算。若历史可压缩，最多尝试一次并重新估算。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 647,
-          "end_line": 669
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 592,
+          "end_line": 610
         },
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "line": 361,
+          "end_line": 392
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
           "line": 276,
           "end_line": 311
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 212,
-          "end_line": 224
         }
       ],
       "width": 144,
@@ -189,22 +191,22 @@
       "type": "database",
       "label": "创建运行记录",
       "sublabel": "beginTurn",
-      "explanation": "存储层固定检查点，获取租约，记录执行配置并返回本次运行的句柄。",
+      "explanation": "SQLite 存储对每个请求 ID 只准入一次，并返回运行句柄。重试会在同一回合下创建新运行记录，沿用原执行配置和检查点。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 690,
-          "end_line": 719
-        },
-        {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 300,
-          "end_line": 325
+          "line": 304,
+          "end_line": 341
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 236,
-          "end_line": 272
+          "line": 206,
+          "end_line": 228
+        },
+        {
+          "path": "src/main/ai/session/journal/replay.ts",
+          "line": 55,
+          "end_line": 69
         }
       ],
       "width": 144
@@ -214,10 +216,11 @@
       "lane": "runtime",
       "col": 2,
       "type": "backend",
+      "icon": "ai",
       "label": "流式回复",
       "sublabel": "runModelLoop",
       "emphasis": true,
-      "explanation": "每一步都组合历史、固定的记忆引用和已纳入的可选上下文。向模型服务发送请求前，最后检查一次预算。模型步骤仍在组装时，可见文本已开始流式返回。",
+      "explanation": "每次调用模型前，运行时都会检查即将发送的请求是否符合输入预算。@mico/agent-core 中的模型循环一边组装助手响应，一边流式发送可见文本。",
       "drilldowns": [
         {
           "href": "mico-ai-providers.zh-CN.html",
@@ -227,19 +230,19 @@
       ],
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 471,
-          "end_line": 489
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 528,
-          "end_line": 533
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 541,
+          "end_line": 554
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 425,
-          "end_line": 456
+          "line": 437,
+          "end_line": 471
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 147,
+          "end_line": 152
         }
       ],
       "width": 144
@@ -251,17 +254,22 @@
       "type": "database",
       "label": "保存模型步骤",
       "sublabel": "助手消息与用量",
-      "explanation": "模型循环先把响应写入日志，再准备批量工具调用。若没有工具调用、用户纠正或其他继续执行的理由，循环返回，代理完成本次回复。",
+      "explanation": "模型循环在准备工具批次前，先将助手响应和模型返回的用量写入日志。若没有工具调用、用户纠正或其他后续任务，循环即可结束。",
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 457,
-          "end_line": 470
+          "line": 471,
+          "end_line": 485
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "line": 410,
+          "end_line": 418
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 174,
+          "end_line": 202
         }
       ],
       "width": 144
@@ -271,9 +279,10 @@
       "lane": "runtime",
       "col": 3,
       "type": "backend",
+      "icon": "tool",
       "label": "处理工具调用",
       "sublabel": "工具注册表",
-      "explanation": "注册表执行符合条件的调用。宿主记录操作启动事件，并在发布前保存各项最终结果。增量输出可以提前到达。下一次模型请求按原调用顺序接收结果。",
+      "explanation": "@mico/plugin-governance 的注册表在执行前发出启动通知。模型循环先将每项最终结果写入日志，再发布结果。增量输出可提前到达。下一次模型请求按原调用顺序接收结果。",
       "drilldowns": [
         {
           "href": "mico-tool-execution.zh-CN.html",
@@ -283,19 +292,19 @@
       ],
       "sources": [
         {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 195,
-          "end_line": 230
+          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "line": 1105,
+          "end_line": 1114
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 253,
-          "end_line": 282
+          "line": 148,
+          "end_line": 201
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 360,
-          "end_line": 370
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 220,
+          "end_line": 232
         }
       ],
       "width": 144
@@ -307,22 +316,22 @@
       "type": "database",
       "label": "提交回复",
       "sublabel": "run_completed",
-      "explanation": "回复完成后，ActiveTurn 把组装好的助手消息交给运行句柄。SessionRuns 一并保存最终输出、工具轨迹摘要、完成事件和状态。",
+      "explanation": "ActiveTurn 把完整回复交给运行句柄。SessionRuns 在同一事务中保存最终输出、工具轨迹摘要、完成事件和状态，并释放运行租约。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
           "line": 63,
           "end_line": 69
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 393,
-          "end_line": 399
+          "path": "src/main/ai/session/runs.ts",
+          "line": 357,
+          "end_line": 402
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 387,
-          "end_line": 409
+          "line": 404,
+          "end_line": 433
         }
       ],
       "width": 144
@@ -332,19 +341,25 @@
       "lane": "runtime",
       "col": 4,
       "type": "backend",
+      "icon": "success",
       "label": "发出完成事件",
       "sublabel": "ActiveTurn",
-      "explanation": "代理完成扩展清理，发送完成元数据并发布 finish 事件。清理期间迟到的取消信号无法撤销已完成的运行。",
+      "explanation": "保存回复后，ActiveTurn 执行扩展清理并发送完成元数据。随后执行器发布 finish 事件。清理期间到达的停止请求无法撤销已提交的回复。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 67,
-          "end_line": 75
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "line": 63,
+          "end_line": 76
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 734,
-          "end_line": 753
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "line": 112,
+          "end_line": 121
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 794,
+          "end_line": 801
         }
       ],
       "width": 144
@@ -356,12 +371,12 @@
       "type": "messagebus",
       "label": "推送回合事件",
       "sublabel": "chat:turn-event",
-      "explanation": "主进程合并回合更新，检查发送方与框架是否可用，再交给所属渲染端。预加载层向订阅者分发事件。",
+      "explanation": "Electron 主进程合并兼容的更新，并检查发送方及其框架是否仍然有效。预加载层把 chat:turn-event 分发给该渲染进程中仍在订阅的监听器。",
       "sources": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 46
+          "line": 59,
+          "end_line": 75
         },
         {
           "path": "src/main/ipc/renderer-sender-gate.ts",
@@ -370,8 +385,8 @@
         },
         {
           "path": "src/preload/desktop-api.ts",
-          "line": 74,
-          "end_line": 96
+          "line": 90,
+          "end_line": 118
         }
       ],
       "width": 144
@@ -383,12 +398,22 @@
       "type": "frontend",
       "label": "更新对话",
       "sublabel": "结束前输出缓冲文本",
-      "explanation": "传输层忽略无关事件，将消息片段排队，跟踪待审批请求，并单独提供重试和输入测量信息。结束时先输出缓冲文本，再移除监听器并关闭流。发生错误时，也会先输出缓冲文本再报告错误。",
+      "explanation": "渲染进程按请求 ID 筛选事件，跟踪审批，单独报告重试和上下文测量信息。终止事件会先输出缓冲文本并移除监听器，再关闭流或报告错误。",
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 269
+          "line": 235,
+          "end_line": 252
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 258,
+          "end_line": 296
+        },
+        {
+          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
+          "line": 298,
+          "end_line": 317
         }
       ],
       "width": 144
@@ -404,8 +429,8 @@
       "sources": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 270,
-          "end_line": 290
+          "line": 318,
+          "end_line": 345
         }
       ],
       "width": 144
@@ -415,19 +440,25 @@
       "lane": "ipc",
       "col": 5,
       "type": "security",
+      "icon": "key",
       "label": "匹配请求方",
       "sublabel": "窗口与请求",
-      "explanation": "主进程提供调用方的窗口标识。执行器仅取消所属窗口 ID 和请求 ID 同时匹配的工作。IPC 请求会等待这些执行任务结算。",
+      "explanation": "Electron 主进程提供发送方 ID。执行器仅取消归属和请求 ID 均匹配的任务。IPC 调用会等待这些任务结算。",
       "sources": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 88,
-          "end_line": 92
+          "line": 93,
+          "end_line": 94
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 242,
-          "end_line": 249
+          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "line": 419,
+          "end_line": 421
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 245,
+          "end_line": 251
         }
       ],
       "width": 144
@@ -440,17 +471,17 @@
       "icon": "stop",
       "label": "取消执行",
       "sublabel": "发出 cancelled",
-      "explanation": "活动回合触发取消信号并立即发出 cancelled 事件。如果用户在本地停止，原监听器此时已移除。执行流程退出后，执行器完成取消结算。",
+      "explanation": "活动回合触发取消信号并立即发出 cancelled 事件。用户在本地停止时，渲染进程已取消订阅。执行流程退出时，执行器完成取消结算。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
           "line": 99,
           "end_line": 109
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 764,
-          "end_line": 770
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 824,
+          "end_line": 837
         }
       ],
       "width": 144
@@ -460,24 +491,25 @@
       "lane": "storage",
       "col": 5,
       "type": "database",
+      "icon": "stop",
       "label": "保存取消状态",
       "sublabel": "run_cancelled",
-      "explanation": "对于已准入且仍可持久化的运行，句柄保存停止前的已有输出并记录取消状态。准入前取消时还没有需要更新的运行记录。",
+      "explanation": "若已准入的运行仍可持久化，句柄会保存已有的部分回复并记录 run_cancelled。若准入前就已停止，则没有运行记录需要更新。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
           "line": 105,
           "end_line": 109
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 393,
-          "end_line": 399
+          "line": 477,
+          "end_line": 483
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 387,
-          "end_line": 409
+          "line": 404,
+          "end_line": 433
         }
       ],
       "width": 144
@@ -493,13 +525,18 @@
       "citations": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 215
+          "line": 372,
+          "end_line": 378
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 264,
+          "end_line": 265
         },
         {
           "path": "src/main/ipc/define-channel.ts",
-          "line": 63,
-          "end_line": 90
+          "line": 64,
+          "end_line": 74
         }
       ]
     },
@@ -511,14 +548,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 63,
-          "end_line": 90
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 66
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 647,
-          "end_line": 669
+          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "line": 403,
+          "end_line": 416
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 162,
+          "end_line": 184
         }
       ]
     },
@@ -530,14 +572,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 647,
-          "end_line": 669
+          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "line": 430,
+          "end_line": 448
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 690,
-          "end_line": 719
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 334,
+          "end_line": 341
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 240,
+          "end_line": 295
         }
       ]
     },
@@ -549,14 +596,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 690,
-          "end_line": 719
+          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "line": 439,
+          "end_line": 465
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 471,
-          "end_line": 489
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 318,
+          "end_line": 343
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 403,
+          "end_line": 430
         }
       ]
     },
@@ -568,14 +620,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 471,
-          "end_line": 489
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 462,
+          "end_line": 479
         },
         {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 457,
-          "end_line": 470
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 403,
+          "end_line": 408
+        },
+        {
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 410,
+          "end_line": 418
         }
       ]
     },
@@ -588,13 +645,18 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 457,
-          "end_line": 470
+          "line": 472,
+          "end_line": 494
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 195,
-          "end_line": 230
+          "line": 185,
+          "end_line": 201
+        },
+        {
+          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "line": 1007,
+          "end_line": 1019
         }
       ]
     },
@@ -608,13 +670,18 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 195,
-          "end_line": 230
+          "line": 220,
+          "end_line": 232
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 471,
-          "end_line": 489
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 509,
+          "end_line": 514
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 425,
+          "end_line": 440
         }
       ]
     },
@@ -627,14 +694,19 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 471,
-          "end_line": 489
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 147,
+          "end_line": 152
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 581,
+          "end_line": 585
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 46
+          "line": 62,
+          "end_line": 67
         }
       ]
     },
@@ -648,13 +720,18 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 195,
-          "end_line": 230
+          "line": 167,
+          "end_line": 192
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 581,
+          "end_line": 585
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 46
+          "line": 62,
+          "end_line": 67
         }
       ]
     },
@@ -667,13 +744,18 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 457,
-          "end_line": 470
+          "line": 554,
+          "end_line": 568
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 63,
-          "end_line": 69
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 370,
+          "end_line": 384
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 794,
+          "end_line": 800
         }
       ]
     },
@@ -685,14 +767,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
           "line": 63,
-          "end_line": 69
+          "end_line": 75
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 67,
-          "end_line": 75
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 477,
+          "end_line": 483
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 404,
+          "end_line": 433
         }
       ]
     },
@@ -704,14 +791,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 67,
-          "end_line": 75
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 794,
+          "end_line": 800
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "line": 112,
+          "end_line": 121
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 46
+          "line": 62,
+          "end_line": 72
         }
       ]
     },
@@ -723,14 +815,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 46
+          "path": "src/main/ipc/renderer-sender-gate.ts",
+          "line": 47,
+          "end_line": 58
+        },
+        {
+          "path": "src/preload/desktop-api.ts",
+          "line": 101,
+          "end_line": 118
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 269
+          "line": 235,
+          "end_line": 246
         }
       ]
     },
@@ -744,13 +841,13 @@
       "citations": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 205,
-          "end_line": 269
+          "line": 318,
+          "end_line": 326
         },
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 270,
-          "end_line": 290
+          "line": 329,
+          "end_line": 345
         }
       ]
     },
@@ -763,13 +860,18 @@
       "citations": [
         {
           "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 270,
-          "end_line": 290
+          "line": 318,
+          "end_line": 326
+        },
+        {
+          "path": "src/shared/IpcChannel.ts",
+          "line": 264,
+          "end_line": 265
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 88,
-          "end_line": 92
+          "line": 93,
+          "end_line": 94
         }
       ]
     },
@@ -782,13 +884,18 @@
       "citations": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 88,
-          "end_line": 92
+          "line": 93,
+          "end_line": 94
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 245,
+          "end_line": 251
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
           "line": 99,
-          "end_line": 109
+          "end_line": 103
         }
       ]
     },
@@ -800,14 +907,19 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 99,
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 827,
+          "end_line": 837
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "line": 105,
           "end_line": 109
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 105,
-          "end_line": 109
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 479,
+          "end_line": 483
         }
       ]
     }
@@ -833,8 +945,8 @@
       "dot": "rose",
       "title": "重启后能恢复什么",
       "items": [
-        "启动时，SessionRuns.recoverInterruptedRuns 将未完成的运行标为中断。",
-        "已启动但结果未知的工具会阻止重试和压缩。继续前先检查工作区。"
+        "启动时，SessionRuns 将未完成的运行标为中断。",
+        "先检查并确认已启动但结果未知的操作，再重试该回合。只读报告须从“目标”重新运行。"
       ]
     }
   ]

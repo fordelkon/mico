@@ -9,7 +9,7 @@
     "parentHref": "mico-ai-providers.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
+      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
     },
     "legend": {
       "entries": {
@@ -32,7 +32,7 @@
         "id": "call",
         "label": "Assemble a call",
         "focus": ["events", "buffer", "reason", "identity", "parse", "available"],
-        "note": "The adapter waits for tool_calls and a complete identity before parsing each call. The agent collects valid inputs for later checks."
+        "note": "On finish_reason = tool_calls, the adapter checks IDs and names, then parses arguments. Agent core collects inputs for validation."
       },
       {
         "id": "rejected",
@@ -93,15 +93,21 @@
       "id": "events",
       "lane": "calls",
       "col": 0,
+      "icon": "download",
       "type": "external",
       "label": "Read SSE",
       "sublabel": "Per event",
-      "explanation": "The OpenAI-compatible adapter checks the HTTP response, reads server-sent events and validates JSON payloads. Each event can carry multiple kinds of data. The lower path runs when reading ends.",
+      "explanation": "The adapter checks the HTTP response and parses each SSE payload. It reads text and tool deltas from the first choice. A single event can also report usage or a finish reason.",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 380,
+          "end_line": 387
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 400,
+          "end_line": 414
         }
       ]
     },
@@ -116,8 +122,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 420,
-          "end_line": 427
+          "line": 272,
+          "end_line": 280
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 428,
+          "end_line": 435
         },
         {
           "path": "packages/ai-providers/src/streaming/sequencer.ts",
@@ -130,6 +141,7 @@
       "id": "buffer",
       "lane": "calls",
       "col": 1,
+      "icon": "queue",
       "type": "backend",
       "label": "Buffer by index",
       "sublabel": "Join fragments",
@@ -137,8 +149,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
+          "line": 388,
+          "end_line": 396
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 436,
+          "end_line": 460
         }
       ]
     },
@@ -146,20 +163,26 @@
       "id": "preview",
       "lane": "output",
       "col": 1,
+      "icon": "eye",
       "type": "messagebus",
       "label": "Preview input",
       "sublabel": "tool-input-delta",
-      "explanation": "The assembler emits tool-input-start once per call ID. It then forwards buffered and incoming argument fragments for display. A fragment cannot trigger execution.",
+      "explanation": "The assembler emits tool-input-start once per call ID, then sends buffered and new argument fragments for display. Agent core drops previews without an open call.",
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 437,
-          "end_line": 449
+          "line": 445,
+          "end_line": 458
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 110,
-          "end_line": 121
+          "line": 113,
+          "end_line": 124
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 68,
+          "end_line": 75
         }
       ]
     },
@@ -175,13 +198,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
+          "line": 412,
+          "end_line": 427
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 464
+          "line": 461,
+          "end_line": 475
         }
       ]
     },
@@ -197,8 +220,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 460,
-          "end_line": 464
+          "line": 468,
+          "end_line": 472
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 474,
+          "end_line": 483
         }
       ]
     },
@@ -214,8 +242,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
+          "line": 461,
+          "end_line": 467
         }
       ]
     },
@@ -223,20 +251,26 @@
       "id": "parse",
       "lane": "calls",
       "col": 4,
+      "icon": "filter",
       "type": "backend",
       "label": "Parse arguments",
       "sublabel": "JSON object?",
-      "explanation": "If JSON parsing throws, the assembler tries once more after repairing control characters and invalid escapes inside strings. A valid JSON array or scalar still fails the object check.",
+      "explanation": "Arguments must be a JSON object. After a syntax error, the assembler retries once with control characters and invalid escapes repaired inside strings. Arrays and scalars fail validation.",
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 10,
+          "end_line": 16
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 69,
+          "end_line": 83
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 125,
+          "end_line": 131
         }
       ]
     },
@@ -247,17 +281,22 @@
       "type": "messagebus",
       "label": "tool-input-error",
       "sublabel": "Validation result",
-      "explanation": "The adapter emits a chunk with the raw input and error text. Agent core creates a failed tool result for replay. Other calls in the stream can still complete.",
+      "explanation": "The error chunk carries the raw arguments. Agent core records an empty object for replay and pairs it with a validation error. Other calls can still complete.",
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 131
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 184,
-          "end_line": 204
+          "line": 178,
+          "end_line": 198
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 45,
+          "end_line": 69
         }
       ]
     },
@@ -265,21 +304,27 @@
       "id": "available",
       "lane": "calls",
       "col": 5,
+      "icon": "tool",
       "type": "messagebus",
       "emphasis": true,
       "label": "tool-input-available",
       "sublabel": "Call candidate",
-      "explanation": "The adapter emits the parsed object, call ID and name. Agent core collects the call and records its arguments for replay. The provider never executes a tool.",
+      "explanation": "The adapter emits the parsed object, call ID and name. Agent core collects the candidate for replay and dispatch checks. Tool execution waits for the completed model step.",
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 129
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 205,
-          "end_line": 223
+          "line": 199,
+          "end_line": 221
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 45,
+          "end_line": 72
         }
       ]
     },
@@ -294,13 +339,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 402
+          "line": 400,
+          "end_line": 410
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 475
+          "line": 474,
+          "end_line": 483
         }
       ]
     },
@@ -316,13 +361,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
+          "line": 400,
+          "end_line": 404
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 407,
-          "end_line": 419
+          "line": 412,
+          "end_line": 427
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 474,
+          "end_line": 475
         }
       ]
     },
@@ -338,13 +388,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 454,
-          "end_line": 467
+          "line": 401,
+          "end_line": 404
+        },
+        {
+          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
+          "line": 461,
+          "end_line": 475
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 94,
-          "end_line": 107
+          "line": 99,
+          "end_line": 112
         }
       ]
     },
@@ -359,8 +414,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 475
+          "line": 476,
+          "end_line": 483
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/sequencer.ts",
+          "line": 22,
+          "end_line": 28
+        },
+        {
+          "path": "packages/ai-providers/src/provider/contracts.ts",
+          "line": 44,
+          "end_line": 49
         }
       ]
     },
@@ -368,20 +433,26 @@
       "id": "core",
       "lane": "consumer",
       "col": 2,
+      "icon": "ai",
       "type": "backend",
       "label": "Agent core",
       "sublabel": "Check the reason",
-      "explanation": "Agent core rejects unknown and content-filter finishes. A length stop or disabled tools prevent dispatch even when the adapter assembled a complete call.",
+      "explanation": "Agent core rejects unknown and content-filter. After the model loop records the step, a length finish or disabled tools turn complete calls into error results without dispatch.",
       "sources": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 119,
-          "end_line": 144
+          "line": 134,
+          "end_line": 146
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 462,
+          "end_line": 483
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 71,
-          "end_line": 103
+          "line": 45,
+          "end_line": 72
         }
       ],
       "drilldowns": [
@@ -403,13 +474,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 405,
+          "end_line": 411
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 420,
-          "end_line": 427
+          "line": 428,
+          "end_line": 435
         }
       ]
     },
@@ -422,13 +493,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 405,
+          "end_line": 411
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
+          "line": 436,
+          "end_line": 443
         }
       ]
     },
@@ -441,13 +512,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
+          "line": 445,
+          "end_line": 457
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 437,
-          "end_line": 449
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 113,
+          "end_line": 124
         }
       ]
     },
@@ -459,13 +530,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 451
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
+          "line": 453,
+          "end_line": 471
         }
       ]
     },
@@ -478,13 +544,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
+          "line": 415,
+          "end_line": 420
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 460,
-          "end_line": 464
+          "line": 468,
+          "end_line": 472
         }
       ]
     },
@@ -497,13 +563,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 404,
-          "end_line": 418
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
+          "line": 461,
+          "end_line": 467
         }
       ]
     },
@@ -516,13 +577,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
+          "line": 461,
+          "end_line": 466
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 125,
+          "end_line": 127
+        },
+        {
+          "path": "packages/ai-providers/src/streaming/tool-calls.ts",
+          "line": 69,
+          "end_line": 83
         }
       ]
     },
@@ -536,13 +602,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 459
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 454,
-          "end_line": 467
+          "line": 461,
+          "end_line": 463
         }
       ]
     },
@@ -555,13 +616,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 69,
+          "end_line": 83
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 129
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 207,
+          "end_line": 218
         }
       ]
     },
@@ -575,13 +641,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 70,
-          "end_line": 86
+          "line": 69,
+          "end_line": 83
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 122,
-          "end_line": 128
+          "line": 125,
+          "end_line": 131
+        },
+        {
+          "path": "packages/agent-core/src/loop/assistant-stream.ts",
+          "line": 178,
+          "end_line": 195
         }
       ]
     },
@@ -593,13 +664,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 406
+          "line": 400,
+          "end_line": 410
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 402
+          "line": 473,
+          "end_line": 475
         }
       ]
     },
@@ -610,13 +681,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 392,
-          "end_line": 402
+          "line": 400,
+          "end_line": 404
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
+          "line": 474,
+          "end_line": 475
         }
       ]
     },
@@ -630,13 +701,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
+          "line": 401,
+          "end_line": 404
         },
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 454,
-          "end_line": 467
+          "line": 474,
+          "end_line": 475
         }
       ]
     },
@@ -649,13 +720,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 466,
-          "end_line": 467
-        },
-        {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 475
+          "line": 474,
+          "end_line": 483
         }
       ]
     },
@@ -667,13 +733,18 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 475
+          "line": 480,
+          "end_line": 483
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 102,
+          "end_line": 107
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 119,
-          "end_line": 144
+          "line": 134,
+          "end_line": 146
         }
       ]
     }
@@ -692,7 +763,7 @@
       "title": "What can run?",
       "items": [
         "Only tool-input-available supplies a candidate to agent core. Preview fragments never trigger execution.",
-        "An invalid object becomes a validation result for the model. Other calls can still complete."
+        "Malformed arguments become a validation result. Other calls can still complete."
       ]
     },
     {

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Mico Coding Agent · Execution and state",
+    "title": "Mico · Agent entry points and execution",
     "output": "docs/diagrams/mico-coding-agent.html",
     "quality_profile": "showcase",
     "locale": "en",
@@ -12,7 +12,7 @@
         "id": "headless",
         "label": "Headless runs",
         "focus": ["test_harness", "minimal", "workspace", "harness", "runtime", "tree", "loop"],
-        "note": "createAgentSession connects both configurations to CodingAgent. Only the isolated test helper defaults to automatic approval."
+        "note": "Both profiles use createAgentSession. It denies approval requests by default. The test harness opts into automatic approval."
       },
       {
         "id": "durable",
@@ -25,11 +25,17 @@
         "label": "Model steps",
         "focus": ["loop", "provider", "tools", "code_mode", "subagents"],
         "note": "The loop assembles the provider stream and checks for incomplete calls. The registry authorizes and runs eligible calls."
+      },
+      {
+        "id": "kernel",
+        "label": "Kernel only",
+        "focus": ["kernel", "loop", "provider"],
+        "note": "createSession calls runAgent with selected plugins and a PolicyGate. Desktop sessions use CodingAgent from @mico/agent-runtime."
       }
     ],
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "c34dc454e961a9e835db97f503d1cab6b568c850"
+      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
     },
     "legend": {
       "entries": {
@@ -55,89 +61,98 @@
     {
       "id": "desktop",
       "type": "external",
-      "label": "Desktop host",
-      "sublabel": "SessionHost · ToolApprovals",
+      "label": "L4 · Desktop host",
+      "sublabel": "SessionHost",
       "tag": "src/main/ai/session",
       "explanation": "SessionHost injects SqliteSessionStore and window-scoped approval into CodingAgent. The chat handler starts the turn.",
       "sources": [
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 358,
-          "end_line": 381
+          "line": 385,
+          "end_line": 402
         },
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 435,
-          "end_line": 456
+          "line": 489,
+          "end_line": 505
         },
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 697,
-          "end_line": 719
+          "line": 611,
+          "end_line": 625
         }
-      ]
+      ],
+      "icon": "frontend"
     },
     {
       "id": "test_harness",
       "type": "backend",
       "label": "L5 · Isolated tests",
       "sublabel": "createTestHarness",
-      "tag": "@mico/eval",
+      "tag": "agent-runtime/testing",
       "explanation": "createTestHarness opens a temporary workspace and supplies a scripted provider. It passes auto-approve by default for isolated tests.",
       "sources": [
         {
-          "path": "packages/eval/src/test-harness.ts",
-          "line": 54,
-          "end_line": 101
+          "path": "packages/agent-runtime/src/testing.ts",
+          "line": 40,
+          "end_line": 70
+        },
+        {
+          "path": "packages/eval/src/index.ts",
+          "line": 243,
+          "end_line": 251
         }
-      ]
+      ],
+      "icon": "terminal"
     },
     {
       "id": "minimal",
       "type": "backend",
       "label": "L2 · Minimal",
       "sublabel": "minimal · deny-all",
-      "tag": "presets",
+      "tag": "agent-runtime/presets",
       "explanation": "createAgentSession defaults to the minimal tool and prompt profiles. An approval request is denied unless the caller supplies another policy.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 268,
-          "end_line": 285
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 162,
+          "end_line": 179
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 89,
-          "end_line": 92
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 31,
+          "end_line": 37
         }
-      ]
+      ],
+      "icon": "doc"
     },
     {
       "id": "workspace",
       "type": "backend",
       "label": "L3 · Workspace",
       "sublabel": "full · sessionFile",
-      "tag": "presets",
+      "tag": "agent-runtime/presets",
       "explanation": "Choose full tools and opt into project guidance or skill discovery separately. A sessionFile can persist the tree as JSONL.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 268,
-          "end_line": 285
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 162,
+          "end_line": 179
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 343,
-          "end_line": 369
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 236,
+          "end_line": 257
         }
-      ]
+      ],
+      "icon": "briefcase"
     },
     {
       "id": "runtime",
       "type": "backend",
-      "label": "Shared execution",
-      "sublabel": "CodingAgent · TurnExecutor",
-      "tag": "runtime/turn",
+      "label": "CodingAgent",
+      "sublabel": "TurnExecutor",
+      "tag": "@mico/agent-runtime",
       "explanation": "runtime/turn/admission.ts checks the budget before accepting a new turn. executor.ts calls runModelLoop with an ExecutionJournal. settlement.ts coordinates terminal events and the run handle. Cancellation can reach the UI while tools are still settling.",
       "drilldowns": [
         {
@@ -148,94 +163,97 @@
       ],
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 142,
-          "end_line": 171
+          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "line": 384,
+          "end_line": 413
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 690,
-          "end_line": 719
+          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 459
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 734,
-          "end_line": 753
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 790,
+          "end_line": 809
         }
-      ]
+      ],
+      "icon": "bot"
     },
     {
       "id": "harness",
       "type": "backend",
       "label": "Headless session",
       "sublabel": "createAgentSession",
-      "tag": "runtime/agent-host.ts",
-      "explanation": "The public factory creates an in-memory store and passes it to the internal host. A prompt starts a turn on CodingAgent.",
+      "tag": "@mico/agent-runtime",
+      "explanation": "The factory builds CodingAgent with an in-memory store. Each prompt starts a turn. The session can also save its tree to a JSONL file.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 343,
-          "end_line": 369
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 236,
+          "end_line": 257
         },
         {
-          "path": "packages/coding-agent/src/runtime/agent-host.ts",
-          "line": 361,
-          "end_line": 377
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 269,
+          "end_line": 281
         },
         {
-          "path": "packages/coding-agent/src/runtime/agent-host.ts",
-          "line": 685,
-          "end_line": 691
+          "path": "packages/agent-runtime/src/runtime/agent-session.ts",
+          "line": 270,
+          "end_line": 286
         }
-      ]
+      ],
+      "icon": "terminal"
     },
     {
       "id": "store",
       "type": "database",
-      "label": "Session storage contract",
-      "sublabel": "SessionStore · TurnRunHandle",
-      "tag": "coding-agent/session",
-      "explanation": "The runtime opens a run through SessionStore and records model steps and tool outcomes on its handle. InMemorySessionStore and the desktop store share session/tool-replay.ts to restore results in model order. A started call without a known outcome blocks retry.",
+      "label": "Store contract",
+      "sublabel": "SessionStore",
+      "tag": "TurnRunHandle",
+      "explanation": "SessionStore.beginTurn returns a TurnRunHandle. The executor uses it to record model steps, tool starts and settlements.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/session-store.ts",
-          "line": 10,
-          "end_line": 28
+          "path": "packages/agent-runtime/src/ports/index.ts",
+          "line": 96,
+          "end_line": 111
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 698,
-          "end_line": 713
+          "path": "packages/agent-runtime/src/ports/thread-store.ts",
+          "line": 81,
+          "end_line": 90
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 403,
+          "end_line": 421
         }
-      ]
+      ],
+      "icon": "doc"
     },
     {
       "id": "sqlite_journal",
       "type": "database",
       "label": "Desktop persistence",
-      "sublabel": "SqliteSessionStore · SessionRuns",
-      "tag": "ai/session",
+      "sublabel": "SqliteSessionStore",
+      "tag": "SessionRuns",
       "explanation": "runs.ts starts, retries, finishes and recovers attempts. journal/ records events, validates checkpoint sources and rebuilds replay history. src/main/data/sessions/ owns the database and schema migrations.",
       "sources": [
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "line": 410,
+          "end_line": 435
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 423,
-          "end_line": 445
+          "line": 448,
+          "end_line": 470
         },
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 489,
-          "end_line": 497
+          "line": 526,
+          "end_line": 538
         }
       ]
     },
@@ -243,48 +261,50 @@
       "id": "memory",
       "type": "database",
       "label": "Scoped recall",
-      "sublabel": "MemoryContext",
-      "tag": "memory",
-      "explanation": "The runtime opens a memory context when the host supplies one and pins the selected reference for this attempt.",
+      "sublabel": "captureMemoryReference",
+      "tag": "@mico/plugin-knowledge",
+      "explanation": "The desktop supplies a MemoryContext. The knowledge plugin captures a scoped reference and pins it to the selected history for this attempt.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 224,
-          "end_line": 236
+          "path": "src/main/ai/memory/memories.ts",
+          "line": 163,
+          "end_line": 174
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 318,
-          "end_line": 330
+          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "line": 329,
+          "end_line": 337
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 448
+          "path": "packages/plugin-knowledge/src/memory/reference.ts",
+          "line": 73,
+          "end_line": 111
         }
-      ]
+      ],
+      "icon": "search"
     },
     {
       "id": "context",
       "type": "backend",
       "label": "Request preparation",
       "sublabel": "Projection · Budget",
-      "tag": "context",
+      "tag": "@mico/plugin-context",
       "explanation": "The runtime prepares each step from history, available tools and pinned memory, then enforces the input budget before streaming.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 471,
-          "end_line": 489
+          "path": "packages/plugin-context/src/context/provider-input.ts",
+          "line": 43,
+          "end_line": 69
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 528,
-          "end_line": 533
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 549,
+          "end_line": 554
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-          "line": 277,
-          "end_line": 318
+          "path": "packages/agent-runtime/src/runtime/turn/step-preparer.ts",
+          "line": 378,
+          "end_line": 400
         }
       ],
       "drilldowns": [
@@ -293,20 +313,21 @@
           "label": "Trace context and MCP approval",
           "diagram_type": "workflow"
         }
-      ]
+      ],
+      "icon": "filter"
     },
     {
       "id": "tree",
       "type": "database",
       "label": "Branch history",
       "sublabel": "InMemorySessionStore",
-      "tag": "session",
+      "tag": "@mico/agent-runtime",
       "explanation": "The in-memory store owns a SessionTree. A selected leaf determines the active branch.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/memory-session-store.ts",
-          "line": 479,
-          "end_line": 492
+          "path": "packages/agent-runtime/src/session/memory-session-store.ts",
+          "line": 441,
+          "end_line": 454
         },
         {
           "path": "packages/coding-agent/src/session/session-tree.ts",
@@ -318,56 +339,58 @@
           "line": 266,
           "end_line": 284
         }
-      ]
+      ],
+      "icon": "bookmark"
     },
     {
       "id": "loop",
       "type": "backend",
       "label": "L1 · Model loop",
-      "sublabel": "runModelLoop",
-      "tag": "agent-core/loop",
-      "explanation": "loop/assistant-stream.ts assembles a step from provider events. loop/tool-batch.ts settles invalid or truncated calls without dispatch and sends eligible calls through ToolExecutionPort.",
+      "sublabel": "runAgent · runModelLoop",
+      "tag": "@mico/agent-core",
+      "explanation": "Both entry points share one loop. The caller supplies the tool registry and journal. Disabled, invalid or truncated calls settle without dispatch.",
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 447,
-          "end_line": 470
+          "line": 462,
+          "end_line": 485
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 71,
-          "end_line": 103
+          "line": 46,
+          "end_line": 75
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 195,
-          "end_line": 230
+          "line": 167,
+          "end_line": 201
         }
       ],
-      "emphasis": true
+      "emphasis": true,
+      "icon": "sync"
     },
     {
       "id": "tools",
       "type": "security",
-      "label": "Tool execution",
+      "label": "Runtime tool policy",
       "sublabel": "ToolRegistry",
-      "tag": "tools/execution",
+      "tag": "@mico/plugin-governance",
       "explanation": "The tool registry checks the prepared operation against policy. Code Mode and delegation are subject to the enabled profiles and host settings.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1239,
-          "end_line": 1278
+          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "line": 1005,
+          "end_line": 1026
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/batch.ts",
-          "line": 149,
-          "end_line": 181
+          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "line": 1106,
+          "end_line": 1123
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 549,
-          "end_line": 563
+          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "line": 471,
+          "end_line": 510
         }
       ],
       "drilldowns": [
@@ -376,7 +399,8 @@
           "label": "Trace approval and recovery",
           "diagram_type": "workflow"
         }
-      ]
+      ],
+      "icon": "lock"
     },
     {
       "id": "provider",
@@ -389,12 +413,12 @@
         {
           "path": "packages/ai-providers/src/create-provider.ts",
           "line": 52,
-          "end_line": 59
+          "end_line": 58
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 89,
-          "end_line": 107
+          "line": 94,
+          "end_line": 112
         }
       ],
       "drilldowns": [
@@ -403,31 +427,34 @@
           "label": "Compare provider adapters",
           "diagram_type": "architecture"
         }
-      ]
+      ],
+      "icon": "cloud"
     },
     {
       "id": "code_mode",
       "label": "RunCode",
       "sublabel": "QuickJS worker",
       "type": "backend",
-      "explanation": "A worker runs code against the exposed SDK. Nested calls pass through the host tool runner. Approval can pause execution for replay.",
+      "explanation": "The runtime binds parent and worker calls to their own registries. The Code Mode plugin pauses for approvals and replays the program. A missing worker binding cannot use the parent runner.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 784,
-          "end_line": 810
+          "path": "packages/agent-runtime/src/bridges/code-mode.ts",
+          "line": 30,
+          "end_line": 69
         },
         {
-          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
-          "line": 468,
-          "end_line": 488
+          "path": "packages/plugin-code-mode/src/tools/run-code-tool.ts",
+          "line": 1299,
+          "end_line": 1326
         },
         {
-          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
-          "line": 502,
-          "end_line": 531
+          "path": "packages/plugin-subagents/src/orchestration/child-dispatch.ts",
+          "line": 409,
+          "end_line": 428
         }
-      ]
+      ],
+      "icon": "terminal",
+      "tag": "@mico/plugin-code-mode"
     },
     {
       "id": "subagents",
@@ -437,19 +464,47 @@
       "explanation": "Delegation needs a full profile, workspace, allowed depth and a coordinator or provider. Roles narrow permissions. A parent can send input, wait or stop work.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 678,
-          "end_line": 712
+          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "line": 431,
+          "end_line": 448
         },
         {
-          "path": "packages/coding-agent/src/agents/orchestration/tools.ts",
-          "line": 136,
-          "end_line": 219
+          "path": "packages/plugin-subagents/src/orchestration/tools.ts",
+          "line": 208,
+          "end_line": 235
         },
         {
-          "path": "packages/coding-agent/src/agents/orchestration/coordinator.ts",
-          "line": 593,
-          "end_line": 617
+          "path": "packages/plugin-subagents/src/orchestration/coordinator.ts",
+          "line": 1400,
+          "end_line": 1407
+        }
+      ],
+      "icon": "bot",
+      "tag": "@mico/plugin-subagents"
+    },
+    {
+      "id": "kernel",
+      "label": "Agent kernel",
+      "sublabel": "createSession",
+      "type": "backend",
+      "icon": "bot",
+      "tag": "@mico/coding-agent",
+      "explanation": "This entry point builds a KernelToolRegistry and loads only the supplied plugins. The caller chooses a store and policy. Without overrides the kernel uses memory and denies calls that need approval.",
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/kernel/session.ts",
+          "line": 73,
+          "end_line": 99
+        },
+        {
+          "path": "packages/coding-agent/src/kernel/session.ts",
+          "line": 149,
+          "end_line": 163
+        },
+        {
+          "path": "packages/coding-agent/src/kernel/policy.ts",
+          "line": 32,
+          "end_line": 51
         }
       ]
     }
@@ -463,14 +518,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 358,
-          "end_line": 378
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 60,
+          "end_line": 75
         },
         {
-          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 142,
-          "end_line": 171
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 489,
+          "end_line": 495
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "line": 384,
+          "end_line": 413
         }
       ]
     },
@@ -482,14 +542,14 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/eval/src/test-harness.ts",
-          "line": 54,
-          "end_line": 101
+          "path": "packages/agent-runtime/src/testing.ts",
+          "line": 40,
+          "end_line": 70
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 343,
-          "end_line": 369
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 236,
+          "end_line": 257
         }
       ]
     },
@@ -501,13 +561,13 @@
       "citations": [
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 358,
-          "end_line": 378
+          "line": 385,
+          "end_line": 393
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 611,
+          "end_line": 625
         }
       ]
     },
@@ -519,14 +579,14 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/coding-agent/src/session/session-store.ts",
-          "line": 10,
-          "end_line": 28
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 109,
+          "end_line": 126
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "line": 410,
+          "end_line": 435
         }
       ]
     },
@@ -538,14 +598,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 268,
-          "end_line": 285
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 162,
+          "end_line": 179
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 343,
-          "end_line": 369
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 236,
+          "end_line": 257
         }
       ]
     },
@@ -557,14 +617,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 268,
-          "end_line": 285
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 162,
+          "end_line": 179
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 343,
-          "end_line": 369
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 236,
+          "end_line": 257
         }
       ]
     },
@@ -575,14 +635,14 @@
       "label": "persist",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 698,
-          "end_line": 713
+          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "line": 439,
+          "end_line": 453
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 356,
-          "end_line": 370
+          "line": 410,
+          "end_line": 435
         }
       ]
     },
@@ -593,13 +653,14 @@
       "label": "if configured",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 231,
-          "end_line": 239
+          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "line": 329,
+          "end_line": 337
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
-          "line": 448
+          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "line": 454,
+          "end_line": 461
         }
       ]
     },
@@ -610,14 +671,14 @@
       "label": "prepare",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 429,
-          "end_line": 443
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 452,
+          "end_line": 460
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 471,
-          "end_line": 489
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 488,
+          "end_line": 510
         }
       ]
     },
@@ -625,18 +686,23 @@
       "id": "runtime-loop",
       "from": "runtime",
       "to": "loop",
-      "label": "with journal",
+      "label": "runModelLoop",
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 734,
-          "end_line": 753
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 403,
+          "end_line": 421
+        },
+        {
+          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "line": 790,
+          "end_line": 797
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 447,
-          "end_line": 470
+          "line": 606,
+          "end_line": 608
         }
       ]
     },
@@ -648,12 +714,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 93,
-          "end_line": 103
+          "line": 102,
+          "end_line": 112
         },
         {
-          "path": "packages/agent-core/src/loop/model-step-retry.ts",
-          "line": 98
+          "path": "packages/agent-core/src/execution/model-step-retry.ts",
+          "line": 99,
+          "end_line": 107
         }
       ]
     },
@@ -661,17 +728,17 @@
       "id": "loop-tools",
       "from": "loop",
       "to": "tools",
-      "label": "executeBatch",
+      "label": "runtime batch",
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 210,
-          "end_line": 230
+          "line": 186,
+          "end_line": 201
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1404,
-          "end_line": 1435
+          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "line": 1195,
+          "end_line": 1226
         }
       ]
     },
@@ -683,14 +750,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/agent-host.ts",
-          "line": 373,
-          "end_line": 380
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 236,
+          "end_line": 250
         },
         {
-          "path": "packages/coding-agent/src/runtime/agent-host.ts",
-          "line": 685,
-          "end_line": 691
+          "path": "packages/agent-runtime/src/runtime/agent-session.ts",
+          "line": 270,
+          "end_line": 286
         }
       ]
     },
@@ -702,14 +769,14 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 343,
-          "end_line": 369
+          "path": "packages/agent-runtime/src/presets/create-agent-session.ts",
+          "line": 236,
+          "end_line": 257
         },
         {
-          "path": "packages/coding-agent/src/session/memory-session-store.ts",
-          "line": 479,
-          "end_line": 492
+          "path": "packages/agent-runtime/src/session/memory-session-store.ts",
+          "line": 441,
+          "end_line": 454
         }
       ]
     },
@@ -720,14 +787,19 @@
       "label": "if enabled",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 784,
-          "end_line": 810
+          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "line": 512,
+          "end_line": 541
         },
         {
-          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
-          "line": 476,
-          "end_line": 488
+          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "line": 574,
+          "end_line": 590
+        },
+        {
+          "path": "packages/agent-runtime/src/bridges/index.ts",
+          "line": 179,
+          "end_line": 198
         }
       ]
     },
@@ -738,14 +810,32 @@
       "label": "if eligible",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 678,
-          "end_line": 712
+          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "line": 431,
+          "end_line": 448
         },
         {
-          "path": "packages/coding-agent/src/agents/orchestration/tools.ts",
-          "line": 136,
-          "end_line": 152
+          "path": "packages/plugin-subagents/src/orchestration/tools.ts",
+          "line": 208,
+          "end_line": 235
+        }
+      ]
+    },
+    {
+      "id": "kernel-loop",
+      "from": "kernel",
+      "to": "loop",
+      "label": "runAgent",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/kernel/session.ts",
+          "line": 261,
+          "end_line": 276
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 634,
+          "end_line": 652
         }
       ]
     }
@@ -761,18 +851,18 @@
     },
     {
       "dot": "emerald",
-      "title": "Headless execution",
+      "title": "Choose an entry point",
       "items": [
-        "createAgentSession connects both configurations to CodingAgent. Only the isolated test helper defaults to automatic approval.",
-        "Enable project guidance and skill discovery independently. Set sessionFile to save a JSONL tree."
+        "createSession loads only the plugins you supply. The kernel calls runAgent with its own registry.",
+        "createAgentSession and the desktop share CodingAgent. Both use the same five capability packages."
       ]
     },
     {
       "dot": "violet",
-      "title": "Tool execution",
+      "title": "Tool authority",
       "items": [
-        "The loop reports truncated calls without running them.",
-        "The registry checks rewritten inputs again before running calls in parallel."
+        "Governance checks the prepared input before execution.",
+        "RunCode uses the current registry. A worker cannot fall back to the parent runner if binding fails."
       ]
     }
   ]
