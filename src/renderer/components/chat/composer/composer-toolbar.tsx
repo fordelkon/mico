@@ -58,7 +58,6 @@ const ComposerProjectBar = React.memo(function ComposerProjectBar({
       <div className="flex min-w-0 flex-1 items-center gap-1 text-xs text-text-secondary">
         {projectLabel && <span className="shrink-0">Working in</span>}
         <ProjectSelector
-          appearance="pill"
           canAddProject={canAddProject}
           disabled={configurationDisabled}
           onAddProject={onAddProject}

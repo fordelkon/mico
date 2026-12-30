@@ -1425,7 +1425,7 @@ describe('ChatComposer', () => {
     expect(screen.getByText('Project one')).toBeVisible()
   })
 
-  it('user opens a workspace menu when its tooltip is visible, then the tooltip is suppressed', async () => {
+  it('user sees no tooltip when hovering the workspace, then clicks to open the menu', async () => {
     const user = userEvent.setup()
     renderWorkspaceComposer({
       projectLabel: 'Project one',
@@ -1441,9 +1441,11 @@ describe('ChatComposer', () => {
       ]
     })
     const trigger = screen.getByRole('button', { name: 'Workspace: Project one (/projects/one)' })
-    fireEvent.focus(trigger)
-    expect(screen.getByRole('tooltip')).toHaveTextContent('/projects/one')
+    await user.hover(trigger)
+    act(() => trigger.focus())
+    expect(screen.queryByRole('tooltip')).toBeNull()
     expect(trigger).not.toHaveAttribute('title')
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
 
     await user.click(trigger)
 

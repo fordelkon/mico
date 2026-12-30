@@ -1,23 +1,14 @@
-import { Button, SearchPopover, Tooltip, TooltipContent, TooltipTrigger } from '@mico/ui'
+import { Button, SearchPopover } from '@mico/ui'
 import { useGlidingHighlight } from '@renderer/hooks/use-gliding-highlight'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
 import { ChevronDownIcon, FolderIcon, FolderPlusIcon } from 'lucide-react'
 import * as React from 'react'
 
 import { handleComposerListNavigation } from './composer-list-navigation'
-import {
-  EnsureComposerTooltipProvider,
-  useMenuTooltipSuppression
-} from './composer-tooltip-context'
 
 type ProjectSelectorProps = {
   canAddProject: boolean
   disabled?: boolean
-  /**
-   * `pill` renders the trigger as a bordered chip for placement outside the
-   * composer surface; the default ghost treatment belongs inside control rows.
-   */
-  appearance?: 'ghost' | 'pill'
   onAddProject?: () => Promise<void>
   onProjectSelected?: (project: WorkspaceProject) => void
   onProjectsRefresh?: () => Promise<void>
@@ -37,7 +28,6 @@ function compactParentDir(rootPath: string): string {
 const ProjectSelector = React.memo(function ProjectSelector({
   canAddProject,
   disabled = false,
-  appearance = 'ghost',
   onAddProject,
   onProjectSelected,
   onProjectsRefresh,
@@ -48,11 +38,6 @@ const ProjectSelector = React.memo(function ProjectSelector({
   side = 'top'
 }: ProjectSelectorProps): React.JSX.Element | null {
   const { clearHighlight, getItemProps, highlightProps } = useGlidingHighlight<HTMLElement>()
-  // The open state is owned here so the shared tooltip can be suppressed while
-  // a menu is open instead of stacking two floating layers on one trigger.
-  const { menuOpen, onMenuOpenChange, tooltipOpen, onTooltipOpenChange } =
-    useMenuTooltipSuppression()
-  const isPill = appearance === 'pill'
   const duplicateNames = React.useMemo(() => {
     const counts = new Map<string, number>()
     for (const project of projects) {
@@ -75,11 +60,11 @@ const ProjectSelector = React.memo(function ProjectSelector({
           ? `Workspace: ${projectLabel}${projectPath ? ` (${projectPath})` : ''}`
           : 'Choose workspace'
       }
-      className={
-        isPill
-          ? 'h-7 max-w-full gap-1.5 rounded-full border border-border-subtle bg-surface-primary/85 px-2.5 text-xs font-normal text-text-secondary hover:border-border-default hover:bg-surface-primary hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
-          : 'h-7 max-w-full gap-1.5 rounded-lg px-2 text-xs font-normal text-text-secondary hover:bg-surface-hover hover:text-text-primary data-[state=open]:bg-surface-active data-[state=open]:text-text-primary'
-      }
+      className={`h-7 max-w-full gap-1.5 rounded-full border-border-subtle bg-surface-primary/85 px-2.5 text-xs font-normal text-text-secondary hover:text-text-primary aria-expanded:bg-surface-active aria-expanded:text-text-primary ${
+        projectLabel
+          ? 'hover:bg-surface-hover'
+          : 'hover:border-border-default hover:bg-surface-primary'
+      }`}
       disabled={disabled}
       ink={false}
       onKeyDown={(event) => {
@@ -95,7 +80,7 @@ const ProjectSelector = React.memo(function ProjectSelector({
       }}
       onPointerDown={refreshProjects}
       type="button"
-      variant={isPill ? 'outline' : 'ghost'}
+      variant="outline"
     >
       {projectLabel ? (
         <>
@@ -113,24 +98,15 @@ const ProjectSelector = React.memo(function ProjectSelector({
     </Button>
   )
 
-  const hasTooltip = Boolean(projectPath)
-  const triggerWithTooltip = hasTooltip ? (
-    <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-  ) : (
-    trigger
-  )
-
-  const menu = (
+  return (
     <div className="min-w-0 max-w-[18rem]" onKeyDownCapture={handleComposerListNavigation}>
       <SearchPopover
         align="start"
         contentClassName="w-60 max-w-[calc(100vw-2rem)] overflow-visible"
-        open={menuOpen}
-        onOpenChange={onMenuOpenChange}
         searchLabel="Search workspaces"
         searchPlaceholder="Search workspaces"
         side={side}
-        trigger={triggerWithTooltip}
+        trigger={trigger}
       >
         {({ close, query }) => {
           const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -223,21 +199,6 @@ const ProjectSelector = React.memo(function ProjectSelector({
         }}
       </SearchPopover>
     </div>
-  )
-
-  if (!hasTooltip) return menu
-
-  return (
-    <EnsureComposerTooltipProvider>
-      <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
-        {menu}
-        {menuOpen ? null : (
-          <TooltipContent align="start" side={side}>
-            {projectPath}
-          </TooltipContent>
-        )}
-      </Tooltip>
-    </EnsureComposerTooltipProvider>
   )
 })
 
