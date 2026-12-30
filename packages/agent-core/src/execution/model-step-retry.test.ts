@@ -1,6 +1,6 @@
 import { type ChatProvider, ProviderError, type ProviderStreamPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import { deferred, providerOf } from './test-helpers'
+import { deferred, providerOf } from '../test-helpers'
 import { ModelStepRetry } from './model-step-retry'
 
 const request = {

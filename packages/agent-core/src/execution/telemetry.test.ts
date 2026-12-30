@@ -12,14 +12,14 @@ import {
 } from '@mico/ai-providers/testing'
 import { describe, expect, it, vi } from 'vitest'
 import type { ToolExecutionPort } from './contracts'
-import { runModelLoop, StepLimitError } from './loop/model-loop'
+import { runModelLoop, StepLimitError } from '../loop/model-loop'
 import {
   createChildTelemetryContext,
   createTelemetryCollector,
   summarizeStepUsages,
   type TelemetrySpanStart
 } from './telemetry'
-import { createToolPort, deferred, makeToolExecution, providerOf } from './test-helpers'
+import { createToolPort, deferred, makeToolExecution, providerOf } from '../test-helpers'
 
 describe('zero-ALS telemetry and loop guards', () => {
   it('user summarizes step usage when counters are absent or zero, then missing stays null and zero stays zero', () => {

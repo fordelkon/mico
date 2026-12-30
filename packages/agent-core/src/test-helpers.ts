@@ -1,5 +1,5 @@
 import type { ChatProvider, JsonObject } from '@mico/ai-providers'
-import type { ToolCall, ToolExecution, ToolExecutionPort } from './contracts'
+import type { ToolCall, ToolExecution, ToolExecutionPort } from './execution/contracts'
 
 interface Deferred<T> {
   promise: Promise<T>

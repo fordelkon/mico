@@ -9,15 +9,15 @@ import type {
   ProviderUsage
 } from '@mico/ai-providers'
 import { isProviderFinish, ProviderError } from '@mico/ai-providers'
-import type { AgentEvent, AgentStreamChunk, ToolCall, ToolErrorKind } from '../contracts'
-import type { ModelStepRetry } from '../model-step-retry'
+import type { AgentEvent, AgentStreamChunk, ToolCall, ToolErrorKind } from '../execution/contracts'
+import type { ModelStepRetry } from '../execution/model-step-retry'
 import {
   startModelStepSpan,
   type TelemetryContext,
   type TelemetryFinishReason,
   type TelemetrySpanEnd,
   type TelemetrySpanStatus
-} from '../telemetry'
+} from '../execution/telemetry'
 
 interface InvalidToolEntry {
   result: ChatProviderToolResultPart

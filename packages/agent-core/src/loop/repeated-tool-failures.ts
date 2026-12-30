@@ -1,5 +1,5 @@
 import type { ChatProviderToolResultPart, JsonObject, JsonValue } from '@mico/ai-providers'
-import type { FailureGuardOptions, ToolCall } from '../contracts'
+import type { FailureGuardOptions, ToolCall } from '../execution/contracts'
 
 const DEFAULT_WARN_AFTER = 3
 const DEFAULT_SUMMARIZE_AFTER = 5

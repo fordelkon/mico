@@ -5,15 +5,15 @@ import {
   type ProviderFinishReason,
   type ProviderUsage
 } from '@mico/ai-providers'
-import type { RetryEvent } from './contracts'
-import { ModelStepRetry } from './model-step-retry'
+import type { RetryEvent } from './execution/contracts'
+import { ModelStepRetry } from './execution/model-step-retry'
 import {
   startModelStepSpan,
   type TelemetryContext,
   type TelemetryFinishReason,
   type TelemetrySpanEnd,
   type TelemetrySpanStatus
-} from './telemetry'
+} from './execution/telemetry'
 
 const MAX_STREAM_PARTS = 100_000
 const DEFAULT_MIN_REASONING_CHARS = 32_000

@@ -22,8 +22,8 @@ import {
   type RetryEvent,
   type ToolExecutionPort,
   type ToolExecutionTrace
-} from '../contracts'
-import { ModelStepRetry } from '../model-step-retry'
+} from '../execution/contracts'
+import { ModelStepRetry } from '../execution/model-step-retry'
 import {
   createChildTelemetryContext,
   createTelemetryId,
@@ -34,7 +34,7 @@ import {
   type TelemetrySpanEnd,
   type TelemetrySpanStart,
   type TelemetrySpanStatus
-} from '../telemetry'
+} from '../execution/telemetry'
 import { readAssistantStream } from './assistant-stream'
 import { RepeatedToolFailures, ToolLoopError } from './repeated-tool-failures'
 import { prepareToolBatch } from './tool-batch'

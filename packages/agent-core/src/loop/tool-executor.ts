@@ -4,7 +4,7 @@ import type {
   ToolCall,
   ToolExecution,
   ToolExecutionPort
-} from '../contracts'
+} from '../execution/contracts'
 
 function buildToolExecution(
   call: ToolCall,

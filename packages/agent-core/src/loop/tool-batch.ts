@@ -11,7 +11,7 @@ import type {
   ToolExecutionPort,
   ToolExecutionTrace,
   ToolOutputDelta
-} from '../contracts'
+} from '../execution/contracts'
 import {
   createTelemetryId,
   emitSpanEnd,
@@ -21,7 +21,7 @@ import {
   type TelemetrySpanEnd,
   type TelemetrySpanStart,
   type TelemetrySpanStatus
-} from '../telemetry'
+} from '../execution/telemetry'
 import type { AssistantResponse, InvalidToolEntry } from './assistant-stream'
 
 const TRUNCATED_TOOL_CALL_MESSAGE =
