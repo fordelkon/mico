@@ -8,8 +8,9 @@ import {
   MAX_SKILL_DOCUMENT_BYTES,
   SKILL_ROOTS,
   skillCatalog,
-  skillSettingsCatalog
-} from '@mico/agent-runtime'
+  skillSettingsCatalog,
+  type SkillSnapshot
+} from '@mico/plugin-knowledge'
 import {
   type SkillCatalog,
   type SkillDocument,
@@ -443,10 +444,7 @@ export class WorkspaceSkillManager {
     return result.preview
   }
 
-  private syncSkillsToCatalog(
-    projectId: string,
-    snapshot: Awaited<ReturnType<typeof createSkillSnapshot>>
-  ): void {
+  private syncSkillsToCatalog(projectId: string, snapshot: SkillSnapshot): void {
     if (!this.deps.catalogStore) return
     const entries = snapshot.skills.map(toStoredSkillEntry)
     const fingerprint = entries

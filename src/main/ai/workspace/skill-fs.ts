@@ -2,15 +2,14 @@ import { constants } from 'node:fs'
 import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import type { StoredSkillEntry } from '@main/data/catalog'
-import { type createSkillSnapshot, unsafeKnowledgeReason } from '@mico/agent-runtime'
+import type { SkillMetadata as WorkspaceSkillMetadata } from '@mico/plugin-knowledge'
+import { unsafeKnowledgeReason } from '@mico/protocol'
 import { SkillNameSchema } from '@mico/protocol/schemas'
 import { isPathStrictlyInside, isPathWithinOrEqual } from './inspector/path-containment'
 
 export type SkillResource = { path: string; data: Buffer; executable: boolean }
 
-export type WorkspaceSkillMetadata = Awaited<
-  ReturnType<typeof createSkillSnapshot>
->['skills'][number]
+export type { WorkspaceSkillMetadata }
 
 type MutableWorkspaceSkillEntry = {
   skillId: string

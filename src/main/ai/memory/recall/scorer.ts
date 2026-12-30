@@ -1,4 +1,4 @@
-import type { MemoryRecord } from '@mico/agent-runtime'
+import type { MemoryRecord } from '@mico/plugin-knowledge'
 import { recordIdentity } from '../evidence'
 import {
   bm25TfNorm,

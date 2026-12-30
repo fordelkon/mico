@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { McpTool, McpToolSource } from '@mico/agent-runtime'
+import type { McpTool, McpToolSource } from '@mico/plugin-knowledge'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { CatalogStore } from '@main/data/catalog'
 import type { SecretResolver } from '@main/security/secret-vault'

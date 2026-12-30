@@ -9,7 +9,13 @@
  *   pinned constraints and hard guardrails.
  */
 
-import type { MemoryContext, MemoryRecord, MemoryScope } from '@mico/agent-runtime'
+import type {
+  MemoryEvidence,
+  MemoryProvenance,
+  MemoryQueryOptions,
+  MemoryRevisionCheckResult,
+  MemoryRevisionDependency
+} from '@mico/plugin-knowledge'
 import {
   type MemoryCategory,
   MemoryCategorySchema as MemoryCategoryEnumSchema,
@@ -19,9 +25,11 @@ import {
   MemoryEnforcementSchema as MemoryEnforcementEnumSchema,
   type MemoryKnowledgeClass,
   MemoryKnowledgeClassSchema as MemoryKnowledgeClassEnumSchema,
+  type MemoryScope,
   type MemoryTaintLevel,
   MemoryTaintLevelSchema as MemoryTaintLevelEnumSchema,
-  type MemoryTaskPhase
+  type MemoryTaskPhase,
+  type MemoryVerificationState
 } from '@mico/protocol/schemas'
 import { MAX_MEMORY_RECORDS } from '@shared/ipc/schemas/memory'
 
@@ -29,14 +37,6 @@ const MAX_MEMORY_TOMBSTONES = 1_000
 const MAX_MEMORY_PREFERENCES_BYTES = 8 * 1024
 const MAX_SLOT0_GUARDRAIL_BYTES = 2_560
 const MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE = 10_000
-
-type MemoryEvidence = NonNullable<MemoryRecord['evidence']>[number]
-type MemoryProvenance = NonNullable<MemoryRecord['provenance']>
-type MemoryQueryOptions = NonNullable<Parameters<MemoryContext['preferences']>[1]>
-type MemoryRevisionDependency = Parameters<NonNullable<MemoryContext['checkRevisions']>>[0][number]
-type MemoryRevisionCheckResult = Awaited<
-  ReturnType<NonNullable<MemoryContext['checkRevisions']>>
->[number]
 
 const CATEGORY_DEFAULT_CLASS = {
   feedback: 'constraint',
@@ -85,7 +85,7 @@ interface MemoryVersionRecord {
   contentSha256: string
   conditions?: string[]
   exceptions?: string[]
-  verificationState?: MemoryRecord['verificationState']
+  verificationState?: MemoryVerificationState
   provenance?: MemoryProvenance
   sourceEventSeq?: number
   sourceQuote?: string

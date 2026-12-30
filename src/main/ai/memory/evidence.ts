@@ -25,9 +25,9 @@ import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import {
   extractSymbolOutline,
   extractSymbolSourceBlock,
-  isOutlineSourceExtension,
-  type MemoryRecord
-} from '@mico/agent-runtime'
+  isOutlineSourceExtension
+} from '@mico/coding-agent/primitives'
+import type { MemoryRecord } from '@mico/plugin-knowledge'
 import type { MemoryDriftState, MemoryEvidence } from './schema'
 
 const MAX_EVIDENCE_VERIFY_BYTES = 1024 * 1024

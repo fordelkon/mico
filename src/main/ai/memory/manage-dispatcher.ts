@@ -3,9 +3,9 @@ import {
   MemoryForgetInputSchema,
   type MemoryReceipt,
   type MemoryRememberInput,
-  MemoryRememberInputSchema,
-  type MemoryScope
-} from '@mico/agent-runtime'
+  MemoryRememberInputSchema
+} from '@mico/plugin-knowledge'
+import type { MemoryScope } from '@mico/protocol'
 import {
   type MemoryDriftResult,
   MemoryPreviewSchema,

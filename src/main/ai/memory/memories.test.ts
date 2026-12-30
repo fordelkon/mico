@@ -3,12 +3,12 @@ import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryDatabase } from '@main/data/memory/database'
+import { extractSymbolSourceBlock } from '@mico/coding-agent/primitives'
 import {
-  extractSymbolSourceBlock,
   MAX_MEMORY_SEARCH_BYTES,
   type MemoryContext,
   type MemoryRememberInput
-} from '@mico/agent-runtime'
+} from '@mico/plugin-knowledge'
 import { MemoryResultSchema } from '@shared/ipc/schemas/memory'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from './index'

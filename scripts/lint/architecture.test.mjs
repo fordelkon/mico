@@ -105,6 +105,18 @@ describe('Process imports', () => {
     ],
     ['src/main/ai/workspace/example.js', "require('../models')"],
     [
+      'src/main/ai/workspace/example.js',
+      "import '@mico/agent-runtime'",
+      ['@mico/agent-runtime', '@mico/plugin-knowledge', 'src/main/ai/session/']
+    ],
+    [
+      'src/main/ai/memory/recall/scorer.ts',
+      "import type { MemoryRecord } from '@mico/agent-runtime'"
+    ],
+    ['src/main/ai/mcp/connection.ts', "export { redactSecrets } from '@mico/agent-runtime'"],
+    ['src/main/desktop/system-settings.ts', "import('@mico/agent-runtime')"],
+    ['src/main/ipc/handlers/agents.ts', "require('@mico/agent-runtime')"],
+    [
       'src/main/ai/session/example.js',
       "import '../models/index/../resolver'",
       ['../models/index/../resolver', '@main/ai/models', 'src/main/ai/models/index.ts']
@@ -351,6 +363,13 @@ describe('Process imports', () => {
     ['packages/plugin-governance/src/shell/parser.ts', "import '@mico/plugin-governance'"],
     ['packages/plugin-code-mode/src/sandbox/executor.ts', "import '../index'"],
     ['packages/plugin-code-mode/src/sandbox/executor.ts', "import '@mico/plugin-code-mode'"],
+    [
+      'packages/plugin-code-mode/src/ports/store.ts',
+      "import '../sandbox/replay-runner'",
+      ['leaf port interfaces', '../sandbox/replay-runner']
+    ],
+    ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '../nested-runner'"],
+    ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '../tools/run-code-tool'"],
     ['packages/plugin-context/src/extensions/frontier.ts', "import '../index'"],
     ['packages/plugin-knowledge/src/skills/snapshot.ts', "import '../index'"],
     ['packages/plugin-subagents/src/isolation/index.ts', "import '../index'"],
@@ -367,6 +386,9 @@ describe('Process imports', () => {
     ['packages/agent-runtime/src/ports/thread-store.ts', "import '../prompt/title-instructions'"],
     ['packages/agent-runtime/src/ports/thread-store.ts', "import '../presentation/display'"],
     ['packages/agent-runtime/src/ports/thread-store.ts', "import '../models/model-profile'"],
+    ['packages/agent-runtime/src/ports/thread-store.ts', "import '../bridges'"],
+    ['packages/agent-runtime/src/bridges/index.ts', "import '../presets'"],
+    ['packages/agent-runtime/src/bridges/index.ts', "import '../runtime/workspace-tools'"],
     [
       'packages/agent-runtime/src/ports/thread-store.ts',
       "import '../session/memory-session-store'"
@@ -407,7 +429,10 @@ describe('Process imports', () => {
     ['packages/ai-providers/src/transport/provider-error.ts', "import '../provider-registry'"],
     ['packages/ai-providers/src/adapters/ollama.ts', "import '../create-provider'"],
     ['packages/agent-core/src/loop/assistant-stream.ts', "import '../text-generation'"],
-    ['packages/agent-core/src/telemetry.ts', "import './loop/model-step-retry'"],
+    ['packages/agent-core/src/execution/telemetry.ts', "import '../loop/model-loop'"],
+    ['packages/agent-core/src/execution/model-step-retry.ts', "import '../text-generation'"],
+    ['packages/agent-core/src/execution/contracts.ts', "export * from '../loop/tool-executor'"],
+    ['packages/agent-core/src/text-generation.ts', "import './loop/model-loop'"],
     [
       'packages/ai-providers/src/adapters/openai.js',
       "import '../index'",
@@ -418,7 +443,7 @@ describe('Process imports', () => {
     [
       'packages/agent-core/src/loop/model-loop.js',
       "import '../index'",
-      ['../index', '../contracts', '@mico/agent-core']
+      ['../index', '../execution/contracts', '@mico/agent-core']
     ],
     ['packages/agent-core/src/loop/model-loop.js', "import '..'"],
     ['packages/agent-core/src/loop/model-loop.js', "import '@mico/agent-core'"],
@@ -484,7 +509,14 @@ describe('Process imports', () => {
     ['src/main/ai/session/example.js', "export * from '../models/index.js'"],
     ['src/main/ai/session/example.js', "import './sqlite-session-store'"],
     ['src/main/ai/workspace/example.js', "import '@mico/coding-agent'"],
-    ['src/main/ai/workspace/example.js', "import '@mico/agent-runtime'"],
+    ['src/main/ai/workspace/example.js', "import '@mico/plugin-knowledge'"],
+    [
+      'src/main/ai/memory/example.test.ts',
+      "import { createWorkspaceTools } from '@mico/agent-runtime'"
+    ],
+    ['src/main/ai/models/example.ts', "import { ModelSelectionError } from '@mico/agent-runtime'"],
+    ['src/main/desktop/system-settings.ts', "import '@mico/plugin-governance'"],
+    ['src/main/ipc/handlers/agents.ts', "import '@mico/coding-agent/primitives'"],
     ['src/main/ai/session/example.js', "import '../memory'"],
     ['packages/coding-agent/src/tools/example.js', "export * from '@mico/agent-core'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/ai-providers'"],
@@ -508,6 +540,10 @@ describe('Process imports', () => {
     ['packages/plugin-knowledge/src/plugin.ts', "import '@mico/coding-agent'"],
     ['packages/plugin-subagents/src/plugin.ts', "import '@mico/coding-agent/primitives'"],
     ['packages/plugin-code-mode/src/sandbox/executor.test.ts', "import '../index'"],
+    ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '@mico/coding-agent/primitives'"],
+    ['packages/plugin-code-mode/src/ports/store.ts', "import '@mico/protocol'"],
+    ['packages/plugin-code-mode/src/sandbox/replay-runner.ts', "import '../ports/store'"],
+    ['packages/plugin-code-mode/src/nested-runner.ts', "import './ports/dispatch'"],
     ['packages/agent-runtime/src/runtime/coding-agent.ts', "import '@mico/coding-agent'"],
     [
       'packages/agent-runtime/src/runtime/coding-agent.ts',
@@ -516,11 +552,12 @@ describe('Process imports', () => {
     ['packages/agent-runtime/src/runtime/coding-agent.ts', "import '../ports'"],
     ['packages/agent-runtime/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
     ['packages/agent-runtime/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
-    ['packages/agent-runtime/src/assembled-bridges.ts', "import '@mico/plugin-code-mode'"],
-    ['packages/agent-runtime/src/assembled-bridges.ts', "import '@mico/plugin-context'"],
-    ['packages/agent-runtime/src/assembled-bridges.ts', "import '@mico/plugin-governance'"],
-    ['packages/agent-runtime/src/assembled-bridges.ts', "import '@mico/plugin-knowledge'"],
-    ['packages/agent-runtime/src/assembled-bridges.ts', "import '@mico/plugin-subagents'"],
+    ['packages/agent-runtime/src/runtime/workspace-tools.ts', "import '../bridges'"],
+    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-code-mode'"],
+    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-context'"],
+    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-governance'"],
+    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-knowledge'"],
+    ['packages/agent-runtime/src/bridges/index.ts', "import '@mico/plugin-subagents'"],
     [
       'packages/agent-runtime/src/presets/create-agent-session.ts',
       "import '@mico/plugin-governance'"
@@ -551,7 +588,8 @@ describe('Process imports', () => {
     ['packages/eval/src/runner.js', "import '@mico/agent-runtime'"],
     ['packages/eval/src/runner.js', "import '@mico/ai-providers/testing'"],
     ['packages/eval/src/runner.js', "import '@mico/protocol/schemas'"],
-    ['packages/agent-core/src/example.js', "import './contracts'"],
+    ['packages/agent-core/src/execution/telemetry.ts', "import './contracts'"],
+    ['packages/agent-core/src/text-generation.ts', "import './execution/model-step-retry'"],
     ['packages/agent-core/src/example.js', "import '@mico/ai-providers'"],
     ['packages/agent-core/src/loop/model-loop.test.js', "import '../index'"],
     ['src/main/ai/models/example.test.js', "import '../session'"],
@@ -576,7 +614,7 @@ describe('Process imports', () => {
     ['src/main/ai/session/example.js', "import '../mcp'"],
     ['src/main/ai/mcp/example.js', "import './servers'"],
     ['packages/ai-providers/src/adapters/ollama.ts', "import '../transport/url'"],
-    ['packages/agent-core/src/loop/model-loop.ts', "import '../telemetry'"],
+    ['packages/agent-core/src/loop/model-loop.ts', "import '../execution/telemetry'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '../types'"],
     ['packages/ai-providers/src/adapters/openai.test.js', "import '../index'"],
     ['packages/ai-providers/src/__tests__/test-helpers.js', "import '../index'"]

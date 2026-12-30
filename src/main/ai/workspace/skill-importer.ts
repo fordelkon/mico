@@ -7,9 +7,9 @@ import {
   gradeSkillTrust,
   lintSkillDocument,
   MAX_SKILL_DOCUMENT_BYTES,
-  parseSkillDocument,
-  unsafeKnowledgeReason
-} from '@mico/agent-runtime'
+  parseSkillDocument
+} from '@mico/plugin-knowledge'
+import { unsafeKnowledgeReason } from '@mico/protocol'
 import {
   type SkillCollision,
   type SkillLintWarning,

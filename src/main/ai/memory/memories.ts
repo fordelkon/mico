@@ -12,9 +12,9 @@ import {
   type MemoryReceipt,
   type MemoryRecord,
   type MemoryRememberInput,
-  MemoryRememberInputSchema,
-  type MemoryScope
-} from '@mico/agent-runtime'
+  MemoryRememberInputSchema
+} from '@mico/plugin-knowledge'
+import type { MemoryScope } from '@mico/protocol'
 import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
 import { createMemoryContextSnapshot, type MemoryBinding } from './context-snapshot'
 import { enrichEvidenceMetadata } from './evidence'

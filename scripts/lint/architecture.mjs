@@ -107,16 +107,17 @@ const internalPackageGuards = [
     remediation: 'Use the provider contracts and inject configuration through createChatProvider.'
   },
   {
-    source: /^packages\/agent-core\/src\/(?:loop\/|(?:contracts|telemetry)\.)/,
+    source: /^packages\/agent-core\/src\/(?:loop|execution)\//,
     target: /^packages\/agent-core\/src\/text-generation(?:\.[cm]?[jt]s)?$/,
     reason: 'The model loop and shared execution primitives cannot depend on text-generation',
-    remediation: 'Keep shared execution facts in contracts and span handling in telemetry.'
+    remediation:
+      'Keep shared contracts, retries and telemetry in packages/agent-core/src/execution/.'
   },
   {
-    source: /^packages\/agent-core\/src\/(?:contracts|telemetry|text-generation)\./,
+    source: /^packages\/agent-core\/src\/(?:execution\/|text-generation\.)/,
     target: /^packages\/agent-core\/src\/loop(?=\/|$)/,
     reason: 'Shared execution logic and bounded generation must stay independent of the model loop',
-    remediation: 'Share types through contracts and model timing through telemetry.'
+    remediation: 'Share types, model timing and retries through packages/agent-core/src/execution/.'
   },
   {
     source: /^packages\/coding-agent\/src\/ports\//,
@@ -150,9 +151,16 @@ const internalPackageGuards = [
       'Supply the concurrency check, interceptors and execution through the batch dispatcher.'
   },
   {
+    source: /^packages\/plugin-code-mode\/src\/ports\//,
+    target: /^packages\/plugin-code-mode\/src\/(?!ports(?:\/|$))/,
+    reason: 'Code Mode storage and dispatch contracts must remain leaf port interfaces',
+    remediation:
+      'Keep the store and dispatch contracts in ports/. Inject their implementations into the sandbox and tools.'
+  },
+  {
     source: /^packages\/agent-runtime\/src\/ports\//,
     target:
-      /^packages\/agent-runtime\/src\/(?:runtime|presets|prompt|presentation|models|session|assembled-bridges|testing)(?=\/|$|\.)/,
+      /^packages\/agent-runtime\/src\/(?:runtime|presets|prompt|presentation|models|session|bridges|testing)(?=\/|$|\.)/,
     reason: 'packages/agent-runtime/src/ports must remain leaf port interfaces',
     remediation:
       'Keep host persistence and execution policy ports decoupled from concrete modules; depend only on @mico/protocol, @mico/agent-core, @mico/ai-providers, @mico/coding-agent, @mico/plugin-*, or sibling port types.'
@@ -163,6 +171,13 @@ const internalPackageGuards = [
     reason: 'Lower-level agent-runtime modules must not import top-level presets',
     remediation:
       'Presets are the top-level composition layer over runtime and sibling modules; share contracts through ../ports or @mico/protocol instead.'
+  },
+  {
+    source: /^packages\/agent-runtime\/src\/bridges\//,
+    target: /^packages\/agent-runtime\/src\/runtime(?=\/|$)/,
+    reason: 'Cross-plugin bridges must stay independent of runtime orchestration',
+    remediation:
+      'Compose plugin capabilities in bridges/ and inject host dependencies from runtime/.'
   },
   {
     source: /^packages\/agent-runtime\/src\/(?:models|presentation)\//,
@@ -209,7 +224,7 @@ const internalPackageGuards = [
     target: /^packages\/agent-core\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/agent-core/src modules must not import the package barrel index',
     remediation:
-      'Import modules directly (e.g., ../contracts or ../telemetry from loop/) to keep @mico/agent-core acyclic.'
+      'Import modules directly (e.g., ../execution/contracts or ../execution/telemetry from loop/) to keep @mico/agent-core acyclic.'
   },
   {
     source: /^packages\/coding-agent\/src\//,
@@ -223,7 +238,7 @@ const internalPackageGuards = [
     target: /^packages\/agent-runtime\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/agent-runtime/src modules must not import the package barrel index',
     remediation:
-      'Import the owning sibling submodule directly (e.g., @mico/protocol, ../ports, ./assembled-bridges) instead of the package root barrel.'
+      'Import the owning module directly (e.g., @mico/protocol, ../ports, ../bridges) instead of the package root barrel.'
   },
   {
     source: /^packages\/eval\/src\//,
@@ -236,6 +251,13 @@ const internalPackageGuards = [
     target: /^packages\/protocol\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/protocol/src modules must not import the package barrel index',
     remediation: 'Import sibling protocol modules directly to keep @mico/protocol acyclic.'
+  },
+  {
+    source: /^src\/main\/(?:ai\/(?:workspace|memory|mcp)|desktop|ipc\/handlers)\//,
+    target: /^packages\/agent-runtime\//,
+    reason: 'Desktop adapters must stay independent of the assembled agent runtime',
+    remediation:
+      'Use @mico/plugin-knowledge, @mico/plugin-governance, @mico/coding-agent/primitives or @mico/protocol directly. Compose the runtime in src/main/ai/session/.'
   },
   {
     source: /^src\/main\/desktop\//,

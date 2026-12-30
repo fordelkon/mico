@@ -1,4 +1,4 @@
-import { redactSecrets } from '@mico/agent-runtime'
+import { redactSecrets } from '@mico/coding-agent/primitives'
 import {
   IpcError,
   type JsonObject,

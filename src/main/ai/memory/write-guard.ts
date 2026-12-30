@@ -1,12 +1,8 @@
 import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
-import type {
-  MemoryForgetInput,
-  MemoryRecord,
-  MemoryRememberInput,
-  MemoryScope
-} from '@mico/agent-runtime'
+import type { MemoryForgetInput, MemoryRecord, MemoryRememberInput } from '@mico/plugin-knowledge'
+import type { MemoryScope } from '@mico/protocol'
 import {
   MAX_RECALLED_TOPICS,
   type MemoryItem,

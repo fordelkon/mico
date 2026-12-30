@@ -1,4 +1,4 @@
-import { redactSecrets } from '@mico/agent-runtime'
+import { redactSecrets } from '@mico/coding-agent/primitives'
 
 import type { WorkspaceGitFileDiff } from '@shared/ipc/schemas/workspace-inspector'
 

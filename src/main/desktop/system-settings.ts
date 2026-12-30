@@ -5,7 +5,7 @@ import { networkProviders } from '@main/ai/models'
 import { readUsage } from '@main/ai/session'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import { discoverLocalToolchains, resolveActiveBashSandbox } from '@mico/agent-runtime'
+import { discoverLocalToolchains, resolveActiveBashSandbox } from '@mico/plugin-governance'
 import type { AgentSettings } from '@shared/ipc/schemas/agent-settings'
 import {
   DEFAULT_TIMEOUTS,
