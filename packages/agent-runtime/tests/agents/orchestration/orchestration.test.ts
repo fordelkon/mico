@@ -42,7 +42,7 @@ import {
   FileLeaseRegistry,
   InMemorySubagentRunStore
 } from '@mico/plugin-subagents'
-import { SubagentCoordinator, WorktreePool } from '../../../src/assembled-bridges'
+import { SubagentCoordinator, WorktreePool } from '../../../src/bridges'
 import {
   createSessionTurnState,
   ensureSubagentTreeState

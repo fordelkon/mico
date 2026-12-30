@@ -140,7 +140,7 @@ export {
   isVerificationInput,
   isVerificationSuiteCommand,
   WorktreePool
-} from './assembled-bridges'
+} from './bridges'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
 export type {
   ActiveBashSandbox,

@@ -28,7 +28,7 @@ import {
   type TurnObservations
 } from '@mico/plugin-context'
 import type { McpTool, MemoryContext } from '@mico/plugin-knowledge'
-import { isVerificationInput } from '../../assembled-bridges'
+import { isVerificationInput } from '../../bridges'
 import type { ActiveContextFold } from '@mico/plugin-context'
 import type {
   CodeModeReplayStorePort,

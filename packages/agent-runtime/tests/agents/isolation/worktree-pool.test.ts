@@ -23,7 +23,7 @@ import {
   assertWritableWorkerSandboxSupported,
   createWorktreeWorkerBashOperations,
   WorktreePool
-} from '../../../src/assembled-bridges'
+} from '../../../src/bridges'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 
 afterEach(removeTemporaryPaths)

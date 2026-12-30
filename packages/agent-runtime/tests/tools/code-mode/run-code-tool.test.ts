@@ -14,18 +14,13 @@ import {
   createWriteTool,
   registerTool
 } from '@mico/coding-agent/primitives'
-import {
-  buildMcpCodeModeDescriptors,
-  type CodeModeStoreMutation,
-  type CodeModeStorePort,
-  createNestedToolCallRunner
-} from '@mico/plugin-code-mode'
+import type { CodeModeStoreMutation, CodeModeStorePort } from '@mico/plugin-code-mode'
 import { TurnObservations } from '@mico/plugin-context'
-import { defaultShellAnalyzer } from '@mico/plugin-governance'
+import { defaultShellAnalyzer, ToolRegistry } from '@mico/plugin-governance'
 import { createMcpTools, type McpTool } from '@mico/plugin-knowledge'
-import { createEditPlanTools, createRunCodeTool } from '../../../src/assembled-bridges'
+import { createEditPlanTools, createRunCodeTool } from '../../../src/bridges'
+import { createCodeModeBinding } from '../../../src/bridges/code-mode'
 import { createWorkspaceTools } from '../../../src/runtime/workspace-tools'
-import { ToolRegistry } from '@mico/plugin-governance'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 
 function createStore(initial: Record<string, JsonValue> = {}): CodeModeStorePort & {
@@ -53,35 +48,6 @@ function createStore(initial: Record<string, JsonValue> = {}): CodeModeStorePort
       }
     }
   }
-}
-
-function buildRunnerFromRegistry(registry: ToolRegistry, mcpTools: readonly McpTool[] = []) {
-  const mcpDescriptors = buildMcpCodeModeDescriptors(mcpTools)
-
-  return createNestedToolCallRunner({
-    dispatch: {
-      listDescriptors: () => [...registry.codeModeDescriptors, ...mcpDescriptors],
-      isConcurrencySafe: (toolName, input) => registry.isConcurrencySafe({ toolName, input }),
-      async preflight(call, signal) {
-        const res = await registry.preflight(call, signal)
-        if (res.status === 'allow') {
-          return { status: 'allow', decision: res.decision }
-        }
-        if (res.status === 'block') {
-          return { status: 'block', reason: res.reason, errorKind: res.errorKind }
-        }
-        return {
-          status: 'needs_approval',
-          reason: res.reason,
-          toolName: res.snapshot.toolName,
-          input: res.snapshot.input,
-          request: res.request
-        }
-      },
-      execute: (call, signal, onOutputDelta, preApproved) =>
-        registry.execute(call, signal, onOutputDelta, undefined, { preApproved })
-    }
-  })
 }
 
 function createAgentPort(
@@ -403,7 +369,7 @@ describe('RunCode unified Code Mode tool', () => {
     const agentsPort = createAgentPort(listAgents)
 
     const runCodeTool = createRunCodeTool({
-      runner: buildRunnerFromRegistry(innerRegistry),
+      ...createCodeModeBinding(innerRegistry).toolOptions,
       store,
       agents: agentsPort,
       onCodeModeEvent: (event) => events.push(event),
@@ -502,7 +468,7 @@ describe('RunCode unified Code Mode tool', () => {
     const cwd = await createTemporaryWorkspace('mico-run-code-json-')
     const observations = new TurnObservations()
     const tool = createRunCodeTool({
-      runner: buildRunnerFromRegistry(new ToolRegistry(cwd, [])),
+      ...createCodeModeBinding(new ToolRegistry(cwd, [])).toolOptions,
       onSpillObservation: (text) => ({ handle: observations.storeExternal(text) })
     })
     const registry = new ToolRegistry(cwd, [registerTool(tool)])
@@ -535,7 +501,7 @@ describe('RunCode unified Code Mode tool', () => {
 
   it('user returns a large object when storage is unavailable, then JSON explains omitted content', async () => {
     const cwd = await createTemporaryWorkspace('mico-run-code-preview-')
-    const tool = createRunCodeTool({ runner: buildRunnerFromRegistry(new ToolRegistry(cwd, [])) })
+    const tool = createRunCodeTool(createCodeModeBinding(new ToolRegistry(cwd, [])).toolOptions)
     const registry = new ToolRegistry(cwd, [registerTool(tool)])
     const { result } = await registry.execute(
       {
@@ -567,7 +533,7 @@ describe('RunCode unified Code Mode tool', () => {
     const cwd = await createTemporaryWorkspace('mico-run-code-mixed-')
     const observations = new TurnObservations()
     const tool = createRunCodeTool({
-      runner: buildRunnerFromRegistry(new ToolRegistry(cwd, [])),
+      ...createCodeModeBinding(new ToolRegistry(cwd, [])).toolOptions,
       drainCollectedHints: (id) => (id === 'hint' ? ['Check the log.'] : []),
       onSpillObservation: (text) => ({ handle: observations.storeExternal(text) })
     })
@@ -632,7 +598,7 @@ describe('RunCode unified Code Mode tool', () => {
     let taint = { privateDataRead: false, untrustedExternalIngested: false }
     let approve = true
     const runCodeTool = createRunCodeTool({
-      runner: buildRunnerFromRegistry(innerRegistry, [getIssueTool]),
+      ...createCodeModeBinding(innerRegistry, { mcpTools: [getIssueTool] }).toolOptions,
       getInitialTaint: () => taint,
       onTaintObserved: (observed) => {
         taint = observed
@@ -756,7 +722,7 @@ describe('RunCode unified Code Mode tool', () => {
       { approvalMode: 'ask' }
     )
     const runCodeTool = createRunCodeTool({
-      runner: buildRunnerFromRegistry(innerRegistry),
+      ...createCodeModeBinding(innerRegistry).toolOptions,
       store,
       requestStepApproval: async () => {
         expect(store.get('checkpoint')).toBeUndefined()
@@ -841,10 +807,9 @@ describe('RunCode unified Code Mode tool', () => {
       { approvalMode: 'auto' }
     )
     const runCodeTool = createRunCodeTool({
-      runner: buildRunnerFromRegistry(innerRegistry, [trackerTool]),
+      ...createCodeModeBinding(innerRegistry, { mcpTools: [trackerTool] }).toolOptions,
       store: createStore(),
-      agents: createAgentPort(),
-      hasMcpTools: true
+      agents: createAgentPort()
     })
     const outerRegistry = new ToolRegistry(cwd, [registerTool(runCodeTool)])
 
@@ -941,7 +906,7 @@ describe('RunCode unified Code Mode tool', () => {
     )
     const pendingHints: string[] = []
     const runCodeTool = createRunCodeTool({
-      runner: buildRunnerFromRegistry(innerRegistry),
+      ...createCodeModeBinding(innerRegistry).toolOptions,
       store: createStore(),
       drainCollectedHints: () => pendingHints.splice(0)
     })

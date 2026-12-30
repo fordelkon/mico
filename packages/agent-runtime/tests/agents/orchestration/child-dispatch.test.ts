@@ -7,7 +7,7 @@ import * as z from 'zod'
 import { createBashTool, defineAgentTool, registerTool } from '@mico/coding-agent/primitives'
 import { TurnObservations } from '@mico/plugin-context'
 import { defaultShellAnalyzer, ToolRegistry } from '@mico/plugin-governance'
-import { createParallelChildDispatcher, SubagentCoordinator } from '../../../src/assembled-bridges'
+import { createParallelChildDispatcher, SubagentCoordinator } from '../../../src/bridges'
 import { createWorkspaceTools } from '../../../src/runtime/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 

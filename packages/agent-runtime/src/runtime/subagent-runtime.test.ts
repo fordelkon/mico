@@ -14,7 +14,7 @@ import {
 } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
-import { WorktreePool } from '../assembled-bridges'
+import { WorktreePool } from '../bridges'
 import { InMemorySubagentRunStore } from '@mico/plugin-subagents'
 import { createAgentSession } from '../presets'
 import { InMemorySessionStore } from '../session/memory-session-store'

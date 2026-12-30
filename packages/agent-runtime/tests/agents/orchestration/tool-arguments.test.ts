@@ -3,7 +3,7 @@ import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing
 import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkspaceTools } from '../../../src/runtime/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
-import { WorktreePool } from '../../../src/assembled-bridges'
+import { WorktreePool } from '../../../src/bridges'
 import type { SubagentCoordinator } from '@mico/plugin-subagents'
 import { InMemorySubagentRunStore } from '@mico/plugin-subagents'
 

@@ -7,7 +7,7 @@ import {
   FileLeaseRegistry,
   inspectWorktreeDiff
 } from '@mico/plugin-subagents'
-import { executePatchTransaction, WorktreePool } from '../../../../src/assembled-bridges'
+import { executePatchTransaction, WorktreePool } from '../../../../src/bridges'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../tools/test-helpers'
 
 afterEach(removeTemporaryPaths)

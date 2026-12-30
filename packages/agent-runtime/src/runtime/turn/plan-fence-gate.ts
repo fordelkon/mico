@@ -7,7 +7,7 @@ import type { ContextProjectionPlanFence } from '@mico/protocol'
 import type { PlanFenceRuntimeState, SessionTurnState } from '../session-runtime'
 import { isReadOnlyBashCommand } from '@mico/plugin-governance'
 import type { McpTool, MemoryContext } from '@mico/plugin-knowledge'
-import { isVerificationInput } from '../../assembled-bridges'
+import { isVerificationInput } from '../../bridges'
 import { optionalReference } from '@mico/plugin-context'
 import type { BeforeToolCallContext, BeforeToolCallDecision } from '@mico/plugin-governance'
 import {

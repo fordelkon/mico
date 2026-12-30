@@ -36,7 +36,7 @@ import {
   type ToolApprovalRequest,
   ToolClassifierBlockedError
 } from '@mico/plugin-governance'
-import { isVerificationInput } from '../../../src/assembled-bridges'
+import { isVerificationInput } from '../../../src/bridges'
 import {
   createSessionTaintSync,
   evaluateTaintBeforeToolCall,

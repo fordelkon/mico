@@ -24,7 +24,7 @@ import {
   resolveMxcGitFilesystemPlan,
   resolveWorkspaceGitTargets
 } from '@mico/plugin-governance'
-import { createWorktreeWorkerBashOperations } from '../../../src/assembled-bridges'
+import { createWorktreeWorkerBashOperations } from '../../../src/bridges'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 
 const TEST_SHELL: ShellConfig = { executable: '/bin/sh', arguments: ['-c'] }

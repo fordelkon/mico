@@ -10,7 +10,7 @@ import {
 import {
   createFrontierHarnessExtensions,
   createVerificationGateExtension
-} from '../../../src/assembled-bridges'
+} from '../../../src/bridges'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 import { createTestHarness } from '../../../src/testing'
 import { writeFile } from 'node:fs/promises'

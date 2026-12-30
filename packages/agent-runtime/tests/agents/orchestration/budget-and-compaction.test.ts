@@ -37,7 +37,7 @@ import {
   InMemorySubagentRunStore,
   SubagentBudgetGuard
 } from '@mico/plugin-subagents'
-import { SubagentCoordinator } from '../../../src/assembled-bridges'
+import { SubagentCoordinator } from '../../../src/bridges'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 
 afterEach(() => {

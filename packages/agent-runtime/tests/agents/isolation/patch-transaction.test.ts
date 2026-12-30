@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { verifyVerdictReceipt } from '@mico/plugin-context'
 import { isSeatbeltAvailable, resolveActiveBashSandbox } from '@mico/plugin-governance'
 import { computeWorkspaceTreeHash, type PatchTransactionResult } from '@mico/plugin-subagents'
-import { executePatchTransaction, WorktreePool } from '../../../src/assembled-bridges'
+import { executePatchTransaction, WorktreePool } from '../../../src/bridges'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../tools/test-helpers'
 
 afterEach(removeTemporaryPaths)

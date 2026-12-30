@@ -5,7 +5,7 @@ import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing
 import { defineExtension } from '@mico/coding-agent/primitives'
 import type { ContextProjectionSnapshot, TurnStartRequest } from '@mico/protocol/schemas'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createReasoningSandwichExtension } from '../../src/assembled-bridges'
+import { createReasoningSandwichExtension } from '../../src/bridges'
 import { SessionModelProfile } from '../../src/models/model-profile'
 import type { SessionStore, TurnRunHandle } from '../../src/ports'
 import { createSessionTurnState } from '../../src/runtime/session-runtime'

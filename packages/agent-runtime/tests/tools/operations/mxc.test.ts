@@ -8,7 +8,7 @@ import {
   isMxcAvailable,
   resolveSandboxPosture
 } from '@mico/plugin-governance'
-import { createWorktreeWorkerBashOperations } from '../../../src/assembled-bridges'
+import { createWorktreeWorkerBashOperations } from '../../../src/bridges'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 
 afterEach(removeTemporaryPaths)

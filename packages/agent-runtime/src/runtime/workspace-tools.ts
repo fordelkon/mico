@@ -23,11 +23,8 @@ import {
   type WorkspaceOperations
 } from '@mico/coding-agent/primitives'
 import {
-  buildMcpCodeModeDescriptors,
   type CodeModeAgentOp,
   type CodeModePromptSummary,
-  createNestedToolCallRunner,
-  createStepApprovalBridge,
   type EditPlanToolsOptions,
   resolvePreparedCodeModeCatalog,
   type RunCodeToolOptions
@@ -72,7 +69,8 @@ import {
   createEditPlanTools,
   createRunCodeTool,
   SubagentCoordinator
-} from '../assembled-bridges'
+} from '../bridges'
+import { createCodeModeBinding } from '../bridges/code-mode'
 import { createInMemoryCodeModeStore } from './session-runtime'
 import { hasWritableSubagentProfile, type SubagentWiringOptions } from './subagent-options'
 
@@ -537,15 +535,10 @@ function createWorkspaceTools(
       interceptors: options.codeModeInterceptors ?? registryOptions.interceptors
     }
     const innerRegistry = new ToolRegistry(cwd, innerTools, innerRegistryOptions)
-    const mcpDescriptors = buildMcpCodeModeDescriptors(
-      innerTools.some((tool) => tool.definition.name === 'CallMcpTool')
-        ? options.mcpTools
-        : undefined
-    )
-    const combinedCodeModeDescriptors = Object.freeze([
-      ...innerRegistry.codeModeDescriptors,
-      ...mcpDescriptors
-    ])
+    const binding = createCodeModeBinding(innerRegistry, {
+      mcpTools: options.mcpTools,
+      telemetry: options.telemetry
+    })
 
     if (options.onCodeModePromptSummary) {
       const codeModeAgentOps: CodeModeAgentOp[] = []
@@ -557,7 +550,7 @@ function createWorkspaceTools(
         if (innerNames.has('StopAgent')) codeModeAgentOps.push('stop')
         codeModeAgentOps.push('list')
       }
-      const preparedCatalog = resolvePreparedCodeModeCatalog(combinedCodeModeDescriptors, {
+      const preparedCatalog = resolvePreparedCodeModeCatalog(binding.descriptors, {
         includeStore: true,
         includeAgents: codeModeAgentOps,
         managedDelegation: subagents.managedDelegation,
@@ -567,33 +560,6 @@ function createWorkspaceTools(
       })
       options.onCodeModePromptSummary(preparedCatalog.getPromptSummary(effectiveLoadout))
     }
-
-    const nestedRunner = createNestedToolCallRunner({
-      dispatch: {
-        listDescriptors: () => combinedCodeModeDescriptors,
-        isConcurrencySafe: (toolName, input) =>
-          innerRegistry.isConcurrencySafe({ toolName, input }),
-        async preflight(call, signal) {
-          const res = await innerRegistry.preflight(call, signal)
-          if (res.status === 'allow') {
-            return { status: 'allow', decision: res.decision }
-          }
-          if (res.status === 'block') {
-            return { status: 'block', reason: res.reason, errorKind: res.errorKind }
-          }
-          return {
-            status: 'needs_approval',
-            reason: res.reason,
-            toolName: res.snapshot.toolName,
-            input: res.snapshot.input,
-            request: res.request
-          }
-        },
-        execute: (call, signal, onOutputDelta, preApproved) =>
-          innerRegistry.execute(call, signal, onOutputDelta, undefined, { preApproved })
-      },
-      telemetry: options.telemetry
-    })
 
     const codeModeSpillHook: RunCodeToolOptions['onSpillObservation'] = options.observations
       ? (fullOutput) => {
@@ -608,20 +574,18 @@ function createWorkspaceTools(
     runCodeTool = registerTool(
       createRunCodeTool({
         ...options.codeMode,
-        runner: nestedRunner,
+        ...binding.toolOptions,
         store: options.codeMode?.store ?? createInMemoryCodeModeStore(),
         agents: orchestratorPort,
         managedDelegation: subagents.managedDelegation,
         foregroundOnly: subagents.foregroundOnly,
         coordination,
-        hasMcpTools: mcpDescriptors.length > 0,
         sandboxPosture: effectiveSandboxPosture,
         telemetry: options.telemetry,
         getInitialTaint: options.getInitialTaint,
         onTaintObserved: options.onTaintObserved,
         onSpillObservation: codeModeSpillHook,
-        drainCollectedHints: options.drainProgramHints,
-        requestStepApproval: createStepApprovalBridge(innerRegistry)
+        drainCollectedHints: options.drainProgramHints
       })
     )
   }

@@ -8,11 +8,8 @@ import {
   registerTool
 } from '@mico/coding-agent/primitives'
 import {
-  buildMcpCodeModeDescriptors,
   createEditPlanTools as createBaseEditPlanTools,
-  createNestedToolCallRunner,
   createRunCodeTool as createBaseRunCodeTool,
-  createStepApprovalBridge,
   type EditPlanTools,
   type EditPlanToolsOptions,
   type RunCodeToolOptions
@@ -75,6 +72,7 @@ import {
   type WorktreeWorkerBashOperationsOptions,
   type WritableWorkerSandboxSupportOptions
 } from '@mico/plugin-subagents'
+import { createCodeModeBinding, supportsCodeMode } from './code-mode'
 
 function checkWrittenFileSyntax(
   filePath: string,
@@ -182,54 +180,22 @@ function createAssembledChildRunCodeTool(
   ctx: SubagentChildRunCodeBuildContext
 ): RegisteredAgentTool | undefined {
   const { innerRegistry } = ctx
-  if (!innerRegistry.preflight || !innerRegistry.execute) return undefined
-  const innerPreflight = innerRegistry.preflight.bind(innerRegistry)
-  const innerExecute = innerRegistry.execute.bind(innerRegistry)
-  const childMcpDescriptors = ctx.allowedTools.includes('CallMcpTool')
-    ? buildMcpCodeModeDescriptors(ctx.mcpToolCatalog, ctx.mcpGatePredicate)
-    : []
-  const childRunner = createNestedToolCallRunner({
-    dispatch: {
-      listDescriptors: () => [...(innerRegistry.codeModeDescriptors ?? []), ...childMcpDescriptors],
-      isConcurrencySafe: (toolName, input) =>
-        innerRegistry.isConcurrencySafe?.({ toolName, input }) ?? false,
-      async preflight(call, signal) {
-        const res = await innerPreflight(call, signal)
-        if (res.status === 'allow') return { status: 'allow', decision: res.decision }
-        if (res.status === 'block') {
-          return { status: 'block', reason: res.reason, errorKind: res.errorKind }
-        }
-        return {
-          status: 'needs_approval',
-          reason: res.reason,
-          toolName: res.snapshot.toolName,
-          input: res.snapshot.input,
-          request: res.request
-        }
-      },
-      execute: (call, signal, onOutputDelta, preApproved) =>
-        innerExecute(call, signal, onOutputDelta, undefined, { preApproved })
-    }
+  if (!supportsCodeMode(innerRegistry)) return undefined
+  const binding = createCodeModeBinding(innerRegistry, {
+    mcpTools: ctx.allowedTools.includes('CallMcpTool') ? ctx.mcpToolCatalog : undefined,
+    mcpGate: ctx.mcpGatePredicate,
+    dontAsk: ctx.dontAsk
   })
-  const approvalHost =
-    !ctx.dontAsk && innerRegistry.promptApproval
-      ? {
-          cwd: innerRegistry.cwd,
-          promptApproval: innerRegistry.promptApproval.bind(innerRegistry)
-        }
-      : undefined
   return registerTool(
     createRunCodeTool({
-      runner: childRunner,
-      hasMcpTools: childMcpDescriptors.length > 0,
+      ...binding.toolOptions,
       sandboxPosture: innerRegistry.sandboxPosture,
       getInitialTaint: ctx.getWorkerTaint,
       onTaintObserved: ctx.observeWorkerTaint,
       onSpillObservation: (fullOutput) => {
         const spilled = ctx.onSpillObservation(fullOutput)
         return spilled?.handle ? { handle: spilled.handle } : undefined
-      },
-      requestStepApproval: approvalHost ? createStepApprovalBridge(approvalHost) : undefined
+      }
     })
   )
 }
