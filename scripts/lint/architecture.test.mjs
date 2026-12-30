@@ -366,7 +366,7 @@ describe('Process imports', () => {
     [
       'packages/plugin-code-mode/src/ports/store.ts',
       "import '../sandbox/replay-runner'",
-      ['leaf port interfaces', '../sandbox/replay-runner']
+      ['plugin-code-mode/src/ports', 'independent of its consumers', '../sandbox/replay-runner']
     ],
     ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '../nested-runner'"],
     ['packages/plugin-code-mode/src/ports/dispatch.ts', "import '../tools/run-code-tool'"],
@@ -425,6 +425,11 @@ describe('Process imports', () => {
       ['@mico/agent-runtime', '@mico/protocol']
     ],
     // Other package internal guards
+    ['packages/ai-providers/src/provider/contracts.ts', "import '../adapters/ollama'"],
+    ['packages/plugin-governance/src/ports/session-taint.ts', "import '../policy/evaluator'"],
+    ['packages/eval/src/scenarios/fault-injection.ts', "import '../fault-probe'"],
+    ['packages/eval/src/types/index.ts', "import '../scenarios'"],
+    ['src/renderer/components/settings/agents/agents-settings.tsx', "import '../settings-main'"],
     ['packages/ai-providers/src/replay/transform-messages.ts', "import '../adapters/ollama'"],
     ['packages/ai-providers/src/transport/provider-error.ts', "import '../provider-registry'"],
     ['packages/ai-providers/src/adapters/ollama.ts', "import '../create-provider'"],
@@ -436,7 +441,7 @@ describe('Process imports', () => {
     [
       'packages/ai-providers/src/adapters/openai.js',
       "import '../index'",
-      ['../index', '../transport/provider-error', '../contracts']
+      ['../index', '../transport/provider-error', '../provider/contracts']
     ],
     ['packages/ai-providers/src/adapters/openai.js', "import '..'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '@mico/ai-providers'"],
@@ -614,6 +619,11 @@ describe('Process imports', () => {
     ['src/main/ai/session/example.js', "import '../mcp'"],
     ['src/main/ai/mcp/example.js', "import './servers'"],
     ['packages/ai-providers/src/adapters/ollama.ts', "import '../transport/url'"],
+    ['packages/ai-providers/src/provider/thinking-preferences.ts', "import './contracts'"],
+    ['packages/plugin-governance/src/policy/evaluator.ts', "import '../ports/approval-grants'"],
+    ['packages/eval/src/scenarios/fault-injection.ts', "import '../types/core'"],
+    ['packages/eval/src/types/index.ts', "import './telemetry'"],
+    ['src/renderer/components/settings/more/about-settings.tsx', "import '../settings-navigation'"],
     ['packages/agent-core/src/loop/model-loop.ts', "import '../execution/telemetry'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '../types'"],
     ['packages/ai-providers/src/adapters/openai.test.js', "import '../index'"],

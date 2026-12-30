@@ -92,7 +92,27 @@ function moduleRoot(path) {
   return /^src\/main\/ai\/(?:session|models|workspace|memory|mcp)(?=\/|$)/.exec(path)?.[0]
 }
 
+function leafGuard(pkg, directory) {
+  const root = `packages/${pkg}/src`
+  return {
+    source: new RegExp(`^${root}/${directory}/`),
+    target: new RegExp(`^${root}/(?!${directory}(?:/|$))`),
+    reason: `${root}/${directory} must stay independent of its consumers`,
+    remediation: `Keep shared contracts in ${directory}/ and inject implementations from the caller.`
+  }
+}
+
 const internalPackageGuards = [
+  leafGuard('ai-providers', 'provider'),
+  leafGuard('plugin-code-mode', 'ports'),
+  leafGuard('plugin-governance', 'ports'),
+  leafGuard('eval', 'types'),
+  {
+    source: /^packages\/eval\/src\/scenarios\//,
+    target: /^packages\/eval\/src\/(?!scenarios(?:\/|$)|types(?:\/|$))/,
+    reason: 'Scenario definitions must stay independent of evaluation execution',
+    remediation: 'Use the scenario and fault contracts from ../types or ../types/core.'
+  },
   {
     source: /^packages\/ai-providers\/src\/(?:replay|streaming|transport)\//,
     target: /^packages\/ai-providers\/src\/adapters(?=\/|$)/,
@@ -149,13 +169,6 @@ const internalPackageGuards = [
     reason: 'Tool scheduling cannot depend on kernel composition or test harnesses',
     remediation:
       'Supply the concurrency check, interceptors and execution through the batch dispatcher.'
-  },
-  {
-    source: /^packages\/plugin-code-mode\/src\/ports\//,
-    target: /^packages\/plugin-code-mode\/src\/(?!ports(?:\/|$))/,
-    reason: 'Code Mode storage and dispatch contracts must remain leaf port interfaces',
-    remediation:
-      'Keep the store and dispatch contracts in ports/. Inject their implementations into the sandbox and tools.'
   },
   {
     source: /^packages\/agent-runtime\/src\/ports\//,
@@ -217,7 +230,7 @@ const internalPackageGuards = [
     target: /^packages\/ai-providers\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/ai-providers/src modules must not import the package barrel index',
     remediation:
-      'Import sibling modules directly (e.g., ../contracts, ../transport/provider-error) to keep @mico/ai-providers acyclic.'
+      'Import sibling modules directly (e.g., ../provider/contracts, ../transport/provider-error) to keep @mico/ai-providers acyclic.'
   },
   {
     source: /^packages\/agent-core\/src\//,
@@ -265,6 +278,12 @@ const internalPackageGuards = [
     reason: 'src/main/desktop must not import IPC registration or channel handlers',
     remediation:
       'Import sendIpcEvent from @main/ipc/event-emitter or inject callbacks from src/main/main.ts to keep desktop independent of IPC wiring.'
+  },
+  {
+    source: /^src\/renderer\/components\/settings\//,
+    target: /^src\/renderer\/components\/settings\/settings-main(?:\.[cm]?[jt]sx?)?$/,
+    reason: 'Settings pages cannot import the entry point that loads them',
+    remediation: 'Use settings-navigation for navigation and settings-catalog for page types.'
   },
   {
     source: /^src\/renderer\/(?:api|stores|lib)\//,
