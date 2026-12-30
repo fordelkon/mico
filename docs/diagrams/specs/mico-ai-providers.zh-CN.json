@@ -733,7 +733,7 @@
       "title": "返回模型步骤结果",
       "items": [
         "适配器逐步输出文本、推理内容和工具输入。结束事件提供结束原因及可用的用量数据。",
-        "代理核心汇总回复。桌面端的 @mico/agent-runtime 使用 @mico/plugin-governance 提供的工具注册表。"
+        "代理核心汇总回复。桌面端的 @mico/coding-agent 通过 ToolRegistry 执行符合条件的调用。"
       ]
     }
   ]

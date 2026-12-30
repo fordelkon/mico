@@ -30,7 +30,7 @@
         "id": "execution",
         "label": "Model and tools",
         "focus": ["desktop_host", "coding_agent", "agent_core", "ai_providers", "host_services"],
-        "note": "SessionHost supplies SQLite and approvals. The runtime combines five plugins with shared kernel tools and the model loop."
+        "note": "SessionHost supplies SQLite and approvals. @mico/coding-agent combines workspace tools, governance, context and @mico/code-mode over the model loop."
       }
     ],
     "repository": {
@@ -143,22 +143,22 @@
       "tag": "scripts/lint",
       "pos": [50, 236],
       "size": [276, 72],
-      "explanation": "Lint checks package imports and restricts the runtime to the desktop modules that compose it. Plugins cannot import sibling plugins or the assembled runtime.",
+      "explanation": "Lint enforces the 7-package DAG, directional layers inside @mico/coding-agent, and desktop adapter isolation to /knowledge or /sandbox.",
       "sources": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 22,
-          "end_line": 66
+          "line": 8,
+          "end_line": 45
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 268,
-          "end_line": 273
+          "line": 287,
+          "end_line": 294
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 557,
-          "end_line": 587
+          "line": 563,
+          "end_line": 595
         }
       ],
       "icon": "filter"
@@ -388,7 +388,7 @@
       "tag": "src/main/ai",
       "pos": [842, 584],
       "size": [276, 72],
-      "explanation": "Main supplies models, memory and MCP connections to SessionHost. Workspace, memory and MCP adapters use kernel primitives and knowledge tools directly.",
+      "explanation": "Main supplies models, memory and MCP connections to SessionHost. Workspace, memory and MCP adapters import pure leaf utilities from @mico/coding-agent/knowledge and /sandbox.",
       "sources": [
         {
           "path": "src/main/main.ts",
@@ -402,8 +402,8 @@
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 268,
-          "end_line": 273
+          "line": 287,
+          "end_line": 294
         }
       ],
       "icon": "tool"
@@ -411,9 +411,9 @@
     {
       "id": "coding_agent",
       "type": "backend",
-      "label": "@mico/agent-runtime",
+      "label": "@mico/coding-agent",
       "sublabel": "CodingAgent · TurnExecutor",
-      "tag": "Kernel tools + 5 plugins",
+      "tag": "L2–L3 · + @mico/code-mode",
       "emphasis": true,
       "pos": [50, 768],
       "size": [276, 72],
@@ -434,20 +434,20 @@
           "diagram_type": "workflow"
         }
       ],
-      "explanation": "The desktop and headless hosts both start turns on CodingAgent. The runtime assembles tool capabilities, admits a turn through the selected store and runs the model loop.",
+      "explanation": "The desktop and headless hosts both start turns on CodingAgent. @mico/coding-agent assembles workspace tools, governance, context and @mico/code-mode, admits a turn through the selected store and runs the model loop.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
           "line": 19,
           "end_line": 73
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 431,
           "end_line": 459
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 790,
           "end_line": 809
         }
@@ -820,7 +820,7 @@
           "end_line": 75
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 384,
           "end_line": 413
         }
@@ -834,7 +834,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 813
         },
@@ -913,18 +913,18 @@
       "citations": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 38,
-          "end_line": 54
+          "line": 8,
+          "end_line": 45
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 268,
-          "end_line": 273
+          "line": 287,
+          "end_line": 294
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 580,
-          "end_line": 592
+          "line": 563,
+          "end_line": 595
         }
       ]
     },
@@ -993,8 +993,8 @@
       "dot": "violet",
       "title": "Find the owner",
       "items": [
-        "Main owns turn policy and persistence. The runtime connects the kernel and five capability plugins.",
-        "Open @mico/agent-runtime to compare the desktop, headless and kernel entry points."
+        "Main owns turn policy and persistence. @mico/coding-agent unifies tools, governance, context and subagents over @mico/code-mode and @mico/agent-core.",
+        "Open @mico/coding-agent to compare desktop, headless, testing and leaf sub-export entry points."
       ]
     }
   ]

@@ -6,8 +6,8 @@
     "zh": "Mico · 接入会话宿主"
   },
   "subtitle": {
-    "en": "Follow a row from session setup to verification. The kernel accepts optional plugins. Desktop and headless hosts share the assembled runtime.",
-    "zh": "沿每一行从会话入口追踪到验证。内核支持按需选择插件，桌面和无头宿主共用完整运行时。"
+    "en": "Follow a row from entry point to verification. Desktop and headless hosts share @mico/coding-agent while @mico/code-mode and leaf exports stay isolated.",
+    "zh": "沿每一行从接入入口追踪到验证边界。桌面和无头宿主共用 @mico/coding-agent，@mico/code-mode 与叶子子入口保持独立隔离。"
   },
   "direction": "LR",
   "canvas": {
@@ -96,36 +96,41 @@
   ],
   "nodes": [
     {
-      "id": "n-provider",
+      "id": "n-sandbox-leaf",
       "group": "grp-phase-a",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "Kernel",
-        "zh": "独立内核"
+        "en": "Leaf / Sandbox",
+        "zh": "叶子 / 沙箱"
       },
       "title": {
-        "en": "Open a kernel session",
-        "zh": "创建内核会话"
+        "en": "Use standalone sandbox or leaf exports",
+        "zh": "使用独立沙箱或叶子入口"
       },
       "subtitle": {
-        "en": "Give @mico/coding-agent a provider and the plugins you need.",
-        "zh": "向 @mico/coding-agent 传入模型服务和所需的插件。"
+        "en": "Import @mico/code-mode directly, or use @mico/coding-agent/knowledge and /sandbox.",
+        "zh": "直接导入 @mico/code-mode，或按需使用 @mico/coding-agent/knowledge 与 /sandbox。"
       },
-      "code": "createSession",
+      "code": "@mico/code-mode · /{knowledge,sandbox}",
       "sources": [
-        "packages/ai-providers/src/create-provider.ts",
-        "packages/coding-agent/src/kernel/session.ts",
-        "packages/coding-agent/src/kernel/types.ts",
-        "packages/coding-agent/src/kernel/tools.ts"
+        "packages/code-mode/src/index.ts",
+        "packages/code-mode/src/sandbox/worker-pool.ts",
+        "packages/coding-agent/src/knowledge.ts",
+        "packages/coding-agent/src/sandbox.ts"
       ],
-      "symbols": ["createChatProvider", "createSession", "CoreToolPreset"],
+      "symbols": [
+        "QuickJsWarmWorkerPool",
+        "searchHybridBm25",
+        "resolveActiveBashSandbox",
+        "discoverLocalToolchains"
+      ],
       "invariants": {
         "en": [
-          "createSession accepts a provider or resolver. The default store is in memory. Use tools.preset = \"readonly\" to offer Read, Glob and Grep in a workspace."
+          "@mico/code-mode runs without @mico/coding-agent or Electron. Desktop non-session adapters import only /knowledge or /sandbox."
         ],
         "zh": [
-          "createSession 接受模型服务或解析函数，默认使用内存存储。将 tools.preset 设为 \"readonly\" 可在工作区提供 Read、Glob 和 Grep。"
+          "@mico/code-mode 不依赖 @mico/coding-agent 或 Electron。桌面非会话适配器仅导入 /knowledge 或 /sandbox。"
         ]
       },
       "x": 52,
@@ -147,14 +152,14 @@
         "zh": "打开默认无头会话"
       },
       "subtitle": {
-        "en": "Pass provider and cwd to @mico/agent-runtime. Call prompt() on the returned session.",
-        "zh": "向 @mico/agent-runtime 传入 provider 和 cwd。对返回的会话调用 prompt()。"
+        "en": "Pass provider and cwd to @mico/coding-agent. Call prompt() on the returned session.",
+        "zh": "向 @mico/coding-agent 传入 provider 和 cwd。对返回的会话调用 prompt()。"
       },
       "code": "createAgentSession",
       "sources": [
-        "packages/agent-runtime/src/presets/create-agent-session.ts",
-        "packages/agent-runtime/src/runtime/agent-session.ts",
-        "packages/agent-runtime/src/runtime/coding-agent.ts"
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/agent-session.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
       "symbols": ["createAgentSession", "openAgentSession", "CodingAgent"],
       "invariants": {
@@ -189,9 +194,9 @@
       },
       "code": "createAgentSession / SessionOptions",
       "sources": [
-        "packages/agent-runtime/src/presets/session-options.ts",
-        "packages/agent-runtime/src/presets/create-agent-session.ts",
-        "packages/agent-runtime/src/runtime/workspace-tools.ts"
+        "packages/coding-agent/src/presets/session-options.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/workspace-tools.ts"
       ],
       "symbols": ["SessionOptions", "createAgentSession"],
       "invariants": {
@@ -230,7 +235,7 @@
         "src/main/ipc/handlers/chat.ts",
         "src/main/ipc/define-channel.ts",
         "src/main/ai/session/agent-policy.ts",
-        "packages/agent-runtime/src/runtime/coding-agent.ts"
+        "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
       "symbols": ["SessionHost", "CodingAgent", "createAgentPolicy"],
       "invariants": {
@@ -256,18 +261,18 @@
         "zh": "评测夹具"
       },
       "subtitle": {
-        "en": "Use a trusted fixture from @mico/agent-runtime/testing or @mico/eval.",
-        "zh": "使用 @mico/agent-runtime/testing 或 @mico/eval 提供的受控测试夹具。"
+        "en": "Use a trusted fixture from @mico/coding-agent/testing or @mico/eval.",
+        "zh": "使用 @mico/coding-agent/testing 或 @mico/eval 提供的受控测试夹具。"
       },
       "code": "createTestHarness",
-      "sources": ["packages/agent-runtime/src/testing.ts", "packages/eval/src/index.ts"],
+      "sources": ["packages/coding-agent/src/testing.ts", "packages/eval/src/index.ts"],
       "symbols": ["createTestHarness"],
       "invariants": {
         "en": [
-          "@mico/eval re-exports createTestHarness from @mico/agent-runtime/testing. Call cleanup() to dispose of the session and remove temporary files."
+          "@mico/eval re-exports createTestHarness from @mico/coding-agent/testing. Call cleanup() to dispose of the session and remove temporary files."
         ],
         "zh": [
-          "@mico/eval 从 @mico/agent-runtime/testing 重新导出 createTestHarness。调用 cleanup() 释放会话并删除临时文件。"
+          "@mico/eval 从 @mico/coding-agent/testing 重新导出 createTestHarness。调用 cleanup() 释放会话并删除临时文件。"
         ]
       },
       "x": 52,
@@ -276,41 +281,41 @@
       "h": 148
     },
     {
-      "id": "n-plugin-policy",
+      "id": "n-sandbox-replay",
       "group": "grp-phase-b",
       "role": "roadmap",
       "tone": "amber",
       "badge": {
-        "en": "Plugins",
-        "zh": "插件"
+        "en": "Sandbox",
+        "zh": "沙箱"
       },
       "title": {
-        "en": "Check the host policy",
-        "zh": "检查宿主策略"
+        "en": "Execute in QuickJS & replay approvals",
+        "zh": "在 QuickJS 中执行并重放审批"
       },
       "subtitle": {
-        "en": "The kernel checks host policy and restrictions from the selected plugins.",
-        "zh": "内核应用宿主策略和所选插件施加的限制。"
+        "en": "Strip TypeScript, isolate each run in a worker realm and pause-replay approvals.",
+        "zh": "剥离 TypeScript，在独立工作线程域内运行，并按周期暂停重放审批。"
       },
-      "code": "KernelToolRegistry / PolicyGate",
+      "code": "executeWithApprovalReplay / createCodeModeBinding",
       "sources": [
-        "packages/coding-agent/src/kernel/tools.ts",
-        "packages/coding-agent/src/kernel/plugin.ts",
-        "packages/coding-agent/src/kernel/policy.ts",
-        "packages/plugin-governance/src/plugin.ts",
-        "packages/plugin-code-mode/src/plugin.ts",
-        "packages/plugin-context/src/plugin.ts",
-        "packages/plugin-knowledge/src/plugin.ts",
-        "packages/plugin-subagents/src/plugin.ts"
+        "packages/code-mode/src/sandbox/replay-runner.ts",
+        "packages/code-mode/src/sandbox/worker-host.ts",
+        "packages/code-mode/src/sandbox/sdk-generator.ts",
+        "packages/coding-agent/src/tools/code-mode/binding.ts",
+        "packages/coding-agent/src/tools/code-mode/run-code-tool.ts"
       ],
-      "symbols": ["KernelToolRegistry", "composePolicyGate", "PluginHost"],
+      "symbols": [
+        "executeWithApprovalReplay",
+        "WorkerQuickJsCodeExecutor",
+        "generateCodeModeSdk",
+        "createCodeModeBinding"
+      ],
       "invariants": {
         "en": [
-          "Governance, Code Mode, context, knowledge and subagents each expose an AgentPlugin factory. A plugin cannot override a host denial."
+          "Nested RunCode calls still pass through the host ToolRegistry and approval policy. Store writes commit only on completion."
         ],
-        "zh": [
-          "治理、Code Mode、上下文、知识、子代理各自提供 AgentPlugin 工厂。插件无法覆盖宿主的拒绝决定。"
-        ]
+        "zh": ["RunCode 的嵌套调用仍经过宿主 ToolRegistry 与审批策略。键值写入仅在成功完成后提交。"]
       },
       "x": 452,
       "y": 172,
@@ -331,14 +336,14 @@
         "zh": "检查授权"
       },
       "subtitle": {
-        "en": "The governance plugin checks each prepared call. Approval requests are denied by default.",
-        "zh": "治理插件检查准备好的调用。默认拒绝需要审批的请求。"
+        "en": "ToolRegistry checks each prepared call. Approval requests are denied by default.",
+        "zh": "ToolRegistry 检查准备好的调用。默认拒绝需要审批的请求。"
       },
       "code": "authorizeTool",
       "sources": [
-        "packages/plugin-governance/src/tools/registry.ts",
-        "packages/plugin-governance/src/policy/evaluator.ts",
-        "packages/agent-runtime/src/presets/create-agent-session.ts"
+        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/governance/policy/evaluator.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts"
       ],
       "symbols": ["authorizeTool"],
       "invariants": {
@@ -370,8 +375,8 @@
       "code": "SessionTree",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/agent-runtime/src/session/memory-session-store.ts",
-        "packages/agent-runtime/src/presets/create-agent-session.ts"
+        "packages/coding-agent/src/session/memory-session-store.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts"
       ],
       "symbols": ["SessionTree"],
       "invariants": {
@@ -435,9 +440,9 @@
       },
       "code": "createAgentSession",
       "sources": [
-        "packages/agent-runtime/src/testing.ts",
-        "packages/agent-runtime/src/presets/create-agent-session.ts",
-        "packages/agent-runtime/src/runtime/agent-session.ts"
+        "packages/coding-agent/src/testing.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/agent-session.ts"
       ],
       "symbols": ["createTestHarness", "createAgentSession", "openAgentSession"],
       "invariants": {
@@ -450,35 +455,34 @@
       "h": 148
     },
     {
-      "id": "n-kernel-test",
+      "id": "n-sandbox-verify",
       "group": "grp-phase-c",
       "role": "extension",
       "tone": "violet",
       "badge": {
-        "en": "Kernel test",
-        "zh": "内核测试"
+        "en": "Verify",
+        "zh": "验证"
       },
       "title": {
-        "en": "Test a plugin in isolation",
-        "zh": "独立验证插件"
+        "en": "Verify replay & import boundaries",
+        "zh": "验证重放与导入边界"
       },
       "subtitle": {
-        "en": "Use @mico/coding-agent/testing with a scripted provider and a temporary workspace.",
-        "zh": "通过 @mico/coding-agent/testing 在临时工作区中使用预设模型响应。"
+        "en": "Check QuickJS replay TLA+ models and ESLint 7-package directional guards.",
+        "zh": "运行 QuickJS 重放 TLA+ 模型与 ESLint 7 包单向导入检查。"
       },
-      "code": "createKernelTestHarness",
+      "code": "CodeModeApprovalReplay.tla / process-imports",
       "sources": [
-        "packages/coding-agent/src/testing.ts",
-        "packages/coding-agent/src/kernel/session.ts"
+        "packages/code-mode/models/CodeModeApprovalReplay.tla",
+        "packages/code-mode/models/CodeModeReplyOrder.tla",
+        "scripts/lint/architecture.mjs"
       ],
-      "symbols": ["createKernelTestHarness", "createSession"],
+      "symbols": ["CodeModeApprovalReplay", "CodeModeReplyOrder", "processImports"],
       "invariants": {
         "en": [
-          "The helper defaults to automatic approval for trusted fixtures. Set policy explicitly to test a refusal. Finish with cleanup()."
+          "TLA+ verifies no dirty store writes on pause or denial and causal deliverySeq ordering; ESLint guards leaf sub-exports."
         ],
-        "zh": [
-          "助手默认自动批准，仅用于可信夹具。测试拒绝路径时需显式设置 policy。结束时调用 cleanup()。"
-        ]
+        "zh": ["TLA+ 验证暂停或拒绝时无脏写及 deliverySeq 因果序；ESLint 守护叶子子入口边界。"]
       },
       "x": 852,
       "y": 172,
@@ -505,8 +509,8 @@
       "code": "prepareToolBatch",
       "sources": [
         "packages/agent-core/src/loop/tool-batch.ts",
-        "packages/plugin-governance/src/policy/evaluator.ts",
-        "packages/plugin-governance/src/tools/registry.ts"
+        "packages/coding-agent/src/governance/policy/evaluator.ts",
+        "packages/coding-agent/src/tools/registry.ts"
       ],
       "symbols": ["prepareToolBatch"],
       "invariants": {
@@ -620,9 +624,9 @@
   ],
   "edges": [
     {
-      "id": "e-kernel-policy",
-      "from": "n-provider",
-      "to": "n-plugin-policy",
+      "id": "e-sandbox-replay",
+      "from": "n-sandbox-leaf",
+      "to": "n-sandbox-replay",
       "fromSide": "right",
       "toSide": "left",
       "style": "solid",
@@ -665,9 +669,9 @@
       "tone": "emerald"
     },
     {
-      "id": "e-kernel-test",
-      "from": "n-plugin-policy",
-      "to": "n-kernel-test",
+      "id": "e-sandbox-verify",
+      "from": "n-sandbox-replay",
+      "to": "n-sandbox-verify",
       "fromSide": "right",
       "toSide": "left",
       "style": "dashed",

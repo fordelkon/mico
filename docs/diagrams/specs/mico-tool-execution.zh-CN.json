@@ -113,12 +113,12 @@
           "end_line": 183
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 911,
           "end_line": 930
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1064,
           "end_line": 1087
         }
@@ -185,10 +185,10 @@
       "type": "backend",
       "label": "冻结输入并分组",
       "sublabel": "ToolRegistry.executeBatch",
-      "explanation": "@mico/plugin-governance 的 ToolRegistry 把调用交给 @mico/coding-agent 调度器。调度器冻结输入，允许相邻且可安全并发的调用重叠执行。独占调用要等待前面的读取完成，也会阻止后面的读取提前执行。",
+      "explanation": "@mico/coding-agent 的 ToolRegistry 把调用交给批处理调度器。调度器冻结输入，允许相邻且可安全并发的调用重叠执行。独占调用要等待前面的读取完成，也会阻止后面的读取提前执行。",
       "sources": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1220,
           "end_line": 1235
         },
@@ -225,7 +225,7 @@
           "end_line": 76
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 921,
           "end_line": 944
         }
@@ -238,20 +238,20 @@
       "type": "security",
       "label": "检查权限",
       "sublabel": "authorizeTool",
-      "explanation": "@mico/plugin-governance 对准备好的操作执行策略检查。强制拦截会终止调用。无需逐次审批时，匹配的会话规则或持久授权可以放行。派发时还要确认授权仍然有效。",
+      "explanation": "@mico/coding-agent 对准备好的操作执行策略检查。强制拦截会终止调用。无需逐次审批时，匹配的会话规则或持久授权可以放行。派发时还要确认授权仍然有效。",
       "sources": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 991,
           "end_line": 1018
         },
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 413,
           "end_line": 445
         },
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 496,
           "end_line": 524
         }
@@ -267,7 +267,7 @@
       "explanation": "对于模型直接发出的工具调用，ToolRegistry 会触发 onExecutionStarted。桌面端的运行句柄先提交步骤序号、调用 ID 和时间戳，随后才能执行操作。",
       "sources": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1096,
           "end_line": 1114
         },
@@ -290,20 +290,20 @@
       "type": "backend",
       "label": "执行操作",
       "sublabel": "按权限绑定工具",
-      "explanation": "注册表执行已准备的操作。对 RunCode，@mico/agent-runtime 将嵌套调用的预检和执行绑定到同一个注册表。子代理缺少任一能力时，@mico/plugin-subagents 会从它的工具列表中移除 RunCode。",
+      "explanation": "注册表执行已准备的操作。对 RunCode，@mico/coding-agent 将嵌套调用的预检和执行绑定到同一个注册表，由 @mico/code-mode 的 QuickJS 工作线程隔离执行。子代理缺少任一能力时，子代理分派会从它的工具列表中移除 RunCode。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/bridges/code-mode.ts",
-          "line": 23,
-          "end_line": 58
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 15,
+          "end_line": 54
         },
         {
-          "path": "packages/agent-runtime/src/bridges/index.ts",
-          "line": 179,
-          "end_line": 193
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 1,
+          "end_line": 45
         },
         {
-          "path": "packages/plugin-subagents/src/orchestration/child-dispatch.ts",
+          "path": "packages/coding-agent/src/agents/orchestration/child-dispatch.ts",
           "line": 412,
           "end_line": 426
         }
@@ -325,12 +325,12 @@
           "end_line": 354
         },
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 635,
           "end_line": 657
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1020,
           "end_line": 1044
         }
@@ -377,7 +377,7 @@
           "end_line": 551
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 600,
           "end_line": 611
         },
@@ -404,7 +404,7 @@
           "end_line": 201
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1220,
           "end_line": 1235
         },
@@ -447,7 +447,7 @@
           "end_line": 75
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1220,
           "end_line": 1226
         },
@@ -472,12 +472,12 @@
           "end_line": 165
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 921,
           "end_line": 930
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1096,
           "end_line": 1103
         }
@@ -490,12 +490,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 931,
           "end_line": 954
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 986,
           "end_line": 1018
         }
@@ -510,17 +510,17 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 611,
           "end_line": 633
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1064,
           "end_line": 1087
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1096,
           "end_line": 1103
         }
@@ -534,17 +534,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1055,
           "end_line": 1063
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 876,
           "end_line": 885
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1105,
           "end_line": 1114
         }
@@ -559,12 +559,12 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 562,
           "end_line": 577
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 333,
           "end_line": 348
         },
@@ -589,12 +589,12 @@
           "end_line": 354
         },
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 608,
           "end_line": 633
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1020,
           "end_line": 1044
         }
@@ -618,7 +618,7 @@
           "end_line": 306
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1109,
           "end_line": 1114
         }
@@ -632,12 +632,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1111,
           "end_line": 1140
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1180,
           "end_line": 1186
         },
@@ -662,12 +662,12 @@
           "end_line": 183
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1096,
           "end_line": 1103
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1180,
           "end_line": 1186
         }
@@ -701,7 +701,7 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1129,
           "end_line": 1131
         },

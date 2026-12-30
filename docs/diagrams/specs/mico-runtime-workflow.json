@@ -157,7 +157,7 @@
       "icon": "brain",
       "label": "Check context",
       "sublabel": "History and budget",
-      "explanation": "SessionHost supplies desktop policy to @mico/agent-runtime. For a new turn, the runtime captures context and checks the input budget. If history can be summarized, it may try once and measure again.",
+      "explanation": "SessionHost supplies desktop policy to @mico/coding-agent. For a new turn, the runtime captures context and checks the input budget. If history can be summarized, it may try once and measure again.",
       "sources": [
         {
           "path": "src/main/ai/session/session-host.ts",
@@ -165,12 +165,12 @@
           "end_line": 610
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 361,
           "end_line": 392
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 276,
           "end_line": 311
         }
@@ -230,7 +230,7 @@
       ],
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 541,
           "end_line": 554
         },
@@ -282,7 +282,7 @@
       "icon": "tool",
       "label": "Handle tool calls",
       "sublabel": "Tool registry",
-      "explanation": "The @mico/plugin-governance registry signals the start before execution. The loop journals each final result before publishing it. Output previews can arrive earlier. The next model request receives results in the original call order.",
+      "explanation": "The @mico/coding-agent registry signals the start before execution. The loop journals each final result before publishing it. Output previews can arrive earlier. The next model request receives results in the original call order.",
       "drilldowns": [
         {
           "href": "mico-tool-execution.html",
@@ -292,7 +292,7 @@
       ],
       "sources": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1105,
           "end_line": 1114
         },
@@ -319,7 +319,7 @@
       "explanation": "ActiveTurn passes the completed reply to the run handle. SessionRuns commits the final output, tool trace summary, completion event and status together, then releases the lease in the same transaction.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 63,
           "end_line": 69
         },
@@ -347,17 +347,17 @@
       "explanation": "After the reply is saved, ActiveTurn runs extension cleanup and emits completion metadata. The executor publishes finish. A late stop during cleanup cannot undo the committed reply.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 63,
           "end_line": 76
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 112,
           "end_line": 121
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 801
         }
@@ -451,12 +451,12 @@
           "end_line": 94
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 419,
           "end_line": 421
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 245,
           "end_line": 251
         }
@@ -474,12 +474,12 @@
       "explanation": "An active turn signals cancellation and emits cancelled immediately. On a local stop, the renderer has already detached. The executor settles the cancellation as execution unwinds.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 99,
           "end_line": 109
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 824,
           "end_line": 837
         }
@@ -497,7 +497,7 @@
       "explanation": "If the admitted run can still persist, the handle saves any partial reply and records run_cancelled. A stop before admission has no run to update.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 105,
           "end_line": 109
         },
@@ -553,12 +553,12 @@
           "end_line": 66
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 403,
           "end_line": 416
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 162,
           "end_line": 184
         }
@@ -572,7 +572,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 430,
           "end_line": 448
         },
@@ -596,17 +596,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 439,
           "end_line": 465
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 318,
           "end_line": 343
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 403,
           "end_line": 430
         }
@@ -625,7 +625,7 @@
           "end_line": 479
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 403,
           "end_line": 408
         },
@@ -654,7 +654,7 @@
           "end_line": 201
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1007,
           "end_line": 1019
         }
@@ -699,7 +699,7 @@
           "end_line": 152
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 581,
           "end_line": 585
         },
@@ -724,7 +724,7 @@
           "end_line": 192
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 581,
           "end_line": 585
         },
@@ -753,7 +753,7 @@
           "end_line": 384
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 800
         }
@@ -767,7 +767,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 63,
           "end_line": 75
         },
@@ -791,12 +791,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 800
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 112,
           "end_line": 121
         },
@@ -888,12 +888,12 @@
           "end_line": 94
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 245,
           "end_line": 251
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 99,
           "end_line": 103
         }
@@ -907,12 +907,12 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 827,
           "end_line": 837
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 105,
           "end_line": 109
         },

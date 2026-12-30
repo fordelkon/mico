@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 904" width="1240" height="904" role="img" aria-labelledby="title-03-replay-dataflow desc-03-replay-dataflow">
   <title id="title-03-replay-dataflow">Replay, context limits and provider caching</title>
-  <desc id="desc-03-replay-dataflow">The runtime reads the active history. The context plugin limits the request and each provider adapter translates it to the target protocol.</desc>
+  <desc id="desc-03-replay-dataflow">@mico/coding-agent reads the active history and shapes the request budget. Each @mico/ai-providers adapter translates it to the target protocol.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="111" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">DATA FLOW · 03</text>
     <text x="159" y="34" class="title">Replay, context limits and provider caching</text>
-    <text x="36" y="58" class="subtitle">The runtime reads the active history. The context plugin limits the request and each provider adapter translates it to the target protocol.</text>
+    <text x="36" y="58" class="subtitle">@mico/coding-agent reads the active history and shapes the request budget. Each @mico/ai-providers adapter translates it to the target protocol.</text>
     <rect x="36" y="74" width="157" height="20" rx="10" fill="var(--tone-slate-group)" stroke="var(--tone-slate-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-slate-stroke)"/>
     <text x="54" y="87.5" class="legend-label">Stage 1 · Durable Replay</text>

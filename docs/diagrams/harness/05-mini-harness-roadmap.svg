@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
   <title id="title-05-mini-harness-roadmap">Mico · Integrating a host</title>
-  <desc id="desc-05-mini-harness-roadmap">Follow a row from session setup to verification. The kernel accepts optional plugins. Desktop and headless hosts share the assembled runtime.</desc>
+  <desc id="desc-05-mini-harness-roadmap">Follow a row from entry point to verification. Desktop and headless hosts share @mico/coding-agent while @mico/code-mode and leaf exports stay isolated.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="161" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">HOST INTEGRATION · 05</text>
     <text x="209" y="34" class="title">Mico · Integrating a host</text>
-    <text x="36" y="58" class="subtitle">Follow a row from session setup to verification. The kernel accepts optional plugins. Desktop and headless hosts share the assembled runtime.</text>
+    <text x="36" y="58" class="subtitle">Follow a row from entry point to verification. Desktop and headless hosts share @mico/coding-agent while @mico/code-mode and leaf exports stay isolated.</text>
     <rect x="36" y="74" width="108" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
     <text x="54" y="87.5" class="legend-label">1 · Entry points</text>
@@ -178,16 +178,16 @@
     <rect id="grp-phase-c" x="836" y="124" width="368" height="884" rx="12" fill="var(--tone-violet-group)" fill-opacity="0.62" stroke="var(--tone-violet-border)" stroke-width="1.35"/>
   </g>
   <g id="diagram-nodes">
-    <g id="n-provider">
+    <g id="n-sandbox-leaf">
       <rect x="52" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="182" width="50" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Kernel</text>
-      <text x="66" y="218.5" class="node-title">Open a kernel session</text>
-      <text x="66" y="237.5" class="node-subtitle">Give @mico/coding-agent a provider and the plugins you</text>
-      <text x="66" y="252.0" class="node-subtitle">need.</text>
+      <rect x="66" y="182" width="97" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">Leaf / Sandbox</text>
+      <text x="66" y="218.5" class="node-title">Use standalone sandbox or leaf exports</text>
+      <text x="66" y="237.5" class="node-subtitle">Import @mico/code-mode directly, or use @mico/</text>
+      <text x="66" y="252.0" class="node-subtitle">coding-agent/knowledge and /sandbox.</text>
       <rect x="66" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="273.7" class="node-code">createSession</text>
+      <text x="72" y="273.7" class="node-code">@mico/code-mode · /{knowledge,sandbox}</text>
     </g>
     <g id="n-l2">
       <rect x="52" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -195,7 +195,7 @@
       <rect x="66" y="348" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
       <text x="66" y="384.5" class="node-title">Open a default headless session</text>
-      <text x="66" y="403.5" class="node-subtitle">Pass provider and cwd to @mico/agent-runtime. Call</text>
+      <text x="66" y="403.5" class="node-subtitle">Pass provider and cwd to @mico/coding-agent. Call</text>
       <text x="66" y="418.0" class="node-subtitle">prompt() on the returned session.</text>
       <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="439.7" class="node-code">createAgentSession</text>
@@ -228,21 +228,22 @@
       <rect x="66" y="846" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L5</text>
       <text x="66" y="882.5" class="node-title">Evaluation fixture</text>
-      <text x="66" y="901.5" class="node-subtitle">Use a trusted fixture from @mico/agent-runtime/testing or</text>
+      <text x="66" y="901.5" class="node-subtitle">Use a trusted fixture from @mico/coding-agent/testing or</text>
       <text x="66" y="916.0" class="node-subtitle">@mico/eval.</text>
       <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="937.7" class="node-code">createTestHarness</text>
     </g>
-    <g id="n-plugin-policy">
+    <g id="n-sandbox-replay">
       <rect x="452" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="453" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-amber-stroke)"/>
-      <rect x="466" y="182" width="56" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Plugins</text>
-      <text x="466" y="218.5" class="node-title">Check the host policy</text>
-      <text x="466" y="237.5" class="node-subtitle">The kernel checks host policy and restrictions from the</text>
-      <text x="466" y="252.0" class="node-subtitle">selected plugins.</text>
-      <rect x="466" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="273.7" class="node-code">KernelToolRegistry / PolicyGate</text>
+      <rect x="466" y="182" width="61" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
+      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Sandbox</text>
+      <text x="466" y="218.5" class="node-title">Execute in QuickJS &amp; replay approvals</text>
+      <text x="466" y="237.5" class="node-subtitle">Strip TypeScript, isolate each run in a worker realm and</text>
+      <text x="466" y="252.0" class="node-subtitle">pause-replay approvals.</text>
+      <rect x="466" y="261.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="273.7" class="node-code">executeWithApprovalReplay /</text>
+      <text x="472" y="286.7" class="node-code">createCodeModeBinding</text>
     </g>
     <g id="n-policy">
       <rect x="452" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -250,8 +251,8 @@
       <rect x="466" y="348" width="50" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="360.2" class="node-badge" fill="var(--tone-amber-badge-fg)">Policy</text>
       <text x="466" y="384.5" class="node-title">Check authority</text>
-      <text x="466" y="403.5" class="node-subtitle">The governance plugin checks each prepared call.</text>
-      <text x="466" y="418.0" class="node-subtitle">Approval requests are denied by default.</text>
+      <text x="466" y="403.5" class="node-subtitle">ToolRegistry checks each prepared call. Approval</text>
+      <text x="466" y="418.0" class="node-subtitle">requests are denied by default.</text>
       <rect x="466" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="439.7" class="node-code">authorizeTool</text>
     </g>
@@ -287,16 +288,16 @@
       <rect x="466" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="937.7" class="node-code">createAgentSession</text>
     </g>
-    <g id="n-kernel-test">
+    <g id="n-sandbox-verify">
       <rect x="852" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="182" width="74" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Kernel test</text>
-      <text x="866" y="218.5" class="node-title">Test a plugin in isolation</text>
-      <text x="866" y="237.5" class="node-subtitle">Use @mico/coding-agent/testing with a scripted provider</text>
-      <text x="866" y="252.0" class="node-subtitle">and a temporary workspace.</text>
+      <rect x="866" y="182" width="48" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">Verify</text>
+      <text x="866" y="218.5" class="node-title">Verify replay &amp; import boundaries</text>
+      <text x="866" y="237.5" class="node-subtitle">Check QuickJS replay TLA+ models and ESLint</text>
+      <text x="866" y="252.0" class="node-subtitle">7-package directional guards.</text>
       <rect x="866" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="273.7" class="node-code">createKernelTestHarness</text>
+      <text x="872" y="273.7" class="node-code">CodeModeApprovalReplay.tla / process-imports</text>
     </g>
     <g id="n-tools">
       <rect x="852" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -344,12 +345,12 @@
     </g>
   </g>
   <g id="diagram-edges">
-    <path id="e-kernel-policy" d="M 388 246 L 452 246" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e-sandbox-replay" d="M 388 246 L 452 246" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e1-l2-vfs" d="M 388 412 L 452 412" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e2-l3-tree" d="M 388 578 L 452 578" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e3-l4-tel" d="M 388 744 L 452 744" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e4-l5-sub" d="M 388 910 L 452 910" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
-    <path id="e-kernel-test" d="M 788 246 L 852 246" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e-sandbox-verify" d="M 788 246 L 852 246" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
     <path id="e5-vfs-wt" d="M 788 412 L 852 412" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
     <path id="e6-tree-mem" d="M 788 578 L 852 578" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
     <path id="e7-tel-eval" d="M 788 744 L 852 744" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>

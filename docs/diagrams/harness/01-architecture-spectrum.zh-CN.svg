@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1294" width="1240" height="1294" role="img" aria-labelledby="title-01-architecture-spectrum desc-01-architecture-spectrum">
   <title id="title-01-architecture-spectrum">Mico · 编程智能体架构（L0–L5）</title>
-  <desc id="desc-01-architecture-spectrum">桌面与无头会话共用 CodingAgent。要自行选择插件，可直接调用内核的 createSession。</desc>
+  <desc id="desc-01-architecture-spectrum">桌面与无头会话共用 @mico/coding-agent 中的 CodingAgent。@mico/code-mode 与纯叶子子入口保持清晰的隔离边界。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="91" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">架构全景 · 01</text>
     <text x="139" y="34" class="title">Mico · 编程智能体架构（L0–L5）</text>
-    <text x="36" y="58" class="subtitle">桌面与无头会话共用 CodingAgent。要自行选择插件，可直接调用内核的 createSession。</text>
+    <text x="36" y="58" class="subtitle">桌面与无头会话共用 @mico/coding-agent 中的 CodingAgent。@mico/code-mode 与纯叶子子入口保持清晰的隔离边界。</text>
     <rect x="36" y="74" width="91" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">L0 模型服务</text>
@@ -265,38 +265,41 @@
       <text x="66" y="674.5" class="node-title">createAgentSession</text>
       <text x="66" y="693.5" class="node-subtitle">最小工具和提示配置，默认拒绝审批请求。</text>
       <rect x="66" y="703.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="715.2" class="node-code">@mico/agent-runtime</text>
+      <text x="72" y="715.2" class="node-code">@mico/coding-agent</text>
     </g>
     <g id="n-tool-sdk">
       <rect x="332" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="333" y="636" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
       <rect x="346" y="638" width="89" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="354" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · 工具引擎</text>
-      <text x="346" y="674.5" class="node-title">工具注册表 ToolRegistry</text>
-      <text x="346" y="693.5" class="node-subtitle">运行时组装工具，治理插件校验权限与路径。</text>
-      <rect x="346" y="703.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="352" y="715.2" class="node-code">@mico/plugin-governance</text>
+      <text x="346" y="674.5" class="node-title">工具注册表与治理</text>
+      <text x="346" y="693.5" class="node-subtitle">工作区工具、权限策略、路径边界与操作系统</text>
+      <text x="346" y="708.0" class="node-subtitle">沙箱。</text>
+      <rect x="346" y="717.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="352" y="729.7" class="node-code">createWorkspaceTools / ToolRegistry</text>
     </g>
-    <g id="n-kernel">
+    <g id="n-leaf-exports">
       <rect x="612" y="628" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="613" y="636" width="3.5" height="126" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="626" y="638" width="99" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="634" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">内核 · 独立入口</text>
-      <text x="626" y="674.5" class="node-title">createSession</text>
-      <text x="626" y="693.5" class="node-subtitle">显式选择插件。内核通过 runAgent 使用独立</text>
-      <text x="626" y="708.0" class="node-subtitle">的工具注册表。</text>
-      <rect x="626" y="717.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="729.7" class="node-code">@mico/coding-agent</text>
+      <rect x="626" y="638" width="101" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="634" y="650.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2 · 叶子子入口</text>
+      <text x="626" y="674.5" class="node-title">提示词与叶子子入口</text>
+      <text x="626" y="693.5" class="node-subtitle">信任分层提示词，以及供桌面非会话适配器使</text>
+      <text x="626" y="708.0" class="node-subtitle">用的 /knowledge 与 /sandbox 叶子入口。</text>
+      <rect x="626" y="717.5" width="238" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="632" y="729.7" class="node-code">@mico/coding-agent/</text>
+      <text x="632" y="742.7" class="node-code">{knowledge,sandbox}</text>
     </g>
     <g id="n-workspace-options">
       <rect x="52" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="866" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="66" y="868" width="78" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
       <text x="74" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · 工作区</text>
-      <text x="66" y="904.5" class="node-title">工作区选项</text>
-      <text x="66" y="923.5" class="node-subtitle">分别启用项目指引、技能与 JSONL 历史。</text>
-      <rect x="66" y="933.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="945.2" class="node-code">createAgentSession / SessionOptions</text>
+      <text x="66" y="904.5" class="node-title">工作区选项与扩展</text>
+      <text x="66" y="923.5" class="node-subtitle">分别启用项目指引、技能、JSONL 历史与失</text>
+      <text x="66" y="938.0" class="node-subtitle">败关闭扩展钩子。</text>
+      <rect x="66" y="947.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="959.7" class="node-code">SessionOptions / ExtensionRunner</text>
     </g>
     <g id="n-session-tree">
       <rect x="332" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -309,15 +312,16 @@
       <rect x="346" y="947.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="352" y="959.7" class="node-code">SessionTree / findSafeCutPoint</text>
     </g>
-    <g id="n-capabilities">
+    <g id="n-code-mode">
       <rect x="612" y="858" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="613" y="866" width="3.5" height="126" rx="1.75" fill="var(--tone-violet-stroke)"/>
       <rect x="626" y="868" width="89" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="634" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · 能力组合</text>
-      <text x="626" y="904.5" class="node-title">五个能力插件</text>
-      <text x="626" y="923.5" class="node-subtitle">治理、Code Mode、上下文、知识和子代理。</text>
-      <rect x="626" y="933.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="632" y="945.2" class="node-code">@mico/plugin-*</text>
+      <text x="634" y="880.2" class="node-badge" fill="var(--tone-violet-badge-fg)">L3 · 代码沙箱</text>
+      <text x="626" y="904.5" class="node-title">@mico/code-mode 沙箱</text>
+      <text x="626" y="923.5" class="node-subtitle">独立 QuickJS-WASM 工作线程池、审批重放</text>
+      <text x="626" y="938.0" class="node-subtitle">、SDK 生成器与 Schema 转 TS。</text>
+      <rect x="626" y="947.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="632" y="959.7" class="node-code">@mico/code-mode · /worker</text>
     </g>
     <g id="n-coding-agent">
       <rect x="52" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -327,7 +331,7 @@
       <text x="66" y="1134.5" class="node-title">CodingAgent 与 TurnExecutor</text>
       <text x="66" y="1153.5" class="node-subtitle">处理回合准入、准备上下文并结算工具结果。</text>
       <rect x="66" y="1163.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="1175.2" class="node-code">@mico/agent-runtime</text>
+      <text x="72" y="1175.2" class="node-code">@mico/coding-agent</text>
     </g>
     <g id="n-main-runtime">
       <rect x="332" y="1088" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -368,8 +372,8 @@
       <rect x="974" y="408" width="99" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="420.2" class="node-badge" fill="var(--tone-rose-badge-fg)">门禁 · 架构规则</text>
       <text x="974" y="444.5" class="node-title">导入规则</text>
-      <text x="974" y="463.5" class="node-subtitle">插件间相互独立，内核不引入 Electron</text>
-      <text x="974" y="478.0" class="node-subtitle">和完整运行时。</text>
+      <text x="974" y="463.5" class="node-subtitle">强制 7 包有向无环图、coding-agent</text>
+      <text x="974" y="478.0" class="node-subtitle">内部层级与 Electron 进程边界。</text>
       <rect x="974" y="487.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="980" y="499.7" class="node-code">architecture/process-imports</text>
     </g>
@@ -379,8 +383,8 @@
       <rect x="974" y="638" width="99" height="18" rx="5" fill="var(--tone-rose-badge-bg)"/>
       <text x="982" y="650.2" class="node-badge" fill="var(--tone-rose-badge-fg)">接缝 · 注入操作</text>
       <text x="974" y="674.5" class="node-title">工作区操作接口</text>
-      <text x="974" y="693.5" class="node-subtitle">向内核工具集注入文件、搜索和命令执</text>
-      <text x="974" y="708.0" class="node-subtitle">行能力。</text>
+      <text x="974" y="693.5" class="node-subtitle">向工作区工具注入文件、搜索和沙箱命</text>
+      <text x="974" y="708.0" class="node-subtitle">令执行能力。</text>
       <rect x="974" y="717.5" width="202" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="980" y="729.7" class="node-code">tools.operations</text>
     </g>
@@ -410,10 +414,9 @@
     <path id="e-l0-l1-stream" d="M 184 310 L 184 398" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
     <path id="e-l0-l1-ctrl" d="M 464 310 L 464 398" fill="none" stroke="var(--tone-indigo-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-indigo)"/>
     <path id="e-l1-l2-loop" d="M 184 540 L 184 628" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
-    <path id="e-l1-l2-port" d="M 744 540 L 744 628" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
+    <path id="e-l1-l2-port" d="M 744 540 L 744 559 Q 744 569 734 569 L 474 569 Q 464 569 464 579 L 464 628" fill="none" stroke="var(--tone-teal-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-teal)"/>
     <path id="e-l2-l3-runtime" d="M 184 770 L 184 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
-    <path id="e-l2-l3-tools" d="M 464 770 L 464 789 Q 464 799 474 799 L 668 799 Q 678 799 678 809 L 678 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
-    <path id="e-kernel-plugins" d="M 810 770 L 810 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
+    <path id="e-l2-l3-tools" d="M 464 770 L 464 789 Q 464 799 474 799 L 734 799 Q 744 799 744 809 L 744 858" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e-workspace-tree" d="M 316 929 L 332 929" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
     <path id="e-l3-l4-agent" d="M 184 1000 L 184 1088" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-violet)"/>
     <path id="e-l3-l4-replay" d="M 464 1000 L 464 1088" fill="none" stroke="var(--tone-violet-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-violet)"/>
@@ -440,20 +443,16 @@
       <text x="184" y="572.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">循环事件与步进</text>
     </g>
     <g id="e-l1-l2-port-label">
-      <rect x="701" y="559" width="87" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-teal-border)" stroke-width="1"/>
-      <text x="744" y="572.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">工具执行接口</text>
+      <rect x="561" y="559" width="87" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-teal-border)" stroke-width="1"/>
+      <text x="604" y="572.5" text-anchor="middle" class="edge-label" fill="var(--tone-teal-badge-fg)">工具执行接口</text>
     </g>
     <g id="e-l2-l3-runtime-label">
       <rect x="152" y="789" width="64" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
       <text x="184" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">会话选项</text>
     </g>
     <g id="e-l2-l3-tools-label">
-      <rect x="534" y="789" width="75" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
-      <text x="571" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">工作区工具</text>
-    </g>
-    <g id="e-kernel-plugins-label">
-      <rect x="767" y="789" width="87" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
-      <text x="810" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">按需选择插件</text>
+      <rect x="554" y="789" width="101" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
+      <text x="604" y="802.5" text-anchor="middle" class="edge-label" fill="var(--tone-emerald-badge-fg)">Code Mode 绑定</text>
     </g>
     <g id="e-l3-l4-agent-label">
       <rect x="147" y="1019" width="75" height="20" rx="6" fill="var(--bg-pill)" stroke="var(--tone-violet-border)" stroke-width="1"/>
@@ -478,12 +477,12 @@
     <g id="grp-l2-header">
       <rect x="48" y="594" width="32" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>
       <text x="57" y="607.5" class="group-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
-      <text x="89" y="608" class="group-label">会话入口 · 使用 @mico/agent-runtime 默认配置或直接调用 @mico/coding-agent</text>
+      <text x="89" y="608" class="group-label">@mico/coding-agent · 默认会话、工具治理与叶子子入口</text>
     </g>
     <g id="grp-l3-header">
       <rect x="48" y="824" width="32" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="837.5" class="group-badge" fill="var(--tone-violet-badge-fg)">L3</text>
-      <text x="89" y="838" class="group-label">@mico/agent-runtime · 工作区配置、历史与五个能力插件</text>
+      <text x="89" y="838" class="group-label">@mico/coding-agent 与 @mico/code-mode · 工作区配置、历史与 QuickJS 沙箱</text>
     </g>
     <g id="grp-l4-header">
       <rect x="48" y="1054" width="32" height="20" rx="6" fill="var(--tone-amber-badge-bg)"/>
@@ -499,6 +498,6 @@
   <g id="diagram-footer">
     <line x1="36" y1="1260" x2="1204" y2="1260" stroke="var(--hairline)" stroke-width="1"/>
     <text x="36" y="1281" class="footer-text">Mico Harness 架构图谱 · 基于 Mico 源码实证生成</text>
-    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 136 处已校验源码路径</text>
+    <text x="1204" y="1281" text-anchor="end" class="footer-text">20 个组件 · 134 处已校验源码路径</text>
   </g>
 </svg>

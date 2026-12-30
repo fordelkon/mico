@@ -6,8 +6,8 @@
     "zh": "历史重放、上下文限制与模型服务缓存"
   },
   "subtitle": {
-    "en": "The runtime reads the active history. The context plugin limits the request and each provider adapter translates it to the target protocol.",
-    "zh": "运行时读取当前分支历史，上下文插件控制请求大小，各模型适配器将请求转为对应协议。"
+    "en": "@mico/coding-agent reads the active history and shapes the request budget. Each @mico/ai-providers adapter translates it to the target protocol.",
+    "zh": "@mico/coding-agent 读取当前分支历史并控制请求大小，各 @mico/ai-providers 适配器将请求转为对应协议。"
   },
   "direction": "LR",
   "canvas": {
@@ -149,7 +149,7 @@
         "src/main/data/canonical-json.ts",
         "src/main/ai/session/journal/tool-journal.ts",
         "src/main/data/artifact-handle-store.ts",
-        "packages/agent-runtime/src/session/memory-session-store.ts"
+        "packages/coding-agent/src/session/memory-session-store.ts"
       ],
       "symbols": [
         "SessionTree",
@@ -194,11 +194,11 @@
       "code": "buildReplayBindings / ReplayAnchors",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/plugin-context/src/context/replay-anchors.ts",
+        "packages/coding-agent/src/context/replay-anchors.ts",
         "src/main/ai/session/journal/replay.ts",
         "src/main/ai/session/journal/checkpoints.ts",
         "packages/coding-agent/src/context/provider-messages.ts",
-        "packages/agent-runtime/src/runtime/turn/step-preparer.ts"
+        "packages/coding-agent/src/runtime/turn/step-preparer.ts"
       ],
       "symbols": [
         "buildReplayBindings",
@@ -241,8 +241,8 @@
       },
       "code": "ReadToolResult / ObservationBackingStore",
       "sources": [
-        "packages/plugin-context/src/tools/read-tool-result.ts",
-        "packages/plugin-context/src/observations/observations.ts",
+        "packages/coding-agent/src/tools/read-tool-result.ts",
+        "packages/coding-agent/src/context/observations/observations.ts",
         "src/main/data/cas-blob-store.ts",
         "src/main/data/artifact-handle-store.ts",
         "src/main/data/sessions/branch-history.ts"
@@ -290,18 +290,18 @@
       },
       "code": "prepareTurnInput / updateTokenCalibration",
       "sources": [
-        "packages/plugin-context/src/context/provider-input.ts",
-        "packages/plugin-context/src/observations/observations.ts",
+        "packages/coding-agent/src/context/provider-input.ts",
+        "packages/coding-agent/src/context/observations/observations.ts",
         "packages/coding-agent/src/context/context-estimator.ts",
         "packages/protocol/src/types/context-measurement.ts",
-        "packages/plugin-context/src/observations/smart-crusher.ts",
-        "packages/plugin-context/src/observations/log-crusher.ts",
-        "packages/plugin-context/src/tools/fold-context-tool.ts",
-        "packages/agent-runtime/src/runtime/turn/context.ts",
-        "packages/plugin-knowledge/src/memory/reference.ts",
-        "packages/plugin-context/src/context/optional-input.ts",
-        "packages/plugin-context/src/context/compression/snip-and-archive.ts",
-        "packages/agent-runtime/src/runtime/turn/step-preparer.ts"
+        "packages/coding-agent/src/context/observations/smart-crusher.ts",
+        "packages/coding-agent/src/context/observations/log-crusher.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/memory/reference.ts",
+        "packages/coding-agent/src/context/optional-input.ts",
+        "packages/coding-agent/src/context/compression/snip-and-archive.ts",
+        "packages/coding-agent/src/runtime/turn/step-preparer.ts"
       ],
       "symbols": [
         "prepareTurnInput",
@@ -479,7 +479,7 @@
       "code": "openai-responses.ts",
       "sources": [
         "packages/ai-providers/src/adapters/openai-responses.ts",
-        "packages/plugin-context/src/context/replay-anchors.ts"
+        "packages/coding-agent/src/context/replay-anchors.ts"
       ],
       "symbols": [
         "createOpenAIResponsesProvider",

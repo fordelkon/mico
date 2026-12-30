@@ -30,7 +30,7 @@
         "id": "execution",
         "label": "模型与工具",
         "focus": ["desktop_host", "coding_agent", "agent_core", "ai_providers", "host_services"],
-        "note": "SessionHost 提供 SQLite 和审批。运行时组装五个插件、内核工具和模型循环。"
+        "note": "SessionHost 提供 SQLite 和审批。@mico/coding-agent 在模型循环之上组合工作区工具、治理、上下文和 @mico/code-mode。"
       }
     ],
     "repository": {
@@ -143,22 +143,22 @@
       "tag": "scripts/lint",
       "pos": [50, 236],
       "size": [276, 72],
-      "explanation": "导入规则约束包之间的依赖。桌面模块按职责引入运行时，插件不能依赖其他插件或组装好的运行时。",
+      "explanation": "导入规则强制执行 7 包有向无环图、@mico/coding-agent 内部单向层级，并将桌面非会话适配器限定在 /knowledge 或 /sandbox。",
       "sources": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 22,
-          "end_line": 66
+          "line": 8,
+          "end_line": 45
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 268,
-          "end_line": 273
+          "line": 287,
+          "end_line": 294
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 557,
-          "end_line": 587
+          "line": 563,
+          "end_line": 595
         }
       ],
       "icon": "filter"
@@ -388,7 +388,7 @@
       "tag": "src/main/ai",
       "pos": [842, 584],
       "size": [276, 72],
-      "explanation": "主进程向 SessionHost 提供模型、记忆和 MCP 连接。工作区、记忆与 MCP 适配器直接使用内核原语和知识插件。",
+      "explanation": "主进程向 SessionHost 提供模型、记忆和 MCP 连接。工作区、记忆与 MCP 适配器从 @mico/coding-agent/knowledge 与 /sandbox 引入纯叶子工具。",
       "sources": [
         {
           "path": "src/main/main.ts",
@@ -402,8 +402,8 @@
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 268,
-          "end_line": 273
+          "line": 287,
+          "end_line": 294
         }
       ],
       "icon": "tool"
@@ -411,9 +411,9 @@
     {
       "id": "coding_agent",
       "type": "backend",
-      "label": "@mico/agent-runtime",
+      "label": "@mico/coding-agent",
       "sublabel": "CodingAgent · TurnExecutor",
-      "tag": "内核工具与五个插件",
+      "tag": "L2–L3 · 含 @mico/code-mode",
       "emphasis": true,
       "pos": [50, 768],
       "size": [276, 72],
@@ -434,20 +434,20 @@
           "diagram_type": "workflow"
         }
       ],
-      "explanation": "桌面和无头宿主都通过 CodingAgent 启动回合。运行时组装工具能力，通过所选存储接纳回合并运行模型循环。",
+      "explanation": "桌面和无头宿主都通过 CodingAgent 启动回合。@mico/coding-agent 组装工作区工具、治理、上下文和 @mico/code-mode，通过所选存储接纳回合并运行模型循环。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
           "line": 19,
           "end_line": 73
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 431,
           "end_line": 459
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 790,
           "end_line": 809
         }
@@ -820,7 +820,7 @@
           "end_line": 75
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 384,
           "end_line": 413
         }
@@ -834,7 +834,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 813
         },
@@ -913,18 +913,18 @@
       "citations": [
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 38,
-          "end_line": 54
+          "line": 8,
+          "end_line": 45
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 268,
-          "end_line": 273
+          "line": 287,
+          "end_line": 294
         },
         {
           "path": "scripts/lint/architecture.mjs",
-          "line": 580,
-          "end_line": 592
+          "line": 563,
+          "end_line": 595
         }
       ]
     },
@@ -993,8 +993,8 @@
       "dot": "violet",
       "title": "查找实现位置",
       "items": [
-        "主进程管理回合策略和持久化。运行时连接内核和五个能力插件。",
-        "打开 @mico/agent-runtime，对比桌面、无头和内核入口。"
+        "主进程管理回合策略和持久化。@mico/coding-agent 在 @mico/code-mode 与 @mico/agent-core 之上统一工具、治理、上下文和子智能体。",
+        "打开 @mico/coding-agent，对比桌面、无头、测试及叶子子入口。"
       ]
     }
   ]

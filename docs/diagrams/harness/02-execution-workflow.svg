@@ -269,8 +269,8 @@
       <rect x="482" y="672" width="90" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="490" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">8 · Settlement</text>
       <text x="482" y="708.5" class="node-title">Results and observations</text>
-      <text x="482" y="727.5" class="node-subtitle">The context plugin shortens large results.</text>
-      <text x="482" y="742.0" class="node-subtitle">ReadToolResult can recover details.</text>
+      <text x="482" y="727.5" class="node-subtitle">Shorten bulky results deterministically. ReadToolResult</text>
+      <text x="482" y="742.0" class="node-subtitle">can recover details.</text>
       <rect x="482" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="488" y="763.7" class="node-code">runToolResult / log-crusher / ReadToolResult</text>
     </g>
@@ -356,12 +356,12 @@
     <g id="grp-stage-1-header">
       <rect x="76" y="152" width="68" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
       <text x="85" y="165.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">STEP 1–3</text>
-      <text x="153" y="166" class="group-label">Runtime admission and model loop · @mico/agent-runtime and @mico/agent-core</text>
+      <text x="153" y="166" class="group-label">Runtime admission and model loop · @mico/coding-agent and @mico/agent-core</text>
     </g>
     <g id="grp-stage-2-header">
       <rect x="76" y="390" width="78" height="20" rx="6" fill="var(--tone-rose-badge-bg)"/>
       <text x="85" y="403.5" class="group-badge" fill="var(--tone-rose-badge-fg)">GATES 4–6</text>
-      <text x="163" y="404" class="group-label">Interception and policy · Kernel execution primitives and @mico/plugin-governance</text>
+      <text x="163" y="404" class="group-label">Interception and policy · @mico/coding-agent tool execution and governance</text>
     </g>
     <g id="grp-stage-3-header">
       <rect x="76" y="628" width="71" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>

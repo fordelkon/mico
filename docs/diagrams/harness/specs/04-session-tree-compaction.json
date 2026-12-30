@@ -6,8 +6,8 @@
     "zh": "会话历史、分支与压缩"
   },
   "subtitle": {
-    "en": "The kernel supplies the tree and safe cuts. The runtime coordinates compaction and the host stores the result.",
-    "zh": "内核提供会话树并计算安全切点，运行时协调压缩，宿主保存结果。"
+    "en": "@mico/coding-agent manages the append-only tree, safe cut points and compaction. The host persists the result.",
+    "zh": "@mico/coding-agent 管理只追加会话树、安全切点与压缩协调，宿主保存结果。"
   },
   "direction": "LR",
   "canvas": {
@@ -95,8 +95,8 @@
     {
       "id": "grp-cut-point",
       "label": {
-        "en": "@mico/agent-runtime · Coordinate a safe cut, verify the summary and commit",
-        "zh": "@mico/agent-runtime · 选择安全切点、校验摘要并提交"
+        "en": "@mico/coding-agent · Coordinate a safe cut, verify the summary and commit",
+        "zh": "@mico/coding-agent · 选择安全切点、校验摘要并提交"
       },
       "badge": {
         "en": "COMPACT",
@@ -356,7 +356,7 @@
         "src/main/data/mvcc.ts",
         "src/main/data/cas-blob-store.ts",
         "src/main/ai/session/sqlite-session-store.ts",
-        "packages/agent-runtime/src/session/memory-session-store.ts",
+        "packages/coding-agent/src/session/memory-session-store.ts",
         "src/main/data/artifact-handle-store.ts"
       ],
       "symbols": [
@@ -438,8 +438,8 @@
       "code": "shouldTriggerCompaction",
       "sources": [
         "packages/coding-agent/src/context/compaction/economics.ts",
-        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
-        "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/runtime/compaction/automatic.ts",
         "packages/protocol/src/context-budget.ts"
       ],
       "symbols": [
@@ -521,7 +521,7 @@
       "sources": [
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/context/compaction/cut-point.ts",
-        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
         "packages/coding-agent/src/context/compaction/summary-input.ts"
       ],
       "symbols": [
@@ -568,11 +568,11 @@
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/types.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
-        "packages/agent-runtime/src/runtime/coding-agent.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts",
         "src/main/data/sessions/migrations.ts",
         "src/main/data/cas-blob-store.ts",
-        "packages/agent-runtime/src/session/memory-session-store.ts",
+        "packages/coding-agent/src/session/memory-session-store.ts",
         "src/main/ai/session/journal/checkpoints.ts",
         "src/main/data/artifact-handle-store.ts"
       ],
@@ -709,7 +709,7 @@
       "sources": [
         "packages/coding-agent/src/session/types.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
         "src/main/data/cas-blob-store.ts",
         "packages/coding-agent/src/context/compaction/section-parsers.ts",
         "packages/coding-agent/src/context/compaction/constraint-triage.ts",

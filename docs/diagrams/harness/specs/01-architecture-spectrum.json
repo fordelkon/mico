@@ -6,8 +6,8 @@
     "zh": "Mico · 编程智能体架构（L0–L5）"
   },
   "subtitle": {
-    "en": "Desktop and headless sessions share CodingAgent. Use createSession directly to choose individual plugins.",
-    "zh": "桌面与无头会话共用 CodingAgent。要自行选择插件，可直接调用内核的 createSession。"
+    "en": "Desktop and headless sessions share CodingAgent in @mico/coding-agent. @mico/code-mode and leaf sub-exports keep isolation boundaries crisp.",
+    "zh": "桌面与无头会话共用 @mico/coding-agent 中的 CodingAgent。@mico/code-mode 与纯叶子子入口保持清晰的隔离边界。"
   },
   "direction": "TB",
   "canvas": {
@@ -103,8 +103,8 @@
     {
       "id": "grp-l2",
       "label": {
-        "en": "Session choices · @mico/agent-runtime defaults or @mico/coding-agent directly",
-        "zh": "会话入口 · 使用 @mico/agent-runtime 默认配置或直接调用 @mico/coding-agent"
+        "en": "@mico/coding-agent · Session defaults, tool governance and leaf sub-exports",
+        "zh": "@mico/coding-agent · 默认会话、工具治理与叶子子入口"
       },
       "badge": {
         "en": "L2",
@@ -120,8 +120,8 @@
     {
       "id": "grp-l3",
       "label": {
-        "en": "@mico/agent-runtime · Workspace options, history and five capability plugins",
-        "zh": "@mico/agent-runtime · 工作区配置、历史与五个能力插件"
+        "en": "@mico/coding-agent & @mico/code-mode · Workspace options, history and QuickJS sandbox",
+        "zh": "@mico/coding-agent 与 @mico/code-mode · 工作区配置、历史与 QuickJS 沙箱"
       },
       "badge": {
         "en": "L3",
@@ -456,11 +456,11 @@
         "en": "Minimal tools and prompt. Deny approval requests by default.",
         "zh": "最小工具和提示配置，默认拒绝审批请求。"
       },
-      "code": "@mico/agent-runtime",
+      "code": "@mico/coding-agent",
       "sources": [
-        "packages/agent-runtime/src/presets/create-agent-session.ts",
-        "packages/agent-runtime/src/runtime/agent-session.ts",
-        "packages/agent-runtime/src/runtime/coding-agent.ts"
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/runtime/agent-session.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
       "symbols": [
         "createAgentSession",
@@ -491,27 +491,27 @@
         "zh": "L2 · 工具引擎"
       },
       "title": {
-        "en": "ToolRegistry",
-        "zh": "工具注册表 ToolRegistry"
+        "en": "ToolRegistry & Governance",
+        "zh": "工具注册表与治理"
       },
       "subtitle": {
-        "en": "The runtime assembles tools. Governance checks permissions and file targets.",
-        "zh": "运行时组装工具，治理插件校验权限与路径。"
+        "en": "Workspace tools, permission policy, path containment and OS sandboxes.",
+        "zh": "工作区工具、权限策略、路径边界与操作系统沙箱。"
       },
-      "code": "@mico/plugin-governance",
+      "code": "createWorkspaceTools / ToolRegistry",
       "sources": [
         "packages/coding-agent/src/tools/contract.ts",
-        "packages/agent-runtime/src/runtime/workspace-tools.ts",
-        "packages/plugin-governance/src/tools/registry.ts",
+        "packages/coding-agent/src/runtime/workspace-tools.ts",
+        "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/workspace/fs/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/plugin-governance/src/operations/index.ts",
-        "packages/plugin-governance/src/operations/bash.ts",
-        "packages/plugin-governance/src/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
         "packages/coding-agent/src/tools/operations/process.ts",
         "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
-        "packages/plugin-governance/src/shell/analyzed-command.ts",
-        "packages/agent-runtime/src/runtime/turn/tool-wiring.ts"
+        "packages/coding-agent/src/governance/shell/analyzed-command.ts",
+        "packages/coding-agent/src/runtime/turn/tool-wiring.ts"
       ],
       "symbols": [
         "createWorkspaceTools",
@@ -540,39 +540,47 @@
       "h": 142
     },
     {
-      "id": "n-kernel",
+      "id": "n-leaf-exports",
       "group": "grp-l2",
       "role": "harness",
       "tone": "emerald",
       "badge": {
-        "en": "Kernel · Direct entry",
-        "zh": "内核 · 独立入口"
+        "en": "L2 · Sub-Exports",
+        "zh": "L2 · 叶子子入口"
       },
       "title": {
-        "en": "createSession",
-        "zh": "createSession"
+        "en": "Prompts & Leaf Sub-Exports",
+        "zh": "提示词与叶子子入口"
       },
       "subtitle": {
-        "en": "Select plugins explicitly. The kernel runs its own registry through runAgent.",
-        "zh": "显式选择插件。内核通过 runAgent 使用独立的工具注册表。"
+        "en": "Trust-safe prompts plus /knowledge and /sandbox leaf exports for desktop adapters.",
+        "zh": "信任分层提示词，以及供桌面非会话适配器使用的 /knowledge 与 /sandbox 叶子入口。"
       },
-      "code": "@mico/coding-agent",
+      "code": "@mico/coding-agent/{knowledge,sandbox}",
       "sources": [
-        "packages/coding-agent/src/kernel/session.ts",
-        "packages/coding-agent/src/kernel/tools.ts",
-        "packages/coding-agent/src/kernel/policy.ts",
-        "packages/coding-agent/src/kernel/plugin.ts",
-        "packages/coding-agent/src/kernel/types.ts"
+        "packages/coding-agent/src/knowledge.ts",
+        "packages/coding-agent/src/sandbox.ts",
+        "packages/coding-agent/src/prompt/system-prompt.ts",
+        "packages/coding-agent/src/prompt/agent-instructions.ts",
+        "packages/coding-agent/src/search/hybrid-bm25.ts",
+        "packages/coding-agent/src/governance/sandbox/sandbox-posture.ts"
       ],
-      "symbols": ["createSession", "runAgent", "KernelToolRegistry", "PolicyGate", "AgentPlugin"],
+      "symbols": [
+        "buildSystemPrompt",
+        "buildAttributedContextMessages",
+        "searchHybridBm25",
+        "gradeSkillTrust",
+        "resolveActiveBashSandbox",
+        "discoverLocalToolchains"
+      ],
       "invariants": {
         "en": [
-          "createSession uses an in-memory store by default. Supply a KernelSessionStore and plugins when embedding it.",
-          "A plugin can restrict a policy decision. A denial by the host remains final."
+          "@mico/coding-agent/knowledge and /sandbox stay pure leaf exports independent of session, runtime, extensions and agents.",
+          "Untrusted AGENTS.md and skills stay in role: 'user' via buildAttributedContextMessages."
         ],
         "zh": [
-          "createSession 默认使用内存存储。嵌入宿主时可传入 KernelSessionStore 和插件。",
-          "插件可以收紧权限。宿主拒绝的操作无法由插件放行。"
+          "@mico/coding-agent/knowledge 与 /sandbox 保持为纯叶子入口，不依赖会话、运行时、扩展与子代理。",
+          "不可信的 AGENTS.md 与技能通过 buildAttributedContextMessages 严格保留在 user 角色。"
         ]
       },
       "x": 612,
@@ -590,24 +598,24 @@
         "zh": "L3 · 工作区"
       },
       "title": {
-        "en": "Workspace options",
-        "zh": "工作区选项"
+        "en": "Workspace options & Extensions",
+        "zh": "工作区选项与扩展"
       },
       "subtitle": {
-        "en": "Opt into guidance, skills and JSONL history independently.",
-        "zh": "分别启用项目指引、技能与 JSONL 历史。"
+        "en": "Opt into guidance, skills, JSONL history and fail-closed extension hooks.",
+        "zh": "分别启用项目指引、技能、JSONL 历史与失败关闭扩展钩子。"
       },
-      "code": "createAgentSession / SessionOptions",
+      "code": "SessionOptions / ExtensionRunner",
       "sources": [
-        "packages/agent-runtime/src/presets/session-options.ts",
-        "packages/agent-runtime/src/presets/create-agent-session.ts",
-        "packages/agent-runtime/src/session/memory-session-store.ts",
+        "packages/coding-agent/src/presets/session-options.ts",
+        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/session/memory-session-store.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts",
         "packages/coding-agent/src/prompt/system-prompt.ts",
-        "packages/plugin-knowledge/src/prompt/agent-instructions.ts",
+        "packages/coding-agent/src/prompt/agent-instructions.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
-        "packages/agent-runtime/src/runtime/turn/context.ts"
+        "packages/coding-agent/src/runtime/turn/context.ts"
       ],
       "symbols": [
         "SessionOptions",
@@ -672,51 +680,51 @@
       "h": 142
     },
     {
-      "id": "n-capabilities",
+      "id": "n-code-mode",
       "group": "grp-l3",
       "role": "extension",
       "tone": "violet",
       "badge": {
-        "en": "L3 · Composition",
-        "zh": "L3 · 能力组合"
+        "en": "L3 · Sandbox",
+        "zh": "L3 · 代码沙箱"
       },
       "title": {
-        "en": "Five capability plugins",
-        "zh": "五个能力插件"
+        "en": "@mico/code-mode Sandbox",
+        "zh": "@mico/code-mode 沙箱"
       },
       "subtitle": {
-        "en": "Governance, Code Mode, context, knowledge and subagents.",
-        "zh": "治理、Code Mode、上下文、知识和子代理。"
+        "en": "Standalone QuickJS-WASM worker pool, approval replay, SDK generator and schema-to-TS.",
+        "zh": "独立 QuickJS-WASM 工作线程池、审批重放、SDK 生成器与 Schema 转 TS。"
       },
-      "code": "@mico/plugin-*",
+      "code": "@mico/code-mode · /worker",
       "sources": [
-        "packages/agent-runtime/src/runtime/workspace-tools.ts",
-        "packages/agent-runtime/src/bridges/index.ts",
-        "packages/agent-runtime/src/bridges/code-mode.ts",
-        "packages/plugin-governance/src/plugin.ts",
-        "packages/plugin-code-mode/src/plugin.ts",
-        "packages/plugin-context/src/plugin.ts",
-        "packages/plugin-knowledge/src/plugin.ts",
-        "packages/plugin-subagents/src/plugin.ts",
-        "scripts/lint/architecture.mjs"
+        "packages/code-mode/src/index.ts",
+        "packages/code-mode/src/sandbox/worker-pool.ts",
+        "packages/code-mode/src/sandbox/worker-entry.ts",
+        "packages/code-mode/src/sandbox/replay-runner.ts",
+        "packages/code-mode/src/sandbox/sdk-generator.ts",
+        "packages/code-mode/src/schema/schema-to-ts.ts",
+        "packages/code-mode/src/timing/pausable-clock.ts",
+        "packages/coding-agent/src/tools/code-mode/binding.ts",
+        "packages/coding-agent/src/tools/code-mode/run-code-tool.ts"
       ],
       "symbols": [
-        "createWorkspaceTools",
-        "createGovernancePlugin",
-        "createCodeModePlugin",
-        "createContextPlugin",
-        "createKnowledgePlugin",
-        "createSubagentsPlugin",
-        "createCodeModeBinding"
+        "QuickJsWarmWorkerPool",
+        "executeWithApprovalReplay",
+        "generateCodeModeSdk",
+        "jsonSchemaToTypeScript",
+        "createPausableBudgetTimer",
+        "createCodeModeBinding",
+        "createRunCodeTool"
       ],
       "invariants": {
         "en": [
-          "@mico/agent-runtime combines plugin capabilities with core workspace tools. Each plugin can also be selected independently by a kernel caller.",
-          "Plugins depend on the kernel and lower layers. Cross-plugin wiring lives in the runtime."
+          "@mico/code-mode sits strictly below @mico/coding-agent with zero agent-core, coding-agent or Electron imports.",
+          "createCodeModeBinding wires RunCode and nested tool calls through the host ToolRegistry and approval policy."
         ],
         "zh": [
-          "@mico/agent-runtime 将插件能力与内核工作区工具组合起来。内核调用方也可以单独选择插件。",
-          "各插件依赖内核与底层包。跨插件的组合逻辑由运行时负责。"
+          "@mico/code-mode 严格位于 @mico/coding-agent 之下，零 agent-core、coding-agent 或 Electron 导入。",
+          "createCodeModeBinding 将 RunCode 与嵌套工具调用统一绑定到宿主 ToolRegistry 和审批策略。"
         ]
       },
       "x": 612,
@@ -741,30 +749,30 @@
         "en": "Admit turns, prepare context and settle tool results.",
         "zh": "处理回合准入、准备上下文并结算工具结果。"
       },
-      "code": "@mico/agent-runtime",
+      "code": "@mico/coding-agent",
       "sources": [
-        "packages/agent-runtime/src/runtime/coding-agent.ts",
-        "packages/agent-runtime/src/runtime/turn/executor.ts",
-        "packages/agent-runtime/src/runtime/turn/settlement.ts",
-        "packages/agent-runtime/src/runtime/session-runtime.ts",
-        "packages/agent-runtime/src/runtime/turn/admission.ts",
-        "packages/agent-runtime/src/runtime/compaction/compactor.ts",
+        "packages/coding-agent/src/runtime/coding-agent.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/settlement.ts",
+        "packages/coding-agent/src/runtime/session-runtime.ts",
+        "packages/coding-agent/src/runtime/turn/admission.ts",
+        "packages/coding-agent/src/runtime/compaction/compactor.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
-        "packages/agent-runtime/src/runtime/workspace-tools.ts",
-        "packages/plugin-context/src/tools/task-progress-tool.ts",
-        "packages/plugin-context/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/runtime/workspace-tools.ts",
+        "packages/coding-agent/src/tools/task-progress-tool.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
-        "packages/plugin-knowledge/src/skills/lint.ts",
-        "packages/plugin-knowledge/src/skills/trust.ts",
-        "packages/agent-runtime/src/runtime/turn/context.ts",
-        "packages/plugin-knowledge/src/tools/save-skill.ts",
+        "packages/coding-agent/src/skills/lint.ts",
+        "packages/coding-agent/src/skills/trust.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/tools/save-skill.ts",
         "src/main/ai/memory/recall/index.ts",
-        "packages/plugin-code-mode/src/tools/run-code-tool.ts",
-        "packages/plugin-subagents/src/orchestration/tools.ts",
-        "packages/plugin-subagents/src/orchestration/coordinator.ts",
-        "packages/agent-runtime/src/runtime/turn/plan-fence-gate.ts",
-        "packages/agent-runtime/src/bridges/code-mode.ts",
-        "packages/plugin-subagents/src/orchestration/child-dispatch.ts"
+        "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+        "packages/coding-agent/src/agents/orchestration/tools.ts",
+        "packages/coding-agent/src/agents/orchestration/coordinator.ts",
+        "packages/coding-agent/src/runtime/turn/plan-fence-gate.ts",
+        "packages/coding-agent/src/tools/code-mode/binding.ts",
+        "packages/coding-agent/src/agents/orchestration/child-dispatch.ts"
       ],
       "symbols": [
         "CodingAgent",
@@ -999,17 +1007,19 @@
         "zh": "导入规则"
       },
       "subtitle": {
-        "en": "Keep plugins independent and the kernel free of Electron and runtime imports.",
-        "zh": "插件间相互独立，内核不引入 Electron 和完整运行时。"
+        "en": "Enforce the 7-package DAG, internal coding-agent layers and Electron boundaries.",
+        "zh": "强制 7 包有向无环图、coding-agent 内部层级与 Electron 进程边界。"
       },
       "code": "architecture/process-imports",
       "sources": ["scripts/lint/architecture.mjs", "eslint.config.mjs"],
       "symbols": ["architecture/process-imports", "processImports", "internalPackageGuards"],
       "invariants": {
         "en": [
-          "The package and process rules restrict schema imports, renderer access to window.api, and dependencies between internal layers."
+          "The package and process rules restrict schema imports, renderer access to window.api, desktop adapter imports to /knowledge or /sandbox, and internal layer direction."
         ],
-        "zh": ["包与进程规则限制校验模块导入、渲染端对 window.api 的访问以及内部层间依赖。"]
+        "zh": [
+          "包与进程规则限制校验模块导入、渲染端对 window.api 的访问、桌面适配器仅用 /knowledge 或 /sandbox 以及内部单向依赖。"
+        ]
       },
       "x": 960,
       "y": 398,
@@ -1030,19 +1040,18 @@
         "zh": "工作区操作接口"
       },
       "subtitle": {
-        "en": "Inject file, search and shell operations into the kernel tool set.",
-        "zh": "向内核工具集注入文件、搜索和命令执行能力。"
+        "en": "Inject file, search and sandboxed shell operations into workspace tools.",
+        "zh": "向工作区工具注入文件、搜索和沙箱命令执行能力。"
       },
       "code": "tools.operations",
       "sources": [
-        "packages/plugin-governance/src/operations/index.ts",
-        "packages/plugin-governance/src/operations/bash.ts",
-        "packages/plugin-governance/src/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
         "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/plugin-governance/src/policy/evaluator.ts",
-        "packages/coding-agent/src/kernel/tools.ts",
+        "packages/coding-agent/src/governance/policy/evaluator.ts",
         "packages/coding-agent/src/tools/operations/types.ts",
-        "packages/agent-runtime/src/runtime/workspace-tools.ts"
+        "packages/coding-agent/src/runtime/workspace-tools.ts"
       ],
       "symbols": [
         "WorkspaceOperations",
@@ -1052,9 +1061,11 @@
       ],
       "invariants": {
         "en": [
-          "The kernel accepts operation overrides for core workspace tools. The assembled runtime can supply sandboxed Bash operations through the governance plugin."
+          "createWorkspaceTools accepts operation overrides for core workspace tools and pairs them with platform-sandboxed Bash operations and authorizeTool."
         ],
-        "zh": ["内核允许替换核心工作区工具的底层操作。完整运行时可通过治理插件提供沙箱 Bash 操作。"]
+        "zh": [
+          "createWorkspaceTools 允许替换核心工作区工具的底层操作，并与平台沙箱 Bash 操作及 authorizeTool 协同工作。"
+        ]
       },
       "x": 960,
       "y": 628,
@@ -1080,21 +1091,20 @@
       },
       "code": "createTestHarness",
       "sources": [
-        "packages/agent-runtime/src/testing.ts",
+        "packages/coding-agent/src/testing.ts",
         "packages/eval/src/index.ts",
         "scripts/eval/run.mjs",
-        "scripts/formal/verify-tla.mjs",
-        "packages/coding-agent/src/testing.ts"
+        "scripts/formal/verify-tla.mjs"
       ],
-      "symbols": ["createTestHarness", "createFauxChatProvider", "createKernelTestHarness"],
+      "symbols": ["createTestHarness", "createFauxChatProvider"],
       "invariants": {
         "en": [
-          "@mico/eval re-exports createTestHarness from @mico/agent-runtime/testing. For a kernel-only fixture, use createKernelTestHarness from @mico/coding-agent/testing.",
-          "Both helpers default to automatic approval. Use trusted fixtures and call cleanup() when finished."
+          "@mico/eval re-exports createTestHarness from @mico/coding-agent/testing. Only this helper defaults to automatic approval.",
+          "Use trusted fixtures and call cleanup() when finished. Select an offline suite to avoid paid endpoints."
         ],
         "zh": [
-          "@mico/eval 从 @mico/agent-runtime/testing 重新导出 createTestHarness。单测内核时使用 @mico/coding-agent/testing 提供的 createKernelTestHarness。",
-          "两种助手都默认自动批准。请使用可信夹具，并在结束后调用 cleanup()。"
+          "@mico/eval 从 @mico/coding-agent/testing 重新导出 createTestHarness。仅该助手默认自动批准。",
+          "请使用可信夹具并在结束后调用 cleanup()。显式指定离线套件以避免调用收费端点。"
         ]
       },
       "x": 960,
@@ -1186,16 +1196,17 @@
     {
       "id": "e-l1-l2-port",
       "from": "n-core-ports",
-      "to": "n-kernel",
+      "to": "n-tool-sdk",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "solid",
       "tone": "teal",
+      "waypoints": [[744, 569], [464, 569]],
       "label": {
         "en": "ToolExecutionPort",
         "zh": "工具执行接口"
       },
-      "labelPos": [744, 569]
+      "labelPos": [604, 569]
     },
     {
       "id": "e-l2-l3-runtime",
@@ -1214,34 +1225,17 @@
     {
       "id": "e-l2-l3-tools",
       "from": "n-tool-sdk",
-      "to": "n-capabilities",
+      "to": "n-code-mode",
       "fromSide": "bottom",
       "toSide": "top",
       "style": "solid",
       "tone": "emerald",
-      "waypoints": [[464, 799], [678, 799]],
+      "waypoints": [[464, 799], [744, 799]],
       "label": {
-        "en": "Workspace tools",
-        "zh": "工作区工具"
+        "en": "Code Mode binding",
+        "zh": "Code Mode 绑定"
       },
-      "labelPos": [571, 799],
-      "toOffset": 0.25
-    },
-    {
-      "id": "e-kernel-plugins",
-      "from": "n-kernel",
-      "to": "n-capabilities",
-      "fromSide": "bottom",
-      "toSide": "top",
-      "fromOffset": 0.75,
-      "toOffset": 0.75,
-      "style": "dashed",
-      "tone": "emerald",
-      "label": {
-        "en": "Select plugins",
-        "zh": "按需选择插件"
-      },
-      "labelPos": [810, 799]
+      "labelPos": [604, 799]
     },
     {
       "id": "e-workspace-tree",
@@ -1319,7 +1313,7 @@
     {
       "id": "e-l5-ops-l2",
       "from": "n-ops-seam",
-      "to": "n-kernel",
+      "to": "n-leaf-exports",
       "fromSide": "left",
       "toSide": "right",
       "style": "dashed",
@@ -1328,7 +1322,7 @@
     {
       "id": "e-l5-test-l3",
       "from": "n-test-harness",
-      "to": "n-capabilities",
+      "to": "n-code-mode",
       "fromSide": "left",
       "toSide": "right",
       "style": "dashed",

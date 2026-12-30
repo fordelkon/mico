@@ -157,7 +157,7 @@
       "icon": "brain",
       "label": "检查上下文",
       "sublabel": "历史与预算",
-      "explanation": "SessionHost 向 @mico/agent-runtime 提供桌面策略。新回合开始前，运行时收集上下文并检查输入预算。若历史可压缩，最多尝试一次并重新估算。",
+      "explanation": "SessionHost 向 @mico/coding-agent 提供桌面策略。新回合开始前，运行时收集上下文并检查输入预算。若历史可压缩，最多尝试一次并重新估算。",
       "sources": [
         {
           "path": "src/main/ai/session/session-host.ts",
@@ -165,12 +165,12 @@
           "end_line": 610
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 361,
           "end_line": 392
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 276,
           "end_line": 311
         }
@@ -230,7 +230,7 @@
       ],
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 541,
           "end_line": 554
         },
@@ -282,7 +282,7 @@
       "icon": "tool",
       "label": "处理工具调用",
       "sublabel": "工具注册表",
-      "explanation": "@mico/plugin-governance 的注册表在执行前发出启动通知。模型循环先将每项最终结果写入日志，再发布结果。增量输出可提前到达。下一次模型请求按原调用顺序接收结果。",
+      "explanation": "@mico/coding-agent 的注册表在执行前发出启动通知。模型循环先将每项最终结果写入日志，再发布结果。增量输出可提前到达。下一次模型请求按原调用顺序接收结果。",
       "drilldowns": [
         {
           "href": "mico-tool-execution.zh-CN.html",
@@ -292,7 +292,7 @@
       ],
       "sources": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1105,
           "end_line": 1114
         },
@@ -319,7 +319,7 @@
       "explanation": "ActiveTurn 把完整回复交给运行句柄。SessionRuns 在同一事务中保存最终输出、工具轨迹摘要、完成事件和状态，并释放运行租约。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 63,
           "end_line": 69
         },
@@ -347,17 +347,17 @@
       "explanation": "保存回复后，ActiveTurn 执行扩展清理并发送完成元数据。随后执行器发布 finish 事件。清理期间到达的停止请求无法撤销已提交的回复。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 63,
           "end_line": 76
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 112,
           "end_line": 121
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 801
         }
@@ -451,12 +451,12 @@
           "end_line": 94
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 419,
           "end_line": 421
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 245,
           "end_line": 251
         }
@@ -474,12 +474,12 @@
       "explanation": "活动回合触发取消信号并立即发出 cancelled 事件。用户在本地停止时，渲染进程已取消订阅。执行流程退出时，执行器完成取消结算。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 99,
           "end_line": 109
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 824,
           "end_line": 837
         }
@@ -497,7 +497,7 @@
       "explanation": "若已准入的运行仍可持久化，句柄会保存已有的部分回复并记录 run_cancelled。若准入前就已停止，则没有运行记录需要更新。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 105,
           "end_line": 109
         },
@@ -553,12 +553,12 @@
           "end_line": 66
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 403,
           "end_line": 416
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 162,
           "end_line": 184
         }
@@ -572,7 +572,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 430,
           "end_line": 448
         },
@@ -596,17 +596,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 439,
           "end_line": 465
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 318,
           "end_line": 343
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 403,
           "end_line": 430
         }
@@ -625,7 +625,7 @@
           "end_line": 479
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 403,
           "end_line": 408
         },
@@ -654,7 +654,7 @@
           "end_line": 201
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1007,
           "end_line": 1019
         }
@@ -699,7 +699,7 @@
           "end_line": 152
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 581,
           "end_line": 585
         },
@@ -724,7 +724,7 @@
           "end_line": 192
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 581,
           "end_line": 585
         },
@@ -753,7 +753,7 @@
           "end_line": 384
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 800
         }
@@ -767,7 +767,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 63,
           "end_line": 75
         },
@@ -791,12 +791,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 794,
           "end_line": 800
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 112,
           "end_line": 121
         },
@@ -888,12 +888,12 @@
           "end_line": 94
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 245,
           "end_line": 251
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 99,
           "end_line": 103
         }
@@ -907,12 +907,12 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 827,
           "end_line": 837
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 105,
           "end_line": 109
         },

@@ -266,8 +266,8 @@
       <rect x="482" y="672" width="82" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="490" y="684.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">8 · 实时回调</text>
       <text x="482" y="708.5" class="node-title">工具结果与观测</text>
-      <text x="482" y="727.5" class="node-subtitle">上下文插件缩短大段结果。需要时可调用 ReadToolResult</text>
-      <text x="482" y="742.0" class="node-subtitle">恢复细节。</text>
+      <text x="482" y="727.5" class="node-subtitle">确定性缩短大段结果。需要时可调用 ReadToolResult 恢复</text>
+      <text x="482" y="742.0" class="node-subtitle">细节。</text>
       <rect x="482" y="751.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="488" y="763.7" class="node-code">runToolResult / log-crusher / ReadToolResult</text>
     </g>
@@ -350,12 +350,12 @@
     <g id="grp-stage-1-header">
       <rect x="76" y="152" width="62" height="20" rx="6" fill="var(--tone-indigo-badge-bg)"/>
       <text x="85" y="165.5" class="group-badge" fill="var(--tone-indigo-badge-fg)">步骤 1–3</text>
-      <text x="147" y="166" class="group-label">运行时准入与模型循环 · @mico/agent-runtime 和 @mico/agent-core</text>
+      <text x="147" y="166" class="group-label">运行时准入与模型循环 · @mico/coding-agent 和 @mico/agent-core</text>
     </g>
     <g id="grp-stage-2-header">
       <rect x="76" y="390" width="64" height="20" rx="6" fill="var(--tone-rose-badge-bg)"/>
       <text x="85" y="403.5" class="group-badge" fill="var(--tone-rose-badge-fg)">闸门 4–6</text>
-      <text x="149" y="404" class="group-label">拦截与权限检查 · 内核执行原语和 @mico/plugin-governance</text>
+      <text x="149" y="404" class="group-label">拦截与权限检查 · @mico/coding-agent 工具执行与治理</text>
     </g>
     <g id="grp-stage-3-header">
       <rect x="76" y="628" width="64" height="20" rx="6" fill="var(--tone-emerald-badge-bg)"/>

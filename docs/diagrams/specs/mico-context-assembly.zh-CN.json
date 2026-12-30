@@ -66,15 +66,15 @@
       "type": "backend",
       "label": "捕获本轮输入",
       "sublabel": "工作区与 MCP",
-      "explanation": "@mico/agent-runtime 按配置加载工作区指引和技能。已关联项目和工作区且工具访问未受限时，还会从桌面目录获取已启用的 MCP 工具快照。这一步不会启动 MCP 服务器。",
+      "explanation": "@mico/coding-agent 按配置加载工作区指引和技能。已关联项目和工作区且工具访问未受限时，还会从桌面目录获取已启用的 MCP 工具快照。这一步不会启动 MCP 服务器。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 201,
           "end_line": 215
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 239,
           "end_line": 252
         },
@@ -91,20 +91,20 @@
       "type": "database",
       "label": "召回记忆",
       "sublabel": "每次尝试固定引用",
-      "explanation": "运行时按可用的项目、工作区和会话限定召回范围。@mico/plugin-knowledge 在准入时预览记忆引用，首次选定历史后将引用固定到本次尝试结束。空引用也会固定。",
+      "explanation": "运行时按可用的项目、工作区和会话限定召回范围。@mico/coding-agent 在准入时预览记忆引用，首次选定历史后将引用固定到本次尝试结束。空引用也会固定。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 227,
           "end_line": 239
         },
         {
-          "path": "packages/plugin-knowledge/src/memory/reference.ts",
+          "path": "packages/coding-agent/src/memory/reference.ts",
           "line": 73,
           "end_line": 112
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/step-preparer.ts",
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
           "line": 378,
           "end_line": 385
         }
@@ -125,12 +125,12 @@
           "end_line": 21
         },
         {
-          "path": "packages/agent-runtime/src/models/model-profile.ts",
+          "path": "packages/coding-agent/src/models/model-profile.ts",
           "line": 113,
           "end_line": 117
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 168,
           "end_line": 175
         }
@@ -146,17 +146,17 @@
       "explanation": "接收新回合前，运行时最多压缩一次符合条件的已完成历史。预计收益足够时可以提前压缩。接受摘要后重新估算，仍超过硬性上限时拒绝准入。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 162,
           "end_line": 195
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 208,
           "end_line": 216
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 276,
           "end_line": 312
         }
@@ -168,20 +168,20 @@
       "type": "backend",
       "label": "组装模型输入",
       "sublabel": "prepareTurnInput",
-      "explanation": "@mico/plugin-context 将历史、工具结果和工具定义组装成模型请求。@mico/agent-runtime 提供固定的记忆引用，并在每次尝试中按剩余预算筛选一次可选引用。",
+      "explanation": "@mico/coding-agent 将历史、工具结果和工具定义组装成模型请求，提供固定的记忆引用，并在每次尝试中按剩余预算筛选一次可选引用。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/step-preparer.ts",
+          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
           "line": 378,
           "end_line": 420
         },
         {
-          "path": "packages/plugin-context/src/context/provider-input.ts",
+          "path": "packages/coding-agent/src/context/provider-input.ts",
           "line": 43,
           "end_line": 78
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 119,
           "end_line": 140
         }
@@ -196,12 +196,12 @@
       "explanation": "只有预算足够时，运行时才会加入临时用量提示。发送前再次核对最终估算。@mico/agent-core 读取服务商的流式响应，先记录已完成的模型步骤，再派发工具。",
       "sources": [
         {
-          "path": "packages/plugin-context/src/context/optional-input.ts",
+          "path": "packages/coding-agent/src/context/optional-input.ts",
           "line": 303,
           "end_line": 319
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 549,
           "end_line": 555
         },
@@ -219,20 +219,20 @@
       "type": "backend",
       "label": "检索 MCP",
       "sublabel": "本地参数结构",
-      "explanation": "@mico/plugin-knowledge 中的 SearchMcpTools 在本地目录中分页检索。广泛检索可能推迟返回参数结构。查看准确的参数结构或 TypeScript 声明后，再用服务器 ID 和工具名发起 CallMcpTool 请求。",
+      "explanation": "@mico/coding-agent 中的 SearchMcpTools 在本地目录中分页检索。广泛检索可能推迟返回参数结构。查看准确的参数结构或 TypeScript 声明后，再用服务器 ID 和工具名发起 CallMcpTool 请求。",
       "sources": [
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1248,
           "end_line": 1277
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1289,
           "end_line": 1306
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 713,
           "end_line": 750
         }
@@ -245,15 +245,15 @@
       "type": "security",
       "label": "校验调用",
       "sublabel": "CallMcpTool",
-      "explanation": "@mico/plugin-knowledge 按服务器 ID 和名称定位唯一的工具。发起审批前，Electron 宿主在本地核对已保存的修订，并按输入结构校验参数副本。",
+      "explanation": "@mico/coding-agent 按服务器 ID 和名称定位唯一的工具。发起审批前，Electron 宿主在本地核对已保存的修订，并按输入结构校验参数副本。",
       "sources": [
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1278,
           "end_line": 1287
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1323,
           "end_line": 1344
         },
@@ -270,15 +270,15 @@
       "type": "frontend",
       "label": "判断调用权限",
       "sublabel": "目标与参数",
-      "explanation": "@mico/plugin-governance 在复用会话规则或持久授权前检查是否必须逐次审批。需要交互确认时，只有发起请求的窗口可以答复。",
+      "explanation": "@mico/coding-agent 在复用会话规则或持久授权前检查是否必须逐次审批。需要交互确认时，只有发起请求的窗口可以答复。",
       "sources": [
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 405,
           "end_line": 445
         },
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 545,
           "end_line": 577
         },
@@ -308,7 +308,7 @@
           "end_line": 297
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1345,
           "end_line": 1364
         }
@@ -324,17 +324,17 @@
       "explanation": "准入时仍超限会阻止新回合启动。回合进行中，StepBudgetExceeded 会在下一次模型请求离开宿主前将其拦下。",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 282,
           "end_line": 311
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 507,
           "end_line": 509
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 549,
           "end_line": 554
         }
@@ -349,12 +349,12 @@
       "explanation": "校验失败、审批被拒或目录不匹配都会阻止远程工具调用。宿主可能已为核对目录而联系服务器。",
       "sources": [
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1323,
           "end_line": 1335
         },
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 611,
           "end_line": 628
         },
@@ -376,17 +376,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/plugin-knowledge/src/workspace/sources.ts",
+          "path": "packages/coding-agent/src/workspace/sources.ts",
           "line": 44,
           "end_line": 69
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 227,
           "end_line": 239
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 331,
           "end_line": 336
         }
@@ -400,17 +400,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 403,
           "end_line": 417
         },
         {
-          "path": "packages/plugin-context/src/context/provider-input.ts",
+          "path": "packages/coding-agent/src/context/provider-input.ts",
           "line": 25,
           "end_line": 35
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 140,
           "end_line": 148
         }
@@ -424,17 +424,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 240,
           "end_line": 272
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 430,
           "end_line": 445
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 457,
           "end_line": 459
         }
@@ -449,17 +449,17 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 153,
           "end_line": 165
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 232,
           "end_line": 243
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 276,
           "end_line": 281
         }
@@ -474,12 +474,12 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 140,
           "end_line": 142
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 301,
           "end_line": 312
         }
@@ -494,12 +494,12 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 186,
           "end_line": 195
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 290,
           "end_line": 311
         }
@@ -513,17 +513,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/reference-admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/reference-admission.ts",
           "line": 212,
           "end_line": 248
         },
         {
-          "path": "packages/plugin-context/src/context/provider-input.ts",
+          "path": "packages/coding-agent/src/context/provider-input.ts",
           "line": 104,
           "end_line": 122
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 549,
           "end_line": 555
         }
@@ -538,12 +538,12 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 488,
           "end_line": 509
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 549,
           "end_line": 553
         }
@@ -562,7 +562,7 @@
           "end_line": 494
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1289,
           "end_line": 1306
         }
@@ -576,12 +576,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1289,
           "end_line": 1315
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1323,
           "end_line": 1336
         }
@@ -600,12 +600,12 @@
           "end_line": 428
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 991,
           "end_line": 1018
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1337,
           "end_line": 1344
         }
@@ -630,7 +630,7 @@
           "end_line": 168
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1076,
           "end_line": 1087
         }
@@ -644,12 +644,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1105,
           "end_line": 1114
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1345,
           "end_line": 1352
         },
@@ -669,7 +669,7 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/policy/evaluator.ts",
+          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
           "line": 611,
           "end_line": 628
         },

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1060" width="1240" height="1060" role="img" aria-labelledby="title-04-session-tree-compaction desc-04-session-tree-compaction">
   <title id="title-04-session-tree-compaction">会话历史、分支与压缩</title>
-  <desc id="desc-04-session-tree-compaction">内核提供会话树并计算安全切点，运行时协调压缩，宿主保存结果。</desc>
+  <desc id="desc-04-session-tree-compaction">@mico/coding-agent 管理只追加会话树、安全切点与压缩协调，宿主保存结果。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="117" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">会话树与压缩 · 04</text>
     <text x="165" y="34" class="title">会话历史、分支与压缩</text>
-    <text x="36" y="58" class="subtitle">内核提供会话树并计算安全切点，运行时协调压缩，宿主保存结果。</text>
+    <text x="36" y="58" class="subtitle">@mico/coding-agent 管理只追加会话树、安全切点与压缩协调，宿主保存结果。</text>
     <rect x="36" y="74" width="97" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">只追加树节点</text>
@@ -393,7 +393,7 @@
     <g id="grp-cut-point-header">
       <rect x="48" y="630" width="66" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="643.5" class="group-badge" fill="var(--tone-violet-badge-fg)">切点压缩</text>
-      <text x="123" y="644" class="group-label">@mico/agent-runtime · 选择安全切点、校验摘要并提交</text>
+      <text x="123" y="644" class="group-label">@mico/coding-agent · 选择安全切点、校验摘要并提交</text>
     </g>
   </g>
   <g id="diagram-footer">

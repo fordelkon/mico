@@ -733,7 +733,7 @@
       "title": "Return a model step",
       "items": [
         "Adapters stream text, reasoning and tool inputs. A finish event supplies the reason and available usage.",
-        "Agent core collects the reply. On desktop, @mico/agent-runtime uses the tool registry from @mico/plugin-governance."
+        "Agent core collects the reply. On desktop, @mico/coding-agent executes eligible calls through ToolRegistry."
       ]
     }
   ]

@@ -61,8 +61,8 @@
     {
       "id": "grp-stage-1",
       "label": {
-        "en": "Runtime admission and model loop · @mico/agent-runtime and @mico/agent-core",
-        "zh": "运行时准入与模型循环 · @mico/agent-runtime 和 @mico/agent-core"
+        "en": "Runtime admission and model loop · @mico/coding-agent and @mico/agent-core",
+        "zh": "运行时准入与模型循环 · @mico/coding-agent 和 @mico/agent-core"
       },
       "badge": {
         "en": "STEP 1–3",
@@ -78,8 +78,8 @@
     {
       "id": "grp-stage-2",
       "label": {
-        "en": "Interception and policy · Kernel execution primitives and @mico/plugin-governance",
-        "zh": "拦截与权限检查 · 内核执行原语和 @mico/plugin-governance"
+        "en": "Interception and policy · @mico/coding-agent tool execution and governance",
+        "zh": "拦截与权限检查 · @mico/coding-agent 工具执行与治理"
       },
       "badge": {
         "en": "GATES 4–6",
@@ -147,22 +147,22 @@
       },
       "code": "createAgentPolicy / previewTurn / beginTurn",
       "sources": [
-        "packages/agent-runtime/src/runtime/turn/executor.ts",
-        "packages/agent-runtime/src/runtime/turn/settlement.ts",
-        "packages/agent-runtime/src/runtime/session-runtime.ts",
-        "packages/agent-runtime/src/runtime/turn/admission.ts",
-        "packages/agent-runtime/src/runtime/turn/context.ts",
-        "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/settlement.ts",
+        "packages/coding-agent/src/runtime/session-runtime.ts",
+        "packages/coding-agent/src/runtime/turn/admission.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/runtime/compaction/automatic.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
-        "packages/plugin-knowledge/src/skills/lint.ts",
-        "packages/plugin-knowledge/src/skills/trust.ts",
-        "packages/agent-runtime/src/ports/thread-store.ts",
+        "packages/coding-agent/src/skills/lint.ts",
+        "packages/coding-agent/src/skills/trust.ts",
+        "packages/coding-agent/src/ports/thread-store.ts",
         "packages/protocol/src/types/turn.ts",
         "src/main/ai/session/stores/turn-handle.ts",
         "packages/protocol/src/context-budget.ts",
         "src/main/ai/session/session-host.ts",
         "src/main/ai/session/agent-policy.ts",
-        "packages/agent-runtime/src/runtime/turn/policy.ts"
+        "packages/coding-agent/src/runtime/turn/policy.ts"
       ],
       "symbols": [
         "TurnExecutor",
@@ -181,12 +181,12 @@
         "en": [
           "SessionHost resolves the desktop policy for each turn. Scheduled read-only runs cannot open a window approval prompt.",
           "Admission prepares the projected input and can try one eligible compaction before rejecting a new turn for overflow. Only an admitted run receives a handle.",
-          "The knowledge plugin checks skill metadata and trust. Retrieval uses the kernel’s hybrid BM25 search."
+          "Skill discovery checks metadata and trust via @mico/coding-agent/knowledge utilities and hybrid BM25 search."
         ],
         "zh": [
           "SessionHost 为每一轮解析桌面策略。计划只读任务无法弹出窗口审批。",
           "准入阶段计算输入预算。新回合超限时，若符合条件可先尝试一次压缩。只有获准的运行才取得句柄。",
-          "知识插件检查技能元数据和可信度。检索使用内核提供的混合 BM25 搜索。"
+          "技能发现通过 @mico/coding-agent/knowledge 能力检查元数据和可信度，并使用混合 BM25 检索。"
         ]
       },
       "x": 82,
@@ -303,9 +303,9 @@
       "sources": [
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
-        "packages/plugin-governance/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/execution/interceptors.ts",
-        "packages/agent-runtime/src/runtime/turn/tool-wiring.ts"
+        "packages/coding-agent/src/runtime/turn/tool-wiring.ts"
       ],
       "symbols": [
         "ExtensionRunner",
@@ -350,9 +350,9 @@
       "code": "ToolBatchScheduler / isConcurrencySafe",
       "sources": [
         "packages/coding-agent/src/tools/execution/batch.ts",
-        "packages/plugin-governance/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/plugin-governance/src/shell/analyzed-command.ts"
+        "packages/coding-agent/src/governance/shell/analyzed-command.ts"
       ],
       "symbols": ["ToolRegistry", "executeBatch", "isConcurrencySafe", "isReadOnlyBashCommand"],
       "invariants": {
@@ -391,20 +391,20 @@
       "sources": [
         "packages/coding-agent/src/workspace/fs/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/plugin-governance/src/policy/evaluator.ts",
-        "packages/agent-runtime/src/runtime/turn/context.ts",
-        "packages/agent-runtime/src/runtime/session-runtime.ts",
+        "packages/coding-agent/src/governance/policy/evaluator.ts",
+        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/runtime/session-runtime.ts",
         "src/main/ai/session/approvals.ts",
         "src/renderer/hooks/chat/conversation-transcript.ts",
         "src/renderer/hooks/chat/pending-approvals.ts",
-        "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+        "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
         "src/main/ai/mcp/servers.ts",
         "src/main/ai/mcp/models/McpCallRevalidation.tla",
-        "packages/plugin-governance/src/shell/analyzed-command.ts",
-        "packages/plugin-governance/src/policy/taint-gate.ts",
-        "packages/agent-runtime/src/runtime/turn/taint-trifecta.ts",
-        "packages/agent-runtime/src/bridges/code-mode.ts",
-        "packages/plugin-subagents/src/orchestration/child-dispatch.ts",
+        "packages/coding-agent/src/governance/shell/analyzed-command.ts",
+        "packages/coding-agent/src/governance/policy/taint-gate.ts",
+        "packages/coding-agent/src/runtime/turn/taint-trifecta.ts",
+        "packages/coding-agent/src/tools/code-mode/binding.ts",
+        "packages/coding-agent/src/agents/orchestration/child-dispatch.ts",
         "src/main/ai/mcp/revalidation.ts"
       ],
       "symbols": [
@@ -460,12 +460,12 @@
       "code": "withFileMutationQueue / terminateProcessTree",
       "sources": [
         "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
-        "packages/plugin-governance/src/operations/index.ts",
-        "packages/plugin-governance/src/operations/bash.ts",
-        "packages/plugin-governance/src/operations/sandbox.ts",
+        "packages/coding-agent/src/tools/operations/index.ts",
+        "packages/coding-agent/src/tools/operations/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox.ts",
         "packages/coding-agent/src/tools/operations/process.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/plugin-governance/src/operations/seatbelt.ts"
+        "packages/coding-agent/src/tools/operations/seatbelt.ts"
       ],
       "symbols": [
         "withFileMutationQueue",
@@ -475,11 +475,11 @@
       ],
       "invariants": {
         "en": [
-          "The mutation queue serializes writes to the same canonical file. Governance selects the platform sandbox for shell commands.",
+          "The mutation queue serializes writes to the same canonical file. @mico/coding-agent selects the platform sandbox for shell commands (also exported via @mico/coding-agent/sandbox).",
           "On cancellation, Unix signals the process group and Windows uses taskkill /t."
         ],
         "zh": [
-          "写入队列按规范文件路径串行处理写操作。治理插件为命令选择对应平台的沙箱。",
+          "写入队列按规范文件路径串行处理写操作。@mico/coding-agent 为命令选择对应平台的沙箱（亦通过 @mico/coding-agent/sandbox 导出）。",
           "取消时，Unix 向进程组发送信号，Windows 使用 taskkill /t。"
         ]
       },
@@ -502,22 +502,22 @@
         "zh": "工具结果与观测"
       },
       "subtitle": {
-        "en": "The context plugin shortens large results. ReadToolResult can recover details.",
-        "zh": "上下文插件缩短大段结果。需要时可调用 ReadToolResult 恢复细节。"
+        "en": "Shorten bulky results deterministically. ReadToolResult can recover details.",
+        "zh": "确定性缩短大段结果。需要时可调用 ReadToolResult 恢复细节。"
       },
       "code": "runToolResult / log-crusher / ReadToolResult",
       "sources": [
         "packages/agent-core/src/loop/tool-batch.ts",
-        "packages/plugin-governance/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "packages/plugin-context/src/observations/log-crusher.ts",
-        "packages/plugin-context/src/observations/smart-crusher.ts",
-        "packages/plugin-context/src/tools/read-tool-result.ts",
+        "packages/coding-agent/src/context/observations/log-crusher.ts",
+        "packages/coding-agent/src/context/observations/smart-crusher.ts",
+        "packages/coding-agent/src/tools/read-tool-result.ts",
         "src/main/data/cas-blob-store.ts",
         "packages/coding-agent/src/workspace/file-activity.ts",
-        "packages/plugin-context/src/extensions/verification-command.ts",
+        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
         "src/main/data/artifact-handle-store.ts",
-        "packages/agent-runtime/src/runtime/turn/tool-wiring.ts"
+        "packages/coding-agent/src/runtime/turn/tool-wiring.ts"
       ],
       "symbols": [
         "runToolResult",
@@ -619,7 +619,7 @@
       },
       "code": "getSteering / apply",
       "sources": [
-        "packages/agent-runtime/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/agent-core/src/loop/model-loop.ts",
         "src/main/ai/session/journal/steering.ts"
       ],
@@ -654,14 +654,14 @@
       },
       "code": "prepareNextStep / FoldContext / runAfterModelStep",
       "sources": [
-        "packages/agent-runtime/src/runtime/turn/executor.ts",
-        "packages/agent-runtime/src/runtime/turn/step-preparer.ts",
-        "packages/agent-runtime/src/runtime/compaction/automatic.ts",
-        "packages/plugin-context/src/context/compression/snip-and-archive.ts",
-        "packages/plugin-context/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+        "packages/coding-agent/src/runtime/compaction/automatic.ts",
+        "packages/coding-agent/src/context/compression/snip-and-archive.ts",
+        "packages/coding-agent/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "packages/plugin-context/src/extensions/reasoning-sandwich.ts",
-        "packages/plugin-context/src/context/provider-input.ts"
+        "packages/coding-agent/src/extensions/builtin/reasoning-sandwich.ts",
+        "packages/coding-agent/src/context/provider-input.ts"
       ],
       "symbols": [
         "prepareNextStep",
@@ -702,9 +702,9 @@
       },
       "code": "FollowUpQueue / SessionFollowUps",
       "sources": [
-        "packages/agent-runtime/src/runtime/turn/executor.ts",
-        "packages/agent-runtime/src/presentation/display.ts",
-        "packages/agent-runtime/src/presentation/tool-trace-presentation.ts",
+        "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/presentation/display.ts",
+        "packages/coding-agent/src/presentation/tool-trace-presentation.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "src/renderer/hooks/chat/use-chat-sessions.ts",
         "src/renderer/hooks/chat/follow-up-queue.ts",

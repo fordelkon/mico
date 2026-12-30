@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1060" width="1240" height="1060" role="img" aria-labelledby="title-04-session-tree-compaction desc-04-session-tree-compaction">
   <title id="title-04-session-tree-compaction">Session history, branching and compaction</title>
-  <desc id="desc-04-session-tree-compaction">The kernel supplies the tree and safe cuts. The runtime coordinates compaction and the host stores the result.</desc>
+  <desc id="desc-04-session-tree-compaction">@mico/coding-agent manages the append-only tree, safe cut points and compaction. The host persists the result.</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="159" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">TREE &amp; LIFECYCLE · 04</text>
     <text x="207" y="34" class="title">Session history, branching and compaction</text>
-    <text x="36" y="58" class="subtitle">The kernel supplies the tree and safe cuts. The runtime coordinates compaction and the host stores the result.</text>
+    <text x="36" y="58" class="subtitle">@mico/coding-agent manages the append-only tree, safe cut points and compaction. The host persists the result.</text>
     <rect x="36" y="74" width="158" height="20" rx="10" fill="var(--tone-indigo-group)" stroke="var(--tone-indigo-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-indigo-stroke)"/>
     <text x="54" y="87.5" class="legend-label">Append-Only Tree Nodes</text>
@@ -402,7 +402,7 @@
     <g id="grp-cut-point-header">
       <rect x="48" y="630" width="72" height="20" rx="6" fill="var(--tone-violet-badge-bg)"/>
       <text x="57" y="643.5" class="group-badge" fill="var(--tone-violet-badge-fg)">COMPACT</text>
-      <text x="129" y="644" class="group-label">@mico/agent-runtime · Coordinate a safe cut, verify the summary and commit</text>
+      <text x="129" y="644" class="group-label">@mico/coding-agent · Coordinate a safe cut, verify the summary and commit</text>
     </g>
   </g>
   <g id="diagram-footer">

@@ -151,15 +151,15 @@
       "label": "Capture inputs",
       "sublabel": "Host policy",
       "width": 112,
-      "explanation": "For a new turn, @mico/agent-runtime selects the model and captures the pending context. SessionHost supplies the desktop policy, approvals and worker model routing.",
+      "explanation": "For a new turn, @mico/coding-agent selects the model and captures the pending context. SessionHost supplies the desktop policy, approvals and worker model routing.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 152,
           "end_line": 167
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 361,
           "end_line": 392
         },
@@ -187,12 +187,12 @@
           "end_line": 20
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 352,
           "end_line": 365
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 140,
           "end_line": 165
         }
@@ -210,17 +210,17 @@
       "explanation": "The runtime can summarize completed history once before opening a new run. Even when input fits, prior usage can trigger an early summary if the projected savings justify it. If a summary fails, an input that already fits can proceed.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 162,
           "end_line": 194
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 208,
           "end_line": 240
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 276,
           "end_line": 311
         }
@@ -238,12 +238,12 @@
       "explanation": "If input still exceeds the limit, the runtime sends an error with admissionRejected. The renderer can report the error without a new run record.",
       "sources": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 290,
           "end_line": 311
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 78,
           "end_line": 96
         },
@@ -319,15 +319,15 @@
       "sublabel": "Tool registry",
       "emphasis": true,
       "width": 112,
-      "explanation": "The registry in @mico/plugin-governance prepares and authorizes the operation. Immediately before execution, it calls the start callback so the host can save the start record.",
+      "explanation": "The registry in @mico/coding-agent prepares and authorizes the operation. Immediately before execution, it calls the start callback so the host can save the start record.",
       "sources": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 986,
           "end_line": 1019
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1090,
           "end_line": 1114
         },
@@ -566,12 +566,12 @@
           "end_line": 66
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 403,
           "end_line": 416
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 310,
           "end_line": 332
         }
@@ -585,17 +585,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 390,
           "end_line": 409
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 401,
           "end_line": 418
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 140,
           "end_line": 152
         }
@@ -610,17 +610,17 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 162,
           "end_line": 165
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 232,
           "end_line": 240
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 276,
           "end_line": 281
         }
@@ -635,12 +635,12 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 301,
           "end_line": 311
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 140,
           "end_line": 142
         }
@@ -655,17 +655,17 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 282,
           "end_line": 300
         },
         {
-          "path": "packages/agent-runtime/src/runtime/compaction/automatic.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 310,
           "end_line": 311
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
           "line": 90,
           "end_line": 96
         }
@@ -679,7 +679,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 430,
           "end_line": 448
         },
@@ -708,7 +708,7 @@
           "end_line": 341
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 403,
           "end_line": 416
         },
@@ -737,7 +737,7 @@
           "end_line": 201
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1007,
           "end_line": 1019
         }
@@ -751,7 +751,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1105,
           "end_line": 1128
         },
@@ -776,7 +776,7 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1129,
           "end_line": 1132
         },
@@ -849,7 +849,7 @@
           "end_line": 179
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 581,
           "end_line": 587
         },

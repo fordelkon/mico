@@ -128,8 +128,8 @@
       "id": "agent_runtime",
       "type": "backend",
       "label": "CodingAgent",
-      "sublabel": "运行时与五个插件",
-      "explanation": "SessionHost 注入桌面存储与审批回调。CodingAgent 组装能力插件并调用共用模型循环。",
+      "sublabel": "@mico/coding-agent",
+      "explanation": "SessionHost 注入桌面存储与审批回调。CodingAgent 在共用模型循环之上组装工作区工具、治理策略、上下文和 @mico/code-mode。",
       "sources": [
         {
           "path": "src/main/ai/session/session-host.ts",
@@ -137,12 +137,12 @@
           "end_line": 625
         },
         {
-          "path": "packages/agent-runtime/src/runtime/workspace-tools.ts",
+          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
           "line": 19,
           "end_line": 73
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/executor.ts",
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
           "line": 790,
           "end_line": 809
         }
@@ -160,7 +160,7 @@
         }
       ],
       "icon": "bot",
-      "tag": "agent-runtime"
+      "tag": "@mico/coding-agent"
     },
     {
       "id": "session_db",
@@ -218,12 +218,12 @@
       "explanation": "策略检查文件目标和命令意图。实际隔离效果取决于沙箱模式与可用的强制措施。",
       "sources": [
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1005,
           "end_line": 1024
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1106,
           "end_line": 1123
         },
@@ -285,9 +285,9 @@
           "end_line": 231
         },
         {
-          "path": "packages/plugin-knowledge/src/mcp/mcp-tools.ts",
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
           "line": 1345,
-          "end_line": 1370
+          "end_line": 1369
         }
       ],
       "icon": "tool"
@@ -309,7 +309,7 @@
           "line": 126
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 239,
           "end_line": 247
         }
@@ -464,7 +464,7 @@
           "end_line": 495
         },
         {
-          "path": "packages/agent-runtime/src/runtime/coding-agent.ts",
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
           "line": 384,
           "end_line": 413
         }
@@ -501,7 +501,7 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/agent-runtime/src/runtime/turn/admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
           "line": 439,
           "end_line": 453
         },
@@ -544,12 +544,12 @@
           "end_line": 534
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1005,
           "end_line": 1024
         },
         {
-          "path": "packages/plugin-governance/src/tools/registry.ts",
+          "path": "packages/coding-agent/src/tools/registry.ts",
           "line": 1106,
           "end_line": 1123
         }
@@ -587,7 +587,7 @@
           "end_line": 172
         },
         {
-          "path": "packages/agent-runtime/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/context.ts",
           "line": 226,
           "end_line": 239
         },
@@ -632,7 +632,7 @@
       "title": "架构决策记录",
       "items": [
         "ADR-001 说明类型化 IPC 契约的定义来源。",
-        "ADR-010 说明内核、可选插件和运行时的分工。",
+        "ADR-011 说明 7 包架构：独立的 @mico/code-mode 位于统一的 @mico/coding-agent 之下。",
         "ADR-006 说明宿主如何管控会产生外部影响的操作。"
       ]
     },

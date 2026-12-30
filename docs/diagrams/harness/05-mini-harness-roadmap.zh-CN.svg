@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1054" width="1240" height="1054" role="img" aria-labelledby="title-05-mini-harness-roadmap desc-05-mini-harness-roadmap">
   <title id="title-05-mini-harness-roadmap">Mico · 接入会话宿主</title>
-  <desc id="desc-05-mini-harness-roadmap">沿每一行从会话入口追踪到验证。内核支持按需选择插件，桌面和无头宿主共用完整运行时。</desc>
+  <desc id="desc-05-mini-harness-roadmap">沿每一行从接入入口追踪到验证边界。桌面和无头宿主共用 @mico/coding-agent，@mico/code-mode 与叶子子入口保持独立隔离。</desc>
   <defs>
     <pattern id="dot-grid" width="20" height="20" patternUnits="userSpaceOnUse">
       <circle cx="1.5" cy="1.5" r="1" fill="var(--bg-dot)"/>
@@ -160,7 +160,7 @@
     <rect x="36" y="18" width="94" height="20" rx="10" fill="var(--tone-indigo-badge-bg)"/>
     <text x="46" y="31.5" class="eyebrow" fill="var(--tone-indigo-badge-fg)">宿主接入 · 05</text>
     <text x="142" y="34" class="title">Mico · 接入会话宿主</text>
-    <text x="36" y="58" class="subtitle">沿每一行从会话入口追踪到验证。内核支持按需选择插件，桌面和无头宿主共用完整运行时。</text>
+    <text x="36" y="58" class="subtitle">沿每一行从接入入口追踪到验证边界。桌面和无头宿主共用 @mico/coding-agent，@mico/code-mode 与叶子子入口保持独立隔离。</text>
     <rect x="36" y="74" width="91" height="20" rx="10" fill="var(--tone-emerald-group)" stroke="var(--tone-emerald-border)" stroke-width="1"/>
     <circle cx="46" cy="84" r="3.5" fill="var(--tone-emerald-stroke)"/>
     <text x="54" y="87.5" class="legend-label">1 · 接入方式</text>
@@ -178,15 +178,16 @@
     <rect id="grp-phase-c" x="836" y="124" width="368" height="884" rx="12" fill="var(--tone-violet-group)" fill-opacity="0.62" stroke="var(--tone-violet-border)" stroke-width="1.35"/>
   </g>
   <g id="diagram-nodes">
-    <g id="n-provider">
+    <g id="n-sandbox-leaf">
       <rect x="52" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="53" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-emerald-stroke)"/>
-      <rect x="66" y="182" width="63" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
-      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">独立内核</text>
-      <text x="66" y="218.5" class="node-title">创建内核会话</text>
-      <text x="66" y="237.5" class="node-subtitle">向 @mico/coding-agent 传入模型服务和所需的插件。</text>
-      <rect x="66" y="247.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="259.2" class="node-code">createSession</text>
+      <rect x="66" y="182" width="76" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
+      <text x="74" y="194.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">叶子 / 沙箱</text>
+      <text x="66" y="218.5" class="node-title">使用独立沙箱或叶子入口</text>
+      <text x="66" y="237.5" class="node-subtitle">直接导入 @mico/code-mode，或按需使用 @mico/</text>
+      <text x="66" y="252.0" class="node-subtitle">coding-agent/knowledge 与 /sandbox。</text>
+      <rect x="66" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="273.7" class="node-code">@mico/code-mode · /{knowledge,sandbox}</text>
     </g>
     <g id="n-l2">
       <rect x="52" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-emerald-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -194,7 +195,7 @@
       <rect x="66" y="348" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="360.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L2</text>
       <text x="66" y="384.5" class="node-title">打开默认无头会话</text>
-      <text x="66" y="403.5" class="node-subtitle">向 @mico/agent-runtime 传入 provider 和 cwd。对返回的会</text>
+      <text x="66" y="403.5" class="node-subtitle">向 @mico/coding-agent 传入 provider 和 cwd。对返回的会</text>
       <text x="66" y="418.0" class="node-subtitle">话调用 prompt()。</text>
       <rect x="66" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="439.7" class="node-code">createAgentSession</text>
@@ -225,20 +226,22 @@
       <rect x="66" y="846" width="30" height="18" rx="5" fill="var(--tone-emerald-badge-bg)"/>
       <text x="74" y="858.2" class="node-badge" fill="var(--tone-emerald-badge-fg)">L5</text>
       <text x="66" y="882.5" class="node-title">评测夹具</text>
-      <text x="66" y="901.5" class="node-subtitle">使用 @mico/agent-runtime/testing 或 @mico/eval 提供的</text>
-      <text x="66" y="916.0" class="node-subtitle">受控测试夹具。</text>
+      <text x="66" y="901.5" class="node-subtitle">使用 @mico/coding-agent/testing 或 @mico/eval 提供的受</text>
+      <text x="66" y="916.0" class="node-subtitle">控测试夹具。</text>
       <rect x="66" y="925.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="72" y="937.7" class="node-code">createTestHarness</text>
     </g>
-    <g id="n-plugin-policy">
+    <g id="n-sandbox-replay">
       <rect x="452" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="453" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-amber-stroke)"/>
       <rect x="466" y="182" width="40" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
-      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">插件</text>
-      <text x="466" y="218.5" class="node-title">检查宿主策略</text>
-      <text x="466" y="237.5" class="node-subtitle">内核应用宿主策略和所选插件施加的限制。</text>
-      <rect x="466" y="247.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="259.2" class="node-code">KernelToolRegistry / PolicyGate</text>
+      <text x="474" y="194.2" class="node-badge" fill="var(--tone-amber-badge-fg)">沙箱</text>
+      <text x="466" y="218.5" class="node-title">在 QuickJS 中执行并重放审批</text>
+      <text x="466" y="237.5" class="node-subtitle">剥离 TypeScript，在独立工作线程域内运行，并按周期暂停</text>
+      <text x="466" y="252.0" class="node-subtitle">重放审批。</text>
+      <rect x="466" y="261.5" width="310" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="273.7" class="node-code">executeWithApprovalReplay /</text>
+      <text x="472" y="286.7" class="node-code">createCodeModeBinding</text>
     </g>
     <g id="n-policy">
       <rect x="452" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -246,9 +249,10 @@
       <rect x="466" y="348" width="40" height="18" rx="5" fill="var(--tone-amber-badge-bg)"/>
       <text x="474" y="360.2" class="node-badge" fill="var(--tone-amber-badge-fg)">权限</text>
       <text x="466" y="384.5" class="node-title">检查授权</text>
-      <text x="466" y="403.5" class="node-subtitle">治理插件检查准备好的调用。默认拒绝需要审批的请求。</text>
-      <rect x="466" y="413.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="472" y="425.2" class="node-code">authorizeTool</text>
+      <text x="466" y="403.5" class="node-subtitle">ToolRegistry 检查准备好的调用。默认拒绝需要审批的请求</text>
+      <text x="466" y="418.0" class="node-subtitle">。</text>
+      <rect x="466" y="427.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="472" y="439.7" class="node-code">authorizeTool</text>
     </g>
     <g id="n-history">
       <rect x="452" y="504" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-amber-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -280,16 +284,16 @@
       <rect x="466" y="911.0" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
       <text x="472" y="923.2" class="node-code">createAgentSession</text>
     </g>
-    <g id="n-kernel-test">
+    <g id="n-sandbox-verify">
       <rect x="852" y="172" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
       <rect x="853" y="180" width="3.5" height="132" rx="1.75" fill="var(--tone-violet-stroke)"/>
-      <rect x="866" y="182" width="63" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
-      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">内核测试</text>
-      <text x="866" y="218.5" class="node-title">独立验证插件</text>
-      <text x="866" y="237.5" class="node-subtitle">通过 @mico/coding-agent/testing 在临时工作区中使用预</text>
-      <text x="866" y="252.0" class="node-subtitle">设模型响应。</text>
+      <rect x="866" y="182" width="40" height="18" rx="5" fill="var(--tone-violet-badge-bg)"/>
+      <text x="874" y="194.2" class="node-badge" fill="var(--tone-violet-badge-fg)">验证</text>
+      <text x="866" y="218.5" class="node-title">验证重放与导入边界</text>
+      <text x="866" y="237.5" class="node-subtitle">运行 QuickJS 重放 TLA+ 模型与 ESLint 7 包单向导入检查</text>
+      <text x="866" y="252.0" class="node-subtitle">。</text>
       <rect x="866" y="261.5" width="310" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="872" y="273.7" class="node-code">createKernelTestHarness</text>
+      <text x="872" y="273.7" class="node-code">CodeModeApprovalReplay.tla / process-imports</text>
     </g>
     <g id="n-tools">
       <rect x="852" y="338" width="336" height="148" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
@@ -333,12 +337,12 @@
     </g>
   </g>
   <g id="diagram-edges">
-    <path id="e-kernel-policy" d="M 388 246 L 452 246" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
+    <path id="e-sandbox-replay" d="M 388 246 L 452 246" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e1-l2-vfs" d="M 388 412 L 452 412" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e2-l3-tree" d="M 388 578 L 452 578" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e3-l4-tel" d="M 388 744 L 452 744" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrow-emerald)"/>
     <path id="e4-l5-sub" d="M 388 910 L 452 910" fill="none" stroke="var(--tone-emerald-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-emerald)"/>
-    <path id="e-kernel-test" d="M 788 246 L 852 246" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
+    <path id="e-sandbox-verify" d="M 788 246 L 852 246" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
     <path id="e5-vfs-wt" d="M 788 412 L 852 412" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
     <path id="e6-tree-mem" d="M 788 578 L 852 578" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
     <path id="e7-tel-eval" d="M 788 744 L 852 744" fill="none" stroke="var(--tone-amber-stroke)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 4" marker-end="url(#arrow-amber)"/>
