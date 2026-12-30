@@ -17,14 +17,14 @@ catalog:
   '@types/react-dom': ^19.3.0
   '@vitest/coverage-v8': 5.1.2
   '@vscode/ripgrep': 1.18.0
-  ai: ^7.1.18
+  ai: ^7.1.20
   jsdom: 31.3.0
   lucide-react: ^1.96.0
   'quickjs-emscripten': ^0.32.0
   react: ^19.3.1
   react-dom: ^19.3.1
   typescript: ^7.1.2
-  vite: ^8.4.5
+  vite: ^8.4.6
   vitest: 5.1.2
   zod: ^4.6.7
 
