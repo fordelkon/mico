@@ -8,11 +8,11 @@
 
 | 需求 | 公开入口 | 宿主职责 |
 | --- | --- | --- |
-| 极简可组合会话（推荐） | `@mico/coding-agent` 的 [`createSession`](src/index.ts) | 传入 `provider`（或解析器）、可选 `cwd`、`PolicyGate`、`KernelSessionStore` 及按需挂载的 `@mico/plugin-*` 包（`governance`、`code-mode`、`subagents`、`knowledge`、`context`）。内核零 QuickJS/MXC/YAML 依赖，结束时调用 `dispose()`。 |
+| 极简可组合会话（推荐） | `@mico/coding-agent` 的 [`createSession`](src/index.ts) | 传入 `provider`（或解析器）、`cwd`（可为 `null`）、可选的 `PolicyGate`、`KernelSessionStore` 及按需挂载的 `@mico/plugin-*` 包（`governance`、`code-mode`、`subagents`、`knowledge`、`context`）。内核零 QuickJS/MXC/YAML 依赖，结束时调用 `dispose()`。 |
 | 插件开发内核原语 | `@mico/coding-agent/primitives`（[primitives.ts](src/primitives.ts)） | 复用工作区工具、路径策略、脱敏、混合检索、上下文估算、压缩辅助、工具批处理与扩展运行原语。 |
 | 轻量内核测试工作区 | `@mico/coding-agent/testing` 的 [`createKernelTestHarness`](src/testing.ts) | 基于 `@mico/coding-agent` 提供测试文件、脚本化响应与可选插件，结束时调用 `cleanup()`。 |
 | 开箱即用完整无头会话 | `@mico/agent-runtime` 的 [`createAgentSession`](../agent-runtime/src/presets/create-agent-session.ts) | 组合 `@mico/coding-agent` 与全部 5 个 `@mico/plugin-*` 包。传入 provider 和 `cwd`（可为 `null`），按需开启发现和持久化，结束时调用 `dispose()`。 |
-| 桌面或多会话宿主 | `@mico/agent-runtime` 的 `CodingAgent` | 提供 [`SessionStore`](../agent-runtime/src/ports/index.ts)、模型、审批和生命周期管理。参见 [SessionHost](../../src/main/ai/session/session-host.ts) 与 [kernel-adapter.ts](../../src/main/ai/session/kernel-adapter.ts)。 |
+| 桌面或多会话宿主 | `@mico/agent-runtime` 的 `CodingAgent` | 提供 [`SessionStore`](../agent-runtime/src/ports/index.ts)、模型、审批和生命周期管理。[SessionHost](../../src/main/ai/session/session-host.ts) 使用完整运行时。[内核适配器](../../src/main/ai/session/kernel-adapter.ts)面向独立的 `createSession` 接口。 |
 | 完整脚本化测试工作区 | `@mico/agent-runtime/testing` 的 [`createTestHarness`](../agent-runtime/src/testing.ts) | 提供可信的测试文件和预设响应。测试工具默认自动批准，结束时调用 `cleanup()`。 |
 
 关于三层无环架构（`@mico/coding-agent` → 5 个物理 `@mico/plugin-*` 包 → `@mico/agent-runtime`）的设计决策，参见 [ADR-010](../../docs/adr/010-minimal-agent-kernel-and-plugins.zh-CN.md)。[会话工厂](../agent-runtime/src/presets/create-agent-session.ts)将 `CodingAgent` 与内存存储装配为 [`AgentSession`](../agent-runtime/src/runtime/agent-session.ts)。
@@ -27,7 +27,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
   const session = await createSession({
     provider,
     cwd,
-    tools: { preset: 'read-only' },
+    tools: { preset: 'readonly' },
     policy: 'deny-all',
     limits: { maxSteps: 6 }
   })
@@ -51,7 +51,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 
 ## 代码执行与子代理
 
-有工作区的 `full` 会话默认使用 `tools.codeMode` = `'hybrid'`，同时提供 [`RunCode`](../plugin-code-mode/src/tools/run-code-tool.ts) 和常规工具。`off` 关闭 `RunCode`。`code-only` 在启用 `RunCode` 时将外层工具限制为它和可用的 `ReadToolResult`、`FoldContext`。内部调用仍通过[嵌套执行器](../plugin-code-mode/src/sandbox/nested-runner.ts)检查权限。仅改变工具展示无法授予额外权限。
+有工作区的 `full` 会话默认使用 `tools.codeMode` = `'hybrid'`，同时提供 [`RunCode`](../plugin-code-mode/src/tools/run-code-tool.ts) 和常规工具。`off` 关闭 `RunCode`。`code-only` 在启用 `RunCode` 时将外层工具限制为它和可用的 `ReadToolResult`、`FoldContext`。内部调用仍通过[嵌套执行器](../plugin-code-mode/src/nested-runner.ts)检查权限。仅改变工具展示无法授予额外权限。
 
 [子代理协调器](../plugin-subagents/src/orchestration/coordinator.ts)提供 `SpawnAgent`、`SendAgent`、`WaitAgents` 和 `StopAgent`。完整无头会话默认使用内存运行记录。用 `subagents: { enabled: false }` 关闭委派。在可直接使用这些工具时，设置 `subagents: { managedDelegation: true, coordination: true }` 可启用[子代理协作](../../docs/architecture/tools-skills-mcp.zh-CN.md#子代理编排)，支持交互式问答与共享发现。
 

@@ -51,6 +51,8 @@ Use relative imports within a domain and `@main/*`, `@renderer/*` or `@shared/*`
 
 Within `src/main/ai/`, only `session` composes the other domains. Cross-module consumers use the public barrels `@main/ai/{session,models,workspace,memory,mcp}`. See the [module map](../src/main/ai/README.md) for the entry points and [desktop host](architecture/desktop-host.md) for lifecycle and IPC.
 
+Workspace, memory, MCP, desktop utilities and IPC handlers import capabilities from their owning packages. Session composition uses `@mico/agent-runtime`. Models use its model selection contract. Within the packages, [execution primitives](../packages/agent-core/src/execution/), [Code Mode contracts](../packages/plugin-code-mode/src/ports/) and [plugin bridges](../packages/agent-runtime/src/bridges/) stay independent of the implementations that consume them.
+
 ## Review an Interface
 
 - Compare the callers affected by an internal refactor with those affected by a business change. If implementation details force callers to change, narrow the interface or reconsider which module owns the behavior.

@@ -8,11 +8,11 @@ The minimal Node agent kernel coordinates session lifecycle, core workspace tool
 
 | Need | Public entry | Host responsibilities |
 | --- | --- | --- |
-| Minimal composable session (recommended) | [`createSession`](src/index.ts) from `@mico/coding-agent` | Supply a `provider` (or resolver), optional `cwd`, `PolicyGate`, `KernelSessionStore`, and only the `@mico/plugin-*` packages you need (`governance`, `code-mode`, `subagents`, `knowledge`, `context`). Zero QuickJS/MXC/YAML in the kernel. Call `dispose()`. |
+| Minimal composable session (recommended) | [`createSession`](src/index.ts) from `@mico/coding-agent` | Supply a `provider` (or resolver), `cwd` (or `null`), an optional `PolicyGate`, `KernelSessionStore`, and only the `@mico/plugin-*` packages you need (`governance`, `code-mode`, `subagents`, `knowledge`, `context`). Zero QuickJS/MXC/YAML in the kernel. Call `dispose()`. |
 | Kernel primitives for plugin authors | `@mico/coding-agent/primitives` ([primitives.ts](src/primitives.ts)) | Reuse workspace tools, path policy, secret redaction, hybrid search, context estimation, compaction helpers, tool execution batching, and extension runner primitives. |
 | Lightweight kernel test workspace | [`createKernelTestHarness`](src/testing.ts) from `@mico/coding-agent/testing` | Provide fixtures, scripted responses, and optional plugins over `@mico/coding-agent`. Call `cleanup()`. |
 | Batteries-included headless session | [`createAgentSession`](../agent-runtime/src/presets/create-agent-session.ts) from `@mico/agent-runtime` | Composes `@mico/coding-agent` + all five `@mico/plugin-*` packages. Supply a provider and `cwd` (or `null`). Opt into discovery and persistence. Call `dispose()`. |
-| Desktop multi-session host | `CodingAgent` from `@mico/agent-runtime` | Supply a [`SessionStore`](../agent-runtime/src/ports/index.ts), models, approvals and lifecycle. See [SessionHost](../../src/main/ai/session/session-host.ts) and [kernel-adapter.ts](../../src/main/ai/session/kernel-adapter.ts). |
+| Desktop multi-session host | `CodingAgent` from `@mico/agent-runtime` | Supply a [`SessionStore`](../agent-runtime/src/ports/index.ts), models, approvals and lifecycle. [SessionHost](../../src/main/ai/session/session-host.ts) selects the assembled runtime. The [kernel adapters](../../src/main/ai/session/kernel-adapter.ts) target the separate `createSession` interface. |
 | Scripted full test workspace | [`createTestHarness`](../agent-runtime/src/testing.ts) from `@mico/agent-runtime/testing` | Provide trusted fixtures and scripted responses. The test helper defaults to auto-approval. Call `cleanup()`. |
 
 See [ADR-010](../../docs/adr/010-minimal-agent-kernel-and-plugins.md) for the 3-tier acyclic architecture (`@mico/coding-agent` -> five physical `@mico/plugin-*` packages -> `@mico/agent-runtime`). The [session factory](../agent-runtime/src/presets/create-agent-session.ts) combines `CodingAgent` and the in-memory store in an [`AgentSession`](../agent-runtime/src/runtime/agent-session.ts).
@@ -27,7 +27,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
   const session = await createSession({
     provider,
     cwd,
-    tools: { preset: 'read-only' },
+    tools: { preset: 'readonly' },
     policy: 'deny-all',
     limits: { maxSteps: 6 }
   })
@@ -51,7 +51,7 @@ For batteries-included sessions with all five plugins wired, import `createAgent
 
 ## Code execution and subagents
 
-A `full` workspace session defaults to `tools.codeMode` = `'hybrid'`, offering [`RunCode`](../plugin-code-mode/src/tools/run-code-tool.ts) alongside ordinary tools. `off` removes `RunCode`. With `RunCode` enabled, `code-only` limits the outer tools to it and any available `ReadToolResult` and `FoldContext`. The [nested runner](../plugin-code-mode/src/sandbox/nested-runner.ts) still checks inner calls. Changing which tools are displayed grants no additional permissions.
+A `full` workspace session defaults to `tools.codeMode` = `'hybrid'`, offering [`RunCode`](../plugin-code-mode/src/tools/run-code-tool.ts) alongside ordinary tools. `off` removes `RunCode`. With `RunCode` enabled, `code-only` limits the outer tools to it and any available `ReadToolResult` and `FoldContext`. The [nested runner](../plugin-code-mode/src/nested-runner.ts) still checks inner calls. Changing which tools are displayed grants no additional permissions.
 
 The [coordinator](../plugin-subagents/src/orchestration/coordinator.ts) provides `SpawnAgent`, `SendAgent`, `WaitAgents` and `StopAgent`. Full headless sessions use in-memory run records by default. Pass `subagents: { enabled: false }` to disable delegation. To opt into [worker coordination](../../docs/architecture/tools-skills-mcp.md#subagent-orchestration) with interactive questions and shared findings, use `subagents: { managedDelegation: true, coordination: true }` with the direct tools available.
 

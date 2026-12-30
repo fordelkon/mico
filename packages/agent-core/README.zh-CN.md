@@ -2,7 +2,7 @@
 
 [English](README.md) · [代码导览](../../docs/architecture/layered-harness.zh-CN.md#代码导览) · [交互式架构浏览器](../../docs/diagrams/harness-explorer.html)
 
-这个包基于 [ChatProvider](../ai-providers/README.zh-CN.md) 运行模型循环与有界文本生成。运行时不使用 Node 内置模块、文件系统或存储。[编程代理](../coding-agent/README.zh-CN.md)提供会话状态、工作区策略、审批与压缩。
+模型循环与有界文本生成共用[执行契约](src/execution/contracts.ts)、重试和遥测。两者都通过 [ChatProvider](../ai-providers/README.zh-CN.md) 调用模型，无需 Node 内置模块。[内核](../coding-agent/README.zh-CN.md)和[完整运行时](../agent-runtime/README.zh-CN.md)各自提供工具注册表和日志。
 
 ## 入口选型
 
@@ -16,7 +16,7 @@
 ## 步骤顺序
 
 1. **准备。** 循环复制输入历史。每次继续之前，检查 `maxSteps`，获取纠正快照并等待 `prepareNextStep`。同步的 `prepareStep` 生成请求视图。只有准备成功后，`steering.apply()` 才会提交已包含的纠正。
-2. **流式接收。** 首个分片前出现可重试错误时，[ModelStepRetry](src/model-step-retry.ts) 复用已准备的请求。整次运行共享 `maxAttempts - 1` 次重试额度。`maxRetryAfterMs` 限制服务端指定的等待时长。可选的 `stepStallTimeoutMs` 监控流创建耗时及分片之间的停顿。收到分片后再发生停顿会结束尝试，不自动重放。
+2. **流式接收。** 首个分片前出现可重试错误时，[ModelStepRetry](src/execution/model-step-retry.ts) 复用已准备的请求。整次运行共享 `maxAttempts - 1` 次重试额度。`maxRetryAfterMs` 限制服务端指定的等待时长。可选的 `stepStallTimeoutMs` 监控流创建耗时及分片之间的停顿。收到分片后再发生停顿会结束尝试，不自动重放。
 3. **写日志。** [流收集器](src/loop/assistant-stream.ts)保留 provider 和模型来源，并保留可见文本为空的签名推理或已脱敏推理。循环先记录已接受的模型步骤再派发工具。 同一步内重复出现的工具调用 ID 会获得独立标识，原始映射保存在助手消息元数据中。无法区分的交错输入在派发前拒绝。
 4. **结算。** [工具批次](src/loop/tool-batch.ts)调用 `ToolExecutionPort.executeBatch({ calls, signal, onOutputDelta, callbacks, pauseTimer })`。宿主在副作用前报告开始。每个结算结果先写日志再通知观察者和界面。批次结束时补发缺失的结算通知，`AgentStep.toolResults` 保持助手提交顺序。
 5. **继续或停止。** `onAfterStep` 在 `onStep` 之后运行。返回 `{ action: 'stop' }` 结束，返回 `{ action: 'continue', continuationPrompt, disableTools: true }` 发起纯文本纠正。可选日志记录注入的提示。缓存中的工具声明可以随 `toolChoice: 'none'` 保留，运行时仍会阻止执行。
@@ -33,8 +33,8 @@
 - 需要继续而正整数 `maxSteps` 已用尽时，默认抛出 `StepLimitError`。若 `onStepLimit` 返回 `{ action: 'wrap_up', prompt }` 且提示非空，可额外进行一次禁用工具的收尾。空提示、`throw` 或再次触限都会失败。
 - [重复失败](src/loop/repeated-tool-failures.ts)达到三次时发出警告，五次时禁用工具。滑动窗口可识别交替失败，即使中途有无关读取成功。禁用后继续请求工具会触发 `ToolLoopError`。
 - `TextGeneration` 要求文本非空并以 `stop` 结束。出现工具分片、流不完整、输出或推理超过各自上限时会拒绝结果。
-- [遥测](src/telemetry.ts)单独记录执行区间与重试，不含会话正文。可空用量摘要中，缺失计数保留为 `null`。缓存命中率仅纳入同时报告缓存输入量和对应输入总量的步骤。
+- [遥测](src/execution/telemetry.ts)单独记录执行区间与重试，不含会话正文。可空用量摘要中，缺失计数保留为 `null`。缓存命中率仅纳入同时报告缓存输入量和对应输入总量的步骤。
 
 ## 验证
 
-运行 `pnpm --filter @mico/agent-core test` 与 `pnpm --filter @mico/agent-core typecheck`。[重试](models/ModelStepRetry.tla)与[失败保护](models/RepeatedToolFailures.tla)模型描述有界协议行为。实际回调类型见[执行契约](src/contracts.ts)。
+运行 `pnpm --filter @mico/agent-core test` 与 `pnpm --filter @mico/agent-core typecheck`。[重试](models/ModelStepRetry.tla)与[失败保护](models/RepeatedToolFailures.tla)模型描述有界协议行为。实际回调类型见[执行契约](src/execution/contracts.ts)。

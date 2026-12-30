@@ -36,7 +36,7 @@ flowchart LR
 2. 密钥库就绪后，初始化 [Models](../../src/main/ai/models/models.ts) 及其 Provider 数据库。
 3. 初始化工作区、MCP 服务与记忆。工作区与 MCP 共享目录索引。
 
-[SessionHost](../../src/main/ai/session/session-host.ts) 为 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 提供 SQLite 存储、审批、遥测和策略。启动时先恢复中断运行及活动目标，清理过期审批，再启动定时任务。主进程随后初始化窗口、托盘和终端管理器并[注册 IPC](../../src/main/ipc/register.ts)。启动失败时显示原生错误提示并退出。遇到未知迁移时，先备份数据再使用兼容版本。开发时可将 `MICO_USER_DATA_DIR` 指向空目录。
+[SessionHost](../../src/main/ai/session/session-host.ts) 为 [CodingAgent](../../packages/agent-runtime/src/runtime/coding-agent.ts) 提供 SQLite 存储、审批、遥测和[回合策略](../../src/main/ai/session/agent-policy.ts)。启动时先恢复中断运行及活动目标，清理过期审批，再启动定时任务。主进程随后初始化窗口、托盘和终端管理器并[注册 IPC](../../src/main/ipc/register.ts)。启动失败时显示原生错误提示并退出。遇到未知迁移时，先备份数据再使用兼容版本。开发时可将 `MICO_USER_DATA_DIR` 指向空目录。
 
 [MainWindow](../../src/main/desktop/main-window.ts) 优先使用离指针最近的显示器，读取失败时回退到主显示器。还原窗口在工作区居中，大小不超过可用区域及 1,000 × 800。无法读取显示器信息时使用该默认尺寸。收到 `ready-to-show` 后，主进程先最大化再显示窗口。
 
@@ -105,7 +105,7 @@ flowchart LR
 
 ### 隔离范围与审批
 
-[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置当前会话的访问范围（Workspace、Read-only、Full）与审批方式（Request、Auto、Turbo、Plan）。[Chat 和 Permissions](../../src/renderer/components/settings/new-chat-access.tsx) 共用新会话默认值，初始为 **Workspace · Request**。新会话保存两项选择，现有会话通过 [`sessions.setExecutionModes`](../../src/main/ipc/handlers/sessions.ts) 更新。[SessionHost](../../src/main/ai/session/session-host.ts) 优先使用轮次显式设置，再使用会话已保存值，最后使用默认值。Chat → Tools 会限制所有会话下一轮可用的工具。
+[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置当前会话的访问范围（Workspace、Read-only、Full）与审批方式（Request、Auto、Turbo、Plan）。[Chat 和 Permissions](../../src/renderer/components/settings/new-chat-access.tsx) 共用新会话默认值，初始为 **Workspace · Request**。新会话保存两项选择，现有会话通过 [`sessions.setExecutionModes`](../../src/main/ipc/handlers/sessions.ts) 更新。[SessionHost](../../src/main/ai/session/session-host.ts) 优先使用轮次显式设置，再使用会话已保存值。[桌面策略](../../src/main/ai/session/agent-policy.ts)补齐默认值，并对无人值守任务施加只读限制。Chat → Tools 会限制所有会话下一轮可用的工具。
 
 - **Model review** 为 Auto 和 Turbo 提供审核建议、快速模型、审批模型、超时与拒绝次数限制。模型可接收用户指令、近期决策和操作上下文，审核可能产生费用。需要强制询问或阻止时，使用 **Permissions by tool** 或 **Hooks**。恢复权限默认值保留已保存授权及 Hooks。
 - [OS command sandbox](../../src/renderer/components/settings/agents/permissions-sandbox-section.tsx) 控制隔离不可用时的处理方式及网络策略（Deny all、Allowlist only 或 Unrestricted）。`approvals.getContainmentStatus` 报告实际后端和降级原因。单凭选定的工作区模式无法证明内核隔离已生效。
@@ -118,7 +118,7 @@ flowchart LR
 
 将 **Chat → Available tools** 设为 **Read-only** 或 **No tools** 后，**Agents** 会将 Code Mode 显示为 **Off**，并提示已启用的委派处于暂停状态。恢复 **Default** 后，之前保存的偏好会重新生效。状态栏分别统计排队中和运行中的子代理。点击队列可查看等待最久的任务。详情面板显示子代理的工作区、访问模式和审批模式。命令审批卡还会显示实际使用的沙箱后端和联网限制。
 
-[Settings → Agents](../../src/renderer/components/settings/agents/agents-settings.tsx) 集中管理委派、角色、工作线程限额和代码检查。[桌面策略](../../src/main/ai/session/agent-policy.ts)要求工具访问为默认模式才可使用委派和 Code Mode。**Enable delegation** 控制是否提供子代理，**Allow shared context** 控制能否继承上下文。**Automatic delegation** 在新配置中默认开启，已保存的选择继续生效。开启时鼓励模型委派独立任务，可能额外消耗令牌。关闭时提示模型仅在明确要求时委派。工具是否可用由 **Enable delegation** 控制。Explorer、Planner、Verifier 与 Adversary 为只读角色。Coder 另需可写的工作区及[支持的操作系统沙箱](../../packages/coding-agent/src/agents/isolation/worktree-pool/sandbox.ts)。Windows 上需由 [MXC](../../packages/coding-agent/src/tools/operations/mxc.ts) 探测到原生 ProcessContainer 与拒绝路径能力。可写角色不可用时，其他角色仍可并行调查和复核，主代理可在授权范围内编辑。选择 Auto 审批不会改变隔离范围或开启委派。
+[Settings → Agents](../../src/renderer/components/settings/agents/agents-settings.tsx) 集中管理委派、角色、工作线程限额和代码检查。[桌面策略](../../src/main/ai/session/agent-policy.ts)要求工具访问为默认模式才可使用委派和 Code Mode。**Enable delegation** 控制是否提供子代理，**Allow shared context** 控制能否继承上下文。**Automatic delegation** 在新配置中默认开启，已保存的选择继续生效。开启时鼓励模型委派独立任务，可能额外消耗令牌。关闭时提示模型仅在明确要求时委派。工具是否可用由 **Enable delegation** 控制。Explorer、Planner、Verifier 与 Adversary 为只读角色。Coder 另需可写的工作区及[支持的操作系统沙箱](../../packages/plugin-subagents/src/isolation/worktree-pool/sandbox.ts)。Windows 上需由 [MXC](../../packages/plugin-governance/src/operations/mxc.ts) 探测到原生 ProcessContainer 与拒绝路径能力。可写角色不可用时，其他角色仍可并行调查和复核，主代理可在授权范围内编辑。选择 Auto 审批不会改变隔离范围或开启委派。
 
 [切换对话](../../src/renderer/components/chat/chat-main.tsx)时预加载该会话已持久化的子运行，标题徽标和状态栏无需等待打开面板即可更新。右侧 [Agents 面板](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx)读取[会话独立的子代理树](../../src/renderer/stores/subagent-store.ts)，支持 **All**、**Active** 和 **Needs attention** 筛选。[Chat](../../src/renderer/components/chat/workspace-dock/agents-inspector-pane.tsx) 汇集实时输出、审批、时间线和报告。活动运行提供 **Steer**、**Force Wrap-Up** 与 **Cancel**。保留历史的已停止子代理可接收 **Resume** 请求。[Changes](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx) 展示分配的路径、文件差异和冲突。检查后再选择 **Merge worktree** 或确认 **Discard**。
 
@@ -130,7 +130,7 @@ flowchart LR
 
 模型开始输出前遇到暂时性网络错误时，子代理按桌面端网络设置重试。列表加载失败时可在面板内重试。**Resume** 在后台恢复任务。应用重启后，请启用委派并在主对话中发送一条消息，重新连接协调器后即可恢复已有历史的子代理。
 
-[Code checks → Code Mode](../../src/renderer/components/settings/agents/agents-harness-section.tsx) 提供 Off、Hybrid（默认）和 Code-only。启用 `RunCode` 时，[Hybrid](../../packages/coding-agent/src/runtime/workspace-tools.ts) 保留常规工具。Code-only 仅暴露 `RunCode` 及可用的 `ReadToolResult` 和 `FoldContext`。嵌套调用仍受策略约束。[实时状态仓库](../../src/renderer/stores/code-mode-store.ts)按工具调用 ID 索引控制台输出及内部调用。[CodeModeTrace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) 合并实时更新与已保存结果，显示等待审批、重放、失败和返回值。
+[Code checks → Code Mode](../../src/renderer/components/settings/agents/agents-harness-section.tsx) 提供 Off、Hybrid（默认）和 Code-only。启用 `RunCode` 时，[Hybrid](../../packages/agent-runtime/src/runtime/workspace-tools.ts) 保留常规工具。Code-only 仅暴露 `RunCode` 及可用的 `ReadToolResult` 和 `FoldContext`。嵌套调用仍受策略约束。[实时状态仓库](../../src/renderer/stores/code-mode-store.ts)按工具调用 ID 索引控制台输出及内部调用。[CodeModeTrace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) 合并实时更新与已保存结果，显示等待审批、重放、失败和返回值。
 
 RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改动。拒绝或取消会结束等待审批的步骤。回放失败结果时仍会显示失败状态。
 
@@ -165,7 +165,7 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 ### 显示与上下文检查
 
-[TurnDisplayAssembler](../../packages/coding-agent/src/presentation/display.ts) 在实时和恢复的回复中保留文本、推理、工具与纠偏的顺序。助手文本默认显示上限为 262,144 个字符。[工具摘要](../../packages/coding-agent/src/presentation/tool-trace-presentation.ts)对预览单独限长，不影响 Provider 重放。若工具结果未知，先检查脱敏后的调用，独立核实结果并记录证据。重试需单独操作。
+[TurnDisplayAssembler](../../packages/agent-runtime/src/presentation/display.ts) 在实时和恢复的回复中保留文本、推理、工具与纠偏的顺序。助手文本默认显示上限为 262,144 个字符。[工具摘要](../../packages/agent-runtime/src/presentation/tool-trace-presentation.ts)对预览单独限长，不影响 Provider 重放。若工具结果未知，先检查脱敏后的调用，独立核实结果并记录证据。重试需单独操作。
 
 [`/context`](../../src/renderer/components/chat/conversation/context-report.tsx) 优先读取最新的[实时估算](../../packages/protocol/src/types/context-measurement.ts)。已保存的空闲会话若无实时估算，会请求 `sessions.contextProjections`，采用最新步骤中可用的估算。[明细](../../src/renderer/components/chat/conversation/context-report-breakdown.tsx)按可用数据展示八类用量、预留输出和剩余输入空间。数据缺失时可能只显示模型限制与历史计数。[检查器](../../src/renderer/components/chat/conversation/use-context-projections.ts)按需读取步骤详情，切换会话时重置缓存。估算不含 Provider 隐藏状态。
 
@@ -175,13 +175,13 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 [跟进消息](../../src/main/ai/session/follow-ups.ts)保存在 `session_follow_ups`，排队时不进入模型历史。[上限](../../src/shared/ipc/schemas/follow-ups.ts)为十条，每条最多 65,536 个 UTF-16 码元。请求 ID `follow-up:<item.id>` 同时用于队列和已记录运行的去重。准入时在同一事务内复核队首 ID 与完整文本、移除队首并记录轮次。准入被拒时保留队首。
 
-[FollowUpQueue](../../src/renderer/hooks/chat/follow-up-queue.ts) 派发时采用当前会话选项。编辑期间暂缓派发。切换会话后，未保存的编辑内容保留在内存中。**Save** 写入修改，**Cancel** 放弃修改。成功后可继续下一条。取消、失败或重新打开会话时暂停队列，等待用户恢复。参见 [FollowUpQueue.tla](../../packages/coding-agent/models/FollowUpQueue.tla)。
+[FollowUpQueue](../../src/renderer/hooks/chat/follow-up-queue.ts) 派发时采用当前会话选项。编辑期间暂缓派发。切换会话后，未保存的编辑内容保留在内存中。**Save** 写入修改，**Cancel** 放弃修改。成功后可继续下一条。取消、失败或重新打开会话时暂停队列，等待用户恢复。参见 [FollowUpQueue.tla](../../packages/agent-runtime/models/FollowUpQueue.tla)。
 
 ### 实时轮次纠偏
 
 [纠偏](../../src/main/ai/session/journal/steering.ts)绑定发送方、会话和请求。[上限](../../packages/protocol/src/types/session.ts)为每次尝试 32 条，每条去除首尾空白后最多 8,192 个 UTF-16 码元。相同 ID 对应不同文本时会被拒绝。
 
-日志先记录 `pending` 回执。进行中的工具结算后，下一次请求按到达顺序纳入纠偏并检查输入预算。`applied` 表示发送前已纳入请求，Provider 仍可能失败。未用纠偏随本次尝试结束而过期。[TurnSteering](../../src/renderer/hooks/chat/turn-steering.ts) 通过 `chat.listSteering` 核对丢失的回执并保持终态稳定。参见 [SteeringQueue.tla](../../packages/coding-agent/models/SteeringQueue.tla)。
+日志先记录 `pending` 回执。进行中的工具结算后，下一次请求按到达顺序纳入纠偏并检查输入预算。`applied` 表示发送前已纳入请求，Provider 仍可能失败。未用纠偏随本次尝试结束而过期。[TurnSteering](../../src/renderer/hooks/chat/turn-steering.ts) 通过 `chat.listSteering` 核对丢失的回执并保持终态稳定。参见 [SteeringQueue.tla](../../packages/agent-runtime/models/SteeringQueue.tla)。
 
 ### 运行历史与用量诊断
 

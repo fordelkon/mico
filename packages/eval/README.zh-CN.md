@@ -2,13 +2,13 @@
 
 [English](README.md)
 
-评测使用产品的[会话工厂](../coding-agent/src/presets/create-agent-session.ts)。评测场景、评分、故障注入和报告对比由本包维护。产品代码须能脱离评测包运行。通过[公共入口](src/index.ts)导入辅助函数。
+评测使用产品的[会话工厂](../agent-runtime/src/presets/create-agent-session.ts)。评测场景、评分、故障注入和报告对比由本包维护。产品代码须能脱离评测包运行。通过[公共入口](src/index.ts)导入辅助函数。
 
 ## 选择检查方式
 
 先运行 `pnpm eval --suite harness-offline --out-dir test-results/calibration`。用已知正确补丁和刻意设置的错误校准评分器。检查 `harness-offline.md` 以及 JSON 中的 `calibration.mismatches`。在线配对报告的 `coverage.status` 为 `incomplete` 时，只用剩余数据排查问题。
 
-- [`createTestHarness`](../coding-agent/src/testing.ts) 与 `@mico/coding-agent/testing` 共用同一实现。它创建临时工作区，使用来自 `@mico/ai-providers/testing` 的脚本化模型。该助手默认自动批准请求，请只使用可信的测试夹具。将 `policy.approval` 设为 `'deny-all'` 即可采用生产环境的默认审批策略。用完后执行 `await harness.cleanup()`。
+- [`createTestHarness`](../agent-runtime/src/testing.ts) 与 `@mico/agent-runtime/testing` 共用同一实现。它创建临时工作区，使用来自 `@mico/ai-providers/testing` 的脚本化模型。该助手默认自动批准请求，请只使用可信的测试夹具。将 `policy.approval` 设为 `'deny-all'` 即可采用生产环境的默认审批策略。用完后执行 `await harness.cleanup()`。
 - [运行器](src/runner.ts)和[单次试验](src/trial-execution.ts)执行场景，[评分](src/grader.ts)与[统计](src/statistics.ts)处理证据。保留失败尝试，区分未运行和运行失败。
 - 包测试使用 `pnpm --filter @mico/eval test`。在仓库根目录运行 `pnpm eval --suite harness-lint` 检查项目指令，运行 `pnpm eval --suite context-offline` 检查本地上下文。
 

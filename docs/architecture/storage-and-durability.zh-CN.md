@@ -27,7 +27,7 @@
 
 - [`CasBlobStore`](../../src/main/data/cas-blobs.ts) 对 UTF-8 文本计算 SHA-256，JSON 先经[规范化序列化](../../src/main/data/canonical-json.ts)。重复摘要增加引用计数。超过 2 KiB 的内容仅在 `Z_BEST_SPEED` gzip 节省空间时压缩，已校验的不可变文本缓存在 32 MiB 内存 LRU 中。[日志读取](../../src/main/ai/session/journal/event-integrity.ts)会校验解压后的内容摘要。
 - 删除和更新触发器释放引用。多次引用及插入冲突还需显式增减计数。[删除会话](../../src/main/ai/session/stores/session-crud-repo.ts)会清理无引用的 Blob。新增引用列时应一并核对迁移触发器和删除路径。
-- [`ArtifactHandleStore`](../../src/main/data/artifact-handle-store.ts) 取 UTF-16LE 文本 SHA-256 的前 24 位十六进制字符作为句柄，记录有界预览，并将约 4 KiB 的[按行分块](../../src/main/data/artifact-chunker.ts)写入 FTS5。[`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 支持分页、行切片、正则筛选和关键词搜索。
+- [`ArtifactHandleStore`](../../src/main/data/artifact-handle-store.ts) 取 UTF-16LE 文本 SHA-256 的前 24 位十六进制字符作为句柄，记录有界预览，并将约 4 KiB 的[按行分块](../../src/main/data/artifact-chunker.ts)写入 FTS5。[`ReadToolResult`](../../packages/plugin-context/src/tools/read-tool-result.ts) 支持分页、行切片、正则筛选和关键词搜索。
 - 迁移 `0005_artifact_run_links` 为每个去重句柄记录全部来源运行。读取、预览、检索与固定仅覆盖[当前分支及各级祖先分叉前的记录](../../src/main/data/sessions/branch-history.ts)。迁移通过 `tool_ledger.result_handle` 和 `artifact_handles.run_id` 恢复来源，无法确认来源的旧产物仅在 `main` 上可见。结算前写入的新产物关联当前运行，无活动运行时仅在写入它的分支上可见。
 
 ## MVCC 时钟与会话租约
@@ -52,14 +52,14 @@
 | --- | --- |
 | `0007_governance_modes_and_grants` | 为会话添加 `sandbox_mode` 和 `approval_mode`，为授权决策添加审批模式和授权 ID，并为 `session_taint` 添加敏感等级、回合和解除标记字段。[`approval_grants`](../../src/main/ai/session/stores/approval-grants-repo.ts) 保存回合、会话、工作区及全局授权，记录匹配条件、过期时间、使用与撤销。匹配条件可携带规范工作目录或 MCP 模式摘要。 |
 | `0008_subagent_runs_and_events` | [`subagent_runs`](../../src/main/ai/session/stores/subagent-runs-repo.ts) 将子代理关联到会话、分支与父运行，跟踪预算、历史引用、上下文模式、结果及工作树状态。`subagent_events` 按运行和序号排列更新，`subagent_steering` 记录待处理、已应用及过期的引导消息。 |
-| `0009_code_mode_store_and_replay` | [`code_mode_store`](../../src/main/ai/session/stores/code-mode-repo.ts) 按会话、分支和键存储 JSON。[存储限制](../../packages/coding-agent/src/ports/code-mode.ts)为单值 64 KiB，每个范围最多 64 个键、合计 512 KiB。`code_mode_replay_logs` 将工具调用、代码哈希、轮次与状态关联到 CAS 日志。 |
+| `0009_code_mode_store_and_replay` | [`code_mode_store`](../../src/main/ai/session/stores/code-mode-repo.ts) 按会话、分支和键存储 JSON。[存储限制](../../packages/plugin-code-mode/src/ports/store.ts)为单值 64 KiB，每个范围最多 64 个键、合计 512 KiB。`code_mode_replay_logs` 将工具调用、代码哈希、轮次与状态关联到 CAS 日志。 |
 | `0010_turbo_approval` | 会话和工作者的审批模式增加 `turbo`，历史授权决策保留原有模式。 |
 | `0011_subagent_notices` | [后台通知](../../src/main/ai/session/stores/subagent-runs-repo.ts)在可直接使用 `SpawnAgent` 或 `WaitAgents` 且没有退出钩子过滤报告时，随新的顶层后台子代理结算持久化。仅向会话、分支、模型配置和策略匹配的父回合投递。在记录模型步骤或成功的直接等待时确认消费。历史运行不回填。 |
 | `0012_subagent_parent_wait` | 运行记录与事件支持独立于审批的 `waiting_parent` 状态。重启恢复会结束被中断的等待，已保存的问答仍可查阅。 |
 | `0013_subagent_workspace_and_task_nodes` | 将 `subagent_runs.isolation_mode` 扩展为支持 `shared-workspace`，为 `subagent_runs` 新增 `task_node_id`，并为 `working_task_nodes` 新增 `role`、`assigned_run_id` 和 `isolation_mode` 以支持[任务图](../../src/main/ai/session/task-graph.ts)编排。新增列前会检查 `PRAGMA table_info`，保证此前创建的数据库可幂等升级。 |
 | `0014_subagent_assignments` | 新增 `subagent_runs.assignment_id`，区分同一运行恢复前后的多次分派。历史记录保留 `NULL`。运行与事件支持 `needs_decision`，非活跃运行中待处理的引导消息会过期。 |
 
-[子代理循环](../../packages/coding-agent/src/agents/orchestration/runner.ts)仅按本次准备的步骤中包含的引导消息 ID 标记已应用。准备期间新到的消息留给后续步骤处理。消息进入模型请求并不保证模型采纳了指令。结算或重新入队时，未应用的引导消息会过期。
+[子代理循环](../../packages/plugin-subagents/src/orchestration/runner.ts)仅按本次准备的步骤中包含的引导消息 ID 标记已应用。准备期间新到的消息留给后续步骤处理。消息进入模型请求并不保证模型采纳了指令。结算或重新入队时，未应用的引导消息会过期。
 
 [`SqliteSessionStore`](../../src/main/ai/session/sqlite-session-store.ts) 先恢复父运行，再处理子代理。处于 `queued`、`running`、`waiting_approval`、`waiting_parent` 或 `wrapping_up` 的子运行变为 `aborted`。恢复时清空它们的待审批 ID，将待处理的引导消息标为过期，并追加审计记录。已保存的事件仍可查阅。结算为 `needs_decision` 的任务需要显式[恢复](tools-skills-mcp.zh-CN.md#子代理编排)。处于 `waiting_merge` 的任务需单独审查。
 

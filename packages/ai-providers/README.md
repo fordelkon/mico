@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Provider protocols](../../docs/architecture/provider-protocols.md) · [Interactive map](../../docs/diagrams/mico-ai-providers.html) · [Stream walkthrough](../../docs/diagrams/mico-provider-stream.html)
 
-[The package root](src/index.ts) exposes `createChatProvider`, `discoverModels` and `testChatProvider`. The [testing subpath](src/faux-provider.ts) supplies scripted providers for offline tests. Adapters handle transport, replay and usage. The [model loop](../agent-core/README.md) owns step ordering and the [coding agent](../coding-agent/README.md) owns tool authorization.
+[The package root](src/index.ts) exposes `createChatProvider`, `discoverModels` and `testChatProvider`. The [testing subpath](src/faux-provider.ts) supplies scripted providers for offline tests. Adapters handle transport, replay and usage. The [model loop](../agent-core/README.md) owns step ordering and the [governance plugin](../plugin-governance/README.md) authorizes tools in the assembled runtime.
 
 ![Discovery and chat use the same registry and return protocol-independent data.](../../docs/diagrams/mico-ai-providers.svg)
 
@@ -26,7 +26,7 @@ for await (const chunk of stream) {
 }
 ```
 
-A stream yields owned [`ProviderStreamPart`](src/contracts.ts) values (`ProviderStreamChunk` from `@mico/protocol` plus `provider-finish`) with zero Vercel `ai` SDK dependency. `thinkingEffort` and `signal` are optional on `provider.stream()`, and adapters expose `getProtocolCapabilities()` and `resetNegotiation()`. Handle `provider-finish` separately from UI chunks. A premature end throws `ProviderError('incomplete_stream')`. A native output limit is a finish with reason `length`. Never dispatch a partial `tool-input-delta`.
+A stream yields owned [`ProviderStreamPart`](src/provider/contracts.ts) values (`ProviderStreamChunk` from `@mico/protocol` plus `provider-finish`) with zero Vercel `ai` SDK dependency. `thinkingEffort` and `signal` are optional on `provider.stream()`, and adapters expose `getProtocolCapabilities()` and `resetNegotiation()`. Handle `provider-finish` separately from UI chunks. A premature end throws `ProviderError('incomplete_stream')`. A native output limit is a finish with reason `length`. Never dispatch a partial `tool-input-delta`.
 
 ## Supported providers
 
@@ -41,6 +41,7 @@ These paths assume an unversioned API root. [URL resolution](src/transport/url.t
 
 ## Where to change behavior
 
+- [Provider contracts](src/provider/contracts.ts) define the request, stream and discovery types shared by adapters, transport, streaming and replay. Adapters and the request negotiator share [thinking defaults](src/provider/thinking-preferences.ts). Imports in this directory stay local or come from `@mico/protocol`.
 - [Registry](src/provider-registry.ts) associates each endpoint, discovery plan, call ID policy and adapter. The [factory](src/create-provider.ts) merges per-model defaults with request overrides and calls [`transformMessages`](src/replay/transform-messages.ts) once per stream.
 - [Reasoning selection](src/reasoning.ts) handles configured effort levels. [Request negotiation](src/transport/request-negotiator.ts) remembers fallback choices after a successful HTTP retry. See [model parameters](../../docs/architecture/provider-protocols.md#model-parameters) and [cache and replay rules](../../docs/architecture/provider-protocols.md#cross-provider-replay-and-prompt-caching).
 - [Tool assembly](src/streaming/tool-calls.ts) emits completed or invalid input. The caller still validates arguments and permissions. [Provider errors](src/transport/provider-error.ts) separate throttling, quota exhaustion and context limits.

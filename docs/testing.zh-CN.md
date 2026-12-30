@@ -53,9 +53,10 @@
 | 需求 | 助手 | 使用范围 |
 | --- | --- | --- |
 | 预设流和错误 | [`createFauxChatProvider`](../packages/ai-providers/src/faux-provider.ts) | 从 `@mico/ai-providers/testing` 导入。 |
-| 编码代理和评测中的隔离会话 | [`createTestHarness`](../packages/coding-agent/src/testing.ts) | 测试入口为 `@mico/coding-agent/testing`，评测包 `@mico/eval` 重导出同一实现。 |
+| 内核与按需加载的插件 | [`createKernelTestHarness`](../packages/coding-agent/src/testing.ts) | 从 `@mico/coding-agent/testing` 导入。通过 `createSession` 测试所选插件。 |
+| 组装运行时与评测 | [`createTestHarness`](../packages/agent-runtime/src/testing.ts) | 从 `@mico/agent-runtime/testing` 导入。`@mico/eval` 也导出此助手。它调用 `createAgentSession`。 |
 
-两个临时工作区助手均使用 `createAgentSession`，默认采用最小工具和提示词配置，自动批准请求并关闭指导及技能发现。测试权限或发现行为时，覆盖相关默认值。即使失败也要等待 `cleanup()` 完成。
+这两个助手均在临时工作区使用脚本化模型，默认自动批准请求。测试拒绝场景时，内核助手传入 `policy: 'deny-all'`，运行时助手传入 `policy: { approval: 'deny-all' }`。即使测试失败，也要等待 `cleanup()` 完成。
 
 ## 选择归属边界
 
@@ -63,7 +64,7 @@
 - 端到端测试负责关键用户旅程与跨进程集成，只替换外部边界。参见[端到端指南](../tests/e2e/README.zh-CN.md)。
 - 迭代期间可以运行聚焦检查，交付前仍需执行项目要求的检查。命令和 CI 路由由脚本与工作流定义。
 
-区分运行时、存储和评测的验证目标。[RunCode 测试](../packages/coding-agent/src/tools/code-mode/run-code-tool.test.ts)验证审批重放、嵌套调用和存储提交。[编排测试](../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)及[预算测试](../packages/coding-agent/src/agents/orchestration/budget-and-compaction.test.ts)验证委派、收尾和等待。跨重启断言归属 [SQLite 存储测试](../src/main/ai/session/stores/)。[代码模式评测](../packages/eval/src/code-mode.test.ts)与[多代理评测](../packages/eval/src/multi-agent.test.ts)覆盖组合场景。
+区分运行时、存储和评测的验证目标。[RunCode 测试](../packages/agent-runtime/tests/tools/code-mode/run-code-tool.test.ts)验证审批重放、嵌套调用和存储提交。[编排测试](../packages/agent-runtime/tests/agents/orchestration/orchestration.test.ts)及[预算测试](../packages/agent-runtime/tests/agents/orchestration/budget-and-compaction.test.ts)验证委派、收尾和等待。跨重启断言归属 [SQLite 存储测试](../src/main/ai/session/stores/)。[代码模式评测](../packages/eval/src/code-mode.test.ts)与[多代理评测](../packages/eval/src/multi-agent.test.ts)覆盖组合场景。
 
 ### 哪一层能发现回归
 
@@ -71,7 +72,7 @@
 | --- | --- | --- |
 | 静态检查 | 非法导入、禁用测试、测试写法不符合约束 | [Lint 规则](../tools/oxlint/anti-slop)和架构检查。额外照抄名称清单收益很小。 |
 | 有界协议模型 | 特定交错让两个持有者同时生效、结果丢失或等待者无法退出 | [TLA+ 模型](architecture/evaluation-and-verification.zh-CN.md#形式化验证tla)写清边界与公平性假设。可在临时副本中故意破坏一次转移，检查相应性质能否捕获反例。 |
-| 模块或组件 | 分类、排序、焦点或键盘交互错误 | [工具注册表测试](../packages/coding-agent/src/tools/registry.test.ts)用一次调用同时检查结果和轨迹。[NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx)负责步进、上下限、长按和重置。渲染层直接转导出不会增加新行为。 |
+| 模块或组件 | 分类、排序、焦点或键盘交互错误 | [工具注册表测试](../packages/plugin-governance/src/tools/registry.test.ts)用一次调用同时检查结果和轨迹。[NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx)负责步进、上下限、长按和重置。渲染层直接转导出不会增加新行为。 |
 | 存储或进程集成 | 协议正确，但 SQL 条件、事务边界或传输事件出错 | 分开保留[租约代次](../src/main/data/mvcc.test.ts)和[检查点准入与回放](../src/main/ai/session/sqlite-session-store.test.ts)验证。通过[真实 stdio](../src/main/ai/mcp/servers.test.ts)检查工具目录失效。 |
 | 桌面用户流程 | 功能跨 IPC、窗口归属或重启后失效 | [Electron 场景](../tests/e2e/README.zh-CN.md)检查用户能看到的结果。[设置行点击区域](../src/renderer/components/settings/settings-controls.test.tsx)等局部交互仍由渲染层负责。 |
 | 评测 | 工具规模增大后漏检，或代理在多步任务中选错操作 | 确定性场景使用[离线探针](architecture/evaluation-and-verification.zh-CN.md#离线上下文评测)。真实模型选择需单独运行付费评测。 |
@@ -103,7 +104,7 @@
 | 确定性等待 | `anti-slop/no-sleep-in-tests` 检查睡眠助手、成员计时器和 `waitFor` 超时。 |
 | Vitest 规范 | `vitest/no-focused-tests`、`no-disabled-tests`、`no-identical-title`、`no-commented-out-tests`、`expect-expect`、`no-conditional-expect`、`no-test-prefixes`、`valid-title`。 |
 
-[静态规则](../tools/oxlint/anti-slop)检查语法。评审需判断测试价值、替身可信度、计时器覆盖和桩类型。共享助手和对应的[工具](../packages/coding-agent/src/tools/test-helpers.ts)、[运行时](../packages/coding-agent/src/runtime/test-helpers.ts)或[供应商测试](../packages/ai-providers/src/__tests__/test-helpers.ts)放在一起，避免按调用方添加开关。
+[静态规则](../tools/oxlint/anti-slop)检查语法。评审需判断测试价值、替身可信度、计时器覆盖和桩类型。共享助手和对应的[工具](../packages/agent-runtime/tests/tools/test-helpers.ts)、[运行时](../packages/agent-runtime/src/runtime/test-helpers.ts)或[供应商测试](../packages/ai-providers/src/__tests__/test-helpers.ts)放在一起，避免按调用方添加开关。
 
 ## 记忆检索基准
 
@@ -111,21 +112,27 @@
 
 ## 覆盖率门禁
 
-[根脚本](../package.json)通过 `pnpm test:coverage` 在本地生成**七份覆盖率报告**。先运行应用报告，再依次运行六个包的独立报告，工作区并发数为一。触发覆盖率检查时，[CI 矩阵](../.github/workflows/ci.yml)并行运行**五个任务**。协议和评测代码计入 CI 的应用报告，两者的独立报告在本地运行。
+[根脚本](../package.json)通过 `pnpm test:coverage` 先运行应用覆盖率检查，再依次运行十二个工作区包的独立检查，工作区并发数为一。[CI 矩阵](../.github/workflows/ci.yml)并行运行五个任务。协议、组装运行时、五个插件和评测在 CI 中随应用检查，本地还可单独运行。
 
 | 报告与配置 | 命令 | CI 任务 |
 | --- | --- | --- |
 | [应用](../vitest.config.mts) | `pnpm test:coverage:app` | `app` |
 | [模型循环](../packages/agent-core/vitest.config.ts) | `pnpm --filter @mico/agent-core test:coverage` | `agent-core` |
-| [编码代理](../packages/coding-agent/vitest.config.ts) | `pnpm --filter @mico/coding-agent test:coverage` | `coding-agent` |
+| [智能体内核](../packages/coding-agent/vitest.config.ts) | `pnpm --filter @mico/coding-agent test:coverage` | `coding-agent` |
+| [组装运行时](../packages/agent-runtime/vitest.config.ts) | `pnpm --filter @mico/agent-runtime test:coverage` | 无独立任务 |
+| [治理](../packages/plugin-governance/vitest.config.ts) | `pnpm --filter @mico/plugin-governance test:coverage` | 无独立任务 |
+| [代码模式](../packages/plugin-code-mode/vitest.config.ts) | `pnpm --filter @mico/plugin-code-mode test:coverage` | 无独立任务 |
+| [上下文](../packages/plugin-context/vitest.config.ts) | `pnpm --filter @mico/plugin-context test:coverage` | 无独立任务 |
+| [知识](../packages/plugin-knowledge/vitest.config.ts) | `pnpm --filter @mico/plugin-knowledge test:coverage` | 无独立任务 |
+| [子代理](../packages/plugin-subagents/vitest.config.ts) | `pnpm --filter @mico/plugin-subagents test:coverage` | 无独立任务 |
 | [UI](../packages/ui/vitest.config.ts) | `pnpm --filter @mico/ui test:coverage` | `ui` |
 | [供应商](../packages/ai-providers/vitest.config.ts) | `pnpm --filter @mico/ai-providers test:coverage` | `providers` |
 | [协议](../packages/protocol/vitest.config.ts) | `pnpm --filter @mico/protocol test:coverage` | 无独立任务 |
 | [评测](../packages/eval/vitest.config.ts) | `pnpm --filter @mico/eval test:coverage` | 无独立任务 |
 
-根报告包含主进程、渲染层、共享代码、协议、模型循环、编码代理和评测源码。主进程测试项目还运行预加载和脚本测试，这两类源码不在根覆盖率统计范围内。`pnpm test` 先运行根测试项目，再运行 UI 和供应商单元测试。CI 的 UI 任务还在 Chromium 中运行 `pnpm --filter @mico/ui test:browser`。
+根报告包含主进程、渲染层、共享代码、协议、模型循环、内核、运行时、五个插件和评测源码。主进程测试项目还运行预加载和脚本测试，这两类源码不在根覆盖率统计范围内。`pnpm test` 先运行根测试项目，再运行 UI 和供应商单元测试。CI 的 UI 任务还在 Chromium 中运行 `pnpm --filter @mico/ui test:browser`。
 
-在仓库根目录和各包目录内分别查看 `coverage/index.html` 与 `coverage/coverage-summary.json`。报告范围有重叠，应独立解读。CI 上传成功任务的报告。根配置与四个独立运行 CI 的包分别设置语句、分支、函数和行覆盖率阈值。协议和评测没有独立阈值。保留未测试文件的统计，通过行为测试逐步提高较低的基线。
+各报告的统计范围有重叠，需分别解读。根项目和配置了 HTML 与 JSON 摘要的包在各自目录生成 `coverage/index.html` 和 `coverage/coverage-summary.json`。CI 上传成功任务的报告。根项目、单独运行 CI 的四个包和 `@mico/agent-runtime` 分别设置语句、分支、函数和行覆盖率阈值。协议、评测和五个插件未设置独立阈值。保留未测试文件的统计，通过行为测试逐步提高较低的基线。
 
 ## 验证变更后的契约
 

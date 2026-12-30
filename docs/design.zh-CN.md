@@ -51,6 +51,8 @@
 
 在 `src/main/ai/` 内，仅 `session` 组合其他领域模块。跨模块调用者使用 `@main/ai/{session,models,workspace,memory,mcp}` 公共入口。各入口见[模块地图](../src/main/ai/README.zh-CN.md)，生命周期与 IPC 见[桌面宿主](architecture/desktop-host.zh-CN.md)。
 
+工作区、记忆、MCP、桌面工具和 IPC 处理程序直接从所属包引入能力。会话模块使用 `@mico/agent-runtime` 组装运行时，模型模块使用其中的模型选择契约。包内的[执行原语](../packages/agent-core/src/execution/)、[Code Mode 契约](../packages/plugin-code-mode/src/ports/)和[跨插件组装模块](../packages/agent-runtime/src/bridges/)均保持独立，避免反向依赖调用方。
+
 ## 评审接口
 
 - 比较内部重构和业务变更分别影响哪些调用者。若实现细节迫使调用者修改，考虑缩小接口或重新确定行为归属。

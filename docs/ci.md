@@ -12,7 +12,7 @@
 
 [Workspace setup](../.github/actions/setup-workspace/action.yml) installs pnpm, selects Node from [`.nvmrc`](../.nvmrc) and runs `pnpm install --frozen-lockfile`. Jobs launching or packaging Electron set `electron: 'true'` to cache and check the runtime binary. [`build:bundle`](../package.json) bundles the app without type-checking it. CI runs type checking as a separate job.
 
-[Electron build configuration](../electron.vite.config.ts) declares a separate [Code Mode worker](../packages/coding-agent/src/governance/sandbox/code-mode/worker-entry.ts) alongside the main process. Keep the external QuickJS runtime available when packaging. The Grep smoke scenario does not exercise this worker.
+[Electron build configuration](../electron.vite.config.ts) declares a separate [Code Mode worker](../packages/plugin-code-mode/src/sandbox/worker-entry.ts) alongside the main process. Keep the external QuickJS runtime available when packaging. The Grep smoke scenario does not exercise this worker.
 
 Keep reusable CI read-only so Release can call it with the same permissions. Put jobs that need elevated permissions or privileged triggers in a separate workflow. CI cancels superseded runs on the same PR or on `main`. Release serializes runs per tag without cancelling a run in progress.
 
@@ -37,7 +37,7 @@ Require the **CI** aggregate job in branch protection and merge queue rules. It 
 
 - **Workflow checks** verifies the pinned `actionlint` archive checksum before checking workflows. **Dependency review** fails at high severity. [Dependabot](../.github/dependabot.yml) checks npm and GitHub Actions weekly with a three-day npm cooldown.
 - **Lint & format** runs `pnpm format:check` and `pnpm test:lint`. **Typecheck** runs `pnpm typecheck`.
-- **Tests** runs five coverage jobs for app, agent-core, coding-agent, UI and providers. [Root Vitest](../vitest.config.mts) includes protocol and eval in the app run. Local `pnpm test:coverage` also generates individual reports for those two packages. See [coverage scopes](testing.md#coverage-gate). The UI job also runs Chromium against Storybook.
+- **Tests** runs five parallel coverage jobs for the app, agent-core, coding-agent, UI and providers. The [root Vitest configuration](../vitest.config.mts) includes protocol, core, kernel, runtime, all five plugins and eval in the app report. Local `pnpm test:coverage` runs each workspace package separately after the app. See [coverage scopes](testing.md#coverage-gate). The UI job also runs Chromium against Storybook.
 - **Formal & offline evals** runs `harness-lint`. For code changes it also runs [TLA+ verification](architecture/evaluation-and-verification.md#formal-verification-tla), `subsystem-offline` and `negative-control`. A failed subsystem probe leaves the other probes and negative controls running. Check `eval-out/subsystem-offline.json` for each status and the metrics from completed probes, including grader calibration, session history and Code Mode replay. The [summary](../scripts/eval/subsystem-offline.mjs) distinguishes `FAIL` from `NOT_RUN`. Either blocks CI. The CLI and CI also require a nonempty selection and exactly one passing negative control per selected scenario in `eval-out/negative-control.json`.
 - **E2E** bundles and runs `pnpm test:e2e --project=electron` on `windows-latest` and `macos-latest` when code checks are enabled and E2E is not skipped. CI retains coverage reports, available eval reports and UI or Electron failure evidence for seven days.
 

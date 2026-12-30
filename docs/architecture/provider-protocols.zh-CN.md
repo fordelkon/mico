@@ -2,7 +2,7 @@
 
 [English](provider-protocols.md) · [架构总览](README.zh-CN.md) · [Provider 包文档](../../packages/ai-providers/README.zh-CN.md) · [ADR-004](../adr/004-provider-normalization.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html)
 
-`@mico/ai-providers` 是[编程代理](layered-harness.zh-CN.md)的传输层。它把 HTTP/SSE/NDJSON 转为 [`ProviderStreamPart`](../../packages/ai-providers/src/contracts.ts)，即界面分片与 `provider-finish` 记录的联合类型。结束记录包含结束原因、可选的续接信息与用量。模型循环负责工具派发，宿主负责策略。
+`@mico/ai-providers` 是[编程代理](layered-harness.zh-CN.md)的传输层。它把 HTTP/SSE/NDJSON 转为 [`ProviderStreamPart`](../../packages/ai-providers/src/provider/contracts.ts)，即界面分片与 `provider-finish` 记录的联合类型。结束记录包含结束原因、可选的续接信息与用量。模型循环负责工具派发，宿主负责策略。
 
 打开 [Provider 架构图](../diagrams/mico-ai-providers.zh-CN.html)可对比模型发现与对话请求流程；查看 [Chat Completions 流图](../diagrams/mico-provider-stream.zh-CN.html)（[SVG](../diagrams/mico-provider-stream.zh-CN.svg)）可了解分片参数如何逐步组装为完整工具调用。
 
@@ -53,7 +53,7 @@
 | [Messages](../../packages/ai-providers/src/adapters/anthropic-compatible.ts) | 有效的思考力度可搭配 `thinkingBudget` 指定 token 预算。开启思考时省略 `temperature`、`top_p`、`top_k`。否则 `temperature` 优先于 `top_p`。 |
 | [Ollama](../../packages/ai-providers/src/adapters/ollama.ts) | `contextWindow` 与 `maxTokens` 分别对应 `options.num_ctx` 和 `options.num_predict`。采样、惩罚、随机种子和停止序列也写入 `options`。 |
 
-[`ThinkingSelection`](../../packages/ai-providers/src/contracts.ts) 支持 `default`、`none`、`auto` 以及从 `minimal` 到 `max` 的显式思考力度。具体可用选项取决于模型。[推理设置](../../packages/ai-providers/src/reasoning.ts)规整已配置的等级，将显式力度映射至最近的允许等级，距离相同时取较高者。`parameters.reasoningEnabled: false` 使推理能力查询返回空值，并向适配器传递 `default`。在支持该选项的 Anthropic 端点上，显式 `none` 请求禁用思考。
+[`ThinkingSelection`](../../packages/ai-providers/src/provider/contracts.ts) 支持 `default`、`none`、`auto` 以及从 `minimal` 到 `max` 的显式思考力度。具体可用选项取决于模型。[推理设置](../../packages/ai-providers/src/reasoning.ts)规整已配置的等级，将显式力度映射至最近的允许等级，距离相同时取较高者。`parameters.reasoningEnabled: false` 使推理能力查询返回空值，并向适配器传递 `default`。在支持该选项的 Anthropic 端点上，显式 `none` 请求禁用思考。
 
 在应用中可将 LM Studio 作为自定义 `openai-compatible` Provider 接入，直接填写其 OpenAI 兼容服务端点即可。
 
@@ -229,7 +229,7 @@ const readFile: ChatProviderTool = {
 
 OpenAI Responses（带 `max_output_tokens` 的 `response.incomplete`）与 OpenAI-compatible（`finish_reason: 'length'`）都能干净地处理工具调用中途触发的原生输出长度上限：它们会直接放弃未完成的部分工具调用（绝不将其作为可执行调用发射），并发射 `'length'` 类型的 `provider-finish`；当 Responses 放弃部分工具调用时，还会剥离 `continuation`（`responseId`），确保下一回合不会把 `previous_response_id` 链接到未响应的工具调用上（仅在未放弃任何工具调用时保留 `continuation`）。若在没有原生输出长度上限完成信号的情况下发生流提前终止且残留不完整工具调用，流仍会以 `ProviderError`（`kind: 'incomplete_stream'`）失败。调用方应在继续对话前妥善处理这些结果。
 
-收到 `400` 或 `422` 后，[请求协商器](../../packages/ai-providers/src/transport/request-negotiator.ts)先排除明确的上下文溢出，再尝试有限的备选请求。当 Anthropic 兼容端点明确拒绝禁用思考时，协商器可以从 `none` 改试自适应 `low`，再在支持时尝试最小思考预算。一般参数错误不会触发启用思考。对于 `cacheControlTtl` 和 `promptCacheRetention` 等可选特性，协商器优先逐个移除，之后才尝试累积移除。Anthropic 自适应思考使用 `max` 时，可以先尝试 `high` 再切换至 token 预算。HTTP 返回成功后才将协商结果记入当前 provider 实例。该过程发生在消费流之前，与[模型步骤重试](../../packages/agent-core/src/loop/model-step-retry.ts)分开。
+收到 `400` 或 `422` 后，[请求协商器](../../packages/ai-providers/src/transport/request-negotiator.ts)先排除明确的上下文溢出，再尝试有限的备选请求。当 Anthropic 兼容端点明确拒绝禁用思考时，协商器可以从 `none` 改试自适应 `low`，再在支持时尝试最小思考预算。一般参数错误不会触发启用思考。对于 `cacheControlTtl` 和 `promptCacheRetention` 等可选特性，协商器优先逐个移除，之后才尝试累积移除。Anthropic 自适应思考使用 `max` 时，可以先尝试 `high` 再切换至 token 预算。HTTP 返回成功后才将协商结果记入当前 provider 实例。该过程发生在消费流之前，与[模型步骤重试](../../packages/agent-core/src/execution/model-step-retry.ts)分开。
 
 ## Provider 失败分类与完成边界
 

@@ -17,7 +17,7 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 - **Inspect the work behind the answer.** Browse file reads, diffs, search results, and shell output alongside the conversation in expandable tool details. During streaming, expanding a read or reasoning step preserves that view as more steps arrive.
 - **Review actions before they run.** When the selected permission mode requires approval, Mico shows the requested operation so you can allow or deny it. A shield in the sidebar marks conversations and collapsed projects with pending approvals; denying an operation suppresses further prompts for that exact tool and input during the same attempt.
 - **Choose your models.** Connect Ollama, LM Studio, or endpoints using OpenAI Responses, Chat Completions, and Anthropic Messages. Adjust reasoning effort where supported.
-- **Bring project context and skills.** Invoke linted, trust-graded skills with `$` and summarize completed history with `/compact`. Turn on **Settings → Skills → Suggest reusable skills** to review workflows after successful checks. Approved workflows become [manual project skills](packages/coding-agent/src/tools/save-skill.ts).
+- **Bring project context and skills.** Invoke linted, trust-graded skills with `$` and summarize completed history with `/compact`. Turn on **Settings → Skills → Suggest reusable skills** to review workflows after successful checks. Approved workflows become [manual project skills](packages/plugin-knowledge/src/tools/save-skill.ts).
 - **Continue longer conversations.** Type `/context` to inspect the last request's estimated input, available space, and 8-bucket token breakdown locally. Let the agent fold completed sub-investigations with `FoldContext`, search or slice full CAS-backed tool outputs with `ReadToolResult`, or run `/compact` when idle. Open **Runs** to inspect normalized attempts, tool outcomes, checkpoints, corrections, and usage.
 - **Connect MCP tools.** Open **Settings → MCP servers** to discover and select tools from a trusted local program or HTTP service. Check the destination and arguments when prompted. See [setup and limits](docs/architecture/session-runtime.md#mcp).
 - **Reuse saved knowledge.** Ask Mico to remember a preference across projects or a rule for one workspace. Review its source, edit it or forget it in **Settings → Memory**.
@@ -27,13 +27,13 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 ## Architecture maps
 
-Desktop and headless sessions both run [CodingAgent](packages/coding-agent/src/runtime/coding-agent.ts). It checks the input budget, calls the [model loop](packages/agent-core/src/loop/model-loop.ts) and routes eligible operations through the [tool registry](packages/coding-agent/src/tools/registry.ts). The host supplies storage and approval policy.
+The desktop host and the headless `createAgentSession` factory share [CodingAgent](packages/agent-runtime/src/runtime/coding-agent.ts) from [`@mico/agent-runtime`](packages/agent-runtime/README.md). It checks the input budget and calls the [model loop](packages/agent-core/src/loop/model-loop.ts). The [tool registry](packages/plugin-governance/src/tools/registry.ts) checks permissions and dispatches calls. To select individual plugins, use `createSession` from the [kernel](packages/coding-agent/README.md).
 
 | Entry point | Path to the runtime | History and consent |
 | --- | --- | --- |
 | Desktop | React → [renderer API](src/renderer/api/) → isolated preload → [main IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | Separate SQLite databases hold sessions, memory, catalogs and provider settings. The owning window handles interactive approval. An unknown tool outcome blocks retry of that turn. |
-| Headless | [createAgentSession](packages/coding-agent/README.md#entry-points) → [AgentSession](packages/coding-agent/src/runtime/agent-session.ts) | An in-memory tree supports optional JSONL persistence. The default session uses minimal tools and denies requests for approval. |
-| Tests | [@mico/eval](packages/eval/README.md) supplies `createTestHarness` → same session factory | A temporary workspace and scripted provider isolate the test. This helper defaults to automatic approval. |
+| Headless | [createAgentSession](packages/agent-runtime/README.md#entry-points) → [AgentSession](packages/agent-runtime/src/runtime/agent-session.ts) | An in-memory tree supports optional JSONL persistence. The default session uses minimal tools and denies requests for approval. |
+| Tests | [createTestHarness](packages/agent-runtime/src/testing.ts) → same session factory. The [eval package](packages/eval/README.md) re-exports this helper. | A temporary workspace and scripted provider isolate the test. This helper defaults to automatic approval. |
 
 **Trace a request.** The transport subscribes before sending. Main checks the sender and input. Text can appear while the model step is in progress. The host records final tool results before publishing them. MCP lookup reads a local catalog. Calling the server requires authorization and catalog checks.
 
@@ -48,11 +48,11 @@ Start with the SVG previews on GitHub. For interactive diagrams, open the HTML f
 | What is outside Mico and where are the trust boundaries? | [System context](docs/diagrams/mico-system-context.html) · [SVG](docs/diagrams/mico-system-context.svg) | [System context source](docs/diagrams/specs/mico-system-context.json) |
 | What is durable before display and how does recovery stop unsafe retries? | [Durable turn and recovery](docs/diagrams/mico-durability-recovery.html) · [SVG](docs/diagrams/mico-durability-recovery.svg) | [Durability source](docs/diagrams/specs/mico-durability-recovery.json) |
 | How does a chat action reach the desktop host? | [Desktop architecture](docs/diagrams/mico-architecture.html) · [SVG](docs/diagrams/mico-architecture.svg) | [Chat workspace](src/renderer/hooks/chat/use-chat-workspace.ts) → [Preload bridge](src/preload/desktop-api.ts) → [IPC registration](src/main/ipc/register.ts) |
-| Where do desktop and headless agents share execution? | [Coding agent](docs/diagrams/mico-coding-agent.html) · [SVG](docs/diagrams/mico-coding-agent.svg) | [Session host](src/main/ai/session/session-host.ts) · [Model loop](packages/agent-core/src/loop/model-loop.ts) |
-| How do skills, memory and MCP reach a model step? | [Context and approval](docs/diagrams/mico-context-assembly.html) · [SVG](docs/diagrams/mico-context-assembly.svg) | [Context assembly](packages/coding-agent/src/runtime/turn/context.ts) · [MCP host](src/main/ai/mcp/servers.ts) |
+| How do the kernel, plugins and desktop host fit together? | [Coding agent](docs/diagrams/mico-coding-agent.html) · [SVG](docs/diagrams/mico-coding-agent.svg) | [Session host](src/main/ai/session/session-host.ts) · [Tool assembly](packages/agent-runtime/src/runtime/workspace-tools.ts) |
+| How do skills, memory and MCP reach a model step? | [Context and approval](docs/diagrams/mico-context-assembly.html) · [SVG](docs/diagrams/mico-context-assembly.svg) | [Context assembly](packages/agent-runtime/src/runtime/turn/context.ts) · [MCP host](src/main/ai/mcp/servers.ts) |
 | How do four protocols produce the same stream? | [AI providers](docs/diagrams/mico-ai-providers.html) · [SVG](docs/diagrams/mico-ai-providers.svg) | [Protocol registry](packages/ai-providers/src/provider-registry.ts) · [Provider factory](packages/ai-providers/src/create-provider.ts) |
-| When does a reply become visible and when is it saved? | [Desktop turn](docs/diagrams/mico-runtime-workflow.html) · [SVG](docs/diagrams/mico-runtime-workflow.svg) | [Chat transport](src/renderer/services/ai-transport/electron-chat-transport.ts) · [Turn settlement](packages/coding-agent/src/runtime/turn/settlement.ts) |
-| Which tool calls can run or be retried? | [Tool execution and recovery](docs/diagrams/mico-tool-execution.html) · [SVG](docs/diagrams/mico-tool-execution.svg) | [Tool registry](packages/coding-agent/src/tools/registry.ts) · [Run recovery](src/main/ai/session/runs.ts) |
+| When does a reply become visible and when is it saved? | [Desktop turn](docs/diagrams/mico-runtime-workflow.html) · [SVG](docs/diagrams/mico-runtime-workflow.svg) | [Chat transport](src/renderer/services/ai-transport/electron-chat-transport.ts) · [Turn settlement](packages/agent-runtime/src/runtime/turn/settlement.ts) |
+| Which tool calls can run or be retried? | [Tool execution and recovery](docs/diagrams/mico-tool-execution.html) · [SVG](docs/diagrams/mico-tool-execution.svg) | [Tool registry](packages/plugin-governance/src/tools/registry.ts) · [Run recovery](src/main/ai/session/runs.ts) |
 | When do streamed arguments form a tool call? | [Chat Completions stream](docs/diagrams/mico-provider-stream.html) · [SVG](docs/diagrams/mico-provider-stream.svg) | [SSE adapter](packages/ai-providers/src/adapters/openai-compatible.ts) · [Tool call assembler](packages/ai-providers/src/streaming/tool-calls.ts) |
 
 ## How the coding agent works
@@ -75,7 +75,8 @@ Follow a CI investigation from the first message through tool approval, context 
 | Evaluation & TLA+ verification | [Evaluation and verification](docs/architecture/evaluation-and-verification.md) | [评测、形式化验证与基准](docs/architecture/evaluation-and-verification.zh-CN.md) |
 | MCP connections and approval | [MCP guide](docs/architecture/session-runtime.md#mcp) | [MCP 接入与审批](docs/architecture/session-runtime.zh-CN.md#mcp) |
 | Context and approval diagram | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
-| Coding agent package | [Coding agent package](packages/coding-agent/README.md) | [Coding Agent 包指南](packages/coding-agent/README.zh-CN.md) |
+| Agent kernel | [Agent kernel](packages/coding-agent/README.md) | [智能体内核](packages/coding-agent/README.zh-CN.md) |
+| Assembled runtime | [Agent runtime](packages/agent-runtime/README.md) | [智能体运行时](packages/agent-runtime/README.zh-CN.md) |
 | Agent core loop | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
 | AI providers | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
 | Protocol contracts | [Protocol](packages/protocol/README.md) | [共享协议](packages/protocol/README.zh-CN.md) |
@@ -112,7 +113,7 @@ In **Settings → Chat**, choose the model and thinking depth for new conversati
 - **Context → Edit limits** updates the same model entry as Providers. Other chats using that model share the change. **Auto-compaction** can summarize completed turns at 70%, 80% or 90% of the estimated input budget. **Off** keeps the hard input limit and manual `/compact`. The **Compaction model** defaults to the conversation model. Choosing another provider sends it completed history, including tool results, for manual and automatic summaries.
 - **Tools** applies to the next turn in every chat. **Read-only** limits tools to Read, Glob and Grep. **No tools** keeps project instructions, explicit skill context and saved context available while disabling calls. With **Default** tools, use **Skill selection → Manual** to omit the automatic catalog and invoke skills with `$`.
 - **Settings → General → Tool model** controls the model and thinking level for chat titles. The selected model receives the first user message. Chat tool calls stay with the conversation model.
-- **Settings → Permissions** sets containment and approval separately for new chats. The default is **Workspace · Ask**. Adjust either in the composer. **Auto** may use a model to assess requests and incur charges. Review or revoke existing permissions under **Approval grants**.
+- **Settings → Permissions** sets containment and approval separately for new chats. The default is **Workspace · Request**. Adjust either in the composer. **Auto** may use a model to assess requests and incur charges. Review or revoke existing permissions under **Approval grants**.
 - **Settings → Agents → Code checks → Code Mode** controls `RunCode`. With default tool access, choose **Off**, **Hybrid** or **Code-only**. The **Hybrid** default offers code execution alongside individual tools.
 
 Ollama uses its native API. For LM Studio, start its local server and add a Chat Completions-compatible provider. See the [provider guide](packages/ai-providers/README.md#supported-providers) for supported protocols and base URL behavior.
@@ -128,7 +129,7 @@ Model availability, tool calling, and reasoning support depend on the provider a
 | `pnpm typecheck` | Check the application and workspace packages |
 | `pnpm test:lint` | Check lint without modifying files |
 | `pnpm test` | Run application and workspace unit tests |
-| `pnpm test:coverage` | Check coverage for the app and all six packages |
+| `pnpm test:coverage` | Check coverage for the app and all workspace packages |
 | `pnpm verify:tla` | Verify all discovered TLA+ models for retries, queues, compaction, MVCC memory, approvals, and MCP revalidation |
 | `pnpm eval --suite context-offline` | Check context budgets, recall and tool discovery without API credentials |
 | `pnpm eval --suite code-mode-offline` | Check nested calls, approval replay, branch storage and worker interruption offline |

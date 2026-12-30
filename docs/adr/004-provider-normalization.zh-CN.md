@@ -24,4 +24,4 @@ OpenAI Responses、Chat Completions、Anthropic Messages 和 Ollama 在请求格
 
 ## 源码依据
 
-[`createChatProvider`](../../packages/ai-providers/src/create-provider.ts) · [`providerDescriptors`](../../packages/ai-providers/src/provider-registry.ts) · [`ProviderStreamPart`](../../packages/ai-providers/src/contracts.ts) · [`transformMessages`](../../packages/ai-providers/src/replay/transform-messages.ts) · [`request-negotiator.ts`](../../packages/ai-providers/src/transport/request-negotiator.ts) · [`package.json`](../../packages/ai-providers/package.json)
+[`createChatProvider`](../../packages/ai-providers/src/create-provider.ts) · [`providerDescriptors`](../../packages/ai-providers/src/provider-registry.ts) · [`ProviderStreamPart`](../../packages/ai-providers/src/provider/contracts.ts) · [`transformMessages`](../../packages/ai-providers/src/replay/transform-messages.ts) · [`request-negotiator.ts`](../../packages/ai-providers/src/transport/request-negotiator.ts) · [`package.json`](../../packages/ai-providers/package.json)
