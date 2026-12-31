@@ -1313,7 +1313,6 @@ const sessionMigrations: readonly SessionMigration[] = [
         subagent_run_id TEXT NOT NULL REFERENCES subagent_runs(id) ON DELETE CASCADE,
         session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
         text TEXT NOT NULL,
-        disable_tools INTEGER NOT NULL DEFAULT 0 CHECK(disable_tools IN (0, 1)),
         status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'applied', 'expired')),
         created_tx INTEGER NOT NULL,
         applied_tx INTEGER,

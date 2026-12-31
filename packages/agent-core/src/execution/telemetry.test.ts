@@ -205,7 +205,7 @@ describe('zero-ALS telemetry and loop guards', () => {
         maxAttempts: 3,
         retryDelayMs: 100,
         signal: new AbortController().signal,
-        prepareStep: (history) => ({
+        prepareStep: ({ history }) => ({
           messages: [...history],
           toolChoice: 'auto'
         }),

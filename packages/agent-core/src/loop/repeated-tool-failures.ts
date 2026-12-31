@@ -5,6 +5,16 @@ const DEFAULT_WARN_AFTER = 3
 const DEFAULT_SUMMARIZE_AFTER = 5
 const DEFAULT_OSCILLATION_WINDOW_SIZE = 20
 
+const CONSECUTIVE_DISABLE_PROMPT =
+  'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
+const CONSECUTIVE_WARN_PROMPT =
+  'The same tool requests failed repeatedly. Check the errors and try a different approach within the existing permissions, or explain the blocker.'
+
+type ToolFailureObservation =
+  | { readonly kind: 'ok' }
+  | { readonly kind: 'warn'; readonly prompt: string }
+  | { readonly kind: 'disable'; readonly prompt: string }
+
 const TARGET_FIELDS: ReadonlyArray<{ readonly field: string; readonly group: string }> = [
   { field: 'file_path', group: 'path' },
   { field: 'path', group: 'path' },
@@ -115,11 +125,11 @@ class RepeatedToolFailures {
   observe(
     calls: readonly (ToolCall | null)[],
     results: ChatProviderToolResultPart[]
-  ): string | undefined {
+  ): ToolFailureObservation {
     if (!results.length) {
       this.previous = undefined
       this.count = 0
-      return undefined
+      return { kind: 'ok' }
     }
 
     const paired = pairCallsAndResults(calls, results, this.extractTargetKey)
@@ -131,7 +141,17 @@ class RepeatedToolFailures {
       // patterns such as Edit(fail) -> Read(ok) -> Edit(same fail).
       this.previous = undefined
       this.count = 0
-      return this.observeSlidingWindowFailures(paired)
+      const windowObservation = this.observeSlidingWindowFailures(paired)
+      if (!this.toolsAllowed) {
+        return {
+          kind: 'disable',
+          prompt:
+            windowObservation.kind === 'disable'
+              ? windowObservation.prompt
+              : CONSECUTIVE_DISABLE_PROMPT
+        }
+      }
+      return windowObservation
     }
 
     // Call IDs change between retries. Malformed arguments count by tool name,
@@ -140,24 +160,29 @@ class RepeatedToolFailures {
     this.count = signature === this.previous ? this.count + 1 : 1
     this.previous = signature
 
-    const windowPrompt = this.observeSlidingWindowFailures(paired)
+    const windowObservation = this.observeSlidingWindowFailures(paired)
 
     if (this.count >= this.disableAfter) {
-      return 'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
+      return { kind: 'disable', prompt: CONSECUTIVE_DISABLE_PROMPT }
     }
     if (!this.toolsAllowed) {
-      return (
-        windowPrompt ??
-        'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
-      )
+      return {
+        kind: 'disable',
+        prompt:
+          windowObservation.kind === 'disable'
+            ? windowObservation.prompt
+            : CONSECUTIVE_DISABLE_PROMPT
+      }
     }
     if (this.count === this.warnAfter) {
-      return 'The same tool requests failed repeatedly. Check the errors and try a different approach within the existing permissions, or explain the blocker.'
+      return { kind: 'warn', prompt: CONSECUTIVE_WARN_PROMPT }
     }
-    return this.count < this.warnAfter ? windowPrompt : undefined
+    return this.count < this.warnAfter ? windowObservation : { kind: 'ok' }
   }
 
-  private observeSlidingWindowFailures(paired: readonly PairedToolResult[]): string | undefined {
+  private observeSlidingWindowFailures(
+    paired: readonly PairedToolResult[]
+  ): ToolFailureObservation {
     const succeededKeys = new Set<string>()
     const succeededTargets = new Set<string>()
     for (const entry of paired) {
@@ -211,7 +236,10 @@ class RepeatedToolFailures {
         triggeredStopTools.length === 1
           ? `The tool "${triggeredStopTools[0]}" has`
           : `The tools ${formatToolList(triggeredStopTools)} have`
-      return `${subject} failed with identical arguments ${this.disableAfter} times recently. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.`
+      return {
+        kind: 'disable',
+        prompt: `${subject} failed with identical arguments ${this.disableAfter} times recently. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.`
+      }
     }
     if (triggeredWarnTools.length > 0) {
       const subject =
@@ -220,9 +248,12 @@ class RepeatedToolFailures {
           : `The tools ${formatToolList(triggeredWarnTools)} have`
       const pluralCall = triggeredWarnTools.length === 1 ? 'call' : 'calls'
       const pluralTarget = triggeredWarnTools.length === 1 ? 'target' : 'targets'
-      return `${subject} failed with identical arguments ${this.warnAfter} times recently. Stop repeating the same failing ${pluralCall}, re-inspect the ${pluralTarget}, and choose a different approach.`
+      return {
+        kind: 'warn',
+        prompt: `${subject} failed with identical arguments ${this.warnAfter} times recently. Stop repeating the same failing ${pluralCall}, re-inspect the ${pluralTarget}, and choose a different approach.`
+      }
     }
-    return undefined
+    return { kind: 'ok' }
   }
 
   private purgeMatchingFailures(targetExactKey: string, targetKey: string | null): void {
@@ -253,3 +284,4 @@ class ToolLoopError extends Error {
 }
 
 export { RepeatedToolFailures, ToolLoopError, toolRequestKey }
+export type { ToolFailureObservation }

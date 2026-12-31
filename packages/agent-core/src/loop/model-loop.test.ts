@@ -23,9 +23,12 @@ import {
   OutputTokenLimitError,
   runModelLoop,
   StepLimitError,
+  ToolLoopError,
   type AfterStepContext,
   type AgentEvent,
   type AgentStep,
+  type Continuation,
+  type ContinuationSource,
   type ExecutionJournal,
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
@@ -89,9 +92,12 @@ describe('runModelLoop', () => {
         maxAttempts: 1,
         maxSteps: 2,
         registry: { executeBatch: dispatch },
-        onAfterStep: () => ({ action: 'continue', disableTools: true })
+        onAfterStep: () => ({
+          action: 'wrap_up',
+          continuationPrompt: 'Finish the answer without calling tools.'
+        })
       })
-    ).rejects.toThrow(/text-only continuation/i)
+    ).rejects.toThrow(/withdrawn for wrap-up/i)
     expect(dispatch).not.toHaveBeenCalled()
   })
 
@@ -243,7 +249,7 @@ describe('runModelLoop', () => {
           recordToolExecutionSettled: settle
         }
       })
-    ).rejects.toThrow(/repeated tool failures/i)
+    ).rejects.toThrow(/withdrawn for wrap-up/i)
     expect(dispatch).not.toHaveBeenCalled()
     expect(settle).toHaveBeenLastCalledWith(
       expect.objectContaining({
@@ -766,7 +772,7 @@ describe('runModelLoop', () => {
       thinkingEffort: 'medium',
       retryDelayMs: 0,
       signal: new AbortController().signal,
-      prepareStep: (history, toolsAllowed) => ({
+      prepareStep: ({ history, toolsAllowed }) => ({
         messages: [...history],
         tools: toolsAllowed
           ? [{ name: 'Read', description: 'Read file', inputSchema: { type: 'object' } }]
@@ -870,7 +876,7 @@ describe('runModelLoop', () => {
       registry,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      prepareStep: async (history, _toolsAllowed, { step, lastStep }) => {
+      prepareStep: async ({ history, step, lastStep }) => {
         seenLastSteps.push(lastStep?.index)
         if (step === 2) {
           const compacted: ChatProviderMessage[] = [
@@ -905,7 +911,7 @@ describe('runModelLoop', () => {
         fauxResponse('Verified answer.')
       ]
     })
-    const recordedPrompts: Array<{ index: number; text: string }> = []
+    const recordedPrompts: Array<{ index: number; text: string; source?: ContinuationSource }> = []
     const continueEvents: AgentEvent[] = []
     const lifecycleOrder: string[] = []
 
@@ -949,11 +955,14 @@ describe('runModelLoop', () => {
       'agent_end'
     ])
     expect(continueEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 3 })
-    expect(recordedPrompts).toEqual([{ index: 1, text: 'Verify before finishing.' }])
+    expect(recordedPrompts).toEqual([
+      { index: 1, text: 'Verify before finishing.', source: 'hook' }
+    ])
     expect(continueEvents).toContainEqual({
       type: 'continuation_injected',
       step: 1,
-      text: 'Verify before finishing.'
+      text: 'Verify before finishing.',
+      source: 'hook'
     })
 
     const stopProvider = createFauxChatProvider({
@@ -1020,7 +1029,7 @@ describe('runModelLoop', () => {
                 }
               }
             : undefined,
-        prepareStep: async (history, toolsAllowed, { lastStep }) => {
+        prepareStep: async ({ history, toolsAllowed, lastStep }) => {
           if (lastStep !== undefined) {
             seenHistories.push(history)
             seenToolsAllowed.push(toolsAllowed)
@@ -1064,7 +1073,7 @@ describe('runModelLoop', () => {
               }
             }
           : undefined,
-      prepareStep: async (history) => ({ messages: [...history] })
+      prepareStep: async ({ history }) => ({ messages: [...history] })
     })
 
     expect(applyCount).toBe(1)
@@ -1098,7 +1107,7 @@ describe('runModelLoop', () => {
 
     await runModelLoop({
       ...input,
-      prepareStep: (history, toolsAllowed, { step, lastStep }) => {
+      prepareStep: ({ history, toolsAllowed, step, lastStep }) => {
         if (lastStep !== undefined) observed.push({ step, toolsAllowed })
         return { messages: [...history] }
       }
@@ -1120,10 +1129,7 @@ describe('runModelLoop', () => {
         fauxResponse('Finished without onEvent.')
       ]
     })
-    const seenPrepareContexts: Array<{
-      toolsAllowedArg: boolean
-      context: ModelLoopPrepareStepContext
-    }> = []
+    const seenPrepareContexts: ModelLoopPrepareStepContext[] = []
 
     const result = await runModelLoop({
       provider,
@@ -1143,12 +1149,12 @@ describe('runModelLoop', () => {
       },
       thinkingEffort: 'medium',
       signal: new AbortController().signal,
-      prepareStep: (history, toolsAllowed, context) => {
-        seenPrepareContexts.push({ toolsAllowedArg: toolsAllowed, context })
+      prepareStep: (context) => {
+        seenPrepareContexts.push(context)
         return {
           messages: [
             { role: 'system', parts: [{ type: 'text', text: `Step ${context.step}` }] },
-            ...history
+            ...context.history
           ],
           thinkingEffort: context.step === 1 ? 'high' : 'low'
         }
@@ -1158,27 +1164,27 @@ describe('runModelLoop', () => {
     expect(result.steps).toHaveLength(2)
     expect(seenPrepareContexts).toEqual([
       {
-        toolsAllowedArg: true,
-        context: {
-          step: 1,
-          toolsAllowed: true,
-          elapsedMs: expect.any(Number),
-          pausedMs: 0,
-          totalUsage: emptyAggregatedUsage(),
-          toolCallsCount: 0
-        }
+        history: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+        step: 1,
+        toolsAllowed: true,
+        elapsedMs: expect.any(Number),
+        pausedMs: 0,
+        totalUsage: emptyAggregatedUsage(),
+        toolCallsCount: 0
       },
       {
-        toolsAllowedArg: true,
-        context: {
-          step: 2,
-          toolsAllowed: true,
-          lastStep: result.steps[0],
-          elapsedMs: expect.any(Number),
-          pausedMs: 0,
-          totalUsage: expect.objectContaining({ stepsWithUsage: expect.any(Number) }),
-          toolCallsCount: 1
-        }
+        history: [
+          { role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] },
+          result.steps[0].assistant,
+          { role: 'tool', parts: result.steps[0].toolResults }
+        ],
+        step: 2,
+        toolsAllowed: true,
+        lastStep: result.steps[0],
+        elapsedMs: expect.any(Number),
+        pausedMs: 0,
+        totalUsage: expect.objectContaining({ stepsWithUsage: expect.any(Number) }),
+        toolCallsCount: 1
       }
     ])
     expect(provider.getState().requests[0]?.messages[0]).toEqual({
@@ -1234,7 +1240,7 @@ describe('runModelLoop', () => {
         registry: createToolPort((call) =>
           makeToolExecution(call, { output: 'failed', isError: true })
         ),
-        prepareStep: (history) => ({
+        prepareStep: ({ history }) => ({
           messages: [...history],
           tools: [editTool],
           cacheRetention,
@@ -1325,7 +1331,7 @@ describe('runModelLoop', () => {
         onEvent: (event) => {
           if (event.type === 'continuation_injected') continuations.set(event.step, event.text)
         },
-        prepareStep: (history, toolsAllowed) => {
+        prepareStep: ({ history, toolsAllowed }) => {
           observedToolsAllowed.push(toolsAllowed)
           return {
             messages: [...history],
@@ -1375,15 +1381,23 @@ describe('runModelLoop', () => {
       ]
     })
 
-    expect(guard.observe(makePair(1).calls, makePair(1).results)).toBeUndefined()
-    expect(guard.observe(makePair(2).calls, makePair(2).results)).toBeUndefined()
+    expect(guard.observe(makePair(1).calls, makePair(1).results)).toEqual({ kind: 'ok' })
+    expect(guard.observe(makePair(2).calls, makePair(2).results)).toEqual({ kind: 'ok' })
     const warn = guard.observe(makePair(3).calls, makePair(3).results)
-    expect(warn).toContain('The tool "Edit" has failed with identical arguments 3 times recently.')
+    expect(warn).toEqual({
+      kind: 'warn',
+      prompt: expect.stringContaining(
+        'The tool "Edit" has failed with identical arguments 3 times recently.'
+      )
+    })
     expect(guard.toolsAllowed).toBe(true)
 
-    expect(guard.observe(makePair(4).calls, makePair(4).results)).toBeUndefined()
+    expect(guard.observe(makePair(4).calls, makePair(4).results)).toEqual({ kind: 'ok' })
     const stopPrompt = guard.observe(makePair(5).calls, makePair(5).results)
-    expect(stopPrompt).toContain('Tools are disabled')
+    expect(stopPrompt).toEqual({
+      kind: 'disable',
+      prompt: expect.stringContaining('Tools are disabled')
+    })
     expect(guard.toolsAllowed).toBe(false)
 
     // Same-target success clears prior failures for that target without disabling tools.
@@ -1413,10 +1427,10 @@ describe('runModelLoop', () => {
       isError: false
     }
 
-    expect(sameTargetGuard.observe([failA], [failAResult])).toBeUndefined()
-    expect(sameTargetGuard.observe([failA], [failAResult])).toBeUndefined()
-    expect(sameTargetGuard.observe([okA], [okAResult])).toBeUndefined()
-    expect(sameTargetGuard.observe([failA], [failAResult])).toBeUndefined()
+    expect(sameTargetGuard.observe([failA], [failAResult])).toEqual({ kind: 'ok' })
+    expect(sameTargetGuard.observe([failA], [failAResult])).toEqual({ kind: 'ok' })
+    expect(sameTargetGuard.observe([okA], [okAResult])).toEqual({ kind: 'ok' })
+    expect(sameTargetGuard.observe([failA], [failAResult])).toEqual({ kind: 'ok' })
     expect(sameTargetGuard.toolsAllowed).toBe(true)
   })
 
@@ -1438,13 +1452,16 @@ describe('runModelLoop', () => {
 
     for (let round = 0; round < 2; round += 1) {
       for (const call of cycle) {
-        expect(guard.observe([call], [failFor(call)])).toBeUndefined()
+        expect(guard.observe([call], [failFor(call)])).toEqual({ kind: 'ok' })
       }
     }
     const thirdRead = guard.observe([cycle[0]], [failFor(cycle[0])])
-    expect(thirdRead).toContain(
-      'The tool "Read" has failed with identical arguments 3 times recently.'
-    )
+    expect(thirdRead).toEqual({
+      kind: 'warn',
+      prompt: expect.stringContaining(
+        'The tool "Read" has failed with identical arguments 3 times recently.'
+      )
+    })
     expect(guard.toolsAllowed).toBe(true)
 
     // Complete round 3, round 4, and strike 5 of Read (17th failure in window).
@@ -1455,7 +1472,10 @@ describe('runModelLoop', () => {
       guard.observe([call], [failFor(call)])
     }
     const fifthRead = guard.observe([cycle[0]], [failFor(cycle[0])])
-    expect(fifthRead).toContain('Tools are disabled')
+    expect(fifthRead).toEqual({
+      kind: 'disable',
+      prompt: expect.stringContaining('Tools are disabled')
+    })
     expect(guard.toolsAllowed).toBe(false)
   })
 
@@ -1481,12 +1501,15 @@ describe('runModelLoop', () => {
         isError: false
       }
     ]
-    expect(dupGuard.observe(dupCalls, dupResults)).toBeUndefined()
-    expect(dupGuard.observe(dupCalls, dupResults)).toBeUndefined()
+    expect(dupGuard.observe(dupCalls, dupResults)).toEqual({ kind: 'ok' })
+    expect(dupGuard.observe(dupCalls, dupResults)).toEqual({ kind: 'ok' })
     const dupWarn = dupGuard.observe(dupCalls, dupResults)
-    expect(dupWarn).toContain(
-      'The tool "Edit" has failed with identical arguments 3 times recently.'
-    )
+    expect(dupWarn).toEqual({
+      kind: 'warn',
+      prompt: expect.stringContaining(
+        'The tool "Edit" has failed with identical arguments 3 times recently.'
+      )
+    })
 
     const multiGuard = new RepeatedToolFailures()
     const editCall: ToolCall = { toolCallId: 'e', toolName: 'Edit', input: { file_path: 'a.ts' } }
@@ -1518,18 +1541,24 @@ describe('runModelLoop', () => {
       isError: false
     }
 
-    expect(
-      multiGuard.observe([editCall, bashCall, readCall], [errEdit, errBash, okRead])
-    ).toBeUndefined()
-    expect(
-      multiGuard.observe([editCall, bashCall, readCall], [errEdit, errBash, okRead])
-    ).toBeUndefined()
+    expect(multiGuard.observe([editCall, bashCall, readCall], [errEdit, errBash, okRead])).toEqual({
+      kind: 'ok'
+    })
+    expect(multiGuard.observe([editCall, bashCall, readCall], [errEdit, errBash, okRead])).toEqual({
+      kind: 'ok'
+    })
     const dualWarning = multiGuard.observe(
       [editCall, bashCall, readCall],
       [errEdit, errBash, okRead]
     )
-    expect(dualWarning).toContain('"Edit"')
-    expect(dualWarning).toContain('"Bash"')
+    expect(dualWarning).toEqual({
+      kind: 'warn',
+      prompt: expect.stringContaining('"Edit"')
+    })
+    expect(dualWarning).toEqual({
+      kind: 'warn',
+      prompt: expect.stringContaining('"Bash"')
+    })
   })
 
   it('user sets maxSteps when running step hooks, then prepareStep and onAfterStep receive budget, lastStep, and elapsedMs', async () => {
@@ -1559,9 +1588,9 @@ describe('runModelLoop', () => {
             return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
           }
         },
-        prepareStep: (history, _toolsAllowed, context) => {
+        prepareStep: (context) => {
           prepareContexts.push(context)
-          return { messages: [...history] }
+          return { messages: [...context.history] }
         },
         onAfterStep: (_step, { maxSteps, remainingSteps, elapsedMs }) => {
           afterContexts.push({ maxSteps, remainingSteps, elapsedMs })
@@ -1571,6 +1600,7 @@ describe('runModelLoop', () => {
 
       expect(prepareContexts).toEqual([
         {
+          history: [{ role: 'user', parts: [{ type: 'text', text: 'Work within budget.' }] }],
           step: 1,
           toolsAllowed: true,
           maxSteps: 3,
@@ -1581,6 +1611,11 @@ describe('runModelLoop', () => {
           toolCallsCount: 0
         },
         {
+          history: [
+            { role: 'user', parts: [{ type: 'text', text: 'Work within budget.' }] },
+            result.steps[0].assistant,
+            { role: 'tool', parts: result.steps[0].toolResults }
+          ],
           step: 2,
           toolsAllowed: true,
           lastStep: result.steps[0],
@@ -1592,6 +1627,13 @@ describe('runModelLoop', () => {
           toolCallsCount: 1
         },
         {
+          history: [
+            { role: 'user', parts: [{ type: 'text', text: 'Work within budget.' }] },
+            result.steps[0].assistant,
+            { role: 'tool', parts: result.steps[0].toolResults },
+            result.steps[1].assistant,
+            { role: 'tool', parts: result.steps[1].toolResults }
+          ],
           step: 3,
           toolsAllowed: true,
           lastStep: result.steps[1],
@@ -1633,30 +1675,36 @@ describe('runModelLoop', () => {
       input: { file_path: `filler-${index}.ts` }
     })
 
-    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
-    expect(guard.observe([filler(1)], [failResult(filler(1))])).toBeUndefined()
-    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
-    expect(guard.observe([filler(2)], [failResult(filler(2))])).toBeUndefined()
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toEqual({ kind: 'ok' })
+    expect(guard.observe([filler(1)], [failResult(filler(1))])).toEqual({ kind: 'ok' })
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toEqual({ kind: 'ok' })
+    expect(guard.observe([filler(2)], [failResult(filler(2))])).toEqual({ kind: 'ok' })
     const initialWarning = guard.observe([targetCall], [failResult(targetCall)])
-    expect(initialWarning).toContain(
-      'The tool "Edit" has failed with identical arguments 3 times recently.'
-    )
+    expect(initialWarning).toEqual({
+      kind: 'warn',
+      prompt: expect.stringContaining(
+        'The tool "Edit" has failed with identical arguments 3 times recently.'
+      )
+    })
 
     // Push 20 distinct failures to evict all three earlier target entries (both remaining > 0 and remaining === 0).
     for (let index = 3; index <= 22; index += 1) {
       const call = filler(index)
-      expect(guard.observe([call], [failResult(call)])).toBeUndefined()
+      expect(guard.observe([call], [failResult(call)])).toEqual({ kind: 'ok' })
     }
 
     // Re-failing target starts fresh at count 1 and warns again on the 3rd new failure without disabling tools.
-    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
-    expect(guard.observe([filler(23)], [failResult(filler(23))])).toBeUndefined()
-    expect(guard.observe([targetCall], [failResult(targetCall)])).toBeUndefined()
-    expect(guard.observe([filler(24)], [failResult(filler(24))])).toBeUndefined()
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toEqual({ kind: 'ok' })
+    expect(guard.observe([filler(23)], [failResult(filler(23))])).toEqual({ kind: 'ok' })
+    expect(guard.observe([targetCall], [failResult(targetCall)])).toEqual({ kind: 'ok' })
+    expect(guard.observe([filler(24)], [failResult(filler(24))])).toEqual({ kind: 'ok' })
     const warningAfterEviction = guard.observe([targetCall], [failResult(targetCall)])
-    expect(warningAfterEviction).toContain(
-      'The tool "Edit" has failed with identical arguments 3 times recently.'
-    )
+    expect(warningAfterEviction).toEqual({
+      kind: 'warn',
+      prompt: expect.stringContaining(
+        'The tool "Edit" has failed with identical arguments 3 times recently.'
+      )
+    })
     expect(guard.toolsAllowed).toBe(true)
   })
 
@@ -1726,7 +1774,8 @@ describe('runModelLoop', () => {
         ]
       })
       const wrapUpContexts: AfterStepContext[] = []
-      const recordedPrompts: Array<{ index: number; text: string }> = []
+      const recordedPrompts: Array<{ index: number; text: string; source?: ContinuationSource }> =
+        []
       const events: AgentEvent[] = []
       const prepareCalls: ModelLoopPrepareStepContext[] = []
 
@@ -1748,10 +1797,10 @@ describe('runModelLoop', () => {
           recordToolExecutionSettled: () => {},
           recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
         },
-        prepareStep: (history, _toolsAllowed, context) => {
+        prepareStep: (context) => {
           prepareCalls.push(context)
           return {
-            messages: [...history],
+            messages: [...context.history],
             tools: [readTool],
             cacheRetention: 'short'
           }
@@ -1761,7 +1810,8 @@ describe('runModelLoop', () => {
             wrapUpContexts.push(context)
             return {
               action: 'wrap_up',
-              continuationPrompt: '  Summarize findings without calling tools.  '
+              continuationPrompt: '  Summarize findings without calling tools.  ',
+              allowStepOverrun: true
             }
           }
           return undefined
@@ -1784,12 +1834,13 @@ describe('runModelLoop', () => {
         }
       })
       expect(recordedPrompts).toEqual([
-        { index: 2, text: 'Summarize findings without calling tools.' }
+        { index: 2, text: 'Summarize findings without calling tools.', source: 'wrap_up' }
       ])
       expect(events).toContainEqual({
         type: 'continuation_injected',
         step: 2,
-        text: 'Summarize findings without calling tools.'
+        text: 'Summarize findings without calling tools.',
+        source: 'wrap_up'
       })
       expect(prepareCalls[2]).toMatchObject({
         step: 3,
@@ -1811,7 +1862,7 @@ describe('runModelLoop', () => {
     }
   })
 
-  it('user hits maxSteps when wrap_up is blank or exhausted, then StepLimitError throws without phantom prompts', async () => {
+  it('user hits maxSteps when wrap_up is blank or exhausted, then errors throw without phantom prompts', async () => {
     const blankRecorded: Array<{ index: number; text: string }> = []
     const blankEvents: AgentEvent[] = []
     await expect(
@@ -1833,15 +1884,16 @@ describe('runModelLoop', () => {
         onEvent: (event) => blankEvents.push(event),
         onAfterStep: () => ({ action: 'wrap_up', continuationPrompt: '   ' })
       })
-    ).rejects.toBeInstanceOf(StepLimitError)
+    ).rejects.toBeInstanceOf(RangeError)
     expect(blankRecorded).toEqual([])
     expect(blankEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
 
-    // Truncated text at maxSteps exposes pendingContinuation to onAfterStep,
+    // Truncated text at maxSteps exposes pendingContinuations to onAfterStep,
     // and throws StepLimitError without emitting a phantom continuation_injected or journal entry.
-    const truncatedRecorded: Array<{ index: number; text: string }> = []
+    const truncatedRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> =
+      []
     const truncatedEvents: AgentEvent[] = []
-    let seenPendingContinuation: string | undefined
+    let seenPendingContinuations: readonly Continuation[] | undefined
     await expect(
       runModelLoop({
         provider: createFauxChatProvider({
@@ -1859,12 +1911,14 @@ describe('runModelLoop', () => {
         },
         onEvent: (event) => truncatedEvents.push(event),
         onAfterStep: (_step, context) => {
-          seenPendingContinuation = context.pendingContinuation
+          seenPendingContinuations = context.pendingContinuations
           return undefined
         }
       })
     ).rejects.toBeInstanceOf(StepLimitError)
-    expect(seenPendingContinuation).toMatch(/Output token limit hit/i)
+    expect(seenPendingContinuations).toEqual([
+      { source: 'output_recovery', text: expect.stringMatching(/Output token limit hit/i) }
+    ])
     expect(truncatedRecorded).toEqual([])
     expect(truncatedEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
 
@@ -1884,39 +1938,39 @@ describe('runModelLoop', () => {
       })
     ).rejects.toBeInstanceOf(OutputTokenLimitError)
 
-    // Attempting to continue after the single wrap_up step throws StepLimitError with no extra prompt.
-    const wrapRecorded: Array<{ index: number; text: string }> = []
+    // Attempting to continue after the single wrap_up step resolves cleanly as wrapped_up with no extra prompt.
+    const wrapRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
     const continueProvider = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
         fauxResponse('Still not done.')
       ]
     })
-    await expect(
-      runModelLoop({
-        provider: continueProvider,
-        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Keep going.' }] }],
-        registry: createToolPort(),
-        thinkingEffort: 'none',
-        maxSteps: 1,
-        signal: new AbortController().signal,
-        journal: {
-          recordModelStep: () => {},
-          recordToolExecutionStarted: () => {},
-          recordToolExecutionSettled: () => {},
-          recordContinuationPrompt: (entry) => wrapRecorded.push(entry)
-        },
-        onAfterStep: (step) =>
-          step.index === 1
-            ? { action: 'wrap_up', continuationPrompt: 'Wrap up now.' }
-            : { action: 'continue', continuationPrompt: 'Should not be recorded.' }
-      })
-    ).rejects.toBeInstanceOf(StepLimitError)
+    const wrapContinueResult = await runModelLoop({
+      provider: continueProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Keep going.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => wrapRecorded.push(entry)
+      },
+      onAfterStep: (step) =>
+        step.index === 1
+          ? { action: 'wrap_up', continuationPrompt: 'Wrap up now.', allowStepOverrun: true }
+          : { action: 'continue', continuationPrompt: 'Should not be recorded.' }
+    })
+    expect(wrapContinueResult.stopReason).toBe('wrapped_up')
+    expect(wrapContinueResult.text).toBe('Still not done.')
     expect(continueProvider.getState().callCount).toBe(2)
-    expect(wrapRecorded).toEqual([{ index: 1, text: 'Wrap up now.' }])
+    expect(wrapRecorded).toEqual([{ index: 1, text: 'Wrap up now.', source: 'wrap_up' }])
   })
 
-  it('user returns disableTools in getSteering when stepping, then next step disables tools with toolChoice none', async () => {
+  it('user queues steering when onAfterStep triggers wrap_up, then next step applies messages with toolChoice none', async () => {
     const readTool = { name: 'Read', description: 'Read file', inputSchema: { type: 'object' } }
     const provider = createFauxChatProvider({
       responses: [
@@ -1926,44 +1980,185 @@ describe('runModelLoop', () => {
     })
     let steerPending = true
     let applied = 0
+    let steeringPolls = 0
     const prepareToolsAllowed: boolean[] = []
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect then answer.' }] }],
       registry: createToolPort(),
       thinkingEffort: 'none',
+      maxSteps: 1,
       signal: new AbortController().signal,
       getSteering: () => {
+        steeringPolls += 1
         if (!steerPending) return undefined
         return {
-          texts: ['Stop calling tools and answer now.'],
-          disableTools: true,
+          texts: ['Include the exact file path.'],
           apply: () => {
             applied += 1
             steerPending = false
           }
         }
       },
-      prepareStep: (history, toolsAllowed) => {
+      prepareStep: ({ history, toolsAllowed }) => {
         prepareToolsAllowed.push(toolsAllowed)
         return {
           messages: [...history],
           tools: [readTool],
           cacheRetention: 'short'
         }
-      }
+      },
+      onAfterStep: (step) =>
+        step.index === 1
+          ? {
+              action: 'wrap_up',
+              continuationPrompt: 'Stop calling tools and answer now.',
+              allowStepOverrun: true
+            }
+          : undefined
     })
 
+    expect(result.stopReason).toBe('wrapped_up')
     expect(applied).toBe(1)
+    expect(steeringPolls).toBe(1)
     expect(prepareToolsAllowed).toEqual([true, false])
     const secondReq = provider.getState().requests[1]
     expect(secondReq?.tools).toEqual([readTool])
     expect(secondReq?.toolChoice).toBe('none')
-    expect(secondReq?.messages.at(-1)).toEqual({
-      role: 'user',
-      parts: [{ type: 'text', text: 'Stop calling tools and answer now.' }]
+    expect(secondReq?.messages.slice(-2)).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: 'Stop calling tools and answer now.' }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Include the exact file path.' }] }
+    ])
+  })
+
+  it('user finishes text-only at maxSteps when steering is absent or queued, then idle completes or rejects before apply', async () => {
+    let absentPolls = 0
+    const completedResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Finished on the final step.')]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Answer once.' }] }],
+      thinkingEffort: 'none',
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      getSteering: () => {
+        absentPolls += 1
+        return undefined
+      }
     })
+    expect(completedResult.stopReason).toBe('completed')
+    expect(completedResult.text).toBe('Finished on the final step.')
+    expect(absentPolls).toBe(1)
+
+    let queuedPolls = 0
+    let queuedApplies = 0
+    await expect(
+      runModelLoop({
+        provider: createFauxChatProvider({
+          responses: [fauxResponse('Initial reply.')]
+        }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Answer once.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 1,
+        signal: new AbortController().signal,
+        getSteering: () => {
+          queuedPolls += 1
+          return {
+            texts: ['One more check.'],
+            apply: () => {
+              queuedApplies += 1
+            }
+          }
+        }
+      })
+    ).rejects.toBeInstanceOf(StepLimitError)
+    expect(queuedPolls).toBe(1)
+    expect(queuedApplies).toBe(0)
+  })
+
+  it('user returns empty steering snapshots when active or idle, then apply is never called and steering reads once per iteration', async () => {
+    const activeEvents: AgentEvent[] = []
+    let activePolls = 0
+    let activeApplies = 0
+    const activeResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+          fauxResponse('Done.')
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onEvent: (event) => activeEvents.push(event),
+      getSteering: () => {
+        activePolls += 1
+        return {
+          texts: [],
+          apply: () => {
+            activeApplies += 1
+          }
+        }
+      }
+    })
+    expect(activeResult.stopReason).toBe('completed')
+    expect(activePolls).toBe(2)
+    expect(activeApplies).toBe(0)
+    expect(activeEvents.some((event) => event.type === 'steering_applied')).toBe(false)
+
+    let idleAtLimitPolls = 0
+    let idleAtLimitApplies = 0
+    const idleAtLimitResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Done at limit.')]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Answer.' }] }],
+      thinkingEffort: 'none',
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      getSteering: () => {
+        idleAtLimitPolls += 1
+        return {
+          texts: [],
+          apply: () => {
+            idleAtLimitApplies += 1
+          }
+        }
+      }
+    })
+    expect(idleAtLimitResult.stopReason).toBe('completed')
+    expect(idleAtLimitPolls).toBe(1)
+    expect(idleAtLimitApplies).toBe(0)
+
+    let wakePending = true
+    let wakePolls = 0
+    let wakeApplies = 0
+    const wakeResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('First draft.'), fauxResponse('Revised answer.')]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Draft.' }] }],
+      thinkingEffort: 'none',
+      maxSteps: 3,
+      signal: new AbortController().signal,
+      getSteering: () => {
+        wakePolls += 1
+        if (!wakePending) return undefined
+        return {
+          texts: ['Tighten the summary.'],
+          apply: () => {
+            wakeApplies += 1
+            wakePending = false
+          }
+        }
+      }
+    })
+    expect(wakeResult.stopReason).toBe('completed')
+    expect(wakeResult.text).toBe('Revised answer.')
+    expect(wakeApplies).toBe(1)
+    expect(wakePolls).toBe(2)
   })
 
   it('user invokes ref-counted pauseTimer when tools pause with overlaps, then elapsedMs excludes pauses and turn span records pausedMs', async () => {
@@ -2005,8 +2200,8 @@ describe('runModelLoop', () => {
         signal: new AbortController().signal,
         telemetry: collector.context,
         onEvent: (event) => events.push(event),
-        prepareStep: (history, _toolsAllowed, context) => {
-          observedPrepare.push({ elapsedMs: context.elapsedMs, pausedMs: context.pausedMs })
+        prepareStep: ({ history, elapsedMs, pausedMs }) => {
+          observedPrepare.push({ elapsedMs, pausedMs })
           return { messages: [...history] }
         },
         onAfterStep: (_step, { elapsedMs, pausedMs }) => {
@@ -2238,6 +2433,1323 @@ describe('runModelLoop', () => {
     expect(result.text).toBe('recovered')
     expect(result.toolTraces).toHaveLength(6)
     expect(continuations).toEqual([])
+  })
+
+  it('user returns wrap_up when output recovery or failure guard is pending, then wrap_up replaces the loop continuation', async () => {
+    const recoveryProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Cut off', { finishReason: 'length' }),
+        fauxResponse('Wrapped up cleanly.')
+      ]
+    })
+    const recoveryRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const recoveryEvents: AgentEvent[] = []
+    const recoverySeenPending: Array<readonly Continuation[]> = []
+
+    const recoveryResult = await runModelLoop({
+      provider: recoveryProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Explain thoroughly.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => recoveryRecorded.push(entry)
+      },
+      onEvent: (event) => recoveryEvents.push(event),
+      onAfterStep: (step, context) => {
+        recoverySeenPending.push(context.pendingContinuations)
+        if (step.index === 1) {
+          return { action: 'wrap_up', continuationPrompt: '  Wrap up truncated draft.  ' }
+        }
+        return undefined
+      }
+    })
+
+    expect(recoveryResult.text).toBe('Wrapped up cleanly.')
+    expect(recoverySeenPending).toEqual([
+      [
+        {
+          source: 'output_recovery',
+          text: 'Output token limit hit. Resume directly from where you stopped. Do not apologize or recap.'
+        }
+      ],
+      []
+    ])
+    expect(recoveryRecorded).toEqual([
+      { index: 1, text: 'Wrap up truncated draft.', source: 'wrap_up' }
+    ])
+    expect(recoveryEvents.filter((event) => event.type === 'continuation_injected')).toEqual([
+      {
+        type: 'continuation_injected',
+        step: 1,
+        text: 'Wrap up truncated draft.',
+        source: 'wrap_up'
+      }
+    ])
+    expect(recoveryProvider.getState().requests[1]?.messages.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Wrap up truncated draft.' }]
+    })
+
+    // A truncated wrap-up synthesis step settles cleanly as wrapped_up without throwing OutputTokenLimitError.
+    const truncatedWrapResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse('Cut off 1', { finishReason: 'length' }),
+          fauxResponse('Cut off 2', { finishReason: 'length' })
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Still too long.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onAfterStep: (step) =>
+        step.index === 1 ? { action: 'wrap_up', continuationPrompt: 'Wrap up briefly.' } : undefined
+    })
+    expect(truncatedWrapResult.stopReason).toBe('wrapped_up')
+    expect(truncatedWrapResult.text).toBe('Cut off 2')
+    expect(truncatedWrapResult.steps).toHaveLength(2)
+
+    // wrap_up also replaces a pending failure_guard continuation.
+    const guardProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+        fauxResponse('Blocked summary.')
+      ]
+    })
+    const guardRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const guardEvents: AgentEvent[] = []
+    const guardSeenPending: Array<readonly Continuation[]> = []
+
+    const guardResult = await runModelLoop({
+      provider: guardProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read missing file.' }] }],
+      thinkingEffort: 'none',
+      failureGuard: { warnAfter: 2, disableAfter: 4 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => guardRecorded.push(entry)
+      },
+      onEvent: (event) => guardEvents.push(event),
+      onAfterStep: (step, context) => {
+        guardSeenPending.push(context.pendingContinuations)
+        if (step.index === 2) {
+          return { action: 'wrap_up', continuationPrompt: 'Summarize the blocker now.' }
+        }
+        return undefined
+      }
+    })
+
+    expect(guardResult.text).toBe('Blocked summary.')
+    expect(guardSeenPending[0]).toEqual([])
+    expect(guardSeenPending[1]).toEqual([
+      {
+        source: 'failure_guard',
+        text: expect.stringMatching(/^The same tool requests failed repeatedly\./)
+      }
+    ])
+    expect(guardSeenPending[2]).toEqual([])
+    expect(guardRecorded).toEqual([
+      { index: 2, text: 'Summarize the blocker now.', source: 'wrap_up' }
+    ])
+    expect(guardEvents.filter((event) => event.type === 'continuation_injected')).toEqual([
+      {
+        type: 'continuation_injected',
+        step: 2,
+        text: 'Summarize the blocker now.',
+        source: 'wrap_up'
+      }
+    ])
+    expect(guardProvider.getState().requests[2]?.messages.slice(-2)).toEqual([
+      { role: 'tool', parts: guardResult.steps[1]?.toolResults },
+      { role: 'user', parts: [{ type: 'text', text: 'Summarize the blocker now.' }] }
+    ])
+  })
+
+  it('user returns continue when output recovery or failure guard is pending, then hook appends after loop continuation', async () => {
+    const recoveryProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Partial text', { finishReason: 'length' }),
+        fauxResponse('Finished text.')
+      ]
+    })
+    const recoveryRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const recoveryEvents: AgentEvent[] = []
+
+    await runModelLoop({
+      provider: recoveryProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Write notes.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => recoveryRecorded.push(entry)
+      },
+      onEvent: (event) => recoveryEvents.push(event),
+      onAfterStep: (step) =>
+        step.index === 1
+          ? { action: 'continue', continuationPrompt: '  Keep it concise.  ' }
+          : undefined
+    })
+
+    const recoveryText =
+      'Output token limit hit. Resume directly from where you stopped. Do not apologize or recap.'
+    expect(recoveryRecorded).toEqual([
+      { index: 1, text: recoveryText, source: 'output_recovery' },
+      { index: 1, text: 'Keep it concise.', source: 'hook' }
+    ])
+    expect(recoveryEvents.filter((event) => event.type === 'continuation_injected')).toEqual([
+      { type: 'continuation_injected', step: 1, text: recoveryText, source: 'output_recovery' },
+      { type: 'continuation_injected', step: 1, text: 'Keep it concise.', source: 'hook' }
+    ])
+    expect(recoveryProvider.getState().requests[1]?.messages.slice(-2)).toEqual([
+      { role: 'user', parts: [{ type: 'text', text: recoveryText }] },
+      { role: 'user', parts: [{ type: 'text', text: 'Keep it concise.' }] }
+    ])
+
+    const guardProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+        fauxResponse('Done after hint.')
+      ]
+    })
+    const guardRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const guardEvents: AgentEvent[] = []
+    let seenOnWarn: readonly Continuation[] | undefined
+
+    await runModelLoop({
+      provider: guardProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect files.' }] }],
+      thinkingEffort: 'none',
+      failureGuard: { warnAfter: 2, disableAfter: 4 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => guardRecorded.push(entry)
+      },
+      onEvent: (event) => guardEvents.push(event),
+      onAfterStep: (step, context) => {
+        if (step.index === 2) {
+          seenOnWarn = context.pendingContinuations
+          return { action: 'continue', continuationPrompt: 'Check the directory listing first.' }
+        }
+        return undefined
+      }
+    })
+
+    const guardPrompt = seenOnWarn?.[0]?.text ?? ''
+    expect(guardPrompt).toMatch(/^The same tool requests failed repeatedly\./)
+    expect(guardRecorded).toEqual([
+      { index: 2, text: guardPrompt, source: 'failure_guard' },
+      { index: 2, text: 'Check the directory listing first.', source: 'hook' }
+    ])
+    expect(guardEvents.filter((event) => event.type === 'continuation_injected')).toEqual([
+      { type: 'continuation_injected', step: 2, text: guardPrompt, source: 'failure_guard' },
+      {
+        type: 'continuation_injected',
+        step: 2,
+        text: 'Check the directory listing first.',
+        source: 'hook'
+      }
+    ])
+  })
+
+  it('user inspects pendingContinuations when onAfterStep returns undefined, then exposed items equal injected continuations', async () => {
+    const seenRecovery: Continuation[] = []
+    const injectedRecovery: Continuation[] = []
+    await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Halfway', { finishReason: 'length' }), fauxResponse('Complete.')]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Continue cleanly.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onEvent: (event) => {
+        if (event.type === 'continuation_injected' && event.source !== undefined) {
+          injectedRecovery.push({ source: event.source, text: event.text })
+        }
+      },
+      onAfterStep: (_step, context) => {
+        seenRecovery.push(...context.pendingContinuations)
+        return undefined
+      }
+    })
+    expect(seenRecovery).toHaveLength(1)
+    expect(injectedRecovery).toEqual(seenRecovery)
+
+    const seenGuard: Continuation[] = []
+    const injectedGuard: Continuation[] = []
+    await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+          fauxResponse('Reported blocker.')
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Try reading.' }] }],
+      thinkingEffort: 'none',
+      failureGuard: { warnAfter: 2, disableAfter: 4 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      signal: new AbortController().signal,
+      onEvent: (event) => {
+        if (event.type === 'continuation_injected' && event.source !== undefined) {
+          injectedGuard.push({ source: event.source, text: event.text })
+        }
+      },
+      onAfterStep: (_step, context) => {
+        seenGuard.push(...context.pendingContinuations)
+        return undefined
+      }
+    })
+    expect(seenGuard).toHaveLength(1)
+    expect(seenGuard[0]?.source).toBe('failure_guard')
+    expect(injectedGuard).toEqual(seenGuard)
+  })
+
+  it('user returns blank wrap_up below maxSteps when stepping, then RangeError throws immediately without phantom prompts', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Should not run.')
+      ]
+    })
+    const recordedPrompts: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const events: AgentEvent[] = []
+
+    await expect(
+      runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read file.' }] }],
+        registry: createToolPort(),
+        thinkingEffort: 'none',
+        maxSteps: 5,
+        signal: new AbortController().signal,
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
+        },
+        onEvent: (event) => events.push(event),
+        onAfterStep: () => ({ action: 'wrap_up', continuationPrompt: '   ' })
+      })
+    ).rejects.toThrow(RangeError)
+
+    expect(provider.getState().callCount).toBe(1)
+    expect(recordedPrompts).toEqual([])
+    expect(events.some((event) => event.type === 'continuation_injected')).toBe(false)
+
+    // Empty wrap_up on a text-only step also fails fast with RangeError instead of silently completing.
+    await expect(
+      runModelLoop({
+        provider: createFauxChatProvider({
+          responses: [fauxResponse('Draft.')]
+        }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Draft.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 5,
+        signal: new AbortController().signal,
+        onAfterStep: () => ({ action: 'wrap_up', continuationPrompt: '' })
+      })
+    ).rejects.toThrow(RangeError)
+  })
+
+  it('user finishes without getSteering when signal aborts during agent_end, then loop returns completed directly without another iteration', async () => {
+    const controller = new AbortController()
+    const events: AgentEvent[] = []
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('All done.')]
+    })
+
+    const result = await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Finish quickly.' }] }],
+      thinkingEffort: 'none',
+      signal: controller.signal,
+      onEvent: (event) => {
+        events.push(event)
+        if (event.type === 'agent_end') {
+          controller.abort(new Error('late abort'))
+        }
+      }
+    })
+
+    expect(result.stopReason).toBe('completed')
+    expect(result.text).toBe('All done.')
+    expect(provider.getState().callCount).toBe(1)
+    expect(events.at(-1)).toMatchObject({ type: 'agent_end', steps: 1 })
+  })
+
+  it('user pauses timer when step 1 runs tools and onAfterStep, then both pause cycles report step 1', async () => {
+    vi.useFakeTimers()
+    try {
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+          fauxResponse('Final answer.')
+        ]
+      })
+      const events: AgentEvent[] = []
+      const observedPausedMs: number[] = []
+
+      const registry: ToolExecutionPort = {
+        executeBatch: async ({ calls, pauseTimer }) => {
+          const resume = pauseTimer?.('approval')
+          vi.advanceTimersByTime(40)
+          resume?.()
+          return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+        }
+      }
+
+      await runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Check file.' }] }],
+        registry,
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        onEvent: (event) => events.push(event),
+        onAfterStep: (step, context, pauseTimer) => {
+          observedPausedMs.push(context.pausedMs)
+          const resume = pauseTimer(step.index === 1 ? 'parent_reply' : 'post_check')
+          vi.advanceTimersByTime(step.index === 1 ? 60 : 25)
+          resume()
+        }
+      })
+
+      expect(
+        events.filter((event) => event.type === 'loop_paused' || event.type === 'loop_resumed')
+      ).toEqual([
+        { type: 'loop_paused', step: 1, reason: 'approval' },
+        { type: 'loop_resumed', step: 1, reason: 'approval', pausedMs: 40 },
+        { type: 'loop_paused', step: 1, reason: 'parent_reply' },
+        { type: 'loop_resumed', step: 1, reason: 'parent_reply', pausedMs: 60 },
+        { type: 'loop_paused', step: 2, reason: 'post_check' },
+        { type: 'loop_resumed', step: 2, reason: 'post_check', pausedMs: 25 }
+      ])
+      expect(observedPausedMs).toEqual([40, 100])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user encounters unsolicited tool calls when tools are withdrawn, then ToolLoopError throws a unified wrap-up error', async () => {
+    const expectedMessage =
+      'The model requested tools after tool access was withdrawn for wrap-up. No calls were executed.'
+
+    const wrapUpError = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+          fauxResponse([fauxToolCall('Write', { path: 'b.ts' }, 'call-2')])
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Summarize.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onAfterStep: (step) =>
+        step.index === 1
+          ? { action: 'wrap_up', continuationPrompt: 'Summarize without tools.' }
+          : undefined
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(wrapUpError).toBeInstanceOf(ToolLoopError)
+    expect(wrapUpError).toMatchObject({
+      name: 'ToolLoopError',
+      message: expectedMessage
+    })
+    expect(wrapUpError !== undefined && 'reason' in wrapUpError).toBe(false)
+
+    const failureGuardError = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+          fauxResponse([fauxToolCall('Write', { path: 'b.ts' }, 'call-3')])
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read missing.' }] }],
+      failureGuard: { warnAfter: 1, disableAfter: 2 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(failureGuardError).toBeInstanceOf(ToolLoopError)
+    expect(failureGuardError).toMatchObject({
+      name: 'ToolLoopError',
+      message: expectedMessage
+    })
+    expect(failureGuardError !== undefined && 'reason' in failureGuardError).toBe(false)
+  })
+
+  it('user triggers failure_guard and wrap_up when stepping, then wrap_up replaces the prompt while blank wrap_up fails fast', async () => {
+    const overriddenError = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+          fauxResponse([fauxToolCall('Write', { path: 'b.ts' }, 'call-3')])
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+      failureGuard: { warnAfter: 1, disableAfter: 2 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onAfterStep: (step) =>
+        step.index === 2
+          ? { action: 'wrap_up', continuationPrompt: 'Wrap up now without tools.' }
+          : undefined
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(overriddenError).toBeInstanceOf(ToolLoopError)
+    expect(overriddenError).toMatchObject({
+      message:
+        'The model requested tools after tool access was withdrawn for wrap-up. No calls were executed.'
+    })
+
+    const blankWrapUpError = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+          fauxResponse([fauxToolCall('Write', { path: 'b.ts' }, 'call-3')])
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+      failureGuard: { warnAfter: 1, disableAfter: 2 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onAfterStep: (step) =>
+        step.index === 2 ? { action: 'wrap_up', continuationPrompt: '   ' } : undefined
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(blankWrapUpError).toBeInstanceOf(RangeError)
+  })
+
+  it('user configures maxDurationMs when running loop, then invalid limits fail fast, pauses are excluded, and time limits guard wrap_up', async () => {
+    for (const invalid of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(
+        runModelLoop({
+          provider: createFauxChatProvider({ responses: [fauxResponse('Never called.')] }),
+          messages: [{ role: 'user', parts: [{ type: 'text', text: 'Invalid time limit.' }] }],
+          thinkingEffort: 'none',
+          maxDurationMs: invalid,
+          signal: new AbortController().signal
+        })
+      ).rejects.toThrow(RangeError)
+    }
+
+    vi.useFakeTimers()
+    try {
+      // Paused approval time does not count against maxDurationMs.
+      const withinBudgetResult = await runModelLoop({
+        provider: createFauxChatProvider({
+          responses: [
+            fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+            fauxResponse('Finished within active time budget.')
+          ]
+        }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Work with pause.' }] }],
+        thinkingEffort: 'none',
+        maxDurationMs: 100,
+        signal: new AbortController().signal,
+        registry: {
+          executeBatch: async ({ calls, pauseTimer }) => {
+            vi.advanceTimersByTime(60)
+            const resume = pauseTimer?.('approval')
+            vi.advanceTimersByTime(500)
+            resume?.()
+            vi.advanceTimersByTime(20)
+            return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+          }
+        }
+      })
+      expect(withinBudgetResult.stopReason).toBe('completed')
+      expect(withinBudgetResult.text).toBe('Finished within active time budget.')
+
+      // Active time exceeding maxDurationMs (even after excluding pauses) throws StepLimitError('time').
+      const timeCollector = createTelemetryCollector({ traceId: 'trace-loop-time-limit' })
+      const recordedOnTimeLimit: Array<{ index: number; text: string }> = []
+      const timeEvents: AgentEvent[] = []
+      const timeProvider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+          fauxResponse('Should not run.')
+        ]
+      })
+      const timeLimitError = await runModelLoop({
+        provider: timeProvider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Slow active work.' }] }],
+        thinkingEffort: 'none',
+        maxDurationMs: 100,
+        telemetry: timeCollector.context,
+        signal: new AbortController().signal,
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => recordedOnTimeLimit.push(entry)
+        },
+        onEvent: (event) => timeEvents.push(event),
+        registry: {
+          executeBatch: async ({ calls, pauseTimer }) => {
+            vi.advanceTimersByTime(60)
+            const resume = pauseTimer?.('approval')
+            vi.advanceTimersByTime(300)
+            resume?.()
+            vi.advanceTimersByTime(50)
+            return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+          }
+        }
+      }).then(
+        () => undefined,
+        (error: Error) => error
+      )
+      expect(timeLimitError).toBeInstanceOf(StepLimitError)
+      expect(timeLimitError).toMatchObject({
+        name: 'StepLimitError',
+        limit: 'time',
+        message: expect.stringContaining('time limit (100ms)')
+      })
+      expect(timeCollector.snapshot().spans.find((s) => s.kind === 'turn')?.errorKind).toBe(
+        'step_limit'
+      )
+      expect(timeProvider.getState().callCount).toBe(1)
+      expect(recordedOnTimeLimit).toEqual([])
+      expect(timeEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
+
+      // maxDurationMs still guards wrap_up even when allowStepOverrun is true.
+      const wrapRecorded: Array<{ index: number; text: string }> = []
+      const wrapEvents: AgentEvent[] = []
+      const wrapProvider = createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+          fauxResponse('Should not synthesize past time limit.')
+        ]
+      })
+      const wrapTimeError = await runModelLoop({
+        provider: wrapProvider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Overrun guarded by time.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 1,
+        maxDurationMs: 100,
+        signal: new AbortController().signal,
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => wrapRecorded.push(entry)
+        },
+        onEvent: (event) => wrapEvents.push(event),
+        registry: {
+          executeBatch: async ({ calls }) => {
+            vi.advanceTimersByTime(120)
+            return calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
+          }
+        },
+        onAfterStep: (step) =>
+          step.index === 1
+            ? {
+                action: 'wrap_up',
+                continuationPrompt: 'Wrap up now.',
+                allowStepOverrun: true
+              }
+            : undefined
+      }).then(
+        () => undefined,
+        (error: Error) => error
+      )
+      expect(wrapTimeError).toBeInstanceOf(StepLimitError)
+      expect(wrapTimeError).toMatchObject({ name: 'StepLimitError', limit: 'time' })
+      expect(wrapProvider.getState().callCount).toBe(1)
+      expect(wrapRecorded).toEqual([])
+      expect(wrapEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user exceeds step or time budget when running loop, then StepLimitError carries limit kind', async () => {
+    const stepsCollector = createTelemetryCollector({ traceId: 'trace-step-limit' })
+    const stepsError = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')])]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Loop.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      telemetry: stepsCollector.context
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(stepsError).toBeInstanceOf(StepLimitError)
+    expect(stepsError).toMatchObject({ name: 'StepLimitError', limit: 'steps' })
+    expect(stepsCollector.snapshot().spans.find((s) => s.kind === 'turn')?.errorKind).toBe(
+      'step_limit'
+    )
+
+    const timeCollector = createTelemetryCollector({ traceId: 'trace-time-limit' })
+    const timeError = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Never reached.')]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Timed.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      telemetry: timeCollector.context,
+      prepareStep: () => {
+        throw new StepLimitError('The turn reached its time limit.', 'time')
+      }
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(timeError).toBeInstanceOf(StepLimitError)
+    expect(timeError).toMatchObject({ name: 'StepLimitError', limit: 'time' })
+    expect(timeCollector.snapshot().spans.find((s) => s.kind === 'turn')?.errorKind).toBe(
+      'step_limit'
+    )
+
+    // Default 1-arg constructor preserves backwards-compatible 'steps' limit.
+    expect(new StepLimitError('Step limit reached.').limit).toBe('steps')
+  })
+
+  it('user repeats failing calls when hitting thresholds, then RepeatedToolFailures returns structured observations', () => {
+    const guard = new RepeatedToolFailures({ warnAfter: 2, disableAfter: 3 })
+    const call: ToolCall = {
+      toolCallId: 'c1',
+      toolName: 'Read',
+      input: { file_path: 'missing.ts' }
+    }
+    const fail = {
+      type: 'tool-result' as const,
+      toolCallId: 'c1',
+      toolName: 'Read',
+      output: 'ENOENT',
+      isError: true
+    }
+
+    expect(guard.observe([], [])).toEqual({ kind: 'ok' })
+    expect(guard.observe([call], [fail])).toEqual({ kind: 'ok' })
+    expect(guard.observe([call], [fail])).toEqual({
+      kind: 'warn',
+      prompt: expect.stringMatching(/^The same tool requests failed repeatedly\./)
+    })
+    expect(guard.toolsAllowed).toBe(true)
+    expect(guard.observe([call], [fail])).toEqual({
+      kind: 'disable',
+      prompt: expect.stringMatching(
+        /^The same tool requests failed repeatedly\. Tools are disabled/
+      )
+    })
+    expect(guard.toolsAllowed).toBe(false)
+  })
+
+  it('user triggers wrap_up when at or below maxSteps, then allowStepOverrun gates the grace step', async () => {
+    const atLimitProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Final synthesis at limit.')
+      ]
+    })
+    const atLimitResult = await runModelLoop({
+      provider: atLimitProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      onAfterStep: (step) =>
+        step.index === 1
+          ? { action: 'wrap_up', continuationPrompt: 'Summarize now.', allowStepOverrun: true }
+          : undefined
+    })
+    expect(atLimitResult.stopReason).toBe('wrapped_up')
+    expect(atLimitResult.text).toBe('Final synthesis at limit.')
+    expect(atLimitResult.steps).toHaveLength(2)
+
+    // Without allowStepOverrun: true, wrap_up at maxSteps throws StepLimitError with zero phantom continuations.
+    const noOverrunRecorded: Array<{ index: number; text: string }> = []
+    const noOverrunEvents: AgentEvent[] = []
+    const noOverrunProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse('Should not run.')
+      ]
+    })
+    const noOverrunError = await runModelLoop({
+      provider: noOverrunProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => noOverrunRecorded.push(entry)
+      },
+      onEvent: (event) => noOverrunEvents.push(event),
+      onAfterStep: (step) =>
+        step.index === 1 ? { action: 'wrap_up', continuationPrompt: 'Summarize now.' } : undefined
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(noOverrunError).toBeInstanceOf(StepLimitError)
+    expect(noOverrunError).toMatchObject({ limit: 'steps' })
+    expect(noOverrunProvider.getState().callCount).toBe(1)
+    expect(noOverrunRecorded).toEqual([])
+    expect(noOverrunEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
+
+    const belowLimitToolsAllowed: boolean[] = []
+    const belowLimitProvider = createFauxChatProvider({
+      responses: [fauxResponse('Draft'), fauxResponse('Formatted answer.')]
+    })
+    const belowLimitResult = await runModelLoop({
+      provider: belowLimitProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Format.' }] }],
+      thinkingEffort: 'none',
+      maxSteps: 5,
+      signal: new AbortController().signal,
+      prepareStep: ({ history, toolsAllowed }) => {
+        belowLimitToolsAllowed.push(toolsAllowed)
+        return { messages: [...history] }
+      },
+      onAfterStep: (step) =>
+        step.index === 1
+          ? { action: 'wrap_up', continuationPrompt: 'Reformat without tools.' }
+          : undefined
+    })
+    expect(belowLimitResult.stopReason).toBe('wrapped_up')
+    expect(belowLimitResult.text).toBe('Formatted answer.')
+    expect(belowLimitResult.steps).toHaveLength(2)
+    expect(belowLimitToolsAllowed).toEqual([true, false])
+    expect(belowLimitProvider.getState().callCount).toBe(2)
+  })
+
+  it('user settles wrap_up step when onAfterStep runs, then throws propagate while decisions finish wrapped_up without post-wrap-up steering', async () => {
+    const validationError = new Error('Validation failed on wrap-up.')
+    await expect(
+      runModelLoop({
+        provider: createFauxChatProvider({
+          responses: [fauxResponse('Draft'), fauxResponse('Still invalid')]
+        }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Format.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 4,
+        signal: new AbortController().signal,
+        onAfterStep: (step) => {
+          if (step.index === 1) {
+            return { action: 'wrap_up', continuationPrompt: 'Repair format.' }
+          }
+          throw validationError
+        }
+      })
+    ).rejects.toBe(validationError)
+
+    const decisions = [
+      { action: 'stop' } as const,
+      { action: 'continue', continuationPrompt: 'Ignored continue.' } as const,
+      { action: 'wrap_up', continuationPrompt: 'Ignored second wrap-up.' } as const,
+      undefined
+    ]
+    for (const secondDecision of decisions) {
+      const provider = createFauxChatProvider({
+        responses: [
+          fauxResponse('Draft'),
+          fauxResponse('Final answer.'),
+          fauxResponse('Never called.')
+        ]
+      })
+      const seenSteps: number[] = []
+      const recordedPrompts: Array<{ index: number; text: string; source?: ContinuationSource }> =
+        []
+      let steeringPollsAfterWrapUp = 0
+      let steeringAppliedAfterWrapUp = 0
+      let wrapUpCompleted = false
+
+      const result = await runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Format.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 5,
+        signal: new AbortController().signal,
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
+        },
+        getSteering: () => {
+          if (!wrapUpCompleted) return undefined
+          steeringPollsAfterWrapUp += 1
+          return {
+            texts: ['Late steering after wrap-up.'],
+            apply: () => {
+              steeringAppliedAfterWrapUp += 1
+            }
+          }
+        },
+        onAfterStep: (step) => {
+          seenSteps.push(step.index)
+          if (step.index === 1) {
+            return { action: 'wrap_up', continuationPrompt: 'Wrap up.' }
+          }
+          wrapUpCompleted = true
+          return secondDecision
+        }
+      })
+
+      expect(result.stopReason).toBe('wrapped_up')
+      expect(result.text).toBe('Final answer.')
+      expect(provider.getState().callCount).toBe(2)
+      expect(seenSteps).toEqual([1, 2])
+      expect(recordedPrompts).toEqual([{ index: 1, text: 'Wrap up.', source: 'wrap_up' }])
+      expect(steeringPollsAfterWrapUp).toBe(0)
+      expect(steeringAppliedAfterWrapUp).toBe(0)
+    }
+  })
+
+  it('user gets truncated output when running wrap_up, then loop calls onAfterStep and resolves wrapped_up without recovery', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('Initial truncated draft', { finishReason: 'length' }),
+        fauxResponse('Truncated final summary', { finishReason: 'length' }),
+        fauxResponse('Never called.')
+      ]
+    })
+    const seenPending: Array<readonly Continuation[]> = []
+    const recordedPrompts: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const events: AgentEvent[] = []
+
+    const result = await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Summarize.' }] }],
+      thinkingEffort: 'none',
+      maxSteps: 1,
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
+      },
+      onEvent: (event) => events.push(event),
+      onAfterStep: (step, context) => {
+        seenPending.push(context.pendingContinuations)
+        return step.index === 1
+          ? {
+              action: 'wrap_up',
+              continuationPrompt: 'Wrap up concisely.',
+              allowStepOverrun: true
+            }
+          : undefined
+      }
+    })
+
+    expect(result.stopReason).toBe('wrapped_up')
+    expect(result.text).toBe('Truncated final summary')
+    expect(provider.getState().callCount).toBe(2)
+    expect(seenPending).toEqual([
+      [{ source: 'output_recovery', text: expect.stringMatching(/Output token limit hit/i) }],
+      []
+    ])
+    expect(recordedPrompts).toEqual([{ index: 1, text: 'Wrap up concisely.', source: 'wrap_up' }])
+    expect(events.filter((event) => event.type === 'continuation_injected')).toEqual([
+      {
+        type: 'continuation_injected',
+        step: 1,
+        text: 'Wrap up concisely.',
+        source: 'wrap_up'
+      }
+    ])
+  })
+
+  it('user encounters tool calls when running wrap_up, then ToolLoopError throws before onAfterStep', async () => {
+    const afterStepCalls: number[] = []
+    const error = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse('Draft'),
+          fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-wrap')])
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Answer.' }] }],
+      registry: createToolPort(),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onAfterStep: (step) => {
+        afterStepCalls.push(step.index)
+        return step.index === 1
+          ? { action: 'wrap_up', continuationPrompt: 'Answer without tools.' }
+          : undefined
+      }
+    }).then(
+      () => undefined,
+      (err: Error) => err
+    )
+
+    expect(error).toBeInstanceOf(ToolLoopError)
+    expect(error).toMatchObject({
+      message:
+        'The model requested tools after tool access was withdrawn for wrap-up. No calls were executed.'
+    })
+    expect(error !== undefined && 'reason' in error).toBe(false)
+    expect(afterStepCalls).toEqual([1])
+  })
+
+  it('user triggers failure_guard disable when stepping, then loop runs one tool-free wrap-up step within maxSteps', async () => {
+    const afterSteps: number[] = []
+    const toolsAllowedPerStep: boolean[] = []
+    let postWrapUpSteeringPolls = 0
+    let wrapUpDone = false
+    const plainProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+        fauxResponse('Explaining the failure without tools.'),
+        fauxResponse('Never called.')
+      ]
+    })
+    const plainResult = await runModelLoop({
+      provider: plainProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read file.' }] }],
+      failureGuard: { warnAfter: 1, disableAfter: 2 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      prepareStep: ({ history, toolsAllowed }) => {
+        toolsAllowedPerStep.push(toolsAllowed)
+        return { messages: [...history] }
+      },
+      getSteering: () => {
+        if (!wrapUpDone) return undefined
+        postWrapUpSteeringPolls += 1
+        return { texts: ['Late steering after failure wrap-up.'], apply: () => {} }
+      },
+      onAfterStep: (step) => {
+        afterSteps.push(step.index)
+        if (step.index === 3) {
+          wrapUpDone = true
+          return { action: 'continue', continuationPrompt: 'Ignored on wrap-up.' }
+        }
+        return undefined
+      }
+    })
+    expect(plainResult.stopReason).toBe('wrapped_up')
+    expect(plainResult.text).toBe('Explaining the failure without tools.')
+    expect(plainProvider.getState().callCount).toBe(3)
+    expect(toolsAllowedPerStep).toEqual([true, true, false])
+    expect(afterSteps).toEqual([1, 2, 3])
+    expect(postWrapUpSteeringPolls).toBe(0)
+
+    // Hook returning continue on the disabling step appends hook guidance after failure_guard and still wraps up.
+    const continueRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const continueResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+          fauxResponse('Combined wrap-up summary.')
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read file.' }] }],
+      failureGuard: { warnAfter: 1, disableAfter: 2 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => continueRecorded.push(entry)
+      },
+      onAfterStep: (step) =>
+        step.index === 2
+          ? { action: 'continue', continuationPrompt: 'List the failing path explicitly.' }
+          : undefined
+    })
+    expect(continueResult.stopReason).toBe('wrapped_up')
+    expect(continueResult.text).toBe('Combined wrap-up summary.')
+    expect(continueRecorded).toEqual([
+      {
+        index: 1,
+        text: expect.stringMatching(/^The same tool requests failed repeatedly\./),
+        source: 'failure_guard'
+      },
+      {
+        index: 2,
+        text: expect.stringMatching(
+          /^The same tool requests failed repeatedly\. Tools are disabled/
+        ),
+        source: 'failure_guard'
+      },
+      { index: 2, text: 'List the failing path explicitly.', source: 'hook' }
+    ])
+
+    // Disabling at maxSteps without allowStepOverrun: true throws StepLimitError with zero phantom continuations.
+    const limitRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const limitEvents: AgentEvent[] = []
+    const limitProvider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+        fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+        fauxResponse('Should not run.')
+      ]
+    })
+    const limitError = await runModelLoop({
+      provider: limitProvider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read file.' }] }],
+      failureGuard: { warnAfter: 2, disableAfter: 2 },
+      maxSteps: 2,
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => limitRecorded.push(entry)
+      },
+      onEvent: (event) => limitEvents.push(event)
+    }).then(
+      () => undefined,
+      (error: Error) => error
+    )
+    expect(limitError).toBeInstanceOf(StepLimitError)
+    expect(limitError).toMatchObject({ limit: 'steps' })
+    expect(limitProvider.getState().callCount).toBe(2)
+    expect(limitRecorded).toEqual([])
+    expect(limitEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
+  })
+
+  it('user mutates steering texts in prepareStep when steering is pending, then steering_applied emits original texts', async () => {
+    const sharedTexts = ['Focus on tests.']
+    let delivered = false
+    const steeringEvents: Array<readonly string[]> = []
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Initial draft.'), fauxResponse('Revised answer.')]
+    })
+
+    const result = await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Draft.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      getSteering: () => {
+        if (delivered) return undefined
+        return {
+          texts: sharedTexts,
+          apply: () => {
+            delivered = true
+          }
+        }
+      },
+      prepareStep: ({ history, step }) => {
+        if (step === 2) {
+          sharedTexts[0] = 'Mutated in place.'
+          sharedTexts.push('Extra injected text.')
+        }
+        return { messages: [...history] }
+      },
+      onEvent: (event) => {
+        if (event.type === 'steering_applied') steeringEvents.push(event.texts)
+      }
+    })
+
+    expect(result.stopReason).toBe('completed')
+    expect(steeringEvents).toEqual([['Focus on tests.']])
+    expect(provider.getState().requests[1]?.messages.at(-1)).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Focus on tests.' }]
+    })
+  })
+
+  it('user fails to apply steering when committing step 2, then steering_applied and step_start do not fire', async () => {
+    const applyError = new Error('Steering persistence failed.')
+    const events: AgentEvent[] = []
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Draft.'), fauxResponse('Should not run.')]
+    })
+
+    await expect(
+      runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Draft.' }] }],
+        thinkingEffort: 'none',
+        signal: new AbortController().signal,
+        getSteering: () => ({
+          texts: ['Revise draft.'],
+          apply: () => {
+            throw applyError
+          }
+        }),
+        onEvent: (event) => events.push(event)
+      })
+    ).rejects.toBe(applyError)
+
+    expect(events.some((event) => event.type === 'steering_applied')).toBe(false)
+    expect(events.filter((event) => event.type === 'step_start')).toEqual([
+      { type: 'step_start', step: 1 }
+    ])
+    expect(provider.getState().callCount).toBe(1)
+  })
+
+  it('user aborts signal during prepareStep when steering is pending, then steering apply never runs', async () => {
+    const controller = new AbortController()
+    const abortReason = new Error('Cancelled during prepareStep.')
+    const apply = vi.fn<() => void>()
+    const events: AgentEvent[] = []
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Draft.'), fauxResponse('Should not run.')]
+    })
+
+    await expect(
+      runModelLoop({
+        provider,
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Draft.' }] }],
+        thinkingEffort: 'none',
+        signal: controller.signal,
+        getSteering: () => ({
+          texts: ['Revise draft.'],
+          apply
+        }),
+        prepareStep: ({ history, step }) => {
+          if (step === 2) controller.abort(abortReason)
+          return { messages: [...history] }
+        },
+        onEvent: (event) => events.push(event)
+      })
+    ).rejects.toBe(abortReason)
+
+    expect(apply).not.toHaveBeenCalled()
+    expect(events.some((event) => event.type === 'steering_applied')).toBe(false)
+    expect(events.filter((event) => event.type === 'step_start')).toEqual([
+      { type: 'step_start', step: 1 }
+    ])
+    expect(provider.getState().callCount).toBe(1)
+  })
+
+  it('user returns stop from onAfterStep when output limit repeats or failure guard disables, then loop stops without continuations', async () => {
+    const lengthResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse('First partial ', { finishReason: 'length' }),
+          fauxResponse('Second partial.', { finishReason: 'length' })
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Write report.' }] }],
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      onAfterStep: (step) => (step.index === 2 ? { action: 'stop' } : undefined)
+    })
+
+    expect(lengthResult.stopReason).toBe('stopped_by_hook')
+    expect(lengthResult.text).toBe('Second partial.')
+    expect(lengthResult.steps).toHaveLength(2)
+
+    const guardRecorded: Array<{ index: number; text: string; source?: ContinuationSource }> = []
+    const guardEvents: AgentEvent[] = []
+    const seenPendingOnDisable: Continuation[] = []
+    const guardResult = await runModelLoop({
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-1')]),
+          fauxResponse([fauxToolCall('Read', { path: 'missing.ts' }, 'call-2')]),
+          fauxResponse('Should not run.')
+        ]
+      }),
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read missing.' }] }],
+      failureGuard: { warnAfter: 2, disableAfter: 2 },
+      registry: createToolPort((call) =>
+        makeToolExecution(call, { output: 'ENOENT', isError: true })
+      ),
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      journal: {
+        recordModelStep: () => {},
+        recordToolExecutionStarted: () => {},
+        recordToolExecutionSettled: () => {},
+        recordContinuationPrompt: (entry) => guardRecorded.push(entry)
+      },
+      onEvent: (event) => guardEvents.push(event),
+      onAfterStep: (step, context) => {
+        if (step.index === 2) {
+          seenPendingOnDisable.push(...context.pendingContinuations)
+          return { action: 'stop' }
+        }
+        return undefined
+      }
+    })
+
+    expect(guardResult.stopReason).toBe('stopped_by_hook')
+    expect(guardResult.steps).toHaveLength(2)
+    expect(seenPendingOnDisable).toEqual([
+      {
+        source: 'failure_guard',
+        text: expect.stringMatching(
+          /^The same tool requests failed repeatedly\. Tools are disabled/
+        )
+      }
+    ])
+    expect(guardRecorded).toEqual([])
+    expect(guardEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
+    expect(
+      guardResult.messages.some(
+        (message) =>
+          message.role === 'user' &&
+          message.parts.some(
+            (part) => part.type === 'text' && part.text.includes('Tools are disabled')
+          )
+      )
+    ).toBe(false)
   })
 })
 

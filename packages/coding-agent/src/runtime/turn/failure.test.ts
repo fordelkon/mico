@@ -67,12 +67,37 @@ describe('toTurnFailure', () => {
       }
     },
     {
+      label: 'time limit exhaustion',
+      error: () =>
+        new StepLimitError(
+          'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.',
+          'time'
+        ),
+      expected: {
+        code: 'step_limit',
+        message:
+          'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.'
+      }
+    },
+    {
       label: 'repeated tool loop failure',
       error: () =>
         new ToolLoopError('The model kept requesting tools after repeated tool failures.'),
       expected: {
         code: 'provider_error',
         message: 'The model kept requesting tools after repeated tool failures.'
+      }
+    },
+    {
+      label: 'wrap-up tool loop violation',
+      error: () =>
+        new ToolLoopError(
+          'The model requested tools after tool access was withdrawn for wrap-up. No calls were executed.'
+        ),
+      expected: {
+        code: 'provider_error',
+        message:
+          'The model requested tools after tool access was withdrawn for wrap-up. No calls were executed.'
       }
     },
     {
@@ -161,4 +186,8 @@ describe('toTurnFailure', () => {
       expect(toTurnFailure(error())).toEqual(expected)
     }
   )
+
+  it('user constructs StepLimitError when omitting limit, then default remains steps', () => {
+    expect(new StepLimitError('Step limit.').limit).toBe('steps')
+  })
 })

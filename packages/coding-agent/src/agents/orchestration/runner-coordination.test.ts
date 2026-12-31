@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
-import { DEFAULT_SUBAGENT_PROFILES } from '@mico/protocol'
+import { DEFAULT_SUBAGENT_PROFILES, type SubagentStreamEvent } from '@mico/protocol'
 import { afterEach, expect, it } from 'vitest'
 import { estimateInputTokens } from '../../context/context-estimator'
 import { registerTool } from '../../tools/contract'
@@ -213,4 +213,228 @@ it('user leaves a coder question open when edits exist, then the isolated draft 
     await coordinator.drain()
     await worktreePool.cleanupAll()
   }
+})
+
+it.each(['late steering', 'StopAgent wrap_up', 'active time limit'] as const)(
+  'user repairs malformed JSON when %s arrives on step 2, then steering closes early and worker completes cleanly',
+  async (trigger) => {
+    const cwd = await createTemporaryWorkspace('mico-runner-json-repair-guard-')
+    const runStore = new InMemorySubagentRunStore()
+    const profile = DEFAULT_SUBAGENT_PROFILES.explorer
+    const worker = {
+      runId: 'json-repair-guard',
+      sessionId: 'session',
+      workerId: 'worker',
+      delegationDepth: 1
+    }
+    const budget = { maxSteps: 2, maxToolCalls: 2, maxInputTokens: 4_096, timeoutMs: 0 }
+    const timeoutController = new AbortController()
+    const budgetGuard = new SubagentBudgetGuard({
+      config: budget,
+      onTimeout: () => timeoutController.abort()
+    })
+    const modes = { approvalMode: 'ask', sandboxMode: 'read-only' } as const
+    runStore.createRun({
+      ...worker,
+      ...modes,
+      role: profile.id,
+      task: 'Return JSON.',
+      state: 'running',
+      contextMode: 'fresh',
+      isolationMode: 'shared-readonly',
+      budget: budgetGuard.snapshot(),
+      usage: emptySubagentUsage(),
+      createdAt: 1,
+      updatedAt: 1
+    })
+    const workerObservations = new TurnObservations()
+    const childDispatcher = createParallelChildDispatcher({
+      ...worker,
+      ...modes,
+      profile,
+      parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
+      allowedTools: ['Read'],
+      workerObservations,
+      getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
+      observeWorkerTaint: () => {}
+    })
+    const events: SubagentStreamEvent[] = []
+    const steeringQueue: Array<{ id: string; message: string; createdAt: number }> = []
+    let steeringClosedCalls = 0
+    let steeringClosedBeforeStep2 = false
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse('not valid json'),
+        () => {
+          steeringClosedBeforeStep2 = steeringClosedCalls > 0
+          if (trigger === 'late steering') {
+            steeringQueue.push({
+              id: 'late-steer',
+              message: 'Also double check extra files.',
+              createdAt: 2
+            })
+          } else if (trigger === 'StopAgent wrap_up') {
+            budgetGuard.requestExternalWrapUp('Coordinator requested wrap-up.')
+          } else {
+            budgetGuard.markTimeLimitReached()
+          }
+          return fauxResponse('{"ok":true}')
+        }
+      ]
+    })
+
+    const result = await runUnifiedSubagent({
+      ...worker,
+      provider,
+      profile,
+      budget,
+      budgetGuard,
+      runStore,
+      eventSink: {
+        emit(event) {
+          events.push(event)
+        }
+      },
+      childDispatcher,
+      workerObservations,
+      timeoutController,
+      signal: new AbortController().signal,
+      resumed: false,
+      effectiveContextMode: 'fresh',
+      initialMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Return JSON.' }] }],
+      forkPrefix: [],
+      forkPrefixTokens: 0,
+      outputFormat: 'json',
+      requiredMemoryPremises: [],
+      thinkingEffort: 'none',
+      cacheRetention: 'short',
+      sharedPrefixKey: 'prefix',
+      holdOutputForReview: false,
+      onSteeringClosed: () => {
+        steeringClosedCalls += 1
+      },
+      steeringQueue
+    })
+
+    expect(steeringClosedBeforeStep2).toBe(true)
+    expect(result.state).toBe('completed')
+    expect(result.structuredOutput).toEqual({ ok: true })
+    expect(result.wrapUpTriggered).toBe(false)
+    expect(provider.getState().requests).toHaveLength(2)
+    expect(provider.getState().requests[1]?.toolChoice).toBe('none')
+    expect(
+      events.some(
+        (event) =>
+          (event.type === 'event' && event.event.state === 'wrapping_up') ||
+          (event.type === 'run_snapshot' && event.run.state === 'wrapping_up')
+      )
+    ).toBe(false)
+  }
+)
+
+it('user repairs missing premise verdicts when late steering arrives on step 2, then steering closes early and worker completes', async () => {
+  const cwd = await createTemporaryWorkspace('mico-runner-premise-repair-guard-')
+  const runStore = new InMemorySubagentRunStore()
+  const profile = DEFAULT_SUBAGENT_PROFILES.explorer
+  const worker = {
+    runId: 'premise-repair-guard',
+    sessionId: 'session',
+    workerId: 'worker',
+    delegationDepth: 1
+  }
+  const budget = { maxSteps: 2, maxToolCalls: 2, maxInputTokens: 4_096, timeoutMs: 0 }
+  const timeoutController = new AbortController()
+  const budgetGuard = new SubagentBudgetGuard({
+    config: budget,
+    onTimeout: () => timeoutController.abort()
+  })
+  const modes = { approvalMode: 'ask', sandboxMode: 'read-only' } as const
+  runStore.createRun({
+    ...worker,
+    ...modes,
+    role: profile.id,
+    task: 'Verify [memory: project/auth] claim.',
+    state: 'running',
+    contextMode: 'fresh',
+    isolationMode: 'shared-readonly',
+    budget: budgetGuard.snapshot(),
+    usage: emptySubagentUsage(),
+    createdAt: 1,
+    updatedAt: 1
+  })
+  const workerObservations = new TurnObservations()
+  const childDispatcher = createParallelChildDispatcher({
+    ...worker,
+    ...modes,
+    profile,
+    parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
+    allowedTools: ['Read'],
+    workerObservations,
+    getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
+    observeWorkerTaint: () => {}
+  })
+  const events: SubagentStreamEvent[] = []
+  const steeringQueue: Array<{ id: string; message: string; createdAt: number }> = []
+  let steeringClosedCalls = 0
+  let steeringClosedBeforeStep2 = false
+  const provider = createFauxChatProvider({
+    responses: [
+      fauxResponse('Verified auth behavior.'),
+      () => {
+        steeringClosedBeforeStep2 = steeringClosedCalls > 0
+        steeringQueue.push({ id: 'late-steer', message: 'Check more files.', createdAt: 2 })
+        return fauxResponse('Premise Verdicts:\n- [memory: project/auth]: confirmed')
+      }
+    ]
+  })
+
+  const result = await runUnifiedSubagent({
+    ...worker,
+    provider,
+    profile,
+    budget,
+    budgetGuard,
+    runStore,
+    eventSink: {
+      emit(event) {
+        events.push(event)
+      }
+    },
+    childDispatcher,
+    workerObservations,
+    timeoutController,
+    signal: new AbortController().signal,
+    resumed: false,
+    effectiveContextMode: 'fresh',
+    initialMessages: [
+      { role: 'user', parts: [{ type: 'text', text: 'Verify [memory: project/auth] claim.' }] }
+    ],
+    forkPrefix: [],
+    forkPrefixTokens: 0,
+    outputFormat: 'markdown',
+    requiredMemoryPremises: [{ key: 'project/auth', label: '[memory: project/auth]' }],
+    thinkingEffort: 'none',
+    cacheRetention: 'short',
+    sharedPrefixKey: 'prefix',
+    holdOutputForReview: false,
+    onSteeringClosed: () => {
+      steeringClosedCalls += 1
+    },
+    steeringQueue
+  })
+
+  expect(steeringClosedBeforeStep2).toBe(true)
+  expect(result.state).toBe('completed')
+  expect(result.summary).toContain('Verified auth behavior.')
+  expect(result.summary).toContain('[memory: project/auth]: confirmed')
+  expect(result.wrapUpTriggered).toBe(false)
+  expect(provider.getState().requests).toHaveLength(2)
+  expect(provider.getState().requests[1]?.toolChoice).toBe('none')
+  expect(
+    events.some(
+      (event) =>
+        (event.type === 'event' && event.event.state === 'wrapping_up') ||
+        (event.type === 'run_snapshot' && event.run.state === 'wrapping_up')
+    )
+  ).toBe(false)
 })

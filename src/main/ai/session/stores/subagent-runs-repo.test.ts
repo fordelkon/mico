@@ -688,7 +688,6 @@ describe('SubagentRunsRepo', () => {
       id: 'steer-2',
       runId: 'srun-steer',
       message: 'Summarize findings without calling more tools.',
-      disableTools: true,
       createdAt: 10_200
     })
 
@@ -713,7 +712,6 @@ describe('SubagentRunsRepo', () => {
         id: 'steer-2',
         runId: 'srun-steer',
         message: 'Summarize findings without calling more tools.',
-        disableTools: true,
         createdAt: 10_200
       }
     ])

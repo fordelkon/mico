@@ -8,7 +8,8 @@ export {
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
   type PreparedStepInput,
-  type SteeringSnapshot
+  type SteeringSnapshot,
+  type StepLimitKind
 } from './loop/model-loop'
 export { ToolLoopError, toolRequestKey } from './loop/repeated-tool-failures'
 export {
@@ -26,6 +27,8 @@ export {
   type AgentStep,
   type AgentStopReason,
   type AggregatedUsage,
+  type Continuation,
+  type ContinuationSource,
   type ExecutionJournal,
   type FailureGuardOptions,
   type ModelStepAccepted,

@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { StepLimitError } from '@mico/agent-core'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineExtension } from '../extensions/types'
@@ -11,7 +12,11 @@ afterEach(removeTemporaryPaths)
 describe('createAgentSession', () => {
   it.each([
     { work: 7_000, expected: { text: 'Denied.' }, calls: 2 },
-    { work: 10_000, expected: { error: expect.stringContaining('time limit') }, calls: 1 }
+    {
+      work: 10_000,
+      expected: { error: expect.stringContaining('time limit'), limit: 'time' },
+      calls: 1
+    }
   ])(
     'user waits for approval when work takes $work ms, then the model runs $calls times',
     async ({ work, expected, calls }) => {
@@ -51,7 +56,10 @@ describe('createAgentSession', () => {
       try {
         const outcome = await session.prompt('Read note.txt').then(
           (result) => ({ text: result.text }),
-          (error: Error) => ({ error: error.message })
+          (error: Error) =>
+            error instanceof StepLimitError
+              ? { error: error.message, limit: error.limit }
+              : { error: error.message }
         )
         expect(outcome).toEqual(expected)
         expect(requestApproval).toHaveBeenCalledOnce()

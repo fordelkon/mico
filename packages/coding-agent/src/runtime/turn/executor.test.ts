@@ -1,3 +1,4 @@
+import type { ContinuationSource } from '@mico/agent-core'
 import type { ChatProvider, ProviderStreamPart } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { writeFile } from 'node:fs/promises'
@@ -778,7 +779,11 @@ describe('TurnExecutor event delivery', () => {
   })
 
   it('user continues via extension onAfterModelStep when handle supports recordContinuationPrompt, then prompt is persisted', async () => {
-    const continuationRecords: Array<{ index: number; text: string }> = []
+    const continuationRecords: Array<{
+      index: number
+      text: string
+      source?: ContinuationSource
+    }> = []
     let nudged = false
     const extension = defineExtension({
       name: 'continuation-ext',
@@ -811,7 +816,7 @@ describe('TurnExecutor event delivery', () => {
 
     expect(recorded.events.at(-1)).toEqual({ type: 'finish', requestId: 'request-1' })
     expect(continuationRecords).toEqual([
-      { index: 1, text: 'Verify your conclusion before ending.' }
+      { index: 1, text: 'Verify your conclusion before ending.', source: 'hook' }
     ])
   })
 

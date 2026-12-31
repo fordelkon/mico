@@ -201,7 +201,6 @@ type SubagentSteeringRow = {
   subagent_run_id: string
   session_id: string
   text: string
-  disable_tools: number
   created_at: number
 }
 
@@ -1359,18 +1358,10 @@ class SubagentRunsRepo implements SubagentRunStorePort {
 
       db.prepare(
         `INSERT OR IGNORE INTO subagent_steering (
-           id, subagent_run_id, session_id, text, disable_tools,
+           id, subagent_run_id, session_id, text,
            status, created_tx, applied_tx, created_at
-         ) VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, ?)`
-      ).run(
-        entry.id,
-        entry.runId,
-        run.session_id,
-        entry.message,
-        entry.disableTools ? 1 : 0,
-        txId,
-        entry.createdAt
-      )
+         ) VALUES (?, ?, ?, ?, 'pending', ?, NULL, ?)`
+      ).run(entry.id, entry.runId, run.session_id, entry.message, txId, entry.createdAt)
     })
   }
 
@@ -1390,7 +1381,7 @@ class SubagentRunsRepo implements SubagentRunStorePort {
       const selected = ids ? `AND id IN (${ids.map(() => '?').join(', ')})` : ''
       const pending = db
         .prepare<string[], SubagentSteeringRow>(
-          `SELECT id, subagent_run_id, session_id, text, disable_tools, created_at
+          `SELECT id, subagent_run_id, session_id, text, created_at
            FROM subagent_steering
            WHERE subagent_run_id = ? AND status = 'pending' ${selected}
            ORDER BY created_at ASC, rowid ASC`
@@ -1415,15 +1406,14 @@ class SubagentRunsRepo implements SubagentRunStorePort {
            AND id IN (${placeholders})`
       ).run(txId, runId, ...pending.map((row) => row.id))
 
-      return pending.map((row): SubagentSteeringEntry => {
-        const entry: SubagentSteeringEntry = {
+      return pending.map(
+        (row): SubagentSteeringEntry => ({
           id: row.id,
           runId: row.subagent_run_id,
           message: row.text,
           createdAt: row.created_at
-        }
-        return row.disable_tools === 1 ? { ...entry, disableTools: true } : entry
-      })
+        })
+      )
     })
   }
 

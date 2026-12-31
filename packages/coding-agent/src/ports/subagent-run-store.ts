@@ -77,7 +77,6 @@ interface SubagentSteeringEntry {
   readonly id: string
   readonly runId: string
   readonly message: string
-  readonly disableTools?: boolean
   readonly createdAt: number
 }
 

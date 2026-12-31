@@ -527,13 +527,8 @@ class TurnExecutor {
             }
           }
         },
-        prepareStep: async (history, toolsAllowed, stepContext) => {
-          // The loop already excludes overlapping approval waits from elapsedMs.
-          if (policy?.maxDurationMs && stepContext.elapsedMs >= policy.maxDurationMs) {
-            throw new StepLimitError(
-              'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.'
-            )
-          }
+        prepareStep: async (stepContext) => {
+          const { history, toolsAllowed } = stepContext
           const compacted =
             stepContext.lastStep !== undefined
               ? await tryMidTurnCompaction(history, toolsAllowed, undefined)
@@ -712,6 +707,8 @@ class TurnExecutor {
       if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
       if (policy?.maxSteps !== undefined)
         loopInput.maxSteps = Math.min(this.maxSteps ?? policy.maxSteps, policy.maxSteps)
+      if (policy?.maxDurationMs && policy.maxDurationMs > 0)
+        loopInput.maxDurationMs = policy.maxDurationMs
       // Register onAfterStep unconditionally so cache hit rate and reported input watermarks
       // always update SessionTurnState even when no extensions are attached.
       loopInput.onAfterStep = async (step, afterContext) => {
@@ -738,7 +735,7 @@ class TurnExecutor {
         if (
           !afterDecision &&
           !repairingResponse &&
-          !afterContext.pendingContinuation &&
+          afterContext.pendingContinuations.length === 0 &&
           !step.toolResults.length &&
           !turn.pending.size &&
           afterContext.remainingSteps !== 0
@@ -754,7 +751,7 @@ class TurnExecutor {
         if (!effectiveValidateResponse || step.toolResults.length > 0) {
           return afterDecision
         }
-        if (afterContext.pendingContinuation || afterDecision?.action === 'continue') {
+        if (afterContext.pendingContinuations.length > 0 || afterDecision?.action === 'continue') {
           if (repairingResponse) {
             throw new ResponseValidationError(
               'The response format repair did not finish in one step.'
@@ -772,6 +769,7 @@ class TurnExecutor {
         }
         if (
           repairingResponse ||
+          // wrap_up defaults to no step overrun; failing here ensures ResponseValidationError instead of StepLimitError.
           afterContext.remainingSteps === 0 ||
           afterDecision?.action === 'stop'
         ) {
@@ -788,8 +786,7 @@ class TurnExecutor {
           ? `Reformat the previous reply to match the requested response format exactly. Issue: ${detail}. Preserve the observed outcome. Do not call tools or add commentary.`
           : 'Reformat the previous reply to match the requested response format exactly. Preserve the observed outcome. Do not call tools or add commentary.'
         return {
-          action: 'continue',
-          disableTools: true,
+          action: 'wrap_up',
           continuationPrompt: repairPrompt
         }
       }

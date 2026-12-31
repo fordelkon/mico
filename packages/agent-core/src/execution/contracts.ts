@@ -56,7 +56,14 @@ interface FailureGuardOptions {
   readonly targetKey?: (toolName: string, input: JsonObject) => string | null
 }
 
-type AgentStopReason = 'completed' | 'stopped_by_hook'
+type AgentStopReason = 'completed' | 'stopped_by_hook' | 'wrapped_up'
+
+type ContinuationSource = 'output_recovery' | 'failure_guard' | 'hook' | 'wrap_up'
+
+interface Continuation {
+  readonly source: ContinuationSource
+  readonly text: string
+}
 
 interface AgentRunResult {
   readonly text: string
@@ -99,7 +106,11 @@ interface ExecutionJournal {
   recordModelStep: (step: ModelStepAccepted) => void
   recordToolExecutionStarted: (execution: ToolExecutionStarted) => void
   recordToolExecutionSettled: (execution: ToolExecutionSettled) => void
-  recordContinuationPrompt?: (step: { index: number; text: string }) => void
+  recordContinuationPrompt?: (step: {
+    index: number
+    text: string
+    source?: ContinuationSource
+  }) => void
 }
 
 interface AggregatedUsage {
@@ -156,7 +167,7 @@ type AgentEvent =
   | { type: 'loop_paused'; step: number; reason: string }
   | { type: 'loop_resumed'; step: number; reason: string; pausedMs: number }
   | { type: 'steering_applied'; step: number; texts: readonly string[] }
-  | { type: 'continuation_injected'; step: number; text: string }
+  | { type: 'continuation_injected'; step: number; text: string; source?: ContinuationSource }
   | ({ type: 'retry' } & RetryEvent)
   | { type: 'step_end'; step: AgentStep; usage?: ProviderUsage }
   | {
@@ -244,6 +255,8 @@ export type {
   AgentStep,
   AgentStopReason,
   AggregatedUsage,
+  Continuation,
+  ContinuationSource,
   ExecutionJournal,
   FailureGuardOptions,
   ModelStepAccepted,

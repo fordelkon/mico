@@ -2756,17 +2756,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
         if (settled) return
         budgetGuard.markTimeLimitReached()
         this.#workerUpdates.release(params.runId)
-        if (
-          !budgetGuard.hasStartedWrapUp() &&
-          !steeringQueue.some((entry) => entry.disableTools === true)
-        ) {
-          steeringQueue.push({
-            id: `wrap_${randomUUID().slice(0, 12)}`,
-            message: budgetGuard.buildWrapUpPrompt('time_limit'),
-            disableTools: true,
-            createdAt: this.#now()
-          })
-        }
         this.appendAndEmitEvent({
           id: `evt_${randomUUID().slice(0, 12)}`,
           runId: params.runId,
@@ -3485,12 +3474,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       requestWrapUp: (reason) => {
         budgetGuard.requestExternalWrapUp(reason)
         this.#workerUpdates.release(params.runId)
-        steeringQueue.push({
-          id: `wrap_${randomUUID().slice(0, 12)}`,
-          message: budgetGuard.buildWrapUpPrompt('stop_wrap_up'),
-          disableTools: true,
-          createdAt: this.#now()
-        })
       },
       promoteToBackground: () => {
         if (this.#options.foregroundOnly || settled || isBackground) return false

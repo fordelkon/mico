@@ -215,7 +215,6 @@ interface WorkerCoordinationHandle {
 interface SteeringMessageItem {
   readonly id: string
   readonly message: string
-  readonly disableTools?: boolean
   readonly createdAt: number
 }
 
