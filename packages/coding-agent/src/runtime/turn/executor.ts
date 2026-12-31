@@ -34,6 +34,7 @@ import { createMidTurnCompactionController } from './mid-turn-compaction'
 import { createResponseFormatValidator } from './response-validation'
 import { ActiveTurn } from './settlement'
 import { evaluatePreparedStepBudget } from './step-gate'
+import { TurnRegistry, type TrackedTurn } from './turn-registry'
 
 function invokeSafely<Args extends readonly unknown[]>(
   fn: ((...args: Args) => void) | undefined,
@@ -75,10 +76,7 @@ class TurnExecutor {
   private readonly accept: ReturnType<typeof createTurnAdmission>
   private readonly titleGenerator: TitleGenerator
   private readonly textGeneration = new TextGeneration()
-  private readonly activeTurns = new Map<string, ActiveTurn>()
-  private readonly activeTurnProviders = new Map<string, ChatProvider>()
-  private readonly activeTurnTelemetry = new Map<string, TelemetryContext>()
-  private readonly executions = new Map<Promise<void>, ActiveTurn>()
+  private readonly turns = new TurnRegistry()
   private admissionClosed = false
   private readonly runtime: TurnExecutorOptions['runtime']
   private readonly compactor?: TurnAdmissionOptions['compactor']
@@ -153,24 +151,6 @@ class TurnExecutor {
   ): void {
     if (this.admissionClosed)
       throw new Error('The application is shutting down. New turns cannot start.')
-    const previous: Promise<void>[] = []
-    for (const [execution, turn] of this.executions) {
-      const sameRequest = turn.ownerId === ownerId && turn.requestId === request.requestId
-      if (
-        turn.sessionId === request.sessionId &&
-        !sameRequest &&
-        this.activeTurns.get(this.getTurnKey(turn.ownerId, turn.requestId)) === turn
-      )
-        throw new Error(
-          'Session already has an active request. Wait for it to settle before sending.'
-        )
-      if (sameRequest) previous.push(execution)
-    }
-    for (const turn of this.executions.values()) {
-      if (turn.ownerId === ownerId && turn.requestId === request.requestId) turn.cancel()
-    }
-
-    const key = this.getTurnKey(ownerId, request.requestId)
     const turn = new ActiveTurn(
       ownerId,
       request.requestId,
@@ -178,37 +158,30 @@ class TurnExecutor {
       emit,
       this.maxAssistantTextChars
     )
-    this.activeTurns.set(key, turn)
-    const execution = this.execute({ key, request, turn, onTitleUpdated, hooks, previous })
-    this.executions.set(execution, turn)
-    void execution.then(
-      () => this.executions.delete(execution),
-      (error) => {
-        this.executions.delete(execution)
-        console.error('Failed to settle chat turn', error)
-      }
+    this.turns.register(turn, (entry, previous) =>
+      this.execute({ entry, request, onTitleUpdated, hooks, previous })
     )
   }
 
   isSessionExecuting(sessionId: string): boolean {
-    return [...this.activeTurns.values()].some((turn) => turn.sessionId === sessionId)
+    return this.turns.isSessionExecuting(sessionId)
   }
 
   hasActiveTurns(): boolean {
-    return this.activeTurns.size > 0
+    return this.turns.hasActiveTurns()
   }
 
   getActiveTurnProvider(sessionId: string): ChatProvider | undefined {
-    return this.activeTurnProviders.get(sessionId)
+    return this.turns.getActiveTurnProvider(sessionId)
   }
 
   getActiveTurnTelemetry(sessionId: string): TelemetryContext | undefined {
-    return this.activeTurnTelemetry.get(sessionId)
+    return this.turns.getActiveTurnTelemetry(sessionId)
   }
 
   steerTurn(input: { ownerId: string; request: TurnSteerRequest }): SteeringReceipt {
     const request = TurnSteerRequestSchema.parse(input.request)
-    const turn = this.activeTurns.get(this.getTurnKey(input.ownerId, request.requestId))
+    const turn = this.turns.getCurrent(input.ownerId, request.requestId)
     if (
       !turn?.handle?.steering ||
       turn.sessionId !== request.sessionId ||
@@ -228,27 +201,19 @@ class TurnExecutor {
     return receipt
   }
 
-  async abortTurn({ ownerId, requestId }: { ownerId: string; requestId: string }): Promise<void> {
-    const matching = [...this.executions].filter(
-      ([, turn]) => turn.ownerId === ownerId && turn.requestId === requestId
-    )
-    for (const [, turn] of matching) turn.cancel()
-    await Promise.all(matching.map(([execution]) => execution))
+  abortTurn({ ownerId, requestId }: { ownerId: string; requestId: string }): Promise<void> {
+    return this.turns.abortTurn(ownerId, requestId)
   }
 
   abortAllTurns(ownerId: string): void {
-    for (const turn of this.activeTurns.values()) {
-      if (turn.ownerId === ownerId) {
-        turn.cancel()
-      }
-    }
+    this.turns.abortAllTurns(ownerId)
   }
 
   async drain(timeoutMs = 5_000): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([
-        Promise.allSettled([...this.executions.keys(), this.textGeneration.drain()]),
+        Promise.allSettled([...this.turns.inFlightExecutions(), this.textGeneration.drain()]),
         new Promise<void>((resolve) => {
           timer = setTimeout(() => {
             console.warn('Chat shutdown drain timed out; unresolved tool outcomes remain unknown.')
@@ -258,7 +223,7 @@ class TurnExecutor {
       ])
     } finally {
       if (timer) clearTimeout(timer)
-      for (const turn of this.executions.values()) turn.canPersist = false
+      this.turns.disablePersistenceForInFlight()
     }
   }
 
@@ -269,26 +234,23 @@ class TurnExecutor {
   dispose(): void {
     this.stopAdmission()
     this.textGeneration.dispose()
-    for (const turn of this.activeTurns.values()) {
-      turn.cancel()
-    }
+    this.turns.cancelAll()
   }
 
   private async execute({
-    key,
+    entry,
     request,
-    turn,
     onTitleUpdated,
     hooks,
     previous
   }: {
-    key: string
+    entry: TrackedTurn
     request: TurnStartRequest
-    turn: ActiveTurn
     onTitleUpdated?: (update: SessionTitleUpdate) => void
     hooks?: TurnExecutionHooks
     previous: Promise<void>[]
   }): Promise<void> {
+    const { turn } = entry
     const { emit } = turn
     let extensionRunner: ExtensionRunner | undefined
     let detachSubagentStream: (() => void) | undefined
@@ -323,8 +285,8 @@ class TurnExecutor {
         turn.onSteeringChange = (pending) => coordinator.setParentSteeringPending(pending)
         if (turn.pending.size) turn.onSteeringChange(true)
       }
-      this.activeTurnProviders.set(request.sessionId, provider)
-      if (telemetry) this.activeTurnTelemetry.set(request.sessionId, telemetry)
+      entry.provider = provider
+      entry.telemetry = telemetry
       turn.controller.signal.throwIfAborted()
       const effectiveThinkingEffort = handle.profile.thinkingEffort
       if (extensionRunner) {
@@ -610,9 +572,7 @@ class TurnExecutor {
         turn.onSteeringChange?.(false)
         closeParentTurn?.()
         detachSubagentStream?.()
-        if (this.activeTurns.get(key) === turn) this.activeTurns.delete(key)
-        this.activeTurnProviders.delete(request.sessionId)
-        this.activeTurnTelemetry.delete(request.sessionId)
+        this.turns.release(entry)
       }
     }
   }
@@ -621,10 +581,6 @@ class TurnExecutor {
     turn.controller.signal.throwIfAborted()
     if (this.admissionClosed || !turn.canPersist)
       throw new Error('Turn setup cannot continue after shutdown.')
-  }
-
-  private getTurnKey(ownerId: string, requestId: string): string {
-    return `${ownerId.length}:${ownerId}${requestId}`
   }
 }
 

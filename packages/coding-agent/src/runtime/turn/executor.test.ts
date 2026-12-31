@@ -919,6 +919,59 @@ describe('TurnExecutor event delivery', () => {
     }
   })
 
+  it('user restarts a running request onto another busy session when both are active, then the conflict leaves the original running', async () => {
+    const started = Promise.withResolvers<void>()
+    const signals: AbortSignal[] = []
+    const service = createExecutor(
+      createProvider(async ({ signal }) => {
+        if (signal) signals.push(signal)
+        if (signals.length === 2) started.resolve()
+        return {
+          async *[Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+            if (signal && !signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener('abort', () => resolve(), { once: true })
+              )
+            }
+            yield* []
+          }
+        }
+      })
+    )
+
+    service.startTurn(
+      {
+        ownerId: 'window-1',
+        request: { ...request, sessionId: 'session-1', requestId: 'request-1' }
+      },
+      () => undefined
+    )
+    service.startTurn(
+      {
+        ownerId: 'window-1',
+        request: { ...request, sessionId: 'session-2', requestId: 'request-2' }
+      },
+      () => undefined
+    )
+    await started.promise
+
+    expect(() =>
+      service.startTurn(
+        {
+          ownerId: 'window-1',
+          request: { ...request, sessionId: 'session-2', requestId: 'request-1' }
+        },
+        () => undefined
+      )
+    ).toThrow('Session already has an active request. Wait for it to settle before sending.')
+
+    expect(signals).toHaveLength(2)
+    expect(signals[0]?.aborted).toBe(false)
+    expect(signals[1]?.aborted).toBe(false)
+    expect(service.isSessionExecuting('session-1')).toBe(true)
+    expect(service.isSessionExecuting('session-2')).toBe(true)
+  })
+
   it('user runs a custom effort override when reasoning-sandwich is passive in budget mode, then diagnostics attribute custom-effort', async () => {
     const recordedSnapshots: ContextProjectionSnapshot[] = []
     const baseProvider = createFauxChatProvider({
