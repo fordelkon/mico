@@ -6,8 +6,8 @@
 
 | 问题 | 检查位置 |
 | --- | --- |
-| 回合开始时有哪些输入？ | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/context.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
-| 某条引用为什么被保留或跳过？ | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/reference-admission.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
+| 回合开始时有哪些输入？ | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/turn-capture.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
+| 某条引用为什么被保留或跳过？ | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/optional-references.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
 | 哪些内容被缩短，缓存前缀从何处发生变化？ | [投影记录](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts) → [块对比](../../packages/coding-agent/src/context/world-state/projection-diff.ts) → [桌面查询](../../src/main/ai/session/context-projections/queries.ts) |
 | 某条记忆为什么入选或消失？ | [快照](../../src/main/ai/memory/context-snapshot.ts) → [排序](../../src/main/ai/memory/recall/scorer.ts) → [提示词筛选](../../src/main/ai/memory/recall/slot-selector.ts) |
 

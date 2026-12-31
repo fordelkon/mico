@@ -271,7 +271,7 @@
           "end_line": 174
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 329,
           "end_line": 337
         },
@@ -653,12 +653,12 @@
       "label": "按配置",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 329,
           "end_line": 337
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 454,
           "end_line": 461
         }

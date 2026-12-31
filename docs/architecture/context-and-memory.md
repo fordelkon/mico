@@ -6,8 +6,8 @@ Follow the [context assembly map](../diagrams/mico-context-assembly.html) for on
 
 | Question | Inspect |
 | --- | --- |
-| What was available at the start of the turn? | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/context.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
-| Why did a reference fit or get skipped? | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/reference-admission.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
+| What was available at the start of the turn? | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/turn-capture.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
+| Why did a reference fit or get skipped? | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/optional-references.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
 | What was shortened and where did the cache prefix change? | [Projection recorder](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts) → [block comparison](../../packages/coding-agent/src/context/world-state/projection-diff.ts) → [desktop queries](../../src/main/ai/session/context-projections/queries.ts) |
 | Why did a memory rank or disappear? | [Snapshot](../../src/main/ai/memory/context-snapshot.ts) → [ranking](../../src/main/ai/memory/recall/scorer.ts) → [prompt selection](../../src/main/ai/memory/recall/slot-selector.ts) |
 

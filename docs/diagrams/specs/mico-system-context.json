@@ -309,7 +309,7 @@
           "line": 126
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 239,
           "end_line": 247
         }
@@ -587,7 +587,7 @@
           "end_line": 172
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 226,
           "end_line": 239
         },

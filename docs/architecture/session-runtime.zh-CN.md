@@ -38,7 +38,7 @@
 
 ## 3. 模型究竟能看到什么
 
-[回合上下文构建器](../../packages/coding-agent/src/runtime/turn/context.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文组装与 MCP 审批图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
+[回合上下文构建器](../../packages/coding-agent/src/runtime/turn/turn-capture.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文组装与 MCP 审批图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
 
 | 位置 | 具体内容 |
 | --- | --- |

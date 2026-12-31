@@ -69,12 +69,12 @@
       "explanation": "@mico/coding-agent loads the configured workspace guidance and skills. With a project, workspace and unrestricted tool access, it also snapshots the enabled MCP tools from the desktop catalog. This step starts no MCP server.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 201,
           "end_line": 215
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 239,
           "end_line": 252
         },
@@ -94,7 +94,7 @@
       "explanation": "The runtime scopes recall to the project, workspace and session when available. @mico/coding-agent previews a memory reference during admission. The first selected history pins it for the attempt, even if the reference is empty.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 227,
           "end_line": 239
         },
@@ -181,7 +181,7 @@
           "end_line": 78
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 119,
           "end_line": 140
         }
@@ -381,12 +381,12 @@
           "end_line": 69
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 227,
           "end_line": 239
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 331,
           "end_line": 336
         }
@@ -400,7 +400,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 403,
           "end_line": 417
         },
@@ -513,7 +513,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/reference-admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/optional-references.ts",
           "line": 212,
           "end_line": 248
         },

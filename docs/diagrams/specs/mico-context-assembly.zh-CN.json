@@ -69,12 +69,12 @@
       "explanation": "@mico/coding-agent 按配置加载工作区指引和技能。已关联项目和工作区且工具访问未受限时，还会从桌面目录获取已启用的 MCP 工具快照。这一步不会启动 MCP 服务器。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 201,
           "end_line": 215
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 239,
           "end_line": 252
         },
@@ -94,7 +94,7 @@
       "explanation": "运行时按可用的项目、工作区和会话限定召回范围。@mico/coding-agent 在准入时预览记忆引用，首次选定历史后将引用固定到本次尝试结束。空引用也会固定。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 227,
           "end_line": 239
         },
@@ -181,7 +181,7 @@
           "end_line": 78
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 119,
           "end_line": 140
         }
@@ -381,12 +381,12 @@
           "end_line": 69
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 227,
           "end_line": 239
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 331,
           "end_line": 336
         }
@@ -400,7 +400,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 403,
           "end_line": 417
         },
@@ -513,7 +513,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/reference-admission.ts",
+          "path": "packages/coding-agent/src/runtime/turn/optional-references.ts",
           "line": 212,
           "end_line": 248
         },

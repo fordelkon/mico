@@ -614,7 +614,7 @@
         "packages/coding-agent/src/prompt/agent-instructions.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
-        "packages/coding-agent/src/runtime/turn/context.ts"
+        "packages/coding-agent/src/runtime/turn/turn-capture.ts"
       ],
       "symbols": [
         "SessionOptions",
@@ -766,7 +766,7 @@
         "packages/coding-agent/src/search/hybrid-bm25.ts",
         "packages/coding-agent/src/skills/lint.ts",
         "packages/coding-agent/src/skills/trust.ts",
-        "packages/coding-agent/src/runtime/turn/context.ts",
+        "packages/coding-agent/src/runtime/turn/turn-capture.ts",
         "packages/coding-agent/src/tools/save-skill.ts",
         "src/main/ai/memory/recall/index.ts",
         "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",

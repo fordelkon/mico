@@ -38,7 +38,7 @@ Queued messages stay out of model history until accepted. The live session dispa
 
 ## 3. What the model sees
 
-The [turn context builder](../../packages/coding-agent/src/runtime/turn/context.ts) prepares requests in cache-oriented rings so providers reuse a byte-stable prefix whenever inputs remain unchanged. Follow the [context and MCP approval map](../diagrams/mico-context-assembly.html) and [Context and memory](context-and-memory.md) for the complete prefix layout.
+The [turn context builder](../../packages/coding-agent/src/runtime/turn/turn-capture.ts) prepares requests in cache-oriented rings so providers reuse a byte-stable prefix whenever inputs remain unchanged. Follow the [context and MCP approval map](../diagrams/mico-context-assembly.html) and [Context and memory](context-and-memory.md) for the complete prefix layout.
 
 | Position | What goes there |
 | --- | --- |

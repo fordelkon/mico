@@ -590,7 +590,7 @@
           "end_line": 409
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/context.ts",
+          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
           "line": 401,
           "end_line": 418
         },
