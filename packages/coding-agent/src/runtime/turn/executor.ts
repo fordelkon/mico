@@ -27,6 +27,7 @@ import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../t
 import { resolveTransformedBoundary, type StepPrepareDiagnostics } from './context'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
+import { projectAgentEventToTurnChunk } from '../../presentation/stream-projection'
 import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './admission'
 import { ResponseValidationError } from './failure'
 import { ActiveTurn, StepBudgetExceeded } from './settlement'
@@ -679,6 +680,15 @@ class TurnExecutor {
           } else if (event.type === 'step_end') {
             turn.recordStep()
           }
+          if (!turn.controller.signal.aborted) {
+            const chunk = projectAgentEventToTurnChunk(event)
+            if (chunk) {
+              const visibleChunk = turn.assembler.observeChunk(chunk)
+              if (visibleChunk) {
+                emit({ type: 'chunk', requestId: request.requestId, chunk: visibleChunk })
+              }
+            }
+          }
           if (this.onAgentEvent) {
             try {
               this.onAgentEvent(request.sessionId, request.requestId, event)
@@ -696,12 +706,6 @@ class TurnExecutor {
         },
         thinkingEffort: effectiveThinkingEffort,
         signal: turn.controller.signal,
-        emit: (chunk) => {
-          if (turn.controller.signal.aborted) return
-          const visibleChunk = turn.assembler.observeChunk(chunk)
-          if (visibleChunk)
-            emit({ type: 'chunk', requestId: request.requestId, chunk: visibleChunk })
-        },
         journal
       }
       if (telemetry !== undefined) loopInput.telemetry = telemetry

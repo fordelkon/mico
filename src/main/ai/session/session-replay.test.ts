@@ -142,8 +142,7 @@ describe('Session replay', () => {
         }),
         journal: run,
         thinkingEffort: 'none',
-        signal: new AbortController().signal,
-        emit: () => undefined
+        signal: new AbortController().signal
       })
       run.complete(answer)
       checkpoint()
@@ -290,8 +289,8 @@ describe('Session replay', () => {
       registry: createWorkspaceTools(cwd),
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: (chunk) => {
-        if (chunk.type === 'text-delta') visibleText += chunk.delta
+      onEvent: (event) => {
+        if (event.type === 'text_delta') visibleText += event.delta
       },
       journal: handle
     })
@@ -329,8 +328,8 @@ describe('Session replay', () => {
         messages: handle.replayMessages,
         thinkingEffort: 'none',
         signal: new AbortController().signal,
-        emit: (chunk) => {
-          if (chunk.type === 'text-delta') visibleText += chunk.delta
+        onEvent: (event) => {
+          if (event.type === 'text_delta') visibleText += event.delta
         },
         journal: handle
       })
@@ -391,7 +390,6 @@ describe('Session replay', () => {
           messages: handle.replayMessages,
           thinkingEffort: 'none',
           signal: new AbortController().signal,
-          emit: () => undefined,
           journal: handle
         })
       ).rejects.toThrow('Stream interrupted')
@@ -505,7 +503,6 @@ describe('Session replay', () => {
       registry: createWorkspaceTools(workspace),
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
       journal: {
         recordModelStep: handle.recordModelStep,
         recordToolExecutionStarted: handle.recordToolExecutionStarted,
@@ -577,7 +574,6 @@ describe('Session replay', () => {
       messages: handle.replayMessages,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
       journal: {
         recordModelStep: handle.recordModelStep,
         recordToolExecutionStarted: handle.recordToolExecutionStarted,
@@ -622,7 +618,6 @@ describe('Session replay', () => {
         messages: handle.replayMessages,
         thinkingEffort: 'none',
         signal: controller.signal,
-        emit: () => undefined,
         journal: {
           recordModelStep: handle.recordModelStep,
           recordToolExecutionStarted: handle.recordToolExecutionStarted,
@@ -650,7 +645,6 @@ describe('Session replay', () => {
       messages: handle.replayMessages,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
       journal: {
         recordModelStep: handle.recordModelStep,
         recordToolExecutionStarted: handle.recordToolExecutionStarted,

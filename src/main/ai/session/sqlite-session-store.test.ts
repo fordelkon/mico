@@ -853,7 +853,6 @@ describe('SqliteSessionStore', () => {
         messages: run.replayMessages,
         thinkingEffort: 'none',
         signal: new AbortController().signal,
-        emit: () => undefined,
         journal: {
           recordModelStep: run.recordModelStep,
           recordToolExecutionStarted: run.recordToolExecutionStarted,

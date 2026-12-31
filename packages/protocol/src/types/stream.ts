@@ -27,16 +27,12 @@ type ProviderStreamChunk =
       dynamic?: boolean
     }
 
-/** Stream chunks emitted by Layer 1 (`@mico/agent-core`), extending provider chunks with tool settlements. */
-type AgentStreamChunk =
+/** Full turn stream chunk union delivered over desktop IPC (`TurnStreamEvent`). */
+type TurnStreamChunk =
   | ProviderStreamChunk
   | { type: 'tool-output-available'; toolCallId: string; output: string; dynamic?: boolean }
   | { type: 'tool-output-error'; toolCallId: string; errorText: string; dynamic?: boolean }
   | { type: 'data-tool-output-delta'; id?: string; transient?: boolean; data: ToolOutputDeltaData }
-
-/** Full turn stream chunk union delivered over desktop IPC (`TurnStreamEvent`). */
-type TurnStreamChunk =
-  | AgentStreamChunk
   | { type: 'tool-output-denied'; toolCallId: string }
   | { type: 'start'; messageId?: string }
   | {
@@ -48,4 +44,4 @@ type TurnStreamChunk =
   | { type: 'data-tool-permission'; id?: string; transient?: boolean; data: unknown }
   | { type: 'data-steering'; id?: string; transient?: boolean; data: string }
 
-export type { AgentStreamChunk, ProviderStreamChunk, TurnStreamChunk }
+export type { ProviderStreamChunk, TurnStreamChunk }

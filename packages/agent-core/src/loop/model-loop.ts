@@ -13,7 +13,6 @@ import {
   type AgentRunResult,
   type AgentStep,
   type AgentStopReason,
-  type AgentStreamChunk,
   type AggregatedUsage,
   type ExecutionJournal,
   type FailureGuardOptions,
@@ -119,7 +118,6 @@ interface ModelLoopInput {
   registry?: ToolExecutionPort
   thinkingEffort?: ThinkingSelection
   signal?: AbortSignal
-  emit?: (chunk: AgentStreamChunk) => void
   onEvent?: (event: AgentEvent) => void
   journal?: ExecutionJournal
   /** Snapshot updates after the preceding step settles. Commit after request admission, once per logical step. */
@@ -188,8 +186,6 @@ function resolvePostStepContinuations({
   return continuations
 }
 
-function noopEmit(): void {}
-
 function extractAssistantText(step: AgentStep | undefined): string {
   if (!step) return ''
   return step.assistant.parts
@@ -204,7 +200,6 @@ async function runModelLoop({
   registry,
   thinkingEffort = 'none',
   signal = new AbortController().signal,
-  emit = noopEmit,
   onEvent,
   journal,
   getSteering,
@@ -420,7 +415,6 @@ async function runModelLoop({
         request,
         retry,
         stepNumber,
-        emit,
         onEvent,
         telemetry: turnTelemetry
       })
@@ -440,7 +434,6 @@ async function runModelLoop({
             signal,
             journal,
             onEvent,
-            emit,
             pauseTimer
           })
         : undefined

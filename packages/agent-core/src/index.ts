@@ -25,7 +25,6 @@ export {
   type AgentRunResult,
   type AgentStep,
   type AgentStopReason,
-  type AgentStreamChunk,
   type AggregatedUsage,
   type ExecutionJournal,
   type FailureGuardOptions,

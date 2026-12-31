@@ -4,10 +4,10 @@ import type {
   ChatProviderToolResultPart,
   JsonObject,
   JsonValue,
+  ProviderMetadata,
   ProviderUsage
 } from '@mico/ai-providers'
 import type {
-  AgentStreamChunk,
   ToolErrorKind,
   ToolOutputDeltaData as ToolOutputDelta,
   ToolOutputNestedCall
@@ -121,9 +121,35 @@ interface RetryEvent {
 type AgentEvent =
   | { type: 'agent_start' }
   | { type: 'step_start'; step: number }
-  | { type: 'text_delta'; step: number; delta: string }
-  | { type: 'thinking_delta'; step: number; delta: string }
+  | { type: 'text_start'; step: number; id: string; providerMetadata?: ProviderMetadata }
+  | {
+      type: 'text_delta'
+      step: number
+      id: string
+      delta: string
+      providerMetadata?: ProviderMetadata
+    }
+  | { type: 'text_end'; step: number; id: string; providerMetadata?: ProviderMetadata }
+  | { type: 'thinking_start'; step: number; id: string; providerMetadata?: ProviderMetadata }
+  | {
+      type: 'thinking_delta'
+      step: number
+      id: string
+      delta: string
+      providerMetadata?: ProviderMetadata
+    }
+  | { type: 'thinking_end'; step: number; id: string; providerMetadata?: ProviderMetadata }
+  | { type: 'tool_input_start'; step: number; toolCallId: string; toolName: string }
+  | { type: 'tool_input_delta'; step: number; toolCallId: string; delta: string }
   | { type: 'tool_call'; step: number; call: ToolCall }
+  | {
+      type: 'tool_call_error'
+      step: number
+      toolCallId: string
+      toolName: string
+      input: JsonValue
+      errorText: string
+    }
   | { type: 'tool_execution_start'; step: number; call: ToolCall; startedAt: number }
   | { type: 'tool_execution_update'; step: number; delta: ToolOutputDelta }
   | { type: 'tool_execution_end'; step: number; execution: ToolExecution }
@@ -217,7 +243,6 @@ export type {
   AgentRunResult,
   AgentStep,
   AgentStopReason,
-  AgentStreamChunk,
   AggregatedUsage,
   ExecutionJournal,
   FailureGuardOptions,

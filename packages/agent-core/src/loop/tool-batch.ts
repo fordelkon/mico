@@ -2,7 +2,6 @@ import type { ChatProviderToolResultPart } from '@mico/ai-providers'
 import { decodeToolOutputDeltaData } from '@mico/protocol'
 import type {
   AgentEvent,
-  AgentStreamChunk,
   ExecutionJournal,
   ToolBatchRequest,
   ToolCall,
@@ -32,7 +31,6 @@ interface BatchContext {
   signal: AbortSignal
   journal?: ExecutionJournal
   onEvent?: (event: AgentEvent) => void
-  emit: (chunk: AgentStreamChunk) => void
   pauseTimer?: (reason: string) => () => void
 }
 
@@ -140,7 +138,7 @@ function recordToolSpan(
 
 /** Publish each fact as soon as known. Only replay waits for assistant submission order. */
 async function executeToolBatch(
-  { step, signal, journal, onEvent, emit, pauseTimer }: BatchContext,
+  { step, signal, journal, onEvent, pauseTimer }: BatchContext,
   telemetry: TelemetryContext | undefined,
   calls: ToolCall[],
   entries: AssistantResponse['toolEntries'],
@@ -180,7 +178,6 @@ async function executeToolBatch(
     }
     traces.push(execution.trace)
     onEvent?.({ type: 'tool_execution_end', step, execution })
-    emitToolResult(execution.result, emit)
   }
 
   for (const entry of entries) {
@@ -192,7 +189,6 @@ async function executeToolBatch(
       const onOutputDelta = (delta: ToolOutputDelta): void => {
         const data = decodeToolOutputDeltaData(delta)
         if (!data) return
-        emit({ type: 'data-tool-output-delta', data })
         onEvent?.({ type: 'tool_execution_update', step, delta: data })
       }
       const callbacks: ToolExecutionCallbacks = {
@@ -236,27 +232,6 @@ async function executeToolBatch(
     return result
   })
   return { results, traces }
-}
-
-function emitToolResult(
-  result: ChatProviderToolResultPart,
-  emit: (chunk: AgentStreamChunk) => void
-): void {
-  if (result.isError) {
-    emit({
-      type: 'tool-output-error',
-      toolCallId: result.toolCallId,
-      errorText: result.output,
-      dynamic: true
-    })
-    return
-  }
-  emit({
-    type: 'tool-output-available',
-    toolCallId: result.toolCallId,
-    output: result.output,
-    dynamic: true
-  })
 }
 
 export { prepareToolBatch }

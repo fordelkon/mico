@@ -9,7 +9,7 @@ import type {
   ProviderUsage
 } from '@mico/ai-providers'
 import { isProviderFinish, ProviderError } from '@mico/ai-providers'
-import type { AgentEvent, AgentStreamChunk, ToolCall, ToolErrorKind } from '../execution/contracts'
+import type { AgentEvent, ToolCall, ToolErrorKind } from '../execution/contracts'
 import type { ModelStepRetry } from '../execution/model-step-retry'
 import {
   startModelStepSpan,
@@ -38,7 +38,6 @@ interface AssistantStreamInput {
   request: ChatProviderStreamInput
   retry: ModelStepRetry
   stepNumber: number
-  emit: (chunk: AgentStreamChunk) => void
   onEvent?: (event: AgentEvent) => void
   telemetry?: TelemetryContext
 }
@@ -104,7 +103,6 @@ async function readAssistantStream({
   request,
   retry,
   stepNumber,
-  emit,
   onEvent,
   telemetry
 }: AssistantStreamInput): Promise<AssistantResponse> {
@@ -144,80 +142,155 @@ async function readAssistantStream({
               : 'stop'
         continue
       }
-      if (chunk.type === 'text-delta') {
-        appendTextPart(parts, chunk.delta)
-        emit(chunk)
-        onEvent?.({ type: 'text_delta', step: stepNumber, delta: chunk.delta })
-        continue
-      }
-      if (chunk.type === 'tool-input-start') {
-        emit({ ...chunk, dynamic: true })
-        continue
-      }
-      if (chunk.type === 'reasoning-start') {
-        const part: ChatProviderReasoningPart = { type: 'reasoning', text: '' }
-        if (chunk.providerMetadata) part.providerMetadata = chunk.providerMetadata
-        reasoningParts.set(chunk.id, part)
-        parts.push(part)
-        emit(chunk)
-        continue
-      }
-      if (chunk.type === 'reasoning-delta') {
-        const part = reasoningParts.get(chunk.id)
-        if (part) part.text += chunk.delta
-        emit(chunk)
-        onEvent?.({ type: 'thinking_delta', step: stepNumber, delta: chunk.delta })
-        continue
-      }
-      if (chunk.type === 'reasoning-end') {
-        const part = reasoningParts.get(chunk.id)
-        if (part && chunk.providerMetadata) part.providerMetadata = chunk.providerMetadata
-        emit(chunk)
-        continue
-      }
-      if (chunk.type === 'tool-input-error' && chunk.toolCallId && chunk.toolName) {
-        parts.push({
-          type: 'tool-call',
-          toolCallId: chunk.toolCallId,
-          toolName: chunk.toolName,
-          argumentsJson: '{}'
-        })
-        toolEntries.push({
-          result: {
-            type: 'tool-result',
+      switch (chunk.type) {
+        case 'text-start':
+          onEvent?.(
+            chunk.providerMetadata !== undefined
+              ? {
+                  type: 'text_start',
+                  step: stepNumber,
+                  id: chunk.id,
+                  providerMetadata: chunk.providerMetadata
+                }
+              : { type: 'text_start', step: stepNumber, id: chunk.id }
+          )
+          break
+        case 'text-delta':
+          appendTextPart(parts, chunk.delta)
+          onEvent?.(
+            chunk.providerMetadata !== undefined
+              ? {
+                  type: 'text_delta',
+                  step: stepNumber,
+                  id: chunk.id,
+                  delta: chunk.delta,
+                  providerMetadata: chunk.providerMetadata
+                }
+              : { type: 'text_delta', step: stepNumber, id: chunk.id, delta: chunk.delta }
+          )
+          break
+        case 'text-end':
+          onEvent?.(
+            chunk.providerMetadata !== undefined
+              ? {
+                  type: 'text_end',
+                  step: stepNumber,
+                  id: chunk.id,
+                  providerMetadata: chunk.providerMetadata
+                }
+              : { type: 'text_end', step: stepNumber, id: chunk.id }
+          )
+          break
+        case 'reasoning-start': {
+          const part: ChatProviderReasoningPart = { type: 'reasoning', text: '' }
+          if (chunk.providerMetadata) part.providerMetadata = chunk.providerMetadata
+          reasoningParts.set(chunk.id, part)
+          parts.push(part)
+          onEvent?.(
+            chunk.providerMetadata !== undefined
+              ? {
+                  type: 'thinking_start',
+                  step: stepNumber,
+                  id: chunk.id,
+                  providerMetadata: chunk.providerMetadata
+                }
+              : { type: 'thinking_start', step: stepNumber, id: chunk.id }
+          )
+          break
+        }
+        case 'reasoning-delta': {
+          const part = reasoningParts.get(chunk.id)
+          if (part) part.text += chunk.delta
+          onEvent?.(
+            chunk.providerMetadata !== undefined
+              ? {
+                  type: 'thinking_delta',
+                  step: stepNumber,
+                  id: chunk.id,
+                  delta: chunk.delta,
+                  providerMetadata: chunk.providerMetadata
+                }
+              : { type: 'thinking_delta', step: stepNumber, id: chunk.id, delta: chunk.delta }
+          )
+          break
+        }
+        case 'reasoning-end': {
+          const part = reasoningParts.get(chunk.id)
+          if (part && chunk.providerMetadata) part.providerMetadata = chunk.providerMetadata
+          onEvent?.(
+            chunk.providerMetadata !== undefined
+              ? {
+                  type: 'thinking_end',
+                  step: stepNumber,
+                  id: chunk.id,
+                  providerMetadata: chunk.providerMetadata
+                }
+              : { type: 'thinking_end', step: stepNumber, id: chunk.id }
+          )
+          break
+        }
+        case 'tool-input-start':
+          onEvent?.({
+            type: 'tool_input_start',
+            step: stepNumber,
+            toolCallId: chunk.toolCallId,
+            toolName: chunk.toolName
+          })
+          break
+        case 'tool-input-delta':
+          onEvent?.({
+            type: 'tool_input_delta',
+            step: stepNumber,
+            toolCallId: chunk.toolCallId,
+            delta: chunk.inputTextDelta
+          })
+          break
+        case 'tool-input-error':
+          if (!chunk.toolCallId || !chunk.toolName) break
+          parts.push({
+            type: 'tool-call',
             toolCallId: chunk.toolCallId,
             toolName: chunk.toolName,
-            output: `Invalid tool arguments. ${chunk.errorText} Submit valid JSON object arguments.`,
-            isError: true
-          },
-          input: {},
-          errorKind: 'validation'
-        })
-        emit({ ...chunk, dynamic: true })
-        continue
+            argumentsJson: '{}'
+          })
+          toolEntries.push({
+            result: {
+              type: 'tool-result',
+              toolCallId: chunk.toolCallId,
+              toolName: chunk.toolName,
+              output: `Invalid tool arguments. ${chunk.errorText} Submit valid JSON object arguments.`,
+              isError: true
+            },
+            input: {},
+            errorKind: 'validation'
+          })
+          onEvent?.({
+            type: 'tool_call_error',
+            step: stepNumber,
+            toolCallId: chunk.toolCallId,
+            toolName: chunk.toolName,
+            input: chunk.input,
+            errorText: chunk.errorText
+          })
+          break
+        case 'tool-input-available': {
+          if (!chunk.toolCallId || !chunk.toolName) break
+          const call: ToolCall = {
+            toolCallId: chunk.toolCallId,
+            toolName: chunk.toolName,
+            input: chunk.input
+          }
+          toolEntries.push(call)
+          parts.push({
+            type: 'tool-call',
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            argumentsJson: JSON.stringify(call.input)
+          })
+          onEvent?.({ type: 'tool_call', step: stepNumber, call })
+          break
+        }
       }
-      if (chunk.type !== 'tool-input-available') {
-        emit(chunk)
-        continue
-      }
-      if (!chunk.toolCallId || !chunk.toolName) {
-        emit(chunk)
-        continue
-      }
-      const call: ToolCall = {
-        toolCallId: chunk.toolCallId,
-        toolName: chunk.toolName,
-        input: chunk.input
-      }
-      toolEntries.push(call)
-      parts.push({
-        type: 'tool-call',
-        toolCallId: call.toolCallId,
-        toolName: call.toolName,
-        argumentsJson: JSON.stringify(call.input)
-      })
-      emit({ ...chunk, dynamic: true })
-      onEvent?.({ type: 'tool_call', step: stepNumber, call })
     }
   } catch (error) {
     const aborted = request.signal?.aborted ?? false

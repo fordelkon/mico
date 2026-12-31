@@ -26,7 +26,6 @@ import {
   type AfterStepContext,
   type AgentEvent,
   type AgentStep,
-  type AgentStreamChunk,
   type ExecutionJournal,
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
@@ -54,8 +53,7 @@ function scriptedInput(
     provider,
     messages: [{ role: 'user', parts: [{ type: 'text', text: 'Answer fully.' }] }],
     thinkingEffort: 'none',
-    signal: new AbortController().signal,
-    emit: () => undefined
+    signal: new AbortController().signal
   }
 }
 
@@ -113,8 +111,8 @@ describe('runModelLoop', () => {
     const deltas: string[] = []
     await runModelLoop({
       ...input,
-      emit: (chunk) => {
-        if (chunk.type === 'text-delta') deltas.push(chunk.delta)
+      onEvent: (event) => {
+        if (event.type === 'text_delta') deltas.push(event.delta)
       }
     })
 
@@ -283,7 +281,6 @@ describe('runModelLoop', () => {
       messages: initialMessages,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
       registry: {
         executeBatch: async ({ calls, callbacks }) => {
           const execution = makeExecution(calls[0].toolCallId, calls[0].toolName, 'file body')
@@ -329,8 +326,7 @@ describe('runModelLoop', () => {
         registry,
         thinkingEffort: 'none',
         maxSteps: 2,
-        signal: new AbortController().signal,
-        emit: () => undefined
+        signal: new AbortController().signal
       })
     ).rejects.toThrow(StepLimitError)
     expect(provider.getState().callCount).toBe(2)
@@ -341,8 +337,7 @@ describe('runModelLoop', () => {
         messages: [{ role: 'user', parts: [{ type: 'text', text: 'Invalid limit.' }] }],
         thinkingEffort: 'none',
         maxSteps: 0,
-        signal: new AbortController().signal,
-        emit: () => undefined
+        signal: new AbortController().signal
       })
     ).rejects.toThrow(RangeError)
   })
@@ -357,7 +352,7 @@ describe('runModelLoop', () => {
       ]
     })
     const executeBatch = vi.fn<ToolExecutionPort['executeBatch']>()
-    const chunks: AgentStreamChunk[] = []
+    const events: AgentEvent[] = []
 
     const result = await runModelLoop({
       provider,
@@ -365,7 +360,7 @@ describe('runModelLoop', () => {
       registry: { executeBatch },
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: (chunk) => chunks.push(chunk)
+      onEvent: (event) => events.push(event)
     })
 
     expect(executeBatch).not.toHaveBeenCalled()
@@ -389,8 +384,14 @@ describe('runModelLoop', () => {
         isError: true
       }
     ])
-    expect(chunks).toContainEqual(
-      expect.objectContaining({ type: 'tool-output-error', toolCallId: 'trunc-1' })
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        type: 'tool_execution_end',
+        step: 1,
+        execution: expect.objectContaining({
+          result: expect.objectContaining({ toolCallId: 'trunc-1', isError: true })
+        })
+      })
     )
     expect(provider.getState().callCount).toBe(2)
   })
@@ -407,7 +408,6 @@ describe('runModelLoop', () => {
         fauxResponse('All done.')
       ]
     })
-    const emittedOutputs: string[] = []
     const eventEndIds: string[] = []
 
     const registry: ToolExecutionPort = {
@@ -424,7 +424,7 @@ describe('runModelLoop', () => {
           return execB
         })
         await secondDone.promise
-        expect(emittedOutputs).toEqual(['call-b'])
+        expect(eventEndIds).toEqual(['call-b'])
         firstGate.resolve()
         return Promise.all([runA, runB])
       }
@@ -436,15 +436,11 @@ describe('runModelLoop', () => {
       registry,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: (chunk) => {
-        if (chunk.type === 'tool-output-available') emittedOutputs.push(chunk.toolCallId)
-      },
       onEvent: (event) => {
         if (event.type === 'tool_execution_end') eventEndIds.push(event.execution.result.toolCallId)
       }
     })
 
-    expect(emittedOutputs).toEqual(['call-b', 'call-a'])
     expect(eventEndIds).toEqual(['call-b', 'call-a'])
     expect(result.toolTraces.map((trace) => trace.toolCallId)).toEqual(['call-b', 'call-a'])
     expect(result.steps[0].toolResults.map((result) => result.toolCallId)).toEqual([
@@ -486,7 +482,6 @@ describe('runModelLoop', () => {
         ],
         requests
       )
-      const outputs: unknown[] = []
       const ends: string[] = []
       const journal: ToolExecutionSettled[] = []
       const order: string[] = []
@@ -500,12 +495,6 @@ describe('runModelLoop', () => {
             )
             if (early) callbacks?.onExecutionSettled?.(structuredClone(results[1]))
             return results
-          }
-        },
-        emit: (chunk) => {
-          if (chunk.type === 'tool-output-available') {
-            outputs.push(chunk.output)
-            order.push(`emit:${String(chunk.output)}`)
           }
         },
         onEvent: (event) => {
@@ -542,12 +531,9 @@ describe('runModelLoop', () => {
       ]
       const published = early ? [replay[1], replay[0]] : replay
       const expected = published.map((result) => result.output)
-      expect(outputs).toEqual(expected)
       expect(ends).toEqual(expected)
       expect(result.toolTraces.map((trace) => trace.output)).toEqual(expected)
-      expect(order).toEqual(
-        expected.flatMap((output) => [`journal:${output}`, `event:${output}`, `emit:${output}`])
-      )
+      expect(order).toEqual(expected.flatMap((output) => [`journal:${output}`, `event:${output}`]))
       expect(journal.map(({ index, result }) => ({ index, result }))).toEqual(
         published.map((result) => ({ index: 1, result }))
       )
@@ -556,9 +542,9 @@ describe('runModelLoop', () => {
     }
   )
 
-  it('user streams duplicate call IDs when an alias collides, then chunks and replay keep every pair without a stale response ID', async () => {
+  it('user streams duplicate call IDs when an alias collides, then events and replay keep every pair without a stale response ID', async () => {
     const requests: ChatProviderStreamInput[] = []
-    const chunks: AgentStreamChunk[] = []
+    const events: AgentEvent[] = []
     const rawIds = ['call_mico_1_1', 'd', 'd', 'call_mico_1_2']
     const calls = rawIds.flatMap((toolCallId): ProviderStreamPart[] => [
       { type: 'tool-input-start', toolCallId, toolName: 'Read' },
@@ -581,16 +567,18 @@ describe('runModelLoop', () => {
         requests
       ),
       registry: createToolPort(),
-      emit: (chunk) => chunks.push(chunk)
+      onEvent: (event) => events.push(event)
     })
-    const ids = chunks.filter((c) => c.type === 'tool-input-start').map((c) => c.toolCallId)
+    const ids = events
+      .filter((event) => event.type === 'tool_input_start')
+      .map((event) => event.toolCallId)
     expect(new Set(ids).size).toBe(rawIds.length)
     expect(ids.slice(0, 2)).toEqual(rawIds.slice(0, 2))
-    expect(chunks.filter((c) => c.type === 'tool-input-delta').map((c) => c.toolCallId)).toEqual(
-      ids
-    )
     expect(
-      chunks.filter((c) => c.type === 'tool-input-available').map((c) => c.toolCallId)
+      events.filter((event) => event.type === 'tool_input_delta').map((event) => event.toolCallId)
+    ).toEqual(ids)
+    expect(
+      events.filter((event) => event.type === 'tool_call').map((event) => event.call.toolCallId)
     ).toEqual(ids)
     const replay = transformMessages(requests[1].messages, {
       targetProvider: 'openai-responses',
@@ -625,7 +613,7 @@ describe('runModelLoop', () => {
 
   it('user receives a valid call followed by invalid input when IDs repeat, then replay keeps the error second', async () => {
     const requests: ChatProviderStreamInput[] = []
-    const chunks: AgentStreamChunk[] = []
+    const events: AgentEvent[] = []
     const input = scriptedInput(
       [
         [
@@ -646,12 +634,12 @@ describe('runModelLoop', () => {
     await runModelLoop({
       ...input,
       registry: createToolPort(),
-      emit: (chunk) => chunks.push(chunk)
+      onEvent: (event) => events.push(event)
     })
 
     const replay = requests[1].messages.find((message) => message.role === 'tool')
-    expect(chunks.some((chunk) => chunk.type === 'tool-input-delta')).toBe(false)
-    expect(chunks.find((chunk) => chunk.type === 'tool-input-error')?.toolCallId).toBe(
+    expect(events.some((event) => event.type === 'tool_input_delta')).toBe(false)
+    expect(events.find((event) => event.type === 'tool_call_error')?.toolCallId).toBe(
       replay?.parts[1].toolCallId
     )
     expect(replay?.parts).toMatchObject([
@@ -711,8 +699,7 @@ describe('runModelLoop', () => {
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Think quietly.' }] }],
       registry,
       thinkingEffort: 'high',
-      signal: new AbortController().signal,
-      emit: () => undefined
+      signal: new AbortController().signal
     })
 
     expect(result.steps[0].assistant.parts[0]).toEqual({
@@ -779,7 +766,6 @@ describe('runModelLoop', () => {
       thinkingEffort: 'medium',
       retryDelayMs: 0,
       signal: new AbortController().signal,
-      emit: () => undefined,
       prepareStep: (history, toolsAllowed) => ({
         messages: [...history],
         tools: toolsAllowed
@@ -823,7 +809,11 @@ describe('runModelLoop', () => {
       'agent_start',
       'step_start',
       'retry',
+      'thinking_start',
       'thinking_delta',
+      'thinking_end',
+      'tool_input_start',
+      'tool_input_delta',
       'tool_call',
       'tool_execution_start',
       'tool_execution_update',
@@ -831,7 +821,9 @@ describe('runModelLoop', () => {
       'step_end',
       'steering_applied',
       'step_start',
+      'text_start',
       'text_delta',
+      'text_end',
       'step_end',
       'agent_end'
     ])
@@ -878,7 +870,6 @@ describe('runModelLoop', () => {
       registry,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
       prepareStep: async (history, _toolsAllowed, { step, lastStep }) => {
         seenLastSteps.push(lastStep?.index)
         if (step === 2) {
@@ -1019,7 +1010,6 @@ describe('runModelLoop', () => {
         },
         thinkingEffort: 'none',
         signal: new AbortController().signal,
-        emit: () => undefined,
         getSteering: () =>
           pendingSteering.length > 0
             ? {
@@ -1064,7 +1054,6 @@ describe('runModelLoop', () => {
       },
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: () => undefined,
       getSteering: () =>
         pendingSteering.length > 0
           ? {
@@ -1124,11 +1113,11 @@ describe('runModelLoop', () => {
     ])
   })
 
-  it('user omits emit and overrides thinkingEffort in prepareStep when running tools, then step counts and effort advance', async () => {
+  it('user omits onEvent and overrides thinkingEffort in prepareStep when running tools, then step counts and effort advance', async () => {
     const provider = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
-        fauxResponse('Finished without emit.')
+        fauxResponse('Finished without onEvent.')
       ]
     })
     const seenPrepareContexts: Array<{
@@ -1711,6 +1700,7 @@ describe('runModelLoop', () => {
       expect(events).toContainEqual({
         type: 'text_delta',
         step: 1,
+        id: 'answer',
         delta: 'Recovered after stall.'
       })
       expect(events.at(-1)).toMatchObject({ type: 'agent_end', steps: 1 })
@@ -2056,7 +2046,6 @@ describe('runModelLoop', () => {
       ]
     })
     const events: AgentEvent[] = []
-    const chunks: AgentStreamChunk[] = []
     const settledJournal: ToolExecutionSettled[] = []
     const structuredPayload = { rows: [{ id: 1, ok: true }], nestedCount: 1 }
 
@@ -2101,7 +2090,6 @@ describe('runModelLoop', () => {
       registry,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: (chunk) => chunks.push(chunk),
       onEvent: (event) => events.push(event),
       journal: {
         recordModelStep: () => {},
@@ -2135,9 +2123,6 @@ describe('runModelLoop', () => {
         }
       }
     ])
-    const deltaChunks = chunks.filter((chunk) => chunk.type === 'data-tool-output-delta')
-    expect(deltaChunks).toHaveLength(1)
-
     const endEvent = events.find(
       (event): event is Extract<AgentEvent, { type: 'tool_execution_end' }> =>
         event.type === 'tool_execution_end'
@@ -2167,6 +2152,59 @@ describe('runModelLoop', () => {
     ])
     const deltaWithNested: ToolOutputDelta | undefined = updateEvents[0]?.delta
     expect(deltaWithNested?.nestedCall?.phase).toBe('end')
+  })
+
+  it('user receives provider metadata and empty-identity tool chunks when streaming, then metadata keys stay clean and empty tool chunks drop', async () => {
+    const events: AgentEvent[] = []
+    const meta = { anthropic: { signature: 'sig-1' } }
+
+    const result = await runModelLoop({
+      ...scriptedInput([
+        [
+          { type: 'reasoning-start', id: 'r1' },
+          { type: 'reasoning-delta', id: 'r1', delta: 'Think' },
+          { type: 'reasoning-end', id: 'r1', providerMetadata: meta },
+          { type: 'text-start', id: 't1' },
+          { type: 'text-delta', id: 't1', delta: 'Answer' },
+          { type: 'text-end', id: 't1', providerMetadata: meta },
+          { type: 'tool-input-available', toolCallId: '', toolName: 'Read', input: {} },
+          {
+            type: 'tool-input-error',
+            toolCallId: 'bad-1',
+            toolName: '',
+            input: '{',
+            errorText: 'Invalid JSON.'
+          }
+        ]
+      ]),
+      onEvent: (event) => events.push(event)
+    })
+
+    const streamEvents = events.filter(
+      (event) =>
+        event.type === 'thinking_start' ||
+        event.type === 'thinking_delta' ||
+        event.type === 'thinking_end' ||
+        event.type === 'text_start' ||
+        event.type === 'text_delta' ||
+        event.type === 'text_end'
+    )
+    expect(streamEvents).toEqual([
+      { type: 'thinking_start', step: 1, id: 'r1' },
+      { type: 'thinking_delta', step: 1, id: 'r1', delta: 'Think' },
+      { type: 'thinking_end', step: 1, id: 'r1', providerMetadata: meta },
+      { type: 'text_start', step: 1, id: 't1' },
+      { type: 'text_delta', step: 1, id: 't1', delta: 'Answer' },
+      { type: 'text_end', step: 1, id: 't1', providerMetadata: meta }
+    ])
+    expect(Object.hasOwn(streamEvents[0], 'providerMetadata')).toBe(false)
+    expect(Object.hasOwn(streamEvents[3], 'providerMetadata')).toBe(false)
+    expect(events.some((event) => event.type === 'tool_call')).toBe(false)
+    expect(events.some((event) => event.type === 'tool_call_error')).toBe(false)
+    expect(result.steps[0]?.assistant.parts).toEqual([
+      { type: 'reasoning', text: 'Think', providerMetadata: meta },
+      { type: 'text', text: 'Answer' }
+    ])
   })
 
   it('user disables failureGuard when tools fail repeatedly, then tools are not withdrawn', async () => {
