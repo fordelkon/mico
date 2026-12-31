@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
+import { createExtensionRunner } from '../extensions/runner'
 import { defineExtension } from '../extensions/types'
 import type { ContextProjectionSnapshot, TurnStartRequest } from '@mico/protocol/schemas'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -187,6 +188,7 @@ describe('ContextBuilder runtime projection integration', () => {
     })
     const overflowProvider = createFauxChatProvider({ responses: [fauxResponse('Never sent')] })
     const overflowRuntime = createRuntimeWithRecorder(shortOverflowMsg)
+    const overflowRunner = await createExtensionRunner([inflateExt])
     const overflowExecutor = new TurnExecutor({
       profiles: new SessionModelProfile({
         models: createTestModels(overflowProvider),
@@ -195,7 +197,7 @@ describe('ContextBuilder runtime projection integration', () => {
       runtime: overflowRuntime,
       requestApproval: async () => false,
       applicationInputBudgetTokens: 200,
-      extensions: [inflateExt]
+      getExtensionRunner: () => Promise.resolve(overflowRunner)
     })
     executors.push(overflowExecutor)
 
@@ -235,6 +237,10 @@ describe('ContextBuilder runtime projection integration', () => {
         ])
       }
     })
+    const okRunner = await createExtensionRunner([
+      createReasoningSandwichExtension({ planningEffort: 'high', allowBudgetMode: true }),
+      customExt
+    ])
     const okExecutor = new TurnExecutor({
       profiles: new SessionModelProfile({
         models: createTestModels(okProvider),
@@ -242,10 +248,7 @@ describe('ContextBuilder runtime projection integration', () => {
       }),
       runtime: okRuntime,
       requestApproval: async () => false,
-      extensions: [
-        createReasoningSandwichExtension({ planningEffort: 'high', allowBudgetMode: true }),
-        customExt
-      ]
+      getExtensionRunner: () => Promise.resolve(okRunner)
     })
     executors.push(okExecutor)
 

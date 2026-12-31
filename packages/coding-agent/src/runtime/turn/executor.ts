@@ -16,8 +16,7 @@ import {
   type TelemetryContext
 } from '@mico/agent-core'
 import { getMessageText } from '../../context/provider-messages'
-import { createLazyExtensionRunner, type ExtensionRunner } from '../../extensions/runner'
-import type { Extension, ExtensionErrorEvent } from '../../extensions/types'
+import type { ExtensionRunner } from '../../extensions/runner'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
 import type { StepPrepareDiagnostics } from './context'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
@@ -36,6 +35,12 @@ import { ActiveTurn } from './settlement'
 import { evaluatePreparedStepBudget } from './step-gate'
 import { TurnRegistry, type TrackedTurn } from './turn-registry'
 
+interface TurnExecutionHooks {
+  readonly onAgentEvent?: (event: AgentEvent) => void
+  readonly onTurnError?: (error: Error) => void
+  readonly validateResponse?: (text: string) => string | null
+}
+
 function invokeSafely<Args extends readonly unknown[]>(
   fn: ((...args: Args) => void) | undefined,
   ...args: Args
@@ -48,12 +53,6 @@ function invokeSafely<Args extends readonly unknown[]>(
   }
 }
 
-interface TurnExecutionHooks {
-  readonly onAgentEvent?: (event: AgentEvent) => void
-  readonly onTurnError?: (error: Error) => void
-  readonly validateResponse?: (text: string) => string | null
-}
-
 type TurnExecutorOptions = TurnAdmissionOptions & {
   getTitleOptions?: () => TitleOptions
   runtime: TurnAdmissionOptions['runtime'] & SessionTitleStore
@@ -64,11 +63,6 @@ type TurnExecutorOptions = TurnAdmissionOptions & {
   stepStallTimeoutMs?: number
   validateResponse?: (text: string) => string | null
   disableMidTurnCompaction?: boolean
-  onAgentEvent?: (sessionId: string, requestId: string, event: AgentEvent) => void
-  onTurnError?: (sessionId: string, requestId: string, error: Error) => void
-  extensions?: readonly Extension[]
-  onExtensionError?: (event: ExtensionErrorEvent) => void
-  extensionHookTimeoutMs?: number
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
 }
 
@@ -82,11 +76,8 @@ class TurnExecutor {
   private readonly compactor?: TurnAdmissionOptions['compactor']
   private readonly loopDefaults: TurnLoopDefaults
   private readonly maxAssistantTextChars: number
-  private readonly onAgentEvent?: (sessionId: string, requestId: string, event: AgentEvent) => void
-  private readonly onTurnError?: (sessionId: string, requestId: string, error: Error) => void
   private readonly getSessionState?: TurnAdmissionOptions['getSessionState']
-
-  private readonly getExtensionRunner: () => Promise<ExtensionRunner> | undefined
+  private readonly getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
 
   constructor({
     getTitleOptions,
@@ -98,11 +89,6 @@ class TurnExecutor {
     stepStallTimeoutMs,
     validateResponse,
     disableMidTurnCompaction,
-    onAgentEvent,
-    onTurnError,
-    extensions,
-    onExtensionError,
-    extensionHookTimeoutMs,
     getExtensionRunner,
     ...admissionOptions
   }: TurnExecutorOptions) {
@@ -122,17 +108,7 @@ class TurnExecutor {
       disableMidTurnCompaction
     }
     this.maxAssistantTextChars = maxAssistantTextChars
-    this.onAgentEvent = onAgentEvent
-    this.onTurnError = onTurnError
-    const extensionOptions =
-      onExtensionError !== undefined || extensionHookTimeoutMs !== undefined
-        ? {
-            onError: onExtensionError,
-            hookTimeoutMs: extensionHookTimeoutMs
-          }
-        : undefined
-    this.getExtensionRunner =
-      getExtensionRunner ?? createLazyExtensionRunner(extensions, extensionOptions)
+    this.getExtensionRunner = getExtensionRunner
     this.titleGenerator = new TitleGenerator({
       getTitleOptions,
       textGeneration: this.textGeneration,
@@ -258,7 +234,7 @@ class TurnExecutor {
     try {
       await Promise.all(previous)
       this.assertCanAccept(turn)
-      const pendingRunner = this.getExtensionRunner()
+      const pendingRunner = this.getExtensionRunner?.()
       if (pendingRunner) {
         extensionRunner = await waitForSetup(turn.controller.signal, pendingRunner)
         turn.controller.signal.throwIfAborted()
@@ -359,13 +335,13 @@ class TurnExecutor {
         messages: context.history,
         registry: context.registry,
         getSteering: () => {
-          const journal = handle.steering
-          if (!journal || !turn.pending.size) return undefined
+          const steering = handle.steering
+          if (!steering || !turn.pending.size) return undefined
           const batch = [...turn.pending.values()]
           return {
             texts: batch.map((item) => item.text),
             apply: () => {
-              journal.apply(batch.map((item) => item.id))
+              steering.apply(batch.map((item) => item.id))
               for (const item of batch) turn.pending.delete(item.id)
               turn.onSteeringChange?.(turn.pending.size > 0)
               for (const item of batch) {
@@ -490,7 +466,6 @@ class TurnExecutor {
               }
             }
           }
-          invokeSafely(this.onAgentEvent, request.sessionId, request.requestId, event)
           invokeSafely(hooks?.onAgentEvent, event)
         },
         thinkingEffort: effectiveThinkingEffort,
@@ -559,7 +534,6 @@ class TurnExecutor {
         if (failedState) failedState.consecutiveStepLimitTurns += 1
       }
       if (!turn.controller.signal.aborted) {
-        invokeSafely(this.onTurnError, request.sessionId, request.requestId, normalizedError)
         invokeSafely(hooks?.onTurnError, normalizedError)
       }
       if (turn.terminal && !turn.controller.signal.aborted) throw error

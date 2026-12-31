@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../tools/contract'
-import { createExtensionRunner, createLazyExtensionRunner, ExtensionRunner } from './runner'
+import { createExtensionRunner, ExtensionRunner } from './runner'
 import { defineExtension, type ExtensionAPI, type ExtensionErrorEvent } from './types'
 
 function createSampleTool(name: string, label: string): RegisteredAgentTool {
@@ -643,26 +643,6 @@ describe('ExtensionRunner', () => {
       signal
     })
     expect(afterPatch).toEqual({ output: 'raw:base:ext', isError: false })
-  })
-
-  it('user retries lazy extension setup when an earlier setup failed, then recovery succeeds and memoizes', async () => {
-    let attempts = 0
-    const flaky = defineExtension({
-      name: 'flaky',
-      setup() {
-        attempts += 1
-        if (attempts === 1) throw new Error('transient setup failure')
-      }
-    })
-
-    const getRunner = createLazyExtensionRunner([flaky])
-    await expect(getRunner()).rejects.toThrow('transient setup failure')
-
-    const first = await getRunner()
-    const second = await getRunner()
-    expect(first).toBe(second)
-    expect(attempts).toBe(2)
-    expect(createLazyExtensionRunner([])()).toBeUndefined()
   })
 
   it('user registers multiple afterModelStep hooks when the first returns continue, then later handlers skip and prompt stays intact', async () => {

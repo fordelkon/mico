@@ -598,30 +598,4 @@ async function createExtensionRunner(
   return new ExtensionRunner(state, options)
 }
 
-/**
- * Memoizes one lazy `ExtensionRunner` initialization across callers. Clears the cached
- * promise if setup rejects so later attempts can recover, and attaches a no-op rejection
- * observer to prevent unhandled rejections when a caller aborts during setup.
- */
-function createLazyExtensionRunner(
-  extensions: readonly Extension[] | undefined,
-  options?: ExtensionRunnerOptions
-): () => Promise<ExtensionRunner> | undefined {
-  let pending: Promise<ExtensionRunner> | undefined
-  return () => {
-    if (!extensions?.length) return undefined
-    if (!pending) {
-      const created = createExtensionRunner(extensions, options).catch((error) => {
-        if (pending === created) {
-          pending = undefined
-        }
-        throw error
-      })
-      void created.catch(() => {})
-      pending = created
-    }
-    return pending
-  }
-}
-
-export { createExtensionRunner, createLazyExtensionRunner, ExtensionRunner }
+export { createExtensionRunner, ExtensionRunner }

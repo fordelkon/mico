@@ -4,6 +4,7 @@ import type { ExecutionProfileSnapshot, TurnStreamEvent } from '@mico/protocol'
 import type { SessionModels } from '../models/model-profile'
 import type { TurnRunHandle } from '../ports'
 import type { CodingAgent } from './coding-agent'
+import type { TurnExecutionHooks } from './turn/executor'
 
 export const TEST_PROFILE: ExecutionProfileSnapshot = {
   modelEntryId: 'model',
@@ -57,7 +58,8 @@ export async function runAgentTurn(
   agent: CodingAgent,
   sessionId: string,
   requestId: string,
-  text: string
+  text: string,
+  hooks?: TurnExecutionHooks
 ): Promise<TurnStreamEvent[]> {
   const recorded = collectTurnEvents()
   agent.startTurn(
@@ -69,7 +71,9 @@ export async function runAgentTurn(
         userMessage: { role: 'user', parts: [{ type: 'text', text }] }
       }
     },
-    recorded.emit
+    recorded.emit,
+    undefined,
+    hooks
   )
   await recorded.terminal
   return recorded.events

@@ -10,7 +10,6 @@ import type {
   TurnSteerRequest,
   TurnStreamEvent
 } from '@mico/protocol'
-import { createLazyExtensionRunner } from '../extensions/runner'
 import type { SubagentCoordinator } from '../agents/orchestration/coordinator'
 import { QuickJsWarmWorkerPool } from '@mico/code-mode'
 import { SessionModelProfile, type SessionModels } from '../models/model-profile'
@@ -141,22 +140,13 @@ class CodingAgent {
     maxSummaryChars,
     resolveCompactionModel,
     onTurnLifecycle,
-    getExtensionRunner: customGetExtensionRunner,
+    getExtensionRunner,
     onSubagentEvent: upstreamOnSubagentEvent,
     onCodeModeEvent: upstreamOnCodeModeEvent,
     ...options
   }: CodingAgentOptions) {
     this.runtimeStore = runtime
     this.onTurnLifecycle = onTurnLifecycle
-    const extensionOptions =
-      options.onExtensionError !== undefined || options.extensionHookTimeoutMs !== undefined
-        ? {
-            onError: options.onExtensionError,
-            hookTimeoutMs: options.extensionHookTimeoutMs
-          }
-        : undefined
-    const getExtensionRunner =
-      customGetExtensionRunner ?? createLazyExtensionRunner(options.extensions, extensionOptions)
     this.profiles = new SessionModelProfile({ models, runtime })
     this.compactor = new SessionCompactor({
       runtime,

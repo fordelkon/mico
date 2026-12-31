@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import type { ContextProjectionSnapshot, TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
 import { createReasoningSandwichExtension } from '../../extensions/builtin/reasoning-sandwich'
+import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { InMemorySessionStore } from '../../session'
@@ -103,10 +104,7 @@ function createMockRuntime(
 
 function createExecutor(
   provider: ChatProvider,
-  options: Pick<
-    TurnExecutorOptions,
-    'maxAttempts' | 'retryDelayMs' | 'extensions' | 'extensionHookTimeoutMs'
-  > = {},
+  options: Pick<TurnExecutorOptions, 'maxAttempts' | 'retryDelayMs' | 'getExtensionRunner'> = {},
   cancel?: TurnRunHandle['cancel']
 ) {
   // Host callbacks acknowledge execution facts; no transcript or SQL semantics are
@@ -225,9 +223,10 @@ describe('TurnExecutor event delivery', () => {
         })
       }
     })
+    const runner = await createExtensionRunner([extension])
     const service = createExecutor(
       createFauxChatProvider({ responses: [fauxResponse('Done.')] }),
-      { extensions: [extension] },
+      { getExtensionRunner: () => Promise.resolve(runner) },
       cancel
     )
     const recorded = collectEvents()
@@ -482,6 +481,7 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Done using Echo.')
       ]
     })
+    const runner = await createExtensionRunner([extension])
     const agent = new CodingAgent({
       runtime: store,
       models: createTestModels(provider),
@@ -489,7 +489,7 @@ describe('TurnExecutor event delivery', () => {
       toolProfile: 'minimal',
       promptPreset: 'minimal',
       cacheRetention: 'short',
-      extensions: [extension]
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     agents.push(agent)
 
@@ -556,12 +556,13 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Turn 2 complete.')
       ]
     })
+    const runner = await createExtensionRunner([extension])
     const agent = new CodingAgent({
       runtime: store,
       models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
-      extensions: [extension]
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     agents.push(agent)
 
@@ -606,6 +607,7 @@ describe('TurnExecutor event delivery', () => {
         })
       }
     })
+    const runner = await createExtensionRunner([extension])
     const service = createExecutor(
       {
         stream: vi.fn<ChatProvider['stream']>(async () => streamFrom([textChunk])),
@@ -614,7 +616,7 @@ describe('TurnExecutor event delivery', () => {
           return pending.promise
         }
       },
-      { extensions: [extension] }
+      { getExtensionRunner: () => Promise.resolve(runner) }
     )
 
     const recorded = collectEvents()
@@ -654,13 +656,13 @@ describe('TurnExecutor event delivery', () => {
     const provider = createFauxChatProvider({
       responses: [fauxResponse('Reply 1.'), fauxResponse('Reply 2.')]
     })
+    const runner = await createExtensionRunner([extension], { hookTimeoutMs: 5_000 })
     const agent = new CodingAgent({
       runtime: store,
       models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
-      extensions: [extension],
-      extensionHookTimeoutMs: 5_000
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     agents.push(agent)
 
@@ -710,12 +712,13 @@ describe('TurnExecutor event delivery', () => {
         fauxResponse('Tools disabled; summarizing blocker.')
       ]
     })
+    const runner = await createExtensionRunner([extension])
     const agent = new CodingAgent({
       runtime: store,
       models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
-      extensions: [extension]
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     agents.push(agent)
 
@@ -807,11 +810,12 @@ describe('TurnExecutor event delivery', () => {
       recordContinuationPrompt: (step) => continuationRecords.push(step)
     })
     const models = createTestModels(provider)
+    const runner = await createExtensionRunner([extension])
     const executor = new TurnExecutor({
       profiles: new SessionModelProfile({ models, runtime }),
       runtime,
       requestApproval: async () => false,
-      extensions: [extension]
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     executors.push(executor)
 
@@ -998,14 +1002,15 @@ describe('TurnExecutor event delivery', () => {
       }
     })
     const models = createTestModels(budgetProvider)
+    const runner = await createExtensionRunner([
+      createReasoningSandwichExtension({ planningEffort: 'high' }),
+      customEffortExtension
+    ])
     const executor = new TurnExecutor({
       profiles: new SessionModelProfile({ models, runtime }),
       runtime,
       requestApproval: async () => false,
-      extensions: [
-        createReasoningSandwichExtension({ planningEffort: 'high' }),
-        customEffortExtension
-      ]
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     executors.push(executor)
 

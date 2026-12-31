@@ -97,7 +97,6 @@ describe('AgentSession', () => {
     const agent = new CodingAgent({
       runtime: store,
       getTitleOptions: () => ({ enabled: false, instructions: '' }),
-      onAgentEvent: (_sessionId, _requestId, event) => observed.push(event),
       models: createTestModels(provider),
       requestApproval: approvalSpy,
       resolveTurnPolicy: () => ({
@@ -107,7 +106,9 @@ describe('AgentSession', () => {
     })
 
     try {
-      const events = await runAgentTurn(agent, session.id, 'write', 'Write target.txt')
+      const events = await runAgentTurn(agent, session.id, 'write', 'Write target.txt', {
+        onAgentEvent: (event) => observed.push(event)
+      })
       expect(events.at(-1)?.type).toBe('finish')
       expect(classifierSpy).not.toHaveBeenCalled()
       expect(approvalSpy).toHaveBeenCalledTimes(1)

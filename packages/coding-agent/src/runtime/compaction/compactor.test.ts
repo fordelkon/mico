@@ -9,6 +9,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
+import { createExtensionRunner } from '../../extensions/runner'
 import { type AfterCompactHookEvent, defineExtension } from '../../extensions/types'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
@@ -834,12 +835,13 @@ describe('CodingAgent compaction extensions', () => {
       ]
     })
 
+    const runner = await createExtensionRunner([extension])
     const agent = new CodingAgent({
       runtime: store,
       models: createModelsFor(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
-      extensions: [extension]
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     agents.push(agent)
 
@@ -892,12 +894,13 @@ describe('CodingAgent compaction extensions', () => {
       responses: [fauxResponse('Completed turn 1.')]
     })
 
+    const runner = await createExtensionRunner([extension])
     const agent = new CodingAgent({
       runtime: store,
       models: createModelsFor(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
-      extensions: [extension]
+      getExtensionRunner: () => Promise.resolve(runner)
     })
     agents.push(agent)
 

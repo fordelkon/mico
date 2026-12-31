@@ -1,4 +1,4 @@
-export { createExtensionRunner, createLazyExtensionRunner, ExtensionRunner } from './runner'
+export { createExtensionRunner, ExtensionRunner } from './runner'
 export {
   type AfterCompactHandler,
   type AfterCompactHookEvent,
