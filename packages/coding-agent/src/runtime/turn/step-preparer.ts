@@ -503,7 +503,7 @@ function createPreparedTurnContext(
           thinkingEffort,
           diagnostics,
           tools: {
-            allowed: toolsAllowed,
+            allowed: stepToolsAllowed,
             choice: resolvedToolChoice,
             pinnedForCache: toolsPinnedForCache
           },

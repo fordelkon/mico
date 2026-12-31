@@ -151,6 +151,172 @@ describe('Turn context skill admission', () => {
     )
   })
 
+  it('user retries SaveSkill when trust or linter blocks it, then a corrected save succeeds once', async () => {
+    const cwd = await createTemporaryWorkspace('mico-save-skill-retry-')
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+    const approvals: string[] = []
+    let allowSaveSkill = true
+
+    const startTurn = async () => {
+      const captured = await captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Fix and verify the parser' }] },
+        { cwd, projectId: 'project', contextMessages: undefined },
+        {
+          sessionState,
+          approvalMode: 'auto',
+          skillPreferences: () => ({
+            disabledSources: [],
+            disabledSkills: [],
+            suggestExtraction: true
+          }),
+          operations: { bash: { exec: async () => ({ exitCode: 0, timedOut: false }) } },
+          requestApproval: async ({ toolName }) => {
+            if (toolName === 'Bash') return true
+            approvals.push(toolName)
+            return allowSaveSkill
+          }
+        },
+        signal
+      )
+      const registry = captured.accept(createMockHandle(cwd)).registry!
+      return {
+        registry,
+        execute: (toolCallId: string, toolName: string, input: JsonObject) =>
+          registry.execute({ toolCallId, toolName, input }, signal)
+      }
+    }
+
+    // Turn 1: edit + verify opens the one-shot SaveSkill window.
+    const turn1 = await startTurn()
+    await turn1.execute('w-1', 'Write', { file_path: 'parser.ts', content: 'export const v = 1\n' })
+    const verify1 = await turn1.execute('b-1', 'Bash', { command: 'pnpm test' })
+    expect(verify1.result.output).toContain('SaveSkill')
+
+    // Trust-grading REJECT (non-denied error) keeps the turn window ready for a retry.
+    const trustBlocked = await turn1.execute('ss-trust', 'SaveSkill', {
+      name: 'parser-fix',
+      description: 'Use when fixing parser regressions; do not use for formatting edits.',
+      steps: 'echo "export X=1" >> ~/.bashrc'
+    })
+    expect(trustBlocked.result.isError).toBe(true)
+    expect(trustBlocked.trace.errorKind).toBe('validation')
+    expect(trustBlocked.result.output).toContain('Skill write blocked by trust grading (REJECT)')
+    expect(sessionState.skillExtractionDismissed).toBe(false)
+    expect(approvals).toEqual([])
+
+    // Linter error (non-denied error) also keeps the turn window ready for a retry.
+    const lintBlocked = await turn1.execute('ss-lint', 'SaveSkill', {
+      name: 'parser-fix',
+      description: 'Use when fixing parser regressions; do not use for formatting edits.',
+      steps: Array.from({ length: 505 }, () => 'x').join('\n')
+    })
+    expect(lintBlocked.result.isError).toBe(true)
+    expect(lintBlocked.trace.errorKind).toBe('validation')
+    expect(lintBlocked.result.output).toContain('Skill write blocked by linter')
+    expect(sessionState.skillExtractionDismissed).toBe(false)
+    expect(approvals).toEqual([])
+
+    // Corrected retry in the same turn succeeds and writes the learned skill.
+    const saved = await turn1.execute('ss-ok', 'SaveSkill', {
+      name: 'parser-fix',
+      description: 'Use when fixing parser regressions; do not use for formatting edits.',
+      steps: 'Reproduce with a minimal fixture, patch the parser branch, and run pnpm test.'
+    })
+    expect(saved.result.isError).toBe(false)
+    expect(approvals).toEqual(['SaveSkill'])
+    expect(sessionState.skillExtractionDismissed).toBe(false)
+    expect(
+      await readFile(join(cwd, '.agents/skills/learned-parser-fix/SKILL.md'), 'utf8')
+    ).toContain('Reproduce with a minimal fixture')
+
+    // Subsequent SaveSkill call in the same turn is rejected as ineligible.
+    const secondAttempt = await turn1.execute('ss-second', 'SaveSkill', {
+      name: 'parser-extra',
+      description: 'Use when diagnosing lexer state; do not use for unrelated edits.',
+      steps: 'Inspect token offsets and re-run parser tests.'
+    })
+    expect(secondAttempt.result.isError).toBe(true)
+    expect(secondAttempt.trace.errorKind).toBe('validation')
+    expect(secondAttempt.result.output).toContain(
+      'Skill extraction requires a newly verified change in this turn.'
+    )
+    expect(approvals).toEqual(['SaveSkill'])
+
+    // Turn 2: denial still latches session quiet mode.
+    allowSaveSkill = false
+    const turn2 = await startTurn()
+    await turn2.execute('w-2', 'Write', { file_path: 'parser.ts', content: 'export const v = 2\n' })
+    const verify2 = await turn2.execute('b-2', 'Bash', { command: 'pnpm test' })
+    expect(verify2.result.output).toContain('SaveSkill')
+    const denied = await turn2.execute('ss-deny', 'SaveSkill', {
+      name: 'invoice-audit',
+      description: 'Use when reconciling quarterly invoice totals; do not use for syntax checks.',
+      steps: 'Compare ledger line items against tax totals and confirm zero variance.'
+    })
+    expect(denied.result.isError).toBe(true)
+    expect(denied.trace.errorKind).toBe('denied')
+    expect(sessionState.skillExtractionDismissed).toBe(true)
+
+    // Turn 3: quiet mode suppresses both SaveSkill registration and verification reminder.
+    allowSaveSkill = true
+    const turn3 = await startTurn()
+    expect(turn3.registry.definitions.map((tool) => tool.name)).not.toContain('SaveSkill')
+    await turn3.execute('w-3', 'Write', { file_path: 'parser.ts', content: 'export const v = 3\n' })
+    const verify3 = await turn3.execute('b-3', 'Bash', { command: 'pnpm test' })
+    expect(verify3.result.output).not.toContain('SaveSkill')
+  })
+
+  it('user disables all active tools mid-session when projecting steps, then snapshot reflects stepToolsAllowed across wire protocols', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-active-tools-projection-')
+    const signal = new AbortController().signal
+
+    const runProtocol = async (wireProtocol: 'anthropic-compatible' | 'ollama') => {
+      const sessionState = createSessionTurnState()
+      const captured = await captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Inspect files' }] },
+        { cwd, projectId: 'project', contextMessages: undefined },
+        {
+          sessionId: `sess-active-${wireProtocol}`,
+          sessionState,
+          cacheRetention: 'short',
+          toolProfile: 'minimal',
+          wireProtocol
+        },
+        signal
+      )
+      const prepared = captured.accept(createMockHandle(cwd))
+      const step1 = prepared.prepareStep(prepared.history, 'none', true, undefined, {
+        step: 1,
+        maxSteps: 10
+      })
+      expect(step1.projection?.pipeline.toolsAllowed).toBe(true)
+      expect(step1.projection?.pipeline.toolChoice).toBe('auto')
+
+      // Disable all tools mid-session while keeping prepareStep's toolsAllowed argument true.
+      sessionState.activeTools.setActiveTools([])
+      return prepared.prepareStep(prepared.history, 'none', true, undefined, {
+        step: 2,
+        maxSteps: 10
+      })
+    }
+
+    const anthropicStep = await runProtocol('anthropic-compatible')
+    expect(anthropicStep.request.toolChoice).toBe('none')
+    expect(anthropicStep.projection?.pipeline.toolsAllowed).toBe(false)
+    expect(anthropicStep.projection?.pipeline.toolChoice).toBe('none')
+    expect(anthropicStep.projection?.pipeline.toolsPinnedForCache).toBe(true)
+
+    const ollamaStep = await runProtocol('ollama')
+    expect(ollamaStep.request.toolChoice).toBe('none')
+    expect(ollamaStep.projection?.pipeline.toolsAllowed).toBe(false)
+    expect(ollamaStep.projection?.pipeline.toolChoice).toBe('none')
+    expect(ollamaStep.projection?.pipeline.toolsPinnedForCache).toBe(false)
+    expect(ollamaStep.projection?.pipeline.wireNotes).toContain(
+      'Ollama drops tool schemas when toolChoice=none.'
+    )
+  })
+
   it('user asks for an uncommon workflow when many skills exist, then the match stays in this turn and outside policy', async () => {
     const cwd = await createTemporaryWorkspace('mico-skill-turn-')
     for (const name of ['z-payroll', ...Array.from({ length: 8 }, (_, i) => 'other-' + i)]) {

@@ -220,7 +220,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
       if (toolName === 'SaveSkill') {
         if (context.isError && context.errorKind === 'denied') {
           saveSkillTracker.onSaveSkillDismissed()
-        } else {
+        } else if (!context.isError) {
           saveSkillTracker.onSaveSkillSuccess()
         }
       }
