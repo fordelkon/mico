@@ -33,11 +33,11 @@ function createSaveSkillTracker(
   unrestricted: boolean,
   preferences: SkillPreferences | undefined,
   tools: WorkspaceToolOptions,
-  sessionState?: SaveSkillSessionState
+  sessionState: SaveSkillSessionState
 ): SaveSkillTracker {
   let state: 'waiting' | 'ready' | 'done' =
     unrestricted &&
-    !sessionState?.skillExtractionDismissed &&
+    !sessionState.skillExtractionDismissed &&
     canSuggestExtraction(preferences, tools)
       ? 'waiting'
       : 'done'
@@ -45,17 +45,17 @@ function createSaveSkillTracker(
   return {
     createTool(): RegisteredAgentTool | undefined {
       if (state !== 'waiting') return undefined
-      return createSaveSkillTool(() => state === 'ready' && !sessionState?.skillExtractionDismissed)
+      return createSaveSkillTool(() => state === 'ready' && !sessionState.skillExtractionDismissed)
     },
     onSaveSkillSuccess(): void {
       if (state === 'ready') state = 'done'
     },
     onSaveSkillDismissed(): void {
       state = 'done'
-      if (sessionState) sessionState.skillExtractionDismissed = true
+      sessionState.skillExtractionDismissed = true
     },
     onVerificationSuccess(hasUnverifiedModifications: boolean): string | undefined {
-      if (sessionState?.skillExtractionDismissed) {
+      if (sessionState.skillExtractionDismissed) {
         state = 'done'
         return undefined
       }
@@ -71,5 +71,5 @@ function createSaveSkillTracker(
   }
 }
 
-export { canSuggestExtraction, createSaveSkillTracker }
+export { createSaveSkillTracker }
 export type { SaveSkillSessionState, SaveSkillTracker }

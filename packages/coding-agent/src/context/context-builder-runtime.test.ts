@@ -9,14 +9,14 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createReasoningSandwichExtension } from '../extensions/builtin/reasoning-sandwich'
 import { SessionModelProfile } from '../models/model-profile'
 import type { SessionStore, TurnRunHandle } from '../ports'
-import { createSessionTurnState } from '../runtime/session-runtime'
+import { createSessionTurnState, SessionRuntime } from '../runtime/session-runtime'
 import {
   collectTurnEvents,
   createMockTurnHandle,
   createTestModels,
   TEST_PROFILE
 } from '../runtime/test-helpers'
-import { captureTurnContext } from '../runtime/turn/context'
+import { captureTurnContext } from '../runtime/turn/turn-capture'
 import { TurnExecutor } from '../runtime/turn/executor'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 
@@ -189,6 +189,7 @@ describe('ContextBuilder runtime projection integration', () => {
     const overflowProvider = createFauxChatProvider({ responses: [fauxResponse('Never sent')] })
     const overflowRuntime = createRuntimeWithRecorder(shortOverflowMsg)
     const overflowRunner = await createExtensionRunner([inflateExt])
+    const sessionRuntime = new SessionRuntime()
     const overflowExecutor = new TurnExecutor({
       profiles: new SessionModelProfile({
         models: createTestModels(overflowProvider),
@@ -197,6 +198,7 @@ describe('ContextBuilder runtime projection integration', () => {
       runtime: overflowRuntime,
       requestApproval: async () => false,
       applicationInputBudgetTokens: 200,
+      getSessionState: (sessionId) => sessionRuntime.forTurn(sessionId),
       getExtensionRunner: () => Promise.resolve(overflowRunner)
     })
     executors.push(overflowExecutor)
@@ -248,6 +250,7 @@ describe('ContextBuilder runtime projection integration', () => {
       }),
       runtime: okRuntime,
       requestApproval: async () => false,
+      getSessionState: (sessionId) => sessionRuntime.forTurn(sessionId),
       getExtensionRunner: () => Promise.resolve(okRunner)
     })
     executors.push(okExecutor)

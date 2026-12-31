@@ -7,7 +7,6 @@ import { captureMemoryReference, type TurnMemoryBinding } from '../../memory/ref
 import type { MemoryQueryOptions } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
-import type { ActiveContextFold } from '../../context/compression/snip-and-archive'
 import { estimateTurnInput } from '../../context/provider-input'
 import type { TurnRunHandle } from '../../ports'
 import {
@@ -15,7 +14,6 @@ import {
   type WorkspaceDiscovery,
   type WorkspaceSources
 } from '../../workspace/sources'
-import type { LatchedScopedGuidance } from '../session-runtime'
 import {
   hasWritableSubagentProfile,
   resolveEffectiveCodeModeLoadout,
@@ -28,7 +26,8 @@ import {
   classifyTaskPhase,
   currentSessionConstraints,
   prepareRing1Prefix,
-  textMessage
+  textMessage,
+  type TurnRings
 } from './ring-assembly'
 import { createSaveSkillTracker } from './save-skill-tracker'
 import { createPreparedTurnContext } from './step-preparer'
@@ -38,78 +37,7 @@ import {
   hydrateSessionTaint
 } from './taint-trifecta'
 import { buildTurnToolRegistry } from './tool-wiring'
-import type {
-  CapturedTurnContext,
-  StepPrepareDiagnostics,
-  TurnContextOptions,
-  TurnContextSource
-} from './turn-types'
-
-function collectTailToolCallIds(messages: readonly ChatProviderMessage[]): Set<string> {
-  const ids = new Set<string>()
-  for (const message of messages) {
-    if (message.role === 'assistant') {
-      for (const part of message.parts) {
-        if (part.type === 'tool-call') ids.add(part.toolCallId)
-      }
-    } else if (message.role === 'tool') {
-      for (const part of message.parts) ids.add(part.toolCallId)
-    }
-  }
-  return ids
-}
-
-function messageHasToolCallId(message: ChatProviderMessage, ids: ReadonlySet<string>): boolean {
-  if (message.role === 'assistant') {
-    return message.parts.some((part) => part.type === 'tool-call' && ids.has(part.toolCallId))
-  }
-  if (message.role === 'tool') {
-    return message.parts.some((part) => ids.has(part.toolCallId))
-  }
-  return false
-}
-
-/**
- * Recomputes the workspace-guidance splice boundary after extension hooks transform
- * conversation messages, ensuring guidance never lands after current-turn tool exchanges.
- */
-function resolveTransformedBoundary(
-  originalHistory: readonly ChatProviderMessage[],
-  baseBoundary: number,
-  transformedHistory: readonly ChatProviderMessage[]
-): number {
-  const clampedBase = Math.max(0, Math.min(baseBoundary, originalHistory.length))
-  const tail = originalHistory.slice(clampedBase)
-  if (tail.length === 0) return transformedHistory.length
-
-  const tailRefs = new Set(tail)
-  const refIndex = transformedHistory.findIndex((message) => tailRefs.has(message))
-  if (refIndex !== -1) return refIndex
-
-  const tailToolCallIds = collectTailToolCallIds(tail)
-  if (tailToolCallIds.size > 0) {
-    const idIndex = transformedHistory.findIndex((message) =>
-      messageHasToolCallId(message, tailToolCallIds)
-    )
-    if (idIndex !== -1) return idIndex
-  }
-
-  const firstTailSerialized = JSON.stringify(tail[0])
-  const contentIndex = transformedHistory.findIndex(
-    (message) => JSON.stringify(message) === firstTailSerialized
-  )
-  if (contentIndex !== -1) return contentIndex
-
-  let trailingStart = transformedHistory.length
-  while (
-    trailingStart > 0 &&
-    (transformedHistory[trailingStart - 1].role === 'tool' ||
-      transformedHistory[trailingStart - 1].role === 'assistant')
-  ) {
-    trailingStart -= 1
-  }
-  return trailingStart
-}
+import type { CapturedTurnContext, TurnContextOptions, TurnContextSource } from './turn-types'
 
 async function loadSkillContext(
   workspace: WorkspaceSources | WorkspaceDiscovery | undefined,
@@ -172,20 +100,16 @@ async function captureTurnContext(
     getCompactionDecision,
     sessionId,
     sessionState,
-    subagentEventSink,
     codeModeStore,
     codeModeReplay,
     onCodeModeEvent,
     observationBackingStore,
     readSessionTaint,
     recordSessionTaint,
-    declassifySessionTaint: _declassifySessionTaint,
     listConstraints,
     listContextFolds,
     recordContextFold,
     onlyBuiltInTools,
-    includeTools,
-    customTools,
     ...toolOptions
   } = options
 
@@ -209,9 +133,7 @@ async function captureTurnContext(
   signal.throwIfAborted()
   const observations =
     cwd && enableObservations !== false
-      ? sessionState
-        ? (sessionState.observations ??= new TurnObservations(observationBackingStore))
-        : new TurnObservations(observationBackingStore)
+      ? (sessionState.observations ??= new TurnObservations(observationBackingStore))
       : undefined
   const effectiveCacheRetention: CacheRetention = cacheRetention ?? 'short'
   const userRequestText = userMessage.parts
@@ -222,15 +144,12 @@ async function captureTurnContext(
   const memoryBinding: TurnMemoryBinding = {
     projectId,
     sourceText: userRequestText,
-    getSourceEventSeq: () => sourceEvent?.()
+    getSourceEventSeq: () => sourceEvent?.(),
+    getTaintLevel: () => (sessionState.untrustedExternalIngested ? 'untrusted_context' : 'clean')
   }
   if (cwd) memoryBinding.cwd = cwd
   if (sessionId) memoryBinding.sessionId = sessionId
-  if (sessionState) {
-    if (sessionState.untrustedExternalIngested) memoryBinding.taintLevel = 'untrusted_context'
-    memoryBinding.getTaintLevel = () =>
-      sessionState.untrustedExternalIngested ? 'untrusted_context' : 'clean'
-  }
+  if (sessionState.untrustedExternalIngested) memoryBinding.taintLevel = 'untrusted_context'
   const memory = memories?.openContext(memoryBinding)
   let mcpTools: WorkspaceToolOptions['mcpTools']
   let catalogFailed = false
@@ -262,15 +181,12 @@ async function captureTurnContext(
   })
   const activity = new FileActivity(
     discoverGuidance !== false,
-    sessionState?.loadedScopedGuidanceKeys
+    sessionState.loadedScopedGuidanceKeys
   )
-  const latchedScopedGuidance: LatchedScopedGuidance[] = sessionState?.latchedScopedGuidance ?? []
-  const surfacedMemoryHintPaths = sessionState?.surfacedMemoryHintPaths ?? new Set<string>()
-  const activeFolds: ActiveContextFold[] = sessionState?.activeFolds ?? []
-  if (activeFolds.length === 0 && listContextFolds) {
+  if (sessionState.activeFolds.length === 0 && listContextFolds) {
     for (const stored of listContextFolds()) {
       const spanMatch = /^\[([^\]]+)\]\s+([\s\S]+)$/.exec(stored.summary)
-      activeFolds.push({
+      sessionState.activeFolds.push({
         spanKey: spanMatch?.[1] ?? stored.id,
         gist: spanMatch?.[2] ?? stored.summary,
         coveredToolCallIds: stored.retainedHandles
@@ -283,44 +199,46 @@ async function captureTurnContext(
     coordinator,
     noticePolicyKey,
     foldContextAvailable,
-    getStepsSinceLastVerify,
-    mutatedCodeModeCallIds,
     codeModeAgentTools,
     codeModePromptSummary
   } = buildTurnToolRegistry({
-    cwd,
-    projectId,
-    sessionId,
-    getTurnId: () => turnId,
-    sessionState,
-    subagentEventSink,
-    codeModeStore,
-    codeModeReplay,
-    onCodeModeEvent,
-    workspace,
-    automaticSkills,
-    invocation,
-    unrestricted,
-    onlyBuiltInTools,
-    includeTools,
-    customTools,
-    extensions,
-    enableObservations,
-    observations,
-    memory,
-    mcpTools,
-    mcpToolIndex,
-    effectiveCacheRetention,
-    toolOptions,
-    saveSkillTracker,
-    planFence,
-    activity,
-    activeFolds,
-    surfacedMemoryHintPaths,
-    syncSessionTaint,
-    recordContextFold,
-    getLatestFoldHistory: () => latestFoldHistory,
-    getForkContext: () => latestForkContext
+    session: {
+      sessionId,
+      sessionState,
+      getTurnId: () => turnId,
+      effectiveCacheRetention
+    },
+    workspace: {
+      cwd,
+      projectId,
+      sources: workspace,
+      automaticSkills,
+      invocation,
+      enableObservations,
+      observations,
+      memory,
+      mcpTools,
+      mcpToolIndex
+    },
+    tools: {
+      onlyBuiltInTools,
+      extensions,
+      toolOptions,
+      codeModeStore,
+      codeModeReplay,
+      onCodeModeEvent
+    },
+    guards: {
+      saveSkillTracker,
+      planFence,
+      activity,
+      syncSessionTaint
+    },
+    callbacks: {
+      recordContextFold,
+      getLatestFoldHistory: () => latestFoldHistory,
+      getForkContext: () => latestForkContext
+    }
   })
 
   const taskPhase = classifyTaskPhase(userRequestText, activity.unverifiedCount > 0)
@@ -383,12 +301,12 @@ async function captureTurnContext(
     overrideSystemPrompt
   })
 
-  const rings = {
+  const rings: TurnRings = {
     ring1,
     effectivePreset,
     extensionSectionCount: extensionPromptSections.length,
     persistedConstraintCount: persistedConstraints.length,
-    latchedScopedGuidance
+    latchedScopedGuidance: sessionState.latchedScopedGuidance
   }
   const withAcceptedContext = (replay: ChatProviderMessage[]): ChatProviderMessage[] =>
     contextMessages.length ? [...replay, ...contextMessages] : replay
@@ -421,43 +339,52 @@ async function captureTurnContext(
       }
       return createPreparedTurnContext(
         {
-          signal,
-          sessionId,
-          sessionState,
-          registry,
-          coordinator,
-          noticePolicyKey,
-          observations,
-          workspace,
-          memory,
-          automaticSkills,
-          hasInvocation: Boolean(invocation),
-          userRequestText,
-          contextMessages,
-          effectiveCacheRetention,
-          ...rings,
-          wireProtocol,
-          runtimeMeter,
-          maxDurationMs,
-          applicationInputBudgetTokens,
-          extensions,
-          mcpToolCount: mcpTools?.length ?? 0,
-          catalogFailed,
-          taskPhase,
-          foldContextAvailable,
-          mutatedCodeModeCallIds,
-          getStepsSinceLastVerify,
-          getCompactionDecision,
-          activity,
-          planFence,
-          activeFolds,
-          attemptMemory: memoryReference.forAttempt(),
-          toolContext,
-          setLatestFoldHistory: (history) => {
-            latestFoldHistory = history
+          session: {
+            signal,
+            sessionId,
+            sessionState,
+            effectiveCacheRetention,
+            wireProtocol
           },
-          setLatestForkContext: (context) => {
-            latestForkContext = context
+          rings,
+          turn: {
+            userRequestText,
+            contextMessages,
+            automaticSkills,
+            hasInvocation: Boolean(invocation),
+            taskPhase,
+            catalogFailed,
+            mcpToolCount: mcpTools?.length ?? 0
+          },
+          tools: {
+            registry,
+            coordinator,
+            noticePolicyKey,
+            toolContext,
+            foldContextAvailable,
+            extensions
+          },
+          workspace: {
+            sources: workspace,
+            observations,
+            memory,
+            attemptMemory: memoryReference.forAttempt(),
+            activity,
+            planFence
+          },
+          budget: {
+            runtimeMeter,
+            maxDurationMs,
+            applicationInputBudgetTokens,
+            getCompactionDecision
+          },
+          callbacks: {
+            setLatestFoldHistory: (history) => {
+              latestFoldHistory = history
+            },
+            setLatestForkContext: (context) => {
+              latestForkContext = context
+            }
           }
         },
         acceptedHandle
@@ -466,5 +393,4 @@ async function captureTurnContext(
   }
 }
 
-export type { CapturedTurnContext, StepPrepareDiagnostics, TurnContextOptions }
-export { captureTurnContext, resolveTransformedBoundary }
+export { captureTurnContext }

@@ -101,10 +101,10 @@ function applyScopedTaintState(sessionState: SessionTurnState, next: ScopedTaint
 }
 
 function hydrateSessionTaint(
-  sessionState: SessionTurnState | undefined,
+  sessionState: SessionTurnState,
   readSessionTaint: (() => StoredSessionTaint | null) | undefined
 ): void {
-  if (!sessionState || sessionState.taintHydrated || !readSessionTaint) return
+  if (sessionState.taintHydrated || !readSessionTaint) return
   try {
     const persistedTaint = readSessionTaint()
     if (persistedTaint) {
@@ -144,10 +144,10 @@ function hydrateSessionTaint(
  * new human turn boundary while keeping unreviewed `sensitive_secret` reads guarded.
  */
 function declassifyTurnBoundaryTaint(
-  sessionState: SessionTurnState | undefined,
+  sessionState: SessionTurnState,
   currentTurnId: string | undefined
 ): void {
-  if (!sessionState || currentTurnId === undefined) return
+  if (currentTurnId === undefined) return
   if (sessionState.taintedTurnId === undefined || sessionState.taintedTurnId === currentTurnId) {
     return
   }
@@ -156,11 +156,10 @@ function declassifyTurnBoundaryTaint(
 }
 
 function createSessionTaintSync(
-  sessionState: SessionTurnState | undefined,
+  sessionState: SessionTurnState,
   recordSessionTaint: ((update: StoredSessionTaintUpdate) => void) | undefined
 ): SessionTaintSync {
   return (nextPrivate: boolean, nextUntrusted: boolean, meta?: SessionTaintSyncMeta): void => {
-    if (!sessionState) return
     const prevPrivate = sessionState.privateDataRead
     const prevUntrusted = sessionState.untrustedExternalIngested
     const prevTier = sessionState.sensitivityTier
@@ -206,7 +205,7 @@ function createSessionTaintSync(
 }
 
 interface TaintBeforeToolCallInput {
-  readonly sessionState: SessionTurnState | undefined
+  readonly sessionState: SessionTurnState
   readonly mcpToolIndex: ReadonlyMap<string, McpTool>
   readonly sandboxPosture?: SandboxPosture
   readonly currentTurnId?: string
@@ -216,7 +215,6 @@ function evaluateTaintBeforeToolCall(
   context: BeforeToolCallContext,
   { sessionState, mcpToolIndex, sandboxPosture, currentTurnId }: TaintBeforeToolCallInput
 ): BeforeToolCallDecision | undefined {
-  if (!sessionState) return undefined
   const taint = toScopedTaintState(sessionState)
 
   if (context.toolName === 'RememberMemory') {
@@ -276,7 +274,7 @@ function evaluateTaintBeforeToolCall(
 }
 
 interface TaintAfterToolCallInput {
-  readonly sessionState: SessionTurnState | undefined
+  readonly sessionState: SessionTurnState
   readonly mcpToolIndex: ReadonlyMap<string, McpTool>
   readonly syncSessionTaint: SessionTaintSync
   readonly turnId?: string
@@ -286,7 +284,7 @@ function observeTaintAfterToolCall(
   context: AfterToolCallContext,
   { sessionState, mcpToolIndex, syncSessionTaint, turnId }: TaintAfterToolCallInput
 ): void {
-  if (!sessionState || context.isError) return
+  if (context.isError) return
   const { toolName, input, output } = context
   // Outer RunCode never unconditionally latches privateDataRead; inner tools
   // executed through innerRegistry + ifc-sink-policy.ts record exact taint.
@@ -365,4 +363,4 @@ export {
   lookupMcpTarget,
   observeTaintAfterToolCall
 }
-export type { SessionTaintSync, SessionTaintSyncMeta }
+export type { SessionTaintSync }

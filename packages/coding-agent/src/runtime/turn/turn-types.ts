@@ -19,12 +19,10 @@ import type { PreparedProviderInput } from '../../context/compression/budget-pro
 import type {
   CodeModeReplayStorePort,
   CodeModeStorePort,
-  DeclassifySessionTaintPortOptions,
   StoredContextFold,
   StoredSessionConstraint,
   StoredSessionTaint,
   StoredSessionTaintUpdate,
-  SubagentEventSink,
   TurnRunHandle
 } from '../../ports'
 import type { ToolRegistry } from '../../tools/registry'
@@ -66,15 +64,13 @@ type TurnContextOptions = Omit<
   /** Optional getter for the pre-turn automatic compaction ROI decision. */
   getCompactionDecision?: () => ContextProjectionCompactionDecision | undefined
   sessionId?: string
-  sessionState?: SessionTurnState
-  subagentEventSink?: SubagentEventSink
+  sessionState: SessionTurnState
   codeModeStore?: CodeModeStorePort
   codeModeReplay?: CodeModeReplayStorePort
   onCodeModeEvent?: (event: CodeModeExecutionEvent) => void
   observationBackingStore?: ObservationBackingStore
   readSessionTaint?: () => StoredSessionTaint | null
   recordSessionTaint?: (update: StoredSessionTaintUpdate) => void
-  declassifySessionTaint?: (options?: DeclassifySessionTaintPortOptions) => void
   listConstraints?: () => readonly StoredSessionConstraint[]
   listContextFolds?: () => readonly StoredContextFold[]
   recordContextFold?: (fold: {

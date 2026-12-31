@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import * as z from 'zod'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionPlanFence } from '@mico/protocol'
-import type { PlanFenceRuntimeState, SessionTurnState } from '../session-runtime'
+import type { SessionTurnState } from '../session-runtime'
 import { isReadOnlyBashCommand } from '../../governance/shell/analyzed-command'
 import type { MemoryContext } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'
@@ -67,7 +67,7 @@ function prepareHandoff(
 
 interface PlanFenceGateOptions {
   readonly cwd: string | null
-  readonly sessionState: SessionTurnState | undefined
+  readonly sessionState: SessionTurnState
   readonly memory: MemoryContext | undefined
   readonly readTaskProgress: (() => TaskProgress | null) | undefined
   readonly mcpToolIndex: ReadonlyMap<string, McpTool>
@@ -93,11 +93,7 @@ function createPlanFenceGate({
 }: PlanFenceGateOptions): PlanFenceGate {
   // Active PlanFence task progress snapshot for pre-action derivation-currency enforcement.
   let activeTaskProgress: TaskProgress | null = null
-  const planFenceState: PlanFenceRuntimeState = sessionState?.planFence ?? {
-    replanCount: 0,
-    driftBlockedSinceRecord: false,
-    knownSelfModifiedHashes: new Map<string, string>()
-  }
+  const planFenceState = sessionState.planFence
   let staleFiles: string[] = []
   let staleMemories: string[] = []
   let pendingAsyncHandoffNotice: string | undefined
@@ -246,5 +242,5 @@ function createPlanFenceGate({
   }
 }
 
-export { createPlanFenceGate, needsHandoff, prepareHandoff }
+export { createPlanFenceGate, needsHandoff }
 export type { OptionalReferenceItem, PlanFenceGate }

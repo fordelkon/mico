@@ -152,11 +152,7 @@ function createEmptyCodeModeMetrics(): SessionCodeModeMetrics {
   }
 }
 
-function recordSessionCodeModeMetrics(
-  state: SessionTurnState | undefined,
-  metrics: CodeModeMetrics
-): void {
-  if (!state) return
+function recordSessionCodeModeMetrics(state: SessionTurnState, metrics: CodeModeMetrics): void {
   const target = state.codeModeMetrics
   target.invocations += 1
   target.liveRpcCalls += metrics.liveRpcCalls

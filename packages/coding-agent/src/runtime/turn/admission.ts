@@ -15,16 +15,18 @@ import type { WorkspaceOperations } from '../../tools/operations/types'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/policy/types'
 import type { TurnMemory } from '../../memory/reference'
 import type { McpToolSource } from '../../ports/mcp'
-import type { StoredSessionTaintUpdate, SubagentEventSink, TurnAdmissionStore } from '../../ports'
-import { resolveContextOptions, type TurnPolicy } from './policy'
+import type { StoredSessionTaintUpdate, TurnAdmissionStore } from '../../ports'
+import type { TurnLoopDefaults } from './loop-settings'
+import { resolveTurnPolicyConfig, type ResolvedTurnPolicy, type TurnPolicy } from './policy'
 import type { ToolProfile } from '../workspace-tools'
 import {
   modelInputBudget,
   resolveEffectiveThinkingEffort,
   type SessionModelProfile
 } from '../../models/model-profile'
-import { captureTurnContext, type CapturedTurnContext, type TurnContextOptions } from './context'
+import { captureTurnContext } from './turn-capture'
 import type { ActiveTurn } from './settlement'
+import type { CapturedTurnContext, TurnContextOptions } from './turn-types'
 import type { SessionTurnState } from '../session-runtime'
 import type { SessionCompactor } from '../compaction/compactor'
 import {
@@ -66,7 +68,97 @@ interface TurnTelemetrySinkInput {
   readonly modelId: string
 }
 
-type TurnAdmissionOptions = {
+type SessionScopedRuntimePorts = Pick<
+  TurnContextOptions,
+  | 'approvalGrants'
+  | 'observationBackingStore'
+  | 'codeModeStore'
+  | 'codeModeReplay'
+  | 'readSessionTaint'
+  | 'recordSessionTaint'
+  | 'onAuthorizationDecision'
+  | 'taskGraphStore'
+  | 'listConstraints'
+  | 'listContextFolds'
+  | 'recordContextFold'
+  | 'readTaskProgress'
+>
+
+function bindSessionRuntimePorts(
+  runtime: TurnAdmissionStore,
+  sessionId: string,
+  getActiveRunId: () => string | undefined
+): SessionScopedRuntimePorts {
+  const readSessionTaint = runtime.readSessionTaint
+    ? () => runtime.readSessionTaint?.(sessionId) ?? null
+    : undefined
+  const recordSessionTaint = runtime.recordSessionTaint
+    ? (update: StoredSessionTaintUpdate) => runtime.recordSessionTaint?.(sessionId, update)
+    : undefined
+  const onAuthorizationDecision = runtime.recordAuthorizationDecision
+    ? (record: Parameters<NonNullable<TurnContextOptions['onAuthorizationDecision']>>[0]) => {
+        try {
+          runtime.recordAuthorizationDecision?.({
+            ...record,
+            sessionId,
+            runId: getActiveRunId() ?? null
+          })
+        } catch {
+          // Audit ledger failures must not destabilize active tool settlement.
+        }
+      }
+    : undefined
+  const listConstraints = runtime.listConstraints
+    ? () => runtime.listConstraints?.(sessionId) ?? []
+    : undefined
+  const listContextFolds = runtime.listContextFolds
+    ? () => runtime.listContextFolds?.(sessionId) ?? []
+    : undefined
+  const recordContextFold = runtime.recordContextFold
+    ? (fold: {
+        spanKey: string
+        gist: string
+        coveredToolCallIds?: readonly string[]
+        estimatedTokensSaved?: number
+      }) => {
+        const range = runtime.resolveFoldSequenceRange
+          ? runtime.resolveFoldSequenceRange(sessionId, fold.coveredToolCallIds)
+          : (() => {
+              const seq = Math.max(1, runtime.getLatestCheckpointCoverage(sessionId))
+              return { startSequence: seq, endSequence: seq }
+            })()
+        if (!range) return
+        runtime.recordContextFold?.({
+          sessionId,
+          startSequence: range.startSequence,
+          endSequence: range.endSequence,
+          summary: `[${fold.spanKey}] ${fold.gist}`,
+          retainedHandles: fold.coveredToolCallIds,
+          estimatedSavedTokens: fold.estimatedTokensSaved
+        })
+      }
+    : undefined
+
+  return {
+    approvalGrants: runtime.approvalGrants,
+    observationBackingStore: runtime.getObservationBackingStore?.(sessionId),
+    codeModeStore: runtime.getCodeModeStore?.(sessionId) ?? runtime.codeModeStore,
+    codeModeReplay:
+      runtime.getCodeModeReplayStore?.(sessionId, {
+        getRunId: () => getActiveRunId() ?? null
+      }) ?? runtime.codeModeReplay,
+    readSessionTaint,
+    recordSessionTaint,
+    onAuthorizationDecision,
+    taskGraphStore: runtime.getTaskGraphStore?.(sessionId),
+    listConstraints,
+    listContextFolds,
+    recordContextFold,
+    readTaskProgress: runtime.readTaskProgress?.bind(runtime, sessionId)
+  }
+}
+
+type TurnAdmissionOptions = TurnLoopDefaults & {
   resolveTurnPolicy?: (projectId: string | null, sessionId?: string) => TurnPolicy
   getProjectReferences?: TurnContextOptions['getProjectReferences']
   skillPreferences?: TurnContextOptions['skillPreferences']
@@ -102,16 +194,16 @@ type TurnAdmissionOptions = {
   enableObservations?: boolean
   runtimeMeter?: boolean
   cacheRetention?: CacheRetention
-  maxSteps?: number
   /** When false, preserves explicit requested thinkingEffort even when provider capabilities are null. */
   resolveCapabilitiesThinking?: boolean
-  getSessionState?: (sessionId: string) => SessionTurnState
+  getSessionState: (sessionId: string) => SessionTurnState
 }
 
 interface AdmissionRequest {
   request: TurnStartRequest
   turn: ActiveTurn
   extensionRunner?: ExtensionRunner
+  validateResponse?: (text: string) => string | null
   assertCanAccept: () => void
 }
 
@@ -128,10 +220,23 @@ function createTurnAdmission({
   onSubagentEvent,
   onCodeModeEvent,
   maxSteps,
+  maxAttempts,
+  retryDelayMs,
+  stepStallTimeoutMs,
+  validateResponse: defaultValidateResponse,
+  disableMidTurnCompaction,
   resolveCapabilitiesThinking,
   applicationInputBudgetTokens: budget,
   ...contextOptions
 }: TurnAdmissionOptions) {
+  const loopDefaults: TurnLoopDefaults = {
+    maxSteps,
+    maxAttempts,
+    retryDelayMs,
+    stepStallTimeoutMs,
+    validateResponse: defaultValidateResponse,
+    disableMidTurnCompaction
+  }
   // Standalone executors without a compactor only enforce explicitly supplied budgets.
   const defaultBudget = validateApplicationInputBudget(
     budget ?? (compactor ? DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS : false)
@@ -140,6 +245,7 @@ function createTurnAdmission({
     request,
     turn,
     extensionRunner,
+    validateResponse,
     assertCanAccept
   }: AdmissionRequest) {
     const {
@@ -179,51 +285,23 @@ function createTurnAdmission({
       )
       assertCanAccept()
     }
-    const sessionState = getSessionState?.(request.sessionId)
+    const sessionState = getSessionState(request.sessionId)
     const turnSubagentEmitter = (event: SubagentStreamEvent): void => {
       if (turn.terminal || turn.controller.signal.aborted) return
       emit({ type: 'subagent', requestId: request.requestId, event })
     }
-    let subagentEventSink: SubagentEventSink
-    let detachSubagentStream: () => void
-    if (sessionState) {
-      if (onSubagentEvent) {
-        sessionState.hostSubagentEventEmitter = (event) => onSubagentEvent(request.sessionId, event)
+    if (onSubagentEvent) {
+      sessionState.hostSubagentEventEmitter = (event) => onSubagentEvent(request.sessionId, event)
+    }
+    sessionState.activeSubagentEventEmitter = turnSubagentEmitter
+    const detachSubagentStream = (): void => {
+      if (sessionState.activeSubagentEventEmitter === turnSubagentEmitter) {
+        sessionState.activeSubagentEventEmitter = undefined
       }
-      sessionState.activeSubagentEventEmitter = turnSubagentEmitter
-      subagentEventSink = sessionState.subagentEventSink
-      detachSubagentStream = () => {
-        if (sessionState.activeSubagentEventEmitter === turnSubagentEmitter) {
-          sessionState.activeSubagentEventEmitter = undefined
-        }
-      }
-    } else {
-      subagentEventSink = {
-        emit(event) {
-          try {
-            turnSubagentEmitter(event)
-          } catch {
-            // Best-effort stream observer.
-          }
-          if (onSubagentEvent) {
-            try {
-              onSubagentEvent(request.sessionId, event)
-            } catch {
-              // Best-effort host observer.
-            }
-          }
-        }
-      }
-      detachSubagentStream = () => {}
     }
     try {
-      const observationBackingStore = runtime.getObservationBackingStore?.(request.sessionId)
       let activeRunId: string | undefined
-      const codeModeStore = runtime.getCodeModeStore?.(request.sessionId) ?? runtime.codeModeStore
-      const codeModeReplay =
-        runtime.getCodeModeReplayStore?.(request.sessionId, {
-          getRunId: () => activeRunId ?? null
-        }) ?? runtime.codeModeReplay
+      const sessionPorts = bindSessionRuntimePorts(runtime, request.sessionId, () => activeRunId)
       const turnCodeModeEmitter = (event: CodeModeExecutionEvent): void => {
         if (!turn.terminal && !turn.controller.signal.aborted) {
           emit({ type: 'code-mode', requestId: request.requestId, event })
@@ -246,88 +324,19 @@ function createTurnAdmission({
       const turnTelemetry: TelemetryContext | undefined =
         fixedTelemetry ??
         (telemetrySink ? { traceId: request.requestId, sink: telemetrySink } : undefined)
-      const readSessionTaint = runtime.readSessionTaint
-        ? () => runtime.readSessionTaint?.(request.sessionId) ?? null
-        : undefined
-      const recordSessionTaint = runtime.recordSessionTaint
-        ? (update: StoredSessionTaintUpdate) =>
-            runtime.recordSessionTaint?.(request.sessionId, update)
-        : undefined
-      const declassifySessionTaint = runtime.declassifySessionTaint
-        ? (options?: Parameters<NonNullable<TurnContextOptions['declassifySessionTaint']>>[0]) => {
-            runtime.declassifySessionTaint?.(request.sessionId, options)
-          }
-        : undefined
-      const onAuthorizationDecision = runtime.recordAuthorizationDecision
-        ? (record: Parameters<NonNullable<TurnContextOptions['onAuthorizationDecision']>>[0]) => {
-            try {
-              runtime.recordAuthorizationDecision?.({
-                ...record,
-                sessionId: request.sessionId,
-                runId: activeRunId ?? null
-              })
-            } catch {
-              // Audit ledger failures must not destabilize active tool settlement.
-            }
-          }
-        : undefined
-      const taskGraphStore = runtime.getTaskGraphStore?.(request.sessionId)
-      const listConstraints = runtime.listConstraints
-        ? () => runtime.listConstraints?.(request.sessionId) ?? []
-        : undefined
-      const listContextFolds = runtime.listContextFolds
-        ? () => runtime.listContextFolds?.(request.sessionId) ?? []
-        : undefined
-      const recordContextFold = runtime.recordContextFold
-        ? (fold: {
-            spanKey: string
-            gist: string
-            coveredToolCallIds?: readonly string[]
-            estimatedTokensSaved?: number
-          }) => {
-            const range = runtime.resolveFoldSequenceRange
-              ? runtime.resolveFoldSequenceRange(request.sessionId, fold.coveredToolCallIds)
-              : (() => {
-                  const seq = Math.max(1, runtime.getLatestCheckpointCoverage(request.sessionId))
-                  return { startSequence: seq, endSequence: seq }
-                })()
-            if (!range) return
-            runtime.recordContextFold?.({
-              sessionId: request.sessionId,
-              startSequence: range.startSequence,
-              endSequence: range.endSequence,
-              summary: `[${fold.spanKey}] ${fold.gist}`,
-              retainedHandles: fold.coveredToolCallIds,
-              estimatedSavedTokens: fold.estimatedTokensSaved
-            })
-          }
-        : undefined
       let latestCompactionDecision: ContextProjectionCompactionDecision | undefined
       const baseOptions: TurnContextOptions = {
         ...contextOptions,
-        approvalGrants: runtime.approvalGrants,
+        ...sessionPorts,
         applicationInputBudgetTokens,
         extensions: extensionRunner,
         getCompactionDecision: () => latestCompactionDecision,
         sessionState,
-        subagentEventSink,
-        codeModeStore,
-        codeModeReplay,
         onCodeModeEvent: turnCodeModeEmitter,
-        observationBackingStore,
-        readSessionTaint,
-        recordSessionTaint,
-        declassifySessionTaint,
-        onAuthorizationDecision,
         onNestedExecutionSettled: (execution) =>
           turn.handle?.recordNestedToolExecutionSettled?.(execution),
-        taskGraphStore,
         telemetry: turnTelemetry,
-        listConstraints,
-        listContextFolds,
-        recordContextFold,
         parentModelKey: `${configuration.provider}:${configuration.modelId}`,
-        readTaskProgress: runtime.readTaskProgress?.bind(runtime, request.sessionId),
         sessionId: request.sessionId,
         requestApproval: (call, signal) => {
           const approvalRequest: Parameters<RequestApproval>[0] = {
@@ -346,22 +355,23 @@ function createTurnAdmission({
           )
         }
       }
-      let policy: TurnPolicy | undefined
-      let effectiveInputBudgetTokens = applicationInputBudgetTokens
-      const resolveEffectiveBudget = (policyBudget: number | false | undefined): number | false => {
-        if (policyBudget === undefined) return applicationInputBudgetTokens
-        const validated = validateApplicationInputBudget(policyBudget)
-        if (validated === false) return false
-        if (applicationInputBudgetTokens === false) {
-          return available === undefined ? validated : Math.min(validated, available)
-        }
-        return Math.min(applicationInputBudgetTokens, validated)
-      }
-      const capture = (source: Parameters<typeof captureTurnContext>[1]) => {
-        policy = resolveTurnPolicy?.(source.projectId, request.sessionId)
-        effectiveInputBudgetTokens = resolveEffectiveBudget(policy?.applicationInputBudgetTokens)
-        const preparationOptions = resolveContextOptions(baseOptions, request, policy)
-        preparationOptions.applicationInputBudgetTokens = effectiveInputBudgetTokens
+      const capture = async (
+        source: Parameters<typeof captureTurnContext>[1]
+      ): Promise<{
+        captured: CapturedTurnContext
+        resolvedPolicy: ResolvedTurnPolicy
+      }> => {
+        const policy = resolveTurnPolicy?.(source.projectId, request.sessionId)
+        const resolvedPolicy = resolveTurnPolicyConfig({
+          baseOptions,
+          request,
+          policy,
+          applicationInputBudgetTokens,
+          availableModelBudgetTokens: available,
+          loopDefaults,
+          validateResponseOverride: validateResponse
+        })
+        const preparationOptions = resolvedPolicy.contextOptions
         if (preparationOptions.grantContext === undefined) {
           preparationOptions.grantContext =
             source.projectId !== null
@@ -380,27 +390,27 @@ function createTurnAdmission({
           }
         }
         preparationOptions.wireProtocol = selection.configuration.provider
-        return waitForSetup(
+        const captured = await waitForSetup(
           signal,
           captureTurnContext(request.userMessage, source, preparationOptions, signal)
         )
+        return { captured, resolvedPolicy }
       }
-      let captured: CapturedTurnContext | undefined
+      let preparation:
+        | { captured: CapturedTurnContext; resolvedPolicy: ResolvedTurnPolicy }
+        | undefined
       if (preview && !preview.existing) {
-        captured = await capture(preview)
+        preparation = await capture(preview)
         assertCanAccept()
+        const { captured, resolvedPolicy } = preparation
         const contextWindow = configuration.parameters?.contextWindow
         const reserveTokens =
           contextWindow !== undefined && available !== undefined
             ? Math.max(0, contextWindow - available)
             : undefined
-        const effectiveRemainingSteps =
-          policy?.maxSteps !== undefined && maxSteps !== undefined
-            ? Math.min(policy.maxSteps, maxSteps)
-            : (policy?.maxSteps ?? maxSteps ?? 16)
         const pendingOptions: PendingContextOptions = {
           sessionId: request.sessionId,
-          budget: effectiveInputBudgetTokens,
+          budget: resolvedPolicy.inputBudget,
           autoCompactionPercent: getAutoCompactionPercent?.(),
           captured,
           replay: () => runtime.previewTurn(request).replayMessages,
@@ -409,24 +419,23 @@ function createTurnAdmission({
           thinkingEffort: effectiveThinkingEffort,
           signal,
           providerId: selection.configuration.provider,
-          remainingSteps: effectiveRemainingSteps,
+          remainingSteps: resolvedPolicy.loop.maxSteps ?? 16,
           onDecision: (decision) => {
             latestCompactionDecision = decision
           }
         }
         if (contextWindow !== undefined) pendingOptions.contextWindow = contextWindow
         if (reserveTokens !== undefined) pendingOptions.reserveTokens = reserveTokens
-        const effectiveCacheRetention = policy?.cacheRetention ?? contextOptions.cacheRetention
-        if (effectiveCacheRetention !== undefined) {
-          pendingOptions.cacheRetention = effectiveCacheRetention
+        if (resolvedPolicy.contextOptions.cacheRetention !== undefined) {
+          pendingOptions.cacheRetention = resolvedPolicy.contextOptions.cacheRetention
         }
-        if (sessionState?.lastReportedInputTokens !== undefined) {
+        if (sessionState.lastReportedInputTokens !== undefined) {
           pendingOptions.lastReportedInputTokens = sessionState.lastReportedInputTokens
         }
-        if (sessionState?.lastReclaimedObservationTokens !== undefined) {
+        if (sessionState.lastReclaimedObservationTokens !== undefined) {
           pendingOptions.reclaimedObservationTokens = sessionState.lastReclaimedObservationTokens
         }
-        if (policy?.disableCompaction !== true) {
+        if (!resolvedPolicy.disableCompaction) {
           await compactPendingContext(pendingOptions)
           assertCanAccept()
         }
@@ -453,15 +462,15 @@ function createTurnAdmission({
           profiles.toProfile(configuration, modelEntryId, requestedThinkingEffort)
         )
 
-      captured ??= await capture(handle)
+      const finalized = preparation ?? (await capture(handle))
       signal.throwIfAborted()
-      const context = captured.accept(handle)
+      const context = finalized.captured.accept(handle)
 
       return {
         handle,
         context,
         provider,
-        policy,
+        loopSettings: finalized.resolvedPolicy.loop,
         telemetry: turnTelemetry,
         detachSubagentStream,
         contextWindow: configuration.parameters?.contextWindow,

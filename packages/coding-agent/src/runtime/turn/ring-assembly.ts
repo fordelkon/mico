@@ -2,7 +2,7 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionPromptSection } from '@mico/protocol'
 import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
-import { estimateTextTokens } from '../../context/context-estimator'
+import { estimateInputTokens, estimateTextTokens } from '../../context/context-estimator'
 import type { PromptSection } from '../../extensions/types'
 import {
   buildAttributedContextMessages,
@@ -44,7 +44,7 @@ function textMessage<Role extends 'system' | 'user'>(role: Role, text: string) {
 
 function buildInitialDynamicExtras(
   catalogFailed: boolean,
-  sessionState: SessionTurnState | undefined
+  sessionState: SessionTurnState
 ): ChatProviderMessage[] {
   const extras: ChatProviderMessage[] = catalogFailed
     ? [
@@ -54,7 +54,7 @@ function buildInitialDynamicExtras(
         )
       ]
     : []
-  if (sessionState && sessionState.consecutiveStepLimitTurns >= 2) {
+  if (sessionState.consecutiveStepLimitTurns >= 2) {
     extras.push(
       textMessage(
         'user',
@@ -133,23 +133,6 @@ function collectFoldedCallIds(folds: readonly ActiveContextFold[]): Set<string> 
   return ids
 }
 
-function estimateMessagesTokens(messages: readonly ChatProviderMessage[]): number {
-  let total = 0
-  for (const msg of messages) {
-    total += estimateTextTokens(msg.role)
-    for (const part of msg.parts) {
-      if (part.type === 'text' || part.type === 'reasoning') {
-        total += estimateTextTokens(part.text)
-      } else if (part.type === 'tool-call') {
-        total += estimateTextTokens(part.toolName) + estimateTextTokens(part.argumentsJson)
-      } else {
-        total += estimateTextTokens(part.toolName) + estimateTextTokens(part.output)
-      }
-    }
-  }
-  return total
-}
-
 /** SQLite orders equal timestamps by ID. Prefer transaction order if the store supplies it. */
 function currentSessionConstraints(
   records: readonly ScopedConstraint[]
@@ -200,6 +183,22 @@ function resolveSafeGuidanceSlot(
     }
   }
   return slot
+}
+
+function groupBySafeSlot<T extends { readonly insertAt: number }>(
+  entries: readonly T[],
+  history: readonly ChatProviderMessage[],
+  mapHistoryIndex?: (originalIndex: number) => number
+): Map<number, T[]> {
+  const bySlot = new Map<number, T[]>()
+  for (const entry of entries) {
+    const remappedSlot = mapHistoryIndex ? mapHistoryIndex(entry.insertAt) : entry.insertAt
+    const slot = resolveSafeGuidanceSlot(history, remappedSlot)
+    const bucket = bySlot.get(slot)
+    if (bucket) bucket.push(entry)
+    else bySlot.set(slot, [entry])
+  }
+  return bySlot
 }
 
 interface PrepareRing1PrefixInput {
@@ -299,7 +298,7 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
   const mcpMapTokens = mcpServerMap ? estimateTextTokens(mcpServerMap) : 0
   const projectRefTokens = references ? estimateTextTokens(references) : 0
   const constraintsTokens = quarantinedConstraints
-    ? estimateMessagesTokens([quarantinedConstraints])
+    ? estimateInputTokens([quarantinedConstraints])
     : 0
 
   return {
@@ -400,22 +399,8 @@ function assembleRingContext(
     }
     return { builder, history, boundary: clampedBoundary }
   }
-  const guidanceByIndex = new Map<number, ChatProviderMessage[]>()
-  for (const entry of latchedScopedGuidance) {
-    const remappedSlot = mapHistoryIndex ? mapHistoryIndex(entry.insertAt) : entry.insertAt
-    const slot = resolveSafeGuidanceSlot(history, remappedSlot)
-    const bucket = guidanceByIndex.get(slot)
-    if (bucket) bucket.push(entry.message)
-    else guidanceByIndex.set(slot, [entry.message])
-  }
-  const noticesByIndex = new Map<number, LatchedScopedGuidance[]>()
-  for (const entry of tailNotices) {
-    const remappedSlot = mapHistoryIndex ? mapHistoryIndex(entry.insertAt) : entry.insertAt
-    const slot = resolveSafeGuidanceSlot(history, remappedSlot)
-    const bucket = noticesByIndex.get(slot)
-    if (bucket) bucket.push(entry)
-    else noticesByIndex.set(slot, [entry])
-  }
+  const guidanceByIndex = groupBySafeSlot(latchedScopedGuidance, history, mapHistoryIndex)
+  const noticesByIndex = groupBySafeSlot(tailNotices, history, mapHistoryIndex)
   for (let index = 0; index <= history.length; index += 1) {
     if (index === clampedBoundary) {
       builder.markDynamicInsertIndex()
@@ -425,8 +410,8 @@ function assembleRingContext(
     }
     const latchedAtSlot = guidanceByIndex.get(index)
     if (latchedAtSlot) {
-      for (const msg of latchedAtSlot) {
-        builder.add(createTaggedScopedGuidanceEntry(msg))
+      for (const entry of latchedAtSlot) {
+        builder.add(createTaggedScopedGuidanceEntry(entry.message))
       }
     }
     const noticesAtSlot = noticesByIndex.get(index)
@@ -457,9 +442,8 @@ export {
   classifyTaskPhase,
   collectFoldedCallIds,
   currentSessionConstraints,
-  estimateMessagesTokens,
   latchTailNotices,
   prepareRing1Prefix,
   textMessage
 }
-export type { Ring1PrefixBundle, ScopedConstraint, TurnRings }
+export type { Ring1PrefixBundle, TurnRings }

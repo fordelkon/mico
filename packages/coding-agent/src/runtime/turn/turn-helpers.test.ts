@@ -3,15 +3,18 @@ import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-p
 import { describe, expect, it, vi } from 'vitest'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { AfterModelStepHookResult } from '../../extensions/types'
+import { createSessionTurnState } from '../session-runtime'
 import type { TurnExecutionHooks } from './executor'
+import { resolveTransformedBoundary } from './extension-step'
 import { ResponseValidationError } from './failure'
 import { resolveTurnLoopSettings, type TurnLoopDefaults } from './loop-settings'
 import {
   createMidTurnCompactionController,
   type MidTurnCompactionInput
 } from './mid-turn-compaction'
-import type { TurnPolicy } from './policy'
+import { resolveTurnPolicyConfig, type TurnPolicy } from './policy'
 import { createResponseFormatValidator } from './response-validation'
+import type { TurnContextOptions } from './turn-types'
 
 function userMsg(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
@@ -192,6 +195,250 @@ describe('loop-settings', () => {
       retryDelayMs: 500,
       stepStallTimeoutMs: 10_000
     })
+  })
+})
+
+describe('resolveTurnPolicyConfig', () => {
+  function makeBaseOptions(overrides: Partial<TurnContextOptions> = {}): TurnContextOptions {
+    return {
+      sessionState: createSessionTurnState(),
+      ...overrides
+    }
+  }
+
+  it('user combines host, model, and policy input budgets when resolving turn policy, then budgets clamp without mutating baseOptions', () => {
+    const baseOptions = makeBaseOptions({ applicationInputBudgetTokens: 80_000 })
+
+    // Policy undefined preserves the application budget.
+    const unchanged = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: undefined,
+      applicationInputBudgetTokens: 80_000,
+      availableModelBudgetTokens: 120_000,
+      loopDefaults: {}
+    })
+    expect(unchanged.inputBudget).toBe(80_000)
+    expect(unchanged.contextOptions.applicationInputBudgetTokens).toBe(80_000)
+
+    // Policy budget lowers the application budget, but cannot raise it.
+    const lowered = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { applicationInputBudgetTokens: 40_000 },
+      applicationInputBudgetTokens: 80_000,
+      availableModelBudgetTokens: 120_000,
+      loopDefaults: {}
+    })
+    expect(lowered.inputBudget).toBe(40_000)
+    expect(lowered.contextOptions.applicationInputBudgetTokens).toBe(40_000)
+    expect(baseOptions.applicationInputBudgetTokens).toBe(80_000)
+
+    const cappedByHost = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { applicationInputBudgetTokens: 100_000 },
+      applicationInputBudgetTokens: 80_000,
+      availableModelBudgetTokens: 120_000,
+      loopDefaults: {}
+    })
+    expect(cappedByHost.inputBudget).toBe(80_000)
+
+    // Policy false explicitly disables budget enforcement.
+    const disabled = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { applicationInputBudgetTokens: false },
+      applicationInputBudgetTokens: 80_000,
+      availableModelBudgetTokens: 120_000,
+      loopDefaults: {}
+    })
+    expect(disabled.inputBudget).toBe(false)
+    expect(disabled.contextOptions.applicationInputBudgetTokens).toBe(false)
+
+    // When host budget is disabled (false), a numeric policy budget clamps to the available model window.
+    const clampedToModel = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { applicationInputBudgetTokens: 90_000 },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: 64_000,
+      loopDefaults: {}
+    })
+    expect(clampedToModel.inputBudget).toBe(64_000)
+
+    const unboundedModel = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { applicationInputBudgetTokens: 90_000 },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(unboundedModel.inputBudget).toBe(90_000)
+
+    expect(() =>
+      resolveTurnPolicyConfig({
+        baseOptions,
+        request: {},
+        policy: { applicationInputBudgetTokens: 0 },
+        applicationInputBudgetTokens: 80_000,
+        availableModelBudgetTokens: 120_000,
+        loopDefaults: {}
+      })
+    ).toThrow('positive safe integer or false')
+  })
+
+  it('user configures maxSteps across loop defaults and policy when resolving turn policy, then the smaller cap wins', () => {
+    const baseOptions = makeBaseOptions()
+
+    expect(
+      resolveTurnPolicyConfig({
+        baseOptions,
+        request: {},
+        policy: { maxSteps: 6 },
+        applicationInputBudgetTokens: false,
+        availableModelBudgetTokens: undefined,
+        loopDefaults: { maxSteps: 12 }
+      }).loop.maxSteps
+    ).toBe(6)
+
+    expect(
+      resolveTurnPolicyConfig({
+        baseOptions,
+        request: {},
+        policy: { maxSteps: 12 },
+        applicationInputBudgetTokens: false,
+        availableModelBudgetTokens: undefined,
+        loopDefaults: { maxSteps: 4 }
+      }).loop.maxSteps
+    ).toBe(4)
+
+    expect(
+      resolveTurnPolicyConfig({
+        baseOptions,
+        request: {},
+        policy: undefined,
+        applicationInputBudgetTokens: false,
+        availableModelBudgetTokens: undefined,
+        loopDefaults: { maxSteps: 9 }
+      }).loop.maxSteps
+    ).toBe(9)
+  })
+
+  it('user configures cacheRetention across base options and policy when resolving turn policy, then policy takes precedence', () => {
+    const baseOptions = makeBaseOptions({ cacheRetention: 'short' })
+
+    const overridden = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { cacheRetention: 'long' },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(overridden.contextOptions.cacheRetention).toBe('long')
+
+    const fallbackFromEmptyPolicy = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: {},
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(fallbackFromEmptyPolicy.contextOptions.cacheRetention).toBe('short')
+
+    const fallbackWithoutPolicy = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: undefined,
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(fallbackWithoutPolicy.contextOptions.cacheRetention).toBe('short')
+  })
+
+  it('user toggles disableCompaction in policy when resolving turn policy, then pre-turn and mid-turn compaction flags stay aligned', () => {
+    const baseOptions = makeBaseOptions()
+
+    const disabled = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { disableCompaction: true },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(disabled.disableCompaction).toBe(true)
+    expect(disabled.loop.disableMidTurnCompaction).toBe(true)
+
+    const enabled = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { disableCompaction: false },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(enabled.disableCompaction).toBe(false)
+    expect(enabled.loop.disableMidTurnCompaction).toBe(false)
+
+    const defaulted = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: undefined,
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(defaulted.disableCompaction).toBe(false)
+    expect(defaulted.loop.disableMidTurnCompaction).toBe(false)
+  })
+
+  it('user configures validateResponse across override, policy, and defaults when resolving turn policy, then override wins', () => {
+    const baseOptions = makeBaseOptions()
+    const defaultValidator = (text: string): string | null =>
+      text.includes('default') ? null : 'default'
+    const policyValidator = (text: string): string | null =>
+      text.includes('policy') ? null : 'policy'
+    const overrideValidator = (text: string): string | null =>
+      text.includes('override') ? null : 'override'
+
+    expect(
+      resolveTurnPolicyConfig({
+        baseOptions,
+        request: {},
+        policy: { validateResponse: policyValidator },
+        applicationInputBudgetTokens: false,
+        availableModelBudgetTokens: undefined,
+        loopDefaults: { validateResponse: defaultValidator },
+        validateResponseOverride: overrideValidator
+      }).loop.validateResponse
+    ).toBe(overrideValidator)
+
+    expect(
+      resolveTurnPolicyConfig({
+        baseOptions,
+        request: {},
+        policy: { validateResponse: policyValidator },
+        applicationInputBudgetTokens: false,
+        availableModelBudgetTokens: undefined,
+        loopDefaults: { validateResponse: defaultValidator }
+      }).loop.validateResponse
+    ).toBe(policyValidator)
+
+    expect(
+      resolveTurnPolicyConfig({
+        baseOptions,
+        request: {},
+        policy: {},
+        applicationInputBudgetTokens: false,
+        availableModelBudgetTokens: undefined,
+        loopDefaults: { validateResponse: defaultValidator }
+      }).loop.validateResponse
+    ).toBe(defaultValidator)
   })
 })
 
@@ -603,5 +850,47 @@ describe('createResponseFormatValidator', () => {
         { action: 'stop' }
       )
     ).toEqual({ action: 'stop' })
+  })
+})
+
+describe('resolveTransformedBoundary', () => {
+  it('user transforms messages with extensions when computing boundary, then guidance stays ahead of tool exchanges', () => {
+    const u1: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'turn 1' }] }
+    const a1: ChatProviderMessage = {
+      role: 'assistant',
+      parts: [{ type: 'text', text: 'reply 1' }]
+    }
+    const u2: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'turn 2' }] }
+    const tc: ChatProviderMessage = {
+      role: 'assistant',
+      parts: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'Read', argumentsJson: '{}' }]
+    }
+    const tr: ChatProviderMessage = {
+      role: 'tool',
+      parts: [
+        {
+          type: 'tool-result',
+          toolCallId: 'call-1',
+          toolName: 'Read',
+          output: 'ok',
+          isError: false
+        }
+      ]
+    }
+    const note: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'note' }] }
+    const original: ChatProviderMessage[] = [u1, a1, u2, tc, tr]
+
+    expect(resolveTransformedBoundary(original, 3, [u2, tc, tr])).toBe(1)
+    expect(resolveTransformedBoundary(original, 3, [tc, tr])).toBe(0)
+    expect(resolveTransformedBoundary(original, 3, [note, u1, a1, u2, tc, tr])).toBe(4)
+    expect(resolveTransformedBoundary(original, 3, [u1, a1, u2, tc, tr, note])).toBe(3)
+    expect(
+      resolveTransformedBoundary(original, 3, [
+        structuredClone(u2),
+        structuredClone(tc),
+        structuredClone(tr)
+      ])
+    ).toBe(1)
+    expect(resolveTransformedBoundary([u1, a1, u2], 3, [u2])).toBe(1)
   })
 })

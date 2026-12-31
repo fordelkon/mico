@@ -6,6 +6,7 @@ import * as z from 'zod'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
 import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
+import { computeFoldableSpans } from '../../context/observations/foldable-spans'
 import type { TurnObservations } from '../../context/observations/observations'
 import type { AttemptMemory } from '../../memory/reference'
 import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
@@ -14,127 +15,137 @@ import {
   ProjectionTraceCollector
 } from '../../context/context-builder'
 import type { TurnInput } from '../../context/compression/budget-projection'
-import type { ActiveContextFold } from '../../context/compression/snip-and-archive'
 import { estimateTurnInput, prepareTurnInput } from '../../context/provider-input'
-import { ReplayAnchors } from '../../context/replay-anchors'
 import type { TurnRunHandle } from '../../ports'
 import type { ToolRegistry } from '../../tools/registry'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import type { PlanFenceGate } from './plan-fence-gate'
 import { type ProjectionTurnBinding, recordStepProjectionSnapshot } from './projection-recorder'
-import { admitOptionalReferences, createInitialOptionalDecisions } from './reference-admission'
+import { admitOptionalReferences, createInitialOptionalDecisions } from './optional-references'
 import {
   assembleRingContext,
   buildInitialDynamicExtras,
+  collectFoldedCallIds,
   latchTailNotices,
   type TurnRings
 } from './ring-assembly'
 import {
   applyReportedStepUsage,
+  applyRuntimeMeterToStep,
   applyVerifyNudge,
-  finalizeStepMetering,
-  LONG_CACHE_TTL_MS,
-  SHORT_CACHE_TTL_MS
+  buildSubagentForkContext,
+  enrichStepRequestAndMeasurement,
+  updateSessionHotCache
 } from './step-metering'
 import type { PreparedTurnContext } from './turn-types'
 
+const SHORT_CACHE_TTL_MS = 5.5 * 60_000
+const LONG_CACHE_TTL_MS = 55 * 60_000
 const WaitSettlementDetailsSchema = z.object({ completedSettlementKeys: z.array(z.string()) })
 
-interface TurnStepContextDeps extends TurnRings {
-  readonly signal: AbortSignal
-  readonly sessionId: string | undefined
-  readonly sessionState: SessionTurnState | undefined
-  readonly registry: ToolRegistry | undefined
-  readonly coordinator: SubagentCoordinator | undefined
-  readonly noticePolicyKey: string | undefined
-  readonly observations: TurnObservations | undefined
-  readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
-  readonly memory: MemoryContext | undefined
-  readonly automaticSkills: boolean
-  readonly hasInvocation: boolean
-  readonly userRequestText: string
-  readonly contextMessages: readonly ChatProviderMessage[]
-  readonly effectiveCacheRetention: CacheRetention
-  readonly wireProtocol: string | undefined
-  readonly runtimeMeter: boolean | undefined
-  readonly maxDurationMs: number | undefined
-  readonly applicationInputBudgetTokens: number | false | undefined
-  readonly extensions: ExtensionRunner | undefined
-  readonly mcpToolCount: number
-  readonly catalogFailed: boolean
-  readonly taskPhase: MemoryTaskPhase
-  readonly foldContextAvailable: boolean
-  readonly mutatedCodeModeCallIds?: ReadonlySet<string>
-  readonly getStepsSinceLastVerify: () => number
-  readonly getCompactionDecision:
-    | (() => ContextProjectionCompactionDecision | undefined)
-    | undefined
-  readonly activity: FileActivity
-  readonly planFence: PlanFenceGate
-  readonly activeFolds: ActiveContextFold[]
-  readonly attemptMemory: AttemptMemory
-  readonly toolContext: TurnInput['toolContext']
-  readonly setLatestFoldHistory: (history: readonly ChatProviderMessage[]) => void
-  readonly setLatestForkContext: (context: SubagentForkContext) => void
+interface TurnStepContextDeps {
+  readonly session: {
+    readonly signal: AbortSignal
+    readonly sessionId: string | undefined
+    readonly sessionState: SessionTurnState
+    readonly effectiveCacheRetention: CacheRetention
+    readonly wireProtocol: string | undefined
+  }
+  readonly rings: TurnRings
+  readonly turn: {
+    readonly userRequestText: string
+    readonly contextMessages: readonly ChatProviderMessage[]
+    readonly automaticSkills: boolean
+    readonly hasInvocation: boolean
+    readonly taskPhase: MemoryTaskPhase
+    readonly catalogFailed: boolean
+    readonly mcpToolCount: number
+  }
+  readonly tools: {
+    readonly registry: ToolRegistry | undefined
+    readonly coordinator: SubagentCoordinator | undefined
+    readonly noticePolicyKey: string | undefined
+    readonly toolContext: TurnInput['toolContext']
+    readonly foldContextAvailable: boolean
+    readonly extensions: ExtensionRunner | undefined
+  }
+  readonly workspace: {
+    readonly sources: WorkspaceSources | WorkspaceDiscovery | undefined
+    readonly observations: TurnObservations | undefined
+    readonly memory: MemoryContext | undefined
+    readonly attemptMemory: AttemptMemory
+    readonly activity: FileActivity
+    readonly planFence: PlanFenceGate
+  }
+  readonly budget: {
+    readonly runtimeMeter: boolean | undefined
+    readonly maxDurationMs: number | undefined
+    readonly applicationInputBudgetTokens: number | false | undefined
+    readonly getCompactionDecision:
+      | (() => ContextProjectionCompactionDecision | undefined)
+      | undefined
+  }
+  readonly callbacks: {
+    readonly setLatestFoldHistory: (history: readonly ChatProviderMessage[]) => void
+    readonly setLatestForkContext: (context: SubagentForkContext) => void
+  }
 }
 
 function createPreparedTurnContext(
   deps: TurnStepContextDeps,
   acceptedHandle: TurnRunHandle
 ): PreparedTurnContext {
-  const handoff = deps.planFence.initializeCheckpoint(acceptedHandle.checkpointTaskProgress)
+  const { session, rings, turn, tools, workspace, budget, callbacks } = deps
+  const { signal, sessionId, sessionState, effectiveCacheRetention, wireProtocol } = session
+  const handoff = workspace.planFence.initializeCheckpoint(acceptedHandle.checkpointTaskProgress)
   const latchedTailNotices: LatchedScopedGuidance[] = []
   const replay = acceptedHandle.replayMessages
   const end = acceptedHandle.turnContextEnd ?? replay.length
-  const initial = deps.contextMessages.length
-    ? [...replay.slice(0, end), ...deps.contextMessages, ...replay.slice(end)]
+  const initial = turn.contextMessages.length
+    ? [...replay.slice(0, end), ...turn.contextMessages, ...replay.slice(end)]
     : replay
-  deps.setLatestFoldHistory(initial)
-  let currentBoundary = end + deps.contextMessages.length
+  callbacks.setLatestFoldHistory(initial)
+  let currentBoundary = end + turn.contextMessages.length
   const cacheTtlMs =
-    deps.effectiveCacheRetention === 'short'
+    effectiveCacheRetention === 'short'
       ? SHORT_CACHE_TTL_MS
-      : deps.effectiveCacheRetention === 'long'
+      : effectiveCacheRetention === 'long'
         ? LONG_CACHE_TTL_MS
         : undefined
-  let localLastStepAtMs: number | undefined
-  let localModelStepCount = 0
-  let localLastCacheHitRate: number | undefined
   let lastStepFinalEstimatedTokens: number | undefined
   let midTurnSnipEnabled = false
   let midTurnCompactionDecision: ContextProjectionCompactionDecision | undefined
   let midTurnCompactedCount = 0
-  const replayState = deps.sessionState ?? { anchors: new ReplayAnchors() }
-  const activeTools = deps.sessionState?.activeTools
+  const { activeTools } = sessionState
   const staticExtras: ChatProviderMessage[] = []
-  const dynamicExtras = buildInitialDynamicExtras(deps.catalogFailed, deps.sessionState)
+  const dynamicExtras = buildInitialDynamicExtras(turn.catalogFailed, sessionState)
   const admission = createInitialOptionalDecisions({
-    catalog: deps.ring1.catalog,
+    catalog: rings.ring1.catalog,
     handoff,
-    matches: deps.ring1.matches,
-    automaticSkills: deps.automaticSkills,
-    hasInvocation: deps.hasInvocation
+    matches: rings.ring1.matches,
+    automaticSkills: turn.automaticSkills,
+    hasInvocation: turn.hasInvocation
   })
   const projectionTurn: ProjectionTurnBinding = {
     acceptedHandle,
-    userRequestText: deps.userRequestText,
-    ring1: deps.ring1,
-    workspace: deps.workspace,
-    mcpToolCount: deps.mcpToolCount,
-    catalogFailed: deps.catalogFailed,
-    persistedConstraintCount: deps.persistedConstraintCount,
-    taskPhase: deps.taskPhase,
-    latchedScopedGuidance: deps.latchedScopedGuidance,
+    userRequestText: turn.userRequestText,
+    ring1: rings.ring1,
+    workspace: workspace.sources,
+    mcpToolCount: turn.mcpToolCount,
+    catalogFailed: turn.catalogFailed,
+    persistedConstraintCount: rings.persistedConstraintCount,
+    taskPhase: turn.taskPhase,
     admission,
-    effectivePreset: deps.effectivePreset,
-    effectiveCacheRetention: deps.effectiveCacheRetention,
-    wireProtocol: deps.wireProtocol,
+    effectivePreset: rings.effectivePreset,
+    effectiveCacheRetention,
+    wireProtocol,
     cacheTtlMs,
-    sessionState: deps.sessionState
+    extensionNames: tools.extensions?.extensionNames,
+    sessionState
   }
 
-  const keepToolsForCache = deps.effectiveCacheRetention !== 'none'
+  const keepToolsForCache = effectiveCacheRetention !== 'none'
 
   // Both candidate and selected histories use the same compression policy and insertion slots.
   const stepInput = (
@@ -145,22 +156,22 @@ function createPreparedTurnContext(
     memoryMessages: readonly ChatProviderMessage[]
   ) => {
     const now = Date.now()
-    const prevStepAtMs = deps.sessionState ? deps.sessionState.lastStepAtMs : localLastStepAtMs
+    const prevStepAtMs = sessionState.lastStepAtMs
     const idleElapsedMs =
       prevStepAtMs !== undefined ? Math.max(0, Math.round(now - prevStepAtMs)) : undefined
     const idleTtlExpired =
       idleElapsedMs !== undefined && cacheTtlMs !== undefined && idleElapsedMs > cacheTtlMs
     const boundary = Math.max(0, Math.min(stepBoundary ?? currentBoundary, history.length))
-    const calibration = deps.sessionState?.usageCalibration
+    const calibration = sessionState.usageCalibration
     const input: Omit<TurnInput, 'prepareMessages'> = {
       history,
       thinkingEffort,
-      signal: deps.signal,
-      toolContext: deps.toolContext,
+      signal,
+      toolContext: tools.toolContext,
       toolsAllowed: keepToolsForCache || toolsAllowed,
-      applicationInputBudgetTokens: deps.applicationInputBudgetTokens,
-      activeFolds: deps.activeFolds.length ? deps.activeFolds : undefined,
-      calibrationFactor: calibration?.samples ? calibration.factor : undefined,
+      applicationInputBudgetTokens: budget.applicationInputBudgetTokens,
+      activeFolds: sessionState.activeFolds.length ? sessionState.activeFolds : undefined,
+      calibrationFactor: calibration.samples ? calibration.factor : undefined,
       idleTtlExpired,
       snipSuperseded: midTurnSnipEnabled || idleTtlExpired
     }
@@ -169,7 +180,7 @@ function createPreparedTurnContext(
       mapHistoryIndex?: (index: number) => number,
       classifyOptions?: ClassifyHistoryEntryOptions
     ) =>
-      assembleRingContext(deps, {
+      assembleRingContext(rings, {
         history: messages,
         boundary,
         staticExtras,
@@ -183,37 +194,35 @@ function createPreparedTurnContext(
 
   // Preparing an input can fail or be retried. Leave the session queue intact until
   // the parent journals a model response or a successful explicit wait result.
-  const pendingNotices = deps.sessionState?.backgroundCompletionNotices
+  const pendingNotices = sessionState.backgroundCompletionNotices
   const stagedKeys = new Set<string>()
   const stagedMessages = new Set<WorkerMessage>()
   const verifiedEmptyRevisions = new Map<string, number>()
   const turnBoundPolicies = new Set<string>()
   const currentSettlementRevision = (): number =>
     Math.max(
-      deps.coordinator?.settlementRevision ?? 0,
-      deps.sessionState?.subagentTreeState?.settlementRevision ?? 0
+      tools.coordinator?.settlementRevision ?? 0,
+      sessionState.subagentTreeState?.settlementRevision ?? 0
     )
   const canSkipPersistedNoticeQuery = (policyKey: string): boolean => {
     if (!turnBoundPolicies.has(policyKey)) {
       return false
     }
-    if ((deps.coordinator?.activeWorkerCount ?? 0) > 0 || stagedKeys.size > 0) {
+    if ((tools.coordinator?.activeWorkerCount ?? 0) > 0 || stagedKeys.size > 0) {
       return false
     }
     return verifiedEmptyRevisions.get(policyKey) === currentSettlementRevision()
   }
   const backgroundNoticePolicy = (): string | undefined => {
-    if (!deps.noticePolicyKey || activeTools?.hasAnyExecutionGate()) return
-    if (activeTools) {
-      const names = activeTools.getActiveTools()
-      if (!names.includes('SpawnAgent') && !names.includes('WaitAgents')) return
-    }
-    return deps.noticePolicyKey
+    if (!tools.noticePolicyKey || activeTools.hasAnyExecutionGate()) return
+    const names = activeTools.getActiveTools()
+    if (!names.includes('SpawnAgent') && !names.includes('WaitAgents')) return
+    return tools.noticePolicyKey
   }
   const hasPendingNotices = (): boolean => {
     const policyKey = backgroundNoticePolicy()
     if (!policyKey) return false
-    if (deps.coordinator?.hasWorkerMessages()) return true
+    if (tools.coordinator?.hasWorkerMessages()) return true
     if (acceptedHandle.stageBackgroundNotices) {
       if (canSkipPersistedNoticeQuery(policyKey)) return false
       const hasPending = acceptedHandle.hasPendingBackgroundNotices?.(policyKey) ?? false
@@ -222,7 +231,7 @@ function createPreparedTurnContext(
       }
       return hasPending
     }
-    return [...(pendingNotices?.values() ?? [])].some(
+    return [...pendingNotices.values()].some(
       (notice) => notice.policyKey === policyKey && !stagedKeys.has(notice.key)
     )
   }
@@ -233,13 +242,13 @@ function createPreparedTurnContext(
     if (acceptedHandle.stageBackgroundNotices) {
       if (!canSkipPersistedNoticeQuery(policyKey)) {
         const revBefore = currentSettlementRevision()
-        const activeBefore = deps.coordinator?.activeWorkerCount ?? 0
+        const activeBefore = tools.coordinator?.activeWorkerCount ?? 0
         turnBoundPolicies.add(policyKey)
         pending = acceptedHandle.stageBackgroundNotices(policyKey)
         if (
           pending.length === 0 &&
           activeBefore === 0 &&
-          (deps.coordinator?.activeWorkerCount ?? 0) === 0 &&
+          (tools.coordinator?.activeWorkerCount ?? 0) === 0 &&
           stagedKeys.size === 0 &&
           currentSettlementRevision() === revBefore
         ) {
@@ -248,13 +257,13 @@ function createPreparedTurnContext(
           verifiedEmptyRevisions.delete(policyKey)
         }
       }
-    } else if (pendingNotices) {
+    } else {
       pending = [...pendingNotices.values()].filter((notice) => notice.policyKey === policyKey)
     }
     // Explicit waits consume the same turn-local mailbox. A report may follow an
     // unread question from the same worker, so deliver updates before settlements.
     const notices: string[] = []
-    for (const entry of deps.coordinator?.pendingWorkerMessages() ?? []) {
+    for (const entry of tools.coordinator?.pendingWorkerMessages() ?? []) {
       if (stagedMessages.has(entry)) continue
       stagedMessages.add(entry)
       const header = entry.waitForReply
@@ -275,11 +284,11 @@ function createPreparedTurnContext(
   }
 
   const preparedContext: PreparedTurnContext = {
-    closeParentTurn: deps.coordinator?.openParentTurn(
-      () => Boolean(backgroundNoticePolicy()) && !deps.signal.aborted,
+    closeParentTurn: tools.coordinator?.openParentTurn(
+      () => Boolean(backgroundNoticePolicy()) && !signal.aborted,
       hasPendingNotices
     ),
-    registry: deps.registry,
+    registry: tools.registry,
     history: initial,
     boundary: currentBoundary,
     enableMidTurnSnip() {
@@ -288,7 +297,7 @@ function createPreparedTurnContext(
     async awaitBackgroundNotices(remainingMs) {
       if ((remainingMs !== undefined && remainingMs <= 0) || !backgroundNoticePolicy()) return false
       if (hasPendingNotices()) return true
-      const { coordinator, signal } = deps
+      const { coordinator } = tools
       if (!coordinator?.activeWorkerCount) return false
       signal.throwIfAborted()
       coordinator.finishUnansweredQuestions()
@@ -307,13 +316,13 @@ function createPreparedTurnContext(
       return hasPendingNotices()
     },
     acknowledgeBackgroundNotices() {
-      deps.coordinator?.acknowledgeWorkerMessages(stagedMessages)
+      tools.coordinator?.acknowledgeWorkerMessages(stagedMessages)
       stagedMessages.clear()
-      for (const key of stagedKeys) pendingNotices?.delete(key)
+      for (const key of stagedKeys) pendingNotices.delete(key)
       stagedKeys.clear()
     },
     acknowledgeWaitedSubagents(details) {
-      if (!pendingNotices?.size) return
+      if (!pendingNotices.size) return
       const parsed = WaitSettlementDetailsSchema.safeParse(details)
       if (!parsed.success) return
       for (const key of parsed.data.completedSettlementKeys) pendingNotices.delete(key)
@@ -324,23 +333,23 @@ function createPreparedTurnContext(
         thinkingEffort,
         toolsAllowed,
         stepBoundary,
-        deps.attemptMemory.preview(history)
+        workspace.attemptMemory.preview(history)
       )
       const { estimatedInputTokens, applicationInputBudgetTokens } = estimateTurnInput({
         ...input,
-        stepIndex: (deps.sessionState?.modelStepCount ?? localModelStepCount) + 1,
+        stepIndex: sessionState.modelStepCount + 1,
         prepareMessages: (messages, map) => assemble(messages, map).builder.getMessages()
       })
       return { estimatedInputTokens, applicationInputBudgetTokens }
     },
     applyMidTurnCompaction(retainedHandles, compactionDecision) {
-      if (retainedHandles && retainedHandles.length > 0 && deps.observations) {
-        deps.observations.pruneRetaining(new Set(retainedHandles))
+      if (retainedHandles && retainedHandles.length > 0 && workspace.observations) {
+        workspace.observations.pruneRetaining(new Set(retainedHandles))
       } else {
-        deps.observations?.clear()
+        workspace.observations?.clear()
       }
-      deps.activeFolds.length = 0
-      deps.latchedScopedGuidance.length = 0
+      sessionState.activeFolds.length = 0
+      sessionState.latchedScopedGuidance.length = 0
       latchedTailNotices.length = 0
       stagedMessages.clear()
       stagedKeys.clear()
@@ -349,36 +358,28 @@ function createPreparedTurnContext(
       if (compactionDecision !== undefined) midTurnCompactionDecision = compactionDecision
       currentBoundary = 1
       preparedContext.boundary = 1
-      if (deps.sessionState) {
-        deps.sessionState.workspaceGeneration += 1
-        deps.sessionState.lastReportedInputTokens = undefined
-        deps.sessionState.lastReclaimedObservationTokens = undefined
-      }
+      sessionState.workspaceGeneration += 1
+      sessionState.lastReportedInputTokens = undefined
+      sessionState.lastReclaimedObservationTokens = undefined
     },
     recordStepUsage(usage) {
-      const localHitRate = applyReportedStepUsage(usage, deps.sessionState)
-      if (localHitRate !== undefined) localLastCacheHitRate = localHitRate
+      applyReportedStepUsage(usage, sessionState)
     },
     prepareStep(history, thinkingEffort, toolsAllowed, stepBoundary, stepContext, diagnostics) {
-      deps.setLatestFoldHistory(history)
-      const activeToolStep = activeTools?.prepareStep(deps.effectiveCacheRetention)
+      callbacks.setLatestFoldHistory(history)
+      const activeToolStep = activeTools.prepareStep(effectiveCacheRetention)
       latchTailNotices({
         history,
-        guidance: deps.activity.takeGuidance(),
-        asyncNotice: deps.planFence.takePendingAsyncNotice(),
-        activeToolNotice: activeToolStep?.notice,
+        guidance: workspace.activity.takeGuidance(),
+        asyncNotice: workspace.planFence.takePendingAsyncNotice(),
+        activeToolNotice: activeToolStep.notice,
         backgroundSubagentNotices: stageBackgroundNotices(),
-        latchedScopedGuidance: deps.latchedScopedGuidance,
+        latchedScopedGuidance: sessionState.latchedScopedGuidance,
         latchedTailNotices
       })
-      const stepToolsAllowed = toolsAllowed && !activeToolStep?.allDisabled
-      const stepIndex =
-        stepContext !== undefined
-          ? deps.sessionState
-            ? (deps.sessionState.modelStepCount += 1)
-            : (localModelStepCount += 1)
-          : undefined
-      const memoryMessages = deps.attemptMemory.pin(history)
+      const stepToolsAllowed = toolsAllowed && !activeToolStep.allDisabled
+      const stepIndex = stepContext !== undefined ? (sessionState.modelStepCount += 1) : undefined
+      const memoryMessages = workspace.attemptMemory.pin(history)
       const { input, assemble, now, boundary, idleElapsedMs, idleTtlExpired } = stepInput(
         history,
         thinkingEffort,
@@ -386,8 +387,7 @@ function createPreparedTurnContext(
         stepBoundary,
         memoryMessages
       )
-      if (deps.sessionState) deps.sessionState.lastStepAtMs = now
-      else localLastStepAtMs = now
+      sessionState.lastStepAtMs = now
       const captureProjection = stepContext !== undefined
       const trace = captureProjection ? new ProjectionTraceCollector() : undefined
       let assembled: ReturnType<typeof assemble> | undefined
@@ -414,7 +414,7 @@ function createPreparedTurnContext(
           ...assembled,
           toolsAllowed: stepToolsAllowed,
           stepNumber: stepContext?.step ?? 1,
-          ring1: deps.ring1,
+          ring1: rings.ring1,
           handoff,
           staticExtras,
           dynamicExtras,
@@ -431,56 +431,67 @@ function createPreparedTurnContext(
       )
       const resolvedToolChoice: 'auto' | 'none' =
         prepared.request.toolChoice === 'none' ? 'none' : 'auto'
-      const anchorReconcile = replayState.anchors.reconcile(
+      const anchorReconcile = sessionState.anchors.reconcile(
         messages,
         prepared.request.tools,
-        Boolean(deps.workspace || deps.memory),
+        Boolean(workspace.sources || workspace.memory),
         {
           toolChoice: resolvedToolChoice,
           thinkingEffort,
-          cacheRetention: deps.effectiveCacheRetention,
+          cacheRetention: effectiveCacheRetention,
           stepIndex: stepContext?.step,
           estimatedTokens: prepared.measurement.estimatedInputTokens
         }
       )
-      const stepsSinceLastVerify = deps.getStepsSinceLastVerify()
-      const { forkContext, foldableSpans, runtimeMeterDecision, recommendedVerifyInterval } =
-        finalizeStepMetering({
-          prepared,
-          history,
-          stepContext,
-          sessionId: deps.sessionId,
-          sessionState: deps.sessionState,
-          localLastCacheHitRate,
-          effectiveCacheRetention: deps.effectiveCacheRetention,
-          idleTtlExpired,
-          applicationInputBudgetTokens: deps.applicationInputBudgetTokens,
-          ring1: deps.ring1,
-          staticExtras,
-          extensionPrefixMessages: diagnostics?.extensionPrefixMessages,
-          toolDefinitions: deps.toolContext?.definitions,
-          workspace: deps.workspace,
-          activeFolds: deps.activeFolds,
-          foldContextAvailable: deps.foldContextAvailable,
-          mutatedCodeModeCallIds: deps.mutatedCodeModeCallIds,
-          captureProjection,
-          runtimeMeterEnabled: deps.runtimeMeter !== false,
-          suppressRuntimeMeter: diagnostics?.suppressRuntimeMeter,
-          maxDurationMs: deps.maxDurationMs,
-          stepsSinceLastVerify,
-          unverifiedModifiedFiles: deps.activity.unverifiedCount,
-          stepBuilder
-        })
-      const warmForkContext: SubagentForkContext =
-        stepContext !== undefined && deps.effectiveCacheRetention !== 'none' && !idleTtlExpired
-          ? { ...forkContext, prefixCacheWarm: true }
-          : forkContext
-      deps.setLatestForkContext(warmForkContext)
+      updateSessionHotCache({
+        sessionState,
+        cacheRetention: effectiveCacheRetention,
+        ring1: rings.ring1,
+        staticExtras,
+        extensionPrefixMessages: diagnostics?.extensionPrefixMessages,
+        toolDefinitions: tools.toolContext?.definitions,
+        sessionId,
+        reclaimedObservationTokens: prepared.reclaimedObservationTokens
+      })
+      // Snapshot settled warm prefix before appending any transient tail runtime meter.
+      const forkContext = buildSubagentForkContext({
+        messages: prepared.request.messages,
+        tools: prepared.request.tools,
+        idleTtlExpired,
+        prefixCacheWarm:
+          stepContext !== undefined && effectiveCacheRetention !== 'none' && !idleTtlExpired,
+        sessionId,
+        applicationInputBudgetTokens: budget.applicationInputBudgetTokens
+      })
+      callbacks.setLatestForkContext(forkContext)
+      enrichStepRequestAndMeasurement({
+        prepared,
+        sessionState,
+        workspace: workspace.sources,
+        effectiveCacheRetention,
+        sessionId
+      })
+      const runtimeMeterEnabled = budget.runtimeMeter !== false
+      const foldableSpans =
+        tools.foldContextAvailable && (runtimeMeterEnabled || captureProjection)
+          ? computeFoldableSpans(history, collectFoldedCallIds(sessionState.activeFolds), {
+              mutatedToolCallIds: sessionState.mutatedCodeModeCallIds
+            })
+          : undefined
+      const runtimeMeterDecision = applyRuntimeMeterToStep({
+        prepared,
+        sessionState,
+        history,
+        stepContext,
+        enabled: runtimeMeterEnabled && diagnostics?.suppressRuntimeMeter !== true,
+        maxDurationMs: budget.maxDurationMs,
+        unverifiedModifiedFiles: workspace.activity.unverifiedCount,
+        foldableSpans,
+        foldContextAvailable: tools.foldContextAvailable,
+        stepBuilder
+      })
 
       if (captureProjection && stepBuilder && trace) {
-        const activeExtensions =
-          diagnostics?.activeExtensions ??
-          (deps.extensions?.extensionNames.length ? [...deps.extensions.extensionNames] : undefined)
         prepared.projection = recordStepProjectionSnapshot({
           turn: projectionTurn,
           stepNum: stepContext.step,
@@ -489,33 +500,36 @@ function createPreparedTurnContext(
           prepared,
           trace,
           memoryMessages,
-          midTurnCompactedCount,
-          verifyNudgeDecision,
-          runtimeMeterDecision,
-          resolvedToolChoice,
-          toolsAllowed,
-          toolsPinnedForCache,
           thinkingEffort,
-          thinkingEffortOriginal: diagnostics?.thinkingEffortOriginal,
-          thinkingEffortOverrideReason: diagnostics?.thinkingEffortOverrideReason,
-          activeExtensions,
-          idleTtlExpired,
-          idleElapsedMs,
-          midTurnSnipEnabled,
-          anchorReconcile,
-          lastStepFinalEstimatedTokens,
-          compactionDecision: midTurnCompactionDecision ?? deps.getCompactionDecision?.(),
-          foldableSpans,
-          planFence: deps.planFence.getProjectionSummary(),
-          stepsSinceLastVerify,
-          recommendedVerifyInterval,
-          unverifiedModifiedFiles: deps.activity.unverifiedCount
+          diagnostics,
+          tools: {
+            allowed: toolsAllowed,
+            choice: resolvedToolChoice,
+            pinnedForCache: toolsPinnedForCache
+          },
+          idle: {
+            expired: idleTtlExpired,
+            elapsedMs: idleElapsedMs
+          },
+          decisions: {
+            verifyNudge: verifyNudgeDecision,
+            runtimeMeter: runtimeMeterDecision,
+            compaction: midTurnCompactionDecision ?? budget.getCompactionDecision?.()
+          },
+          state: {
+            midTurnCompactedCount,
+            midTurnSnipEnabled,
+            anchorReconcile,
+            lastStepFinalEstimatedTokens,
+            foldableSpans,
+            planFence: workspace.planFence.getProjectionSummary(),
+            unverifiedModifiedFiles: workspace.activity.unverifiedCount
+          }
         })
       }
 
       lastStepFinalEstimatedTokens = prepared.measurement.estimatedInputTokens
-      if (deps.sessionState)
-        deps.sessionState.lastEstimatedInputTokens = lastStepFinalEstimatedTokens
+      sessionState.lastEstimatedInputTokens = lastStepFinalEstimatedTokens
       return prepared
     }
   }

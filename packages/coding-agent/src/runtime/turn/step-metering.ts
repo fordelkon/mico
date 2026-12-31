@@ -9,26 +9,25 @@ import type { SessionTurnState } from '../session-runtime'
 import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
 import { updateTokenCalibration } from '../../context/context-estimator'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
-import { computeFoldableSpans, type FoldableSpan } from '../../context/observations/foldable-spans'
+import { type FoldableSpan } from '../../context/observations/foldable-spans'
 import { repeatedFileChanges } from '../../context/observations/observations'
 import { computeYoungDalyOptimalInterval } from '../../context/observations/young-daly'
 import type { ContextBuilder } from '../../context/context-builder'
-import {
-  appendRuntimeMeter,
-  insertOptionalReference,
-  optionalReference
-} from '../../context/optional-input'
+import { appendRuntimeMeter, optionalReference } from '../../context/optional-input'
 import type { PreparedProviderInput } from '../../context/compression/budget-projection'
-import type { ActiveContextFold } from '../../context/compression/snip-and-archive'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
-import { collectFoldedCallIds, type Ring1PrefixBundle } from './ring-assembly'
+import { tryAdmitOptionalReference } from './optional-references'
+import type { Ring1PrefixBundle } from './ring-assembly'
 import type { TurnStepContext } from './turn-types'
 
-const SHORT_CACHE_TTL_MS = 5.5 * 60_000
-const LONG_CACHE_TTL_MS = 55 * 60_000
 const DEFAULT_YOUNG_DALY_VERIFY_COST = 2
 const DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE = 0.05
+const RECOMMENDED_VERIFY_INTERVAL =
+  computeYoungDalyOptimalInterval(
+    DEFAULT_YOUNG_DALY_VERIFY_COST,
+    DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE
+  ) ?? undefined
 
 interface ReportedUsageMetrics {
   readonly totalInputTokens: number
@@ -67,47 +66,46 @@ function extractReportedUsageMetrics(
 /** Updates session EMA calibration and cache hit rate from provider-reported step usage. */
 function applyReportedStepUsage(
   usage: ProviderUsage | undefined,
-  sessionState: SessionTurnState | undefined
-): number | undefined {
+  sessionState: SessionTurnState
+): void {
   const parsed = extractReportedUsageMetrics(usage)
-  if (!parsed) return undefined
-  if (sessionState) {
-    if (sessionState.lastEstimatedInputTokens !== undefined) {
-      sessionState.usageCalibration = updateTokenCalibration(
-        sessionState.usageCalibration,
-        sessionState.lastEstimatedInputTokens,
-        parsed.totalInputTokens
-      )
-    }
-    sessionState.lastReportedInputTokens = parsed.totalInputTokens
-    // Reported usage reflects post-eviction input tokens for the step just completed.
-    sessionState.lastReclaimedObservationTokens = 0
-    if (parsed.cacheHitRate !== undefined) {
-      sessionState.lastCacheHitRate = parsed.cacheHitRate
-    }
-    return undefined
+  if (!parsed) return
+  if (sessionState.lastEstimatedInputTokens !== undefined) {
+    sessionState.usageCalibration = updateTokenCalibration(
+      sessionState.usageCalibration,
+      sessionState.lastEstimatedInputTokens,
+      parsed.totalInputTokens
+    )
   }
-  return parsed.cacheHitRate
+  sessionState.lastReportedInputTokens = parsed.totalInputTokens
+  // Reported usage reflects post-eviction input tokens for the step just completed.
+  sessionState.lastReclaimedObservationTokens = 0
+  if (parsed.cacheHitRate !== undefined) {
+    sessionState.lastCacheHitRate = parsed.cacheHitRate
+  }
 }
 
-function buildHotCacheCompactionContext(input: {
+interface UpdateSessionHotCacheInput {
+  readonly sessionState: SessionTurnState
   readonly cacheRetention: CacheRetention
-  readonly system: string
-  readonly staticWorkspaceContext: readonly ChatProviderMessage[]
+  readonly ring1: Ring1PrefixBundle
   readonly staticExtras: readonly ChatProviderMessage[]
   readonly extensionPrefixMessages: readonly ChatProviderMessage[] | undefined
   readonly toolDefinitions: readonly ChatProviderTool[] | undefined
   readonly sessionId: string | undefined
-}): HotCacheCompactionContext {
+  readonly reclaimedObservationTokens: number
+}
+
+function updateSessionHotCache(input: UpdateSessionHotCacheInput): void {
   const attributedContextMessages: ChatProviderMessage[] = [
-    ...input.staticWorkspaceContext,
+    ...input.ring1.staticWorkspaceContext,
     ...input.staticExtras,
     ...(input.extensionPrefixMessages ?? [])
   ]
   const hotCacheContext: HotCacheCompactionContext = {
     cacheRetention: input.cacheRetention
   }
-  if (input.system) hotCacheContext.systemPrompt = input.system
+  if (input.ring1.system) hotCacheContext.systemPrompt = input.ring1.system
   if (attributedContextMessages.length > 0) {
     hotCacheContext.attributedContextMessages = attributedContextMessages
   }
@@ -117,7 +115,8 @@ function buildHotCacheCompactionContext(input: {
   if (input.sessionId !== undefined) {
     hotCacheContext.sessionId = input.sessionId
   }
-  return hotCacheContext
+  input.sessionState.hotCacheContext = hotCacheContext
+  input.sessionState.lastReclaimedObservationTokens = input.reclaimedObservationTokens
 }
 
 interface MutableSubagentForkContext {
@@ -126,15 +125,23 @@ interface MutableSubagentForkContext {
   sessionId?: string
   inputBudgetTokens?: number
   idleTtlExpired: boolean
+  prefixCacheWarm?: boolean
 }
 
-function buildSubagentForkContext(input: {
+interface BuildSubagentForkContextInput {
   readonly messages: readonly ChatProviderMessage[]
   readonly tools: readonly ChatProviderTool[] | undefined
   readonly idleTtlExpired: boolean
+  readonly prefixCacheWarm?: boolean
   readonly sessionId: string | undefined
   readonly applicationInputBudgetTokens: number | false | undefined
-}): SubagentForkContext {
+}
+
+/**
+ * Snapshots settled warm prefix before appending any transient tail runtime meter so
+ * forked subagent workers inherit parent KV-cache bytes without parent meter noise.
+ */
+function buildSubagentForkContext(input: BuildSubagentForkContextInput): SubagentForkContext {
   const nextForkContext: MutableSubagentForkContext = {
     messages: [...input.messages],
     idleTtlExpired: input.idleTtlExpired
@@ -152,7 +159,35 @@ function buildSubagentForkContext(input: {
   ) {
     nextForkContext.inputBudgetTokens = input.applicationInputBudgetTokens
   }
+  if (input.prefixCacheWarm) {
+    nextForkContext.prefixCacheWarm = true
+  }
   return nextForkContext
+}
+
+interface EnrichStepRequestAndMeasurementInput {
+  readonly prepared: PreparedProviderInput
+  readonly sessionState: SessionTurnState
+  readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
+  readonly effectiveCacheRetention: CacheRetention
+  readonly sessionId: string | undefined
+}
+
+function enrichStepRequestAndMeasurement(input: EnrichStepRequestAndMeasurementInput): void {
+  const { prepared, sessionState, workspace, effectiveCacheRetention, sessionId } = input
+  if (sessionState.lastCacheHitRate !== undefined) {
+    prepared.measurement.cacheHitRate = sessionState.lastCacheHitRate
+  }
+  if (workspace?.rootGuidanceBytes !== undefined && workspace.rootGuidanceBytes > 0) {
+    prepared.measurement.guidanceDiagnostics = {
+      rootBytes: workspace.rootGuidanceBytes,
+      recommendedMaxBytes: RECOMMENDED_GUIDANCE_MAX_BYTES,
+      exceedsRecommendedBytes: Boolean(workspace.rootGuidanceExceedsRecommended)
+    }
+  }
+  prepared.request.cacheRetention = effectiveCacheRetention
+  prepared.request.collectPerformanceMetrics = true
+  if (sessionId !== undefined) prepared.request.sessionId = sessionId
 }
 
 const verifyChanges = optionalReference(
@@ -169,70 +204,41 @@ function applyVerifyNudge(
   stepBuilder: ContextBuilder | undefined
 ): ContextProjectionOptionalDecision | undefined {
   if (!stepToolsAllowed || !repeatedFileChanges(history, effectiveBoundary)) return undefined
-  const inserted = insertOptionalReference(messages, measurement, verifyChanges)
-  if (inserted) {
-    stepBuilder?.add({
-      message: verifyChanges.message,
-      ring: 'tail',
-      source: 'runtime_warning',
-      bucket: 'conversationText',
-      label: 'Verification nudge',
-      detail: 'Triggered after repeated edits to the same file'
-    })
-    return {
-      source: 'verify_nudge',
-      label: 'Verification nudge',
-      status: 'admitted',
-      tokens: verifyChanges.cost,
-      reason: 'Appended after repeated edits to one file'
-    }
-  }
-  return {
+  return tryAdmitOptionalReference({
+    messages,
+    measurement,
+    item: verifyChanges,
+    builder: stepBuilder,
+    ring: 'tail',
     source: 'verify_nudge',
+    entrySource: 'runtime_warning',
     label: 'Verification nudge',
-    status: 'skipped_budget',
-    tokens: verifyChanges.cost,
-    reason: 'Skipped: exceeds remaining input budget'
-  }
+    detail: 'Triggered after repeated edits to the same file',
+    admittedReason: 'Appended after repeated edits to one file'
+  })
 }
 
 interface ApplyRuntimeMeterInput {
   readonly prepared: PreparedProviderInput
+  readonly sessionState: SessionTurnState
   readonly history: readonly ChatProviderMessage[]
   readonly stepContext: TurnStepContext | undefined
-  readonly runtimeMeterEnabled: boolean
-  readonly suppressRuntimeMeter: boolean | undefined
+  readonly enabled: boolean
   readonly maxDurationMs: number | undefined
-  readonly stepsSinceLastVerify: number
-  readonly activeCacheHitRate: number | undefined
   readonly unverifiedModifiedFiles: number
   readonly foldableSpans: readonly FoldableSpan[] | undefined
   readonly foldContextAvailable: boolean
   readonly stepBuilder: ContextBuilder | undefined
 }
 
-interface RuntimeMeterStepResult {
-  readonly decision: ContextProjectionOptionalDecision
-  readonly recommendedVerifyInterval: number | undefined
-}
-
-function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): RuntimeMeterStepResult {
-  const recommendedVerifyInterval =
-    computeYoungDalyOptimalInterval(
-      DEFAULT_YOUNG_DALY_VERIFY_COST,
-      DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE
-    ) ?? undefined
-
-  if (!input.runtimeMeterEnabled || input.suppressRuntimeMeter === true) {
+function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): ContextProjectionOptionalDecision {
+  if (!input.enabled) {
     return {
-      recommendedVerifyInterval,
-      decision: {
-        source: 'runtime_meter',
-        label: 'Transient runtime meter',
-        status: 'skipped_policy',
-        tokens: 0,
-        reason: 'Disabled by turn policy'
-      }
+      source: 'runtime_meter',
+      label: 'Transient runtime meter',
+      status: 'skipped_policy',
+      tokens: 0,
+      reason: 'Disabled by turn policy'
     }
   }
 
@@ -247,9 +253,9 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): RuntimeMeterSte
     elapsedMs: input.stepContext?.elapsedMs,
     remainingDurationMs,
     maxDurationMs: input.maxDurationMs,
-    stepsSinceLastVerify: input.stepsSinceLastVerify,
-    recommendedVerifyInterval,
-    cacheHitRate: input.activeCacheHitRate,
+    stepsSinceLastVerify: input.sessionState.stepsSinceLastVerify,
+    recommendedVerifyInterval: RECOMMENDED_VERIFY_INTERVAL,
+    cacheHitRate: input.sessionState.lastCacheHitRate,
     unverifiedModifiedFiles: input.unverifiedModifiedFiles,
     foldableSpans: input.foldableSpans,
     foldContextAvailable: input.foldContextAvailable
@@ -267,137 +273,28 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): RuntimeMeterSte
       })
     }
     return {
-      recommendedVerifyInterval,
-      decision: {
-        source: 'runtime_meter',
-        label: 'Transient runtime meter',
-        status: 'admitted',
-        tokens: meterResult.cost ?? 0,
-        reason: meterResult.reason
-      }
-    }
-  }
-  return {
-    recommendedVerifyInterval,
-    decision: {
       source: 'runtime_meter',
       label: 'Transient runtime meter',
-      status: meterResult.cost !== undefined ? 'skipped_budget' : 'skipped_policy',
+      status: 'admitted',
       tokens: meterResult.cost ?? 0,
       reason: meterResult.reason
     }
   }
-}
-
-interface FinalizeStepMeteringInput {
-  readonly prepared: PreparedProviderInput
-  readonly history: readonly ChatProviderMessage[]
-  readonly stepContext: TurnStepContext | undefined
-  readonly sessionId: string | undefined
-  readonly sessionState: SessionTurnState | undefined
-  readonly localLastCacheHitRate: number | undefined
-  readonly effectiveCacheRetention: CacheRetention
-  readonly idleTtlExpired: boolean
-  readonly applicationInputBudgetTokens: number | false | undefined
-  readonly ring1: Ring1PrefixBundle
-  readonly staticExtras: readonly ChatProviderMessage[]
-  readonly extensionPrefixMessages: readonly ChatProviderMessage[] | undefined
-  readonly toolDefinitions: readonly ChatProviderTool[] | undefined
-  readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
-  readonly activeFolds: readonly ActiveContextFold[]
-  readonly foldContextAvailable: boolean
-  readonly mutatedCodeModeCallIds?: ReadonlySet<string>
-  readonly captureProjection: boolean
-  readonly runtimeMeterEnabled: boolean
-  readonly suppressRuntimeMeter: boolean | undefined
-  readonly maxDurationMs: number | undefined
-  readonly stepsSinceLastVerify: number
-  readonly unverifiedModifiedFiles: number
-  readonly stepBuilder: ContextBuilder | undefined
-}
-
-interface FinalizeStepMeteringResult {
-  readonly forkContext: SubagentForkContext
-  readonly foldableSpans: readonly FoldableSpan[] | undefined
-  readonly runtimeMeterDecision: ContextProjectionOptionalDecision
-  readonly recommendedVerifyInterval: number | undefined
-}
-
-function finalizeStepMetering(input: FinalizeStepMeteringInput): FinalizeStepMeteringResult {
-  const { prepared, sessionState } = input
-  if (sessionState) {
-    sessionState.hotCacheContext = buildHotCacheCompactionContext({
-      cacheRetention: input.effectiveCacheRetention,
-      system: input.ring1.system,
-      staticWorkspaceContext: input.ring1.staticWorkspaceContext,
-      staticExtras: input.staticExtras,
-      extensionPrefixMessages: input.extensionPrefixMessages,
-      toolDefinitions: input.toolDefinitions,
-      sessionId: input.sessionId
-    })
-    sessionState.lastReclaimedObservationTokens = prepared.reclaimedObservationTokens
+  return {
+    source: 'runtime_meter',
+    label: 'Transient runtime meter',
+    status: meterResult.cost !== undefined ? 'skipped_budget' : 'skipped_policy',
+    tokens: meterResult.cost ?? 0,
+    reason: meterResult.reason
   }
-  // Snapshot settled warm prefix before appending any transient tail runtime meter so
-  // forked subagent workers inherit parent KV-cache bytes without parent meter noise.
-  const forkContext = buildSubagentForkContext({
-    messages: prepared.request.messages,
-    tools: prepared.request.tools,
-    idleTtlExpired: input.idleTtlExpired,
-    sessionId: input.sessionId,
-    applicationInputBudgetTokens: input.applicationInputBudgetTokens
-  })
-  const activeCacheHitRate = sessionState
-    ? sessionState.lastCacheHitRate
-    : input.localLastCacheHitRate
-  if (activeCacheHitRate !== undefined) {
-    prepared.measurement.cacheHitRate = activeCacheHitRate
-  }
-  if (input.workspace?.rootGuidanceBytes !== undefined && input.workspace.rootGuidanceBytes > 0) {
-    prepared.measurement.guidanceDiagnostics = {
-      rootBytes: input.workspace.rootGuidanceBytes,
-      recommendedMaxBytes: RECOMMENDED_GUIDANCE_MAX_BYTES,
-      exceedsRecommendedBytes: Boolean(input.workspace.rootGuidanceExceedsRecommended)
-    }
-  }
-  const foldableSpans =
-    input.foldContextAvailable && (input.runtimeMeterEnabled || input.captureProjection)
-      ? computeFoldableSpans(
-          input.history,
-          collectFoldedCallIds(input.activeFolds),
-          input.mutatedCodeModeCallIds !== undefined
-            ? { mutatedToolCallIds: input.mutatedCodeModeCallIds }
-            : undefined
-        )
-      : undefined
-  const { decision: runtimeMeterDecision, recommendedVerifyInterval } = applyRuntimeMeterToStep({
-    prepared,
-    history: input.history,
-    stepContext: input.stepContext,
-    runtimeMeterEnabled: input.runtimeMeterEnabled,
-    suppressRuntimeMeter: input.suppressRuntimeMeter,
-    maxDurationMs: input.maxDurationMs,
-    stepsSinceLastVerify: input.stepsSinceLastVerify,
-    activeCacheHitRate,
-    unverifiedModifiedFiles: input.unverifiedModifiedFiles,
-    foldableSpans,
-    foldContextAvailable: input.foldContextAvailable,
-    stepBuilder: input.stepBuilder
-  })
-  prepared.request.cacheRetention = input.effectiveCacheRetention
-  prepared.request.collectPerformanceMetrics = true
-  if (input.sessionId !== undefined) prepared.request.sessionId = input.sessionId
-  return { forkContext, foldableSpans, runtimeMeterDecision, recommendedVerifyInterval }
 }
 
 export {
   applyReportedStepUsage,
   applyRuntimeMeterToStep,
   applyVerifyNudge,
-  buildHotCacheCompactionContext,
   buildSubagentForkContext,
-  extractReportedUsageMetrics,
-  finalizeStepMetering,
-  LONG_CACHE_TTL_MS,
-  SHORT_CACHE_TTL_MS
+  enrichStepRequestAndMeasurement,
+  RECOMMENDED_VERIFY_INTERVAL,
+  updateSessionHotCache
 }
-export type { FinalizeStepMeteringResult, ReportedUsageMetrics, RuntimeMeterStepResult }

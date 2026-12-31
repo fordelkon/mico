@@ -1,6 +1,12 @@
 import type { ApprovalMode, SandboxMode, TurnStartRequest } from '@mico/protocol'
 import type { TurnExecutionPolicy } from '../../ports'
 import { resolveSandboxPosture } from '../../tools/operations/bash'
+import { validateApplicationInputBudget } from '../compaction/automatic'
+import {
+  resolveTurnLoopSettings,
+  type ResolvedTurnLoopSettings,
+  type TurnLoopDefaults
+} from './loop-settings'
 import type { TurnContextOptions } from './turn-types'
 
 /** Resolved once for each turn attempt, including retries and nested read workers. */
@@ -136,5 +142,68 @@ function resolveContextOptions(
   }
 }
 
-export { resolveContextOptions }
-export type { TurnPolicy }
+interface ResolvedTurnPolicy {
+  readonly contextOptions: TurnContextOptions
+  readonly inputBudget: number | false
+  readonly loop: ResolvedTurnLoopSettings
+  readonly disableCompaction: boolean
+}
+
+interface ResolveTurnPolicyInput {
+  readonly baseOptions: TurnContextOptions
+  readonly request: Pick<TurnStartRequest, 'approvalMode' | 'sandboxMode'>
+  readonly policy?: TurnPolicy
+  readonly applicationInputBudgetTokens: number | false
+  readonly availableModelBudgetTokens?: number
+  readonly loopDefaults: TurnLoopDefaults
+  readonly validateResponseOverride?: (text: string) => string | null
+}
+
+function resolveEffectiveBudget(
+  applicationInputBudgetTokens: number | false,
+  availableModelBudgetTokens: number | undefined,
+  policyBudget: number | false | undefined
+): number | false {
+  if (policyBudget === undefined) return applicationInputBudgetTokens
+  const validated = validateApplicationInputBudget(policyBudget)
+  if (validated === false) return false
+  if (applicationInputBudgetTokens === false) {
+    return availableModelBudgetTokens === undefined
+      ? validated
+      : Math.min(validated, availableModelBudgetTokens)
+  }
+  return Math.min(applicationInputBudgetTokens, validated)
+}
+
+/** Resolve policy-governed context options, input budget, loop settings, and compaction gate once. */
+function resolveTurnPolicyConfig({
+  baseOptions,
+  request,
+  policy,
+  applicationInputBudgetTokens,
+  availableModelBudgetTokens,
+  loopDefaults,
+  validateResponseOverride
+}: ResolveTurnPolicyInput): ResolvedTurnPolicy {
+  const inputBudget = resolveEffectiveBudget(
+    applicationInputBudgetTokens,
+    availableModelBudgetTokens,
+    policy?.applicationInputBudgetTokens
+  )
+  const contextOptions = resolveContextOptions(baseOptions, request, policy)
+  contextOptions.applicationInputBudgetTokens = inputBudget
+  const loop = resolveTurnLoopSettings(
+    loopDefaults,
+    policy,
+    validateResponseOverride ? { validateResponse: validateResponseOverride } : undefined
+  )
+  return {
+    contextOptions,
+    inputBudget,
+    loop,
+    disableCompaction: policy?.disableCompaction === true
+  }
+}
+
+export { resolveContextOptions, resolveTurnPolicyConfig }
+export type { ResolvedTurnPolicy, ResolveTurnPolicyInput, TurnPolicy }

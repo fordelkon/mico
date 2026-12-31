@@ -1,6 +1,14 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import type { ContextProjectionOptionalDecision } from '@mico/protocol'
-import type { ContextBuilder, ProjectionTraceCollector } from '../../context/context-builder'
+import type {
+  ContextMeasurement,
+  ContextProjectionDecisionSource,
+  ContextProjectionOptionalDecision
+} from '@mico/protocol'
+import type {
+  ContextBuilder,
+  ContextDraftEntry,
+  ProjectionTraceCollector
+} from '../../context/context-builder'
 import { insertOptionalReference } from '../../context/optional-input'
 import type { PreparedProviderInput } from '../../context/compression/budget-projection'
 import { needsHandoff, type OptionalReferenceItem } from './plan-fence-gate'
@@ -103,6 +111,71 @@ function formatStepOptionalDecision(
   return decision
 }
 
+const BUDGET_SKIPPED_REASON = 'Skipped: exceeds remaining input budget'
+
+type SharedOptionalReferenceSource = ContextProjectionDecisionSource & ContextDraftEntry['source']
+
+type TryAdmitOptionalReferenceInput = {
+  readonly messages: ChatProviderMessage[]
+  readonly measurement: ContextMeasurement | undefined
+  readonly item: OptionalReferenceItem
+  readonly builder: ContextBuilder | undefined
+  readonly index?: number
+  readonly trace?: ProjectionTraceCollector | undefined
+  readonly onAdmitted?: (message: ChatProviderMessage) => void
+  readonly ring: ContextDraftEntry['ring']
+  readonly label: string
+  readonly detail: string
+  readonly admittedReason: string
+} & (
+  | { readonly source: SharedOptionalReferenceSource; readonly entrySource?: never }
+  | {
+      readonly source: ContextProjectionDecisionSource
+      readonly entrySource: ContextDraftEntry['source']
+    }
+)
+
+function tryAdmitOptionalReference(
+  input: TryAdmitOptionalReferenceInput
+): ContextProjectionOptionalDecision {
+  const { messages, measurement, item, index, builder, trace, onAdmitted, source, label } = input
+  const inserted =
+    index === undefined
+      ? insertOptionalReference(messages, measurement, item)
+      : insertOptionalReference(messages, measurement, item, index)
+  if (!inserted) {
+    return {
+      source,
+      label,
+      status: 'skipped_budget',
+      tokens: item.cost,
+      reason: BUDGET_SKIPPED_REASON
+    }
+  }
+  onAdmitted?.(item.message)
+  const entry: ContextDraftEntry = {
+    message: item.message,
+    ring: input.ring,
+    source: input.entrySource ?? input.source,
+    bucket: item.bucket,
+    label,
+    detail: input.detail
+  }
+  if (index === undefined) {
+    builder?.add(entry)
+  } else {
+    builder?.insertAt(index, entry)
+    trace?.shiftFrom(index, 1)
+  }
+  return {
+    source,
+    label,
+    status: 'admitted',
+    tokens: item.cost,
+    reason: input.admittedReason
+  }
+}
+
 interface AdmitOptionalReferencesInput {
   readonly state: OptionalReferenceAdmissionState
   readonly prepared: PreparedProviderInput
@@ -142,33 +215,22 @@ function admitOptionalReferences({
 }: AdmitOptionalReferencesInput): void {
   const prefixEnd = ring1.prefix.length + ring1.staticWorkspaceContext.length
   if (ring1.catalog) {
-    if (insertOptionalReference(messages, measurement, ring1.catalog, prefixEnd)) {
-      staticExtras.push(ring1.catalog.message)
-      builder.insertAt(prefixEnd, {
-        message: ring1.catalog.message,
-        ring: 'ring1_static',
-        source: 'skill_catalog',
-        bucket: 'skillsAndMcpCatalog',
-        label: 'L0 skill domain map',
-        detail: 'Ring-1 immutable skill catalog'
-      })
-      trace?.shiftFrom(prefixEnd, 1)
-      state.catalogDecision = {
-        source: 'skill_catalog',
-        label: 'L0 skill domain map',
-        status: 'admitted',
-        tokens: ring1.catalog.cost,
-        reason: 'Admitted at Ring-1 prefix end'
-      }
-    } else {
-      state.catalogDecision = {
-        source: 'skill_catalog',
-        label: 'L0 skill domain map',
-        status: 'skipped_budget',
-        tokens: ring1.catalog.cost,
-        reason: 'Skipped: exceeds remaining input budget'
-      }
-    }
+    state.catalogDecision = tryAdmitOptionalReference({
+      messages,
+      measurement,
+      item: ring1.catalog,
+      index: prefixEnd,
+      builder,
+      trace,
+      onAdmitted: (message) => {
+        staticExtras.push(message)
+      },
+      ring: 'ring1_static',
+      source: 'skill_catalog',
+      label: 'L0 skill domain map',
+      detail: 'Ring-1 immutable skill catalog',
+      admittedReason: 'Admitted at Ring-1 prefix end'
+    })
   }
   const turnStart = builder.dynamicInsertIndex
   if (handoff) {
@@ -180,33 +242,24 @@ function admitOptionalReferences({
         tokens: handoff.cost,
         reason: 'Retired: superseded by post-checkpoint turn or progress update'
       }
-    } else if (insertOptionalReference(messages, measurement, handoff, turnStart)) {
+    } else {
       // Unshift so handoff stays ahead of initialDynamicExtras identically on Step 1 & Step 2.
-      dynamicExtras.unshift(handoff.message)
-      builder.insertAt(turnStart, {
-        message: handoff.message,
+      state.handoffDecision = tryAdmitOptionalReference({
+        messages,
+        measurement,
+        item: handoff,
+        index: turnStart,
+        builder,
+        trace,
+        onAdmitted: (message) => {
+          dynamicExtras.unshift(message)
+        },
         ring: 'dynamic',
         source: 'task_handoff',
-        bucket: 'recalledMemory',
         label: 'PlanFence task handoff',
-        detail: 'Checkpoint progress reminder'
+        detail: 'Checkpoint progress reminder',
+        admittedReason: 'Admitted at turn boundary'
       })
-      trace?.shiftFrom(turnStart, 1)
-      state.handoffDecision = {
-        source: 'task_handoff',
-        label: 'PlanFence task handoff',
-        status: 'admitted',
-        tokens: handoff.cost,
-        reason: 'Admitted at turn boundary'
-      }
-    } else {
-      state.handoffDecision = {
-        source: 'task_handoff',
-        label: 'PlanFence task handoff',
-        status: 'skipped_budget',
-        tokens: handoff.cost,
-        reason: 'Skipped: exceeds remaining input budget'
-      }
     }
   }
   if (ring1.matches) {
@@ -218,37 +271,33 @@ function admitOptionalReferences({
         tokens: ring1.matches.cost,
         reason: 'Skipped: tools disallowed on this step'
       }
-    } else if (insertOptionalReference(messages, measurement, ring1.matches, turnStart)) {
-      dynamicExtras.unshift(ring1.matches.message)
-      builder.insertAt(turnStart, {
-        message: ring1.matches.message,
+    } else {
+      state.matchesDecision = tryAdmitOptionalReference({
+        messages,
+        measurement,
+        item: ring1.matches,
+        index: turnStart,
+        builder,
+        trace,
+        onAdmitted: (message) => {
+          dynamicExtras.unshift(message)
+        },
         ring: 'dynamic',
         source: 'skill_suggestions',
-        bucket: 'skillsAndMcpCatalog',
         label: 'Hybrid BM25 skill suggestions',
-        detail: 'Top matched skills for prompt'
+        detail: 'Top matched skills for prompt',
+        admittedReason: 'Admitted ahead of handoff at turn boundary'
       })
-      trace?.shiftFrom(turnStart, 1)
-      state.matchesDecision = {
-        source: 'skill_suggestions',
-        label: 'Hybrid BM25 skill suggestions',
-        status: 'admitted',
-        tokens: ring1.matches.cost,
-        reason: 'Admitted ahead of handoff at turn boundary'
-      }
-    } else {
-      state.matchesDecision = {
-        source: 'skill_suggestions',
-        label: 'Hybrid BM25 skill suggestions',
-        status: 'skipped_budget',
-        tokens: ring1.matches.cost,
-        reason: 'Skipped: exceeds remaining input budget'
-      }
     }
   }
   state.referencesPending = false
   state.referencesAdmittedStep = stepNumber
 }
 
-export { admitOptionalReferences, createInitialOptionalDecisions, formatStepOptionalDecision }
+export {
+  admitOptionalReferences,
+  createInitialOptionalDecisions,
+  formatStepOptionalDecision,
+  tryAdmitOptionalReference
+}
 export type { OptionalReferenceAdmissionState }

@@ -123,29 +123,5 @@ async function surfaceFileMemoryHints({
   }
 }
 
-interface ProgramHintChannel {
-  createSink(parentToolCallId: string): (hints: readonly string[]) => void
-  drain(parentToolCallId: string): string[]
-}
-
-/** Side-channel bucket isolating nested `RunCode` memory hints from inner structured outputs. */
-function createProgramHintChannel(): ProgramHintChannel {
-  const pendingProgramHints = new Map<string, string[]>()
-  return {
-    createSink(parentToolCallId: string) {
-      return (hints: readonly string[]) => {
-        const bucket = pendingProgramHints.get(parentToolCallId) ?? []
-        bucket.push(...hints)
-        pendingProgramHints.set(parentToolCallId, bucket)
-      }
-    },
-    drain(parentToolCallId: string): string[] {
-      const hints = pendingProgramHints.get(parentToolCallId) ?? []
-      pendingProgramHints.delete(parentToolCallId)
-      return hints
-    }
-  }
-}
-
-export { createProgramHintChannel, fileMemoryHint, surfaceFileMemoryHints }
-export type { ObservedFileChange, ProgramHintChannel }
+export { surfaceFileMemoryHints }
+export type { ObservedFileChange }

@@ -1,5 +1,4 @@
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
-import { resolveTransformedBoundary } from './context'
 
 interface ExtensionStepDiff {
   readonly stepBoundary?: number
@@ -12,6 +11,72 @@ interface ThinkingEffortOverrideInput {
   readonly overridden: ThinkingSelection | undefined
   readonly source?: string
   readonly reason?: string
+}
+
+function collectTailToolCallIds(messages: readonly ChatProviderMessage[]): Set<string> {
+  const ids = new Set<string>()
+  for (const message of messages) {
+    if (message.role === 'assistant') {
+      for (const part of message.parts) {
+        if (part.type === 'tool-call') ids.add(part.toolCallId)
+      }
+    } else if (message.role === 'tool') {
+      for (const part of message.parts) ids.add(part.toolCallId)
+    }
+  }
+  return ids
+}
+
+function messageHasToolCallId(message: ChatProviderMessage, ids: ReadonlySet<string>): boolean {
+  if (message.role === 'assistant') {
+    return message.parts.some((part) => part.type === 'tool-call' && ids.has(part.toolCallId))
+  }
+  if (message.role === 'tool') {
+    return message.parts.some((part) => ids.has(part.toolCallId))
+  }
+  return false
+}
+
+/**
+ * Recomputes the workspace-guidance splice boundary after extension hooks transform
+ * conversation messages, ensuring guidance never lands after current-turn tool exchanges.
+ */
+function resolveTransformedBoundary(
+  originalHistory: readonly ChatProviderMessage[],
+  baseBoundary: number,
+  transformedHistory: readonly ChatProviderMessage[]
+): number {
+  const clampedBase = Math.max(0, Math.min(baseBoundary, originalHistory.length))
+  const tail = originalHistory.slice(clampedBase)
+  if (tail.length === 0) return transformedHistory.length
+
+  const tailRefs = new Set(tail)
+  const refIndex = transformedHistory.findIndex((message) => tailRefs.has(message))
+  if (refIndex !== -1) return refIndex
+
+  const tailToolCallIds = collectTailToolCallIds(tail)
+  if (tailToolCallIds.size > 0) {
+    const idIndex = transformedHistory.findIndex((message) =>
+      messageHasToolCallId(message, tailToolCallIds)
+    )
+    if (idIndex !== -1) return idIndex
+  }
+
+  const firstTailSerialized = JSON.stringify(tail[0])
+  const contentIndex = transformedHistory.findIndex(
+    (message) => JSON.stringify(message) === firstTailSerialized
+  )
+  if (contentIndex !== -1) return contentIndex
+
+  let trailingStart = transformedHistory.length
+  while (
+    trailingStart > 0 &&
+    (transformedHistory[trailingStart - 1].role === 'tool' ||
+      transformedHistory[trailingStart - 1].role === 'assistant')
+  ) {
+    trailingStart -= 1
+  }
+  return trailingStart
 }
 
 function extractExtensionPrefixMessages(
@@ -105,4 +170,4 @@ function formatThinkingEffortOverrideReason(
 }
 
 export type { ExtensionStepDiff, ThinkingEffortOverrideInput }
-export { diffExtensionTransform, formatThinkingEffortOverrideReason }
+export { diffExtensionTransform, formatThinkingEffortOverrideReason, resolveTransformedBoundary }

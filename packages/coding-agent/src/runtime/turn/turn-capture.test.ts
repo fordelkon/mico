@@ -23,7 +23,7 @@ import type { TurnRunHandle } from '../../ports'
 import { CodingAgent } from '../coding-agent'
 import { createSessionTurnState, SessionRuntime } from '../session-runtime'
 import { createMockTurnHandle, createTestModels, runAgentTurn } from '../test-helpers'
-import { captureTurnContext, resolveTransformedBoundary } from './context'
+import { captureTurnContext } from './turn-capture'
 import { SkillInvocationError } from './failure'
 
 afterEach(removeTemporaryPaths)
@@ -49,7 +49,7 @@ describe('Turn context skill admission', () => {
     const plain = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Find the guide' }] },
       source,
-      options,
+      { ...options, sessionState: createSessionTurnState() },
       signal
     )
     const turn = plain.accept(source)
@@ -67,7 +67,7 @@ describe('Turn context skill admission', () => {
         ]
       },
       source,
-      options,
+      { ...options, sessionState: createSessionTurnState() },
       signal
     )
     const invoked = explicit.accept(source)
@@ -89,6 +89,7 @@ describe('Turn context skill admission', () => {
         { role: 'user', parts: [{ type: 'text', text: 'Fix the report' }] },
         { cwd, projectId: 'project', contextMessages: undefined },
         {
+          sessionState: createSessionTurnState(),
           approvalMode: 'auto',
           skillPreferences: () => ({
             disabledSources: [],
@@ -167,7 +168,7 @@ describe('Turn context skill admission', () => {
     const captured = await captureTurnContext(
       user,
       { cwd, projectId: 'project', contextMessages: undefined },
-      {},
+      { sessionState: createSessionTurnState() },
       new AbortController().signal
     )
     const turn = captured.accept({ ...createMockHandle(cwd), replayMessages: [user] })
@@ -211,7 +212,7 @@ describe('Turn context skill admission', () => {
           projectId: scenario === 'no-workspace' ? null : 'project',
           contextMessages: undefined
         },
-        {},
+        { sessionState: createSessionTurnState() },
         new AbortController().signal
       )
 
@@ -268,7 +269,8 @@ describe('Turn context skill admission', () => {
         toolProfile: 'minimal',
         promptPreset: 'minimal',
         cacheRetention: 'long',
-        sessionId: 'sess-42'
+        sessionId: 'sess-42',
+        sessionState: createSessionTurnState()
       },
       signal
     )
@@ -349,6 +351,7 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Ping it' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
       {
+        sessionState: createSessionTurnState(),
         extensions: runner,
         toolProfile: 'minimal',
         requestApproval: async (request) => {
@@ -377,46 +380,6 @@ describe('Turn context skill admission', () => {
     ])
     expect(executed?.result.isError).toBe(false)
     expect(executed?.result.output).toBe('pong:rewritten')
-  })
-
-  it('user transforms messages with extensions when computing boundary, then guidance stays ahead of tool exchanges', () => {
-    const u1: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'turn 1' }] }
-    const a1: ChatProviderMessage = {
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'reply 1' }]
-    }
-    const u2: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'turn 2' }] }
-    const tc: ChatProviderMessage = {
-      role: 'assistant',
-      parts: [{ type: 'tool-call', toolCallId: 'call-1', toolName: 'Read', argumentsJson: '{}' }]
-    }
-    const tr: ChatProviderMessage = {
-      role: 'tool',
-      parts: [
-        {
-          type: 'tool-result',
-          toolCallId: 'call-1',
-          toolName: 'Read',
-          output: 'ok',
-          isError: false
-        }
-      ]
-    }
-    const note: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text: 'note' }] }
-    const original: ChatProviderMessage[] = [u1, a1, u2, tc, tr]
-
-    expect(resolveTransformedBoundary(original, 3, [u2, tc, tr])).toBe(1)
-    expect(resolveTransformedBoundary(original, 3, [tc, tr])).toBe(0)
-    expect(resolveTransformedBoundary(original, 3, [note, u1, a1, u2, tc, tr])).toBe(4)
-    expect(resolveTransformedBoundary(original, 3, [u1, a1, u2, tc, tr, note])).toBe(3)
-    expect(
-      resolveTransformedBoundary(original, 3, [
-        structuredClone(u2),
-        structuredClone(tc),
-        structuredClone(tr)
-      ])
-    ).toBe(1)
-    expect(resolveTransformedBoundary([u1, a1, u2], 3, [u2])).toBe(1)
   })
 
   it('user runs turn 2 when AGENTS.md and skills exist, then Ring-1 static prefix stays byte-identical ahead of turn 1', async () => {
@@ -569,7 +532,12 @@ describe('Turn context skill admission', () => {
     const noCacheCaptured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Inspect' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
-      { sessionId: 'sess-nocache', cacheRetention: 'none', toolProfile: 'minimal' },
+      {
+        sessionId: 'sess-nocache',
+        sessionState: createSessionTurnState(),
+        cacheRetention: 'none',
+        toolProfile: 'minimal'
+      },
       signal
     )
     const noCachePrepared = noCacheCaptured.accept(createMockHandle(cwd))
@@ -586,6 +554,7 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Inspect files' }] },
       source,
       {
+        sessionState: createSessionTurnState(),
         toolProfile: 'read-only',
         enableObservations: true,
         applicationInputBudgetTokens: 100_000,
@@ -1134,7 +1103,12 @@ describe('Turn context skill admission', () => {
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Continue work' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
-      { sessionId: 'sess-measure', toolProfile: 'minimal', runtimeMeter: false },
+      {
+        sessionId: 'sess-measure',
+        sessionState: createSessionTurnState(),
+        toolProfile: 'minimal',
+        runtimeMeter: false
+      },
       signal
     )
     const editHistory: ChatProviderMessage[] = [
@@ -1417,7 +1391,12 @@ describe('Turn context skill admission', () => {
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Resume work' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
-      { sessionId: 'sess-handoff', toolProfile: 'minimal', runtimeMeter: false },
+      {
+        sessionId: 'sess-handoff',
+        sessionState: createSessionTurnState(),
+        toolProfile: 'minimal',
+        runtimeMeter: false
+      },
       signal
     )
     const prepared = captured.accept({
@@ -1515,7 +1494,7 @@ describe('Turn context skill admission', () => {
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Which invoice is active?' }] },
       handle,
-      { listConstraints: () => constraints },
+      { sessionState: createSessionTurnState(), listConstraints: () => constraints },
       new AbortController().signal
     )
     const turn = captured.accept(handle)
@@ -1884,6 +1863,7 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Read notes.txt' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
       {
+        sessionState: createSessionTurnState(),
         requestApproval: async () => true,
         memories: {
           openContext: () => ({

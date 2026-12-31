@@ -18,7 +18,6 @@ import {
 import { getMessageText } from '../../context/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
-import type { StepPrepareDiagnostics } from './context'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
 import { projectAgentEventToTurnChunk } from '../../presentation/stream-projection'
@@ -28,12 +27,12 @@ import {
   formatThinkingEffortOverrideReason,
   type ExtensionStepDiff
 } from './extension-step'
-import { resolveTurnLoopSettings, type TurnLoopDefaults } from './loop-settings'
 import { createMidTurnCompactionController } from './mid-turn-compaction'
 import { createResponseFormatValidator } from './response-validation'
 import { ActiveTurn } from './settlement'
 import { evaluatePreparedStepBudget } from './step-gate'
 import { TurnRegistry, type TrackedTurn } from './turn-registry'
+import type { StepPrepareDiagnostics } from './turn-types'
 
 interface TurnExecutionHooks {
   readonly onAgentEvent?: (event: AgentEvent) => void
@@ -57,12 +56,6 @@ type TurnExecutorOptions = TurnAdmissionOptions & {
   getTitleOptions?: () => TitleOptions
   runtime: TurnAdmissionOptions['runtime'] & SessionTitleStore
   maxAssistantTextChars?: number
-  maxSteps?: number
-  maxAttempts?: number
-  retryDelayMs?: number
-  stepStallTimeoutMs?: number
-  validateResponse?: (text: string) => string | null
-  disableMidTurnCompaction?: boolean
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
 }
 
@@ -74,39 +67,27 @@ class TurnExecutor {
   private admissionClosed = false
   private readonly runtime: TurnExecutorOptions['runtime']
   private readonly compactor?: TurnAdmissionOptions['compactor']
-  private readonly loopDefaults: TurnLoopDefaults
   private readonly maxAssistantTextChars: number
-  private readonly getSessionState?: TurnAdmissionOptions['getSessionState']
+  private readonly getSessionState: TurnAdmissionOptions['getSessionState']
   private readonly getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
 
   constructor({
     getTitleOptions,
     runtime,
-    maxSteps,
-    maxAttempts,
     maxAssistantTextChars = DEFAULT_MAX_ASSISTANT_TEXT_CHARS,
-    retryDelayMs,
-    stepStallTimeoutMs,
-    validateResponse,
-    disableMidTurnCompaction,
     getExtensionRunner,
     ...admissionOptions
   }: TurnExecutorOptions) {
-    if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
+    if (
+      admissionOptions.maxSteps !== undefined &&
+      (!Number.isInteger(admissionOptions.maxSteps) || admissionOptions.maxSteps < 1)
+    ) {
       throw new RangeError('maxSteps must be a positive integer.')
     }
     this.runtime = runtime
     this.compactor = admissionOptions.compactor
-    this.accept = createTurnAdmission({ ...admissionOptions, runtime, maxSteps })
+    this.accept = createTurnAdmission({ ...admissionOptions, runtime })
     this.getSessionState = admissionOptions.getSessionState
-    this.loopDefaults = {
-      maxSteps,
-      maxAttempts,
-      retryDelayMs,
-      stepStallTimeoutMs,
-      validateResponse,
-      disableMidTurnCompaction
-    }
     this.maxAssistantTextChars = maxAssistantTextChars
     this.getExtensionRunner = getExtensionRunner
     this.titleGenerator = new TitleGenerator({
@@ -243,7 +224,7 @@ class TurnExecutor {
         handle,
         context,
         provider,
-        policy,
+        loopSettings,
         telemetry,
         detachSubagentStream: detachStream,
         contextWindow,
@@ -252,11 +233,12 @@ class TurnExecutor {
         request,
         turn,
         extensionRunner,
+        validateResponse: hooks?.validateResponse,
         assertCanAccept: () => this.assertCanAccept(turn)
       })
       detachSubagentStream = detachStream
       closeParentTurn = context.closeParentTurn
-      const coordinator = this.getSessionState?.(request.sessionId)?.subagentCoordinator
+      const coordinator = this.getSessionState(request.sessionId).subagentCoordinator
       if (coordinator) {
         turn.onSteeringChange = (pending) => coordinator.setParentSteeringPending(pending)
         if (turn.pending.size) turn.onSteeringChange(true)
@@ -272,7 +254,7 @@ class TurnExecutor {
             sessionId: request.sessionId,
             promptText: getMessageText(request.userMessage),
             cwd: handle.cwd,
-            workspaceGeneration: this.getSessionState?.(request.sessionId)?.workspaceGeneration ?? 0
+            workspaceGeneration: this.getSessionState(request.sessionId).workspaceGeneration
           })
         )
         turn.beforeTurnCompleted(extensionRunner)
@@ -290,7 +272,6 @@ class TurnExecutor {
         if (turn.canPersist) action()
       }
 
-      const loopSettings = resolveTurnLoopSettings(this.loopDefaults, policy, hooks)
       const midTurnCompactor = createMidTurnCompactionController({
         sessionId: request.sessionId,
         runId: handle.runId,
@@ -521,8 +502,7 @@ class TurnExecutor {
 
       await runModelLoop(loopInput)
 
-      const settledState = this.getSessionState?.(request.sessionId)
-      if (settledState) settledState.consecutiveStepLimitTurns = 0
+      this.getSessionState(request.sessionId).consecutiveStepLimitTurns = 0
 
       // Publish and release in the same tick so listeners can immediately start the next turn.
       turn.emitTerminal(await turn.complete())
@@ -530,8 +510,7 @@ class TurnExecutor {
       const normalizedError =
         error instanceof Error ? error : new Error('Unknown chat provider error')
       if (error instanceof StepLimitError) {
-        const failedState = this.getSessionState?.(request.sessionId)
-        if (failedState) failedState.consecutiveStepLimitTurns += 1
+        this.getSessionState(request.sessionId).consecutiveStepLimitTurns += 1
       }
       if (!turn.controller.signal.aborted) {
         invokeSafely(hooks?.onTurnError, normalizedError)

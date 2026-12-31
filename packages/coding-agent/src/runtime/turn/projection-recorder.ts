@@ -6,13 +6,14 @@ import type {
   ContextProjectionSnapshot,
   ContextProjectionYoungDaly
 } from '@mico/protocol'
-import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
+import type { SessionTurnState } from '../session-runtime'
 import {
   buildContextProjectionSnapshot,
   type BuildContextProjectionInput,
   type ContextBuilder,
   type ProjectionTraceCollector
 } from '../../context/context-builder'
+import { estimateInputTokens } from '../../context/context-estimator'
 import type { FoldableSpan } from '../../context/observations/foldable-spans'
 import type { MemoryTaskPhase } from '../../memory/schema'
 import type { PreparedProviderInput } from '../../context/compression/budget-projection'
@@ -24,8 +25,10 @@ import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sourc
 import {
   formatStepOptionalDecision,
   type OptionalReferenceAdmissionState
-} from './reference-admission'
-import { estimateMessagesTokens, type Ring1PrefixBundle } from './ring-assembly'
+} from './optional-references'
+import type { Ring1PrefixBundle } from './ring-assembly'
+import { RECOMMENDED_VERIFY_INTERVAL } from './step-metering'
+import type { StepPrepareDiagnostics } from './turn-types'
 
 interface ProjectionTurnBinding {
   readonly acceptedHandle: Pick<TurnRunHandle, 'runId' | 'profile'>
@@ -36,13 +39,13 @@ interface ProjectionTurnBinding {
   readonly catalogFailed: boolean
   readonly persistedConstraintCount: number
   readonly taskPhase: MemoryTaskPhase
-  readonly latchedScopedGuidance: readonly LatchedScopedGuidance[]
   readonly admission: OptionalReferenceAdmissionState
   readonly effectivePreset: PromptPreset
   readonly effectiveCacheRetention: CacheRetention
   readonly wireProtocol: string | undefined
   readonly cacheTtlMs: number | undefined
-  readonly sessionState: SessionTurnState | undefined
+  readonly extensionNames: readonly string[] | undefined
+  readonly sessionState: SessionTurnState
 }
 
 interface RecordStepProjectionInput {
@@ -53,40 +56,45 @@ interface RecordStepProjectionInput {
   readonly prepared: PreparedProviderInput
   readonly trace: ProjectionTraceCollector
   readonly memoryMessages: readonly ChatProviderMessage[]
-  readonly midTurnCompactedCount: number
-  readonly verifyNudgeDecision: ContextProjectionOptionalDecision | undefined
-  readonly runtimeMeterDecision: ContextProjectionOptionalDecision
-  readonly resolvedToolChoice: 'auto' | 'none'
-  readonly toolsAllowed: boolean
-  readonly toolsPinnedForCache: boolean
   readonly thinkingEffort: ThinkingSelection
-  readonly thinkingEffortOriginal: ThinkingSelection | undefined
-  readonly thinkingEffortOverrideReason: string | undefined
-  readonly activeExtensions: readonly string[] | undefined
-  readonly idleTtlExpired: boolean
-  readonly idleElapsedMs: number | undefined
-  readonly midTurnSnipEnabled: boolean
-  readonly anchorReconcile: ReplayAnchorReconcileResult
-  readonly lastStepFinalEstimatedTokens: number | undefined
-  readonly compactionDecision: ContextProjectionCompactionDecision | undefined
-  readonly foldableSpans: readonly FoldableSpan[] | undefined
-  readonly planFence: ContextProjectionPlanFence | undefined
-  readonly stepsSinceLastVerify: number
-  readonly recommendedVerifyInterval: number | undefined
-  readonly unverifiedModifiedFiles: number
+  readonly diagnostics: StepPrepareDiagnostics | undefined
+  readonly tools: {
+    readonly allowed: boolean
+    readonly choice: 'auto' | 'none'
+    readonly pinnedForCache: boolean
+  }
+  readonly idle: {
+    readonly expired: boolean
+    readonly elapsedMs: number | undefined
+  }
+  readonly decisions: {
+    readonly verifyNudge: ContextProjectionOptionalDecision | undefined
+    readonly runtimeMeter: ContextProjectionOptionalDecision
+    readonly compaction: ContextProjectionCompactionDecision | undefined
+  }
+  readonly state: {
+    readonly midTurnCompactedCount: number
+    readonly midTurnSnipEnabled: boolean
+    readonly anchorReconcile: ReplayAnchorReconcileResult
+    readonly lastStepFinalEstimatedTokens: number | undefined
+    readonly foldableSpans: readonly FoldableSpan[] | undefined
+    readonly planFence: ContextProjectionPlanFence | undefined
+    readonly unverifiedModifiedFiles: number
+  }
 }
 
 function recordStepProjectionSnapshot(input: RecordStepProjectionInput): ContextProjectionSnapshot {
-  const { turn, stepNum, midTurnCompactedCount } = input
-  const { ring1, admission } = turn
-  const recalledMemoryTokens = estimateMessagesTokens(input.memoryMessages)
+  const { turn, stepNum, state } = input
+  const { ring1, admission, sessionState } = turn
+  const { midTurnCompactedCount } = state
+  const recalledMemoryTokens = estimateInputTokens(input.memoryMessages)
   const memoryUnavailable = input.memoryMessages.some((msg) =>
     msg.parts.some(
       (part) => part.type === 'text' && part.text.includes('Saved memory is unavailable')
     )
   )
-  const scopedGuidanceTokens = estimateMessagesTokens(
-    turn.latchedScopedGuidance.map((item) => item.message)
+  const scopedGuidanceTokens = estimateInputTokens(
+    sessionState.latchedScopedGuidance.map((item) => item.message)
   )
   const decisions: ContextProjectionOptionalDecision[] = [
     {
@@ -174,18 +182,22 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
       tokens: scopedGuidanceTokens,
       reason:
         scopedGuidanceTokens > 0
-          ? `${turn.latchedScopedGuidance.length} tail-latched scoped ${turn.latchedScopedGuidance.length === 1 ? 'file' : 'files'}`
+          ? `${sessionState.latchedScopedGuidance.length} tail-latched scoped ${sessionState.latchedScopedGuidance.length === 1 ? 'file' : 'files'}`
           : 'No subdirectory guidance triggered yet'
     },
-    ...(input.verifyNudgeDecision ? [input.verifyNudgeDecision] : []),
-    input.runtimeMeterDecision
+    ...(input.decisions.verifyNudge ? [input.decisions.verifyNudge] : []),
+    input.decisions.runtimeMeter
   ]
 
   const youngDaly: ContextProjectionYoungDaly = {
-    stepsSinceLastVerify: input.stepsSinceLastVerify,
-    recommendedInterval: input.recommendedVerifyInterval ?? null,
-    unverifiedModifiedFiles: input.unverifiedModifiedFiles
+    stepsSinceLastVerify: sessionState.stepsSinceLastVerify,
+    recommendedInterval: RECOMMENDED_VERIFY_INTERVAL ?? null,
+    unverifiedModifiedFiles: state.unverifiedModifiedFiles
   }
+
+  const activeExtensions =
+    input.diagnostics?.activeExtensions ??
+    (turn.extensionNames?.length ? [...turn.extensionNames] : undefined)
 
   const projectionInput: BuildContextProjectionInput = {
     stepIndex: stepNum,
@@ -197,13 +209,13 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
     entries: input.stepBuilder.getEntries(),
     messages: input.prepared.request.messages,
     tools: input.prepared.request.tools,
-    toolChoice: input.resolvedToolChoice,
-    toolsAllowed: input.toolsAllowed,
-    toolsPinnedForCache: turn.wireProtocol === 'ollama' ? false : input.toolsPinnedForCache,
+    toolChoice: input.tools.choice,
+    toolsAllowed: input.tools.allowed,
+    toolsPinnedForCache: turn.wireProtocol === 'ollama' ? false : input.tools.pinnedForCache,
     thinkingEffort: input.thinkingEffort,
-    thinkingEffortOriginal: input.thinkingEffortOriginal,
-    thinkingEffortOverrideReason: input.thinkingEffortOverrideReason,
-    activeExtensions: input.activeExtensions,
+    thinkingEffortOriginal: input.diagnostics?.thinkingEffortOriginal,
+    thinkingEffortOverrideReason: input.diagnostics?.thinkingEffortOverrideReason,
+    activeExtensions,
     promptPreset: turn.effectivePreset,
     taskPhase: turn.taskPhase,
     cacheRetention: turn.effectiveCacheRetention,
@@ -211,36 +223,34 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
     measurement: input.prepared.measurement,
     trace: input.trace,
     decisions,
-    idleTtlExpired: input.idleTtlExpired,
-    idleElapsedMs: input.idleElapsedMs,
+    idleTtlExpired: input.idle.expired,
+    idleElapsedMs: input.idle.elapsedMs,
     cacheTtlMs: turn.cacheTtlMs,
-    midTurnSnipEnabled: input.midTurnSnipEnabled,
+    midTurnSnipEnabled: state.midTurnSnipEnabled,
     reclaimedObservationTokens: input.prepared.reclaimedObservationTokens,
-    calibrationFactor: turn.sessionState?.usageCalibration.factor ?? 1,
-    calibrationSamples: turn.sessionState?.usageCalibration.samples ?? 0,
-    anchorReconcile: input.anchorReconcile,
-    previousStepEstimatedTokens: input.lastStepFinalEstimatedTokens,
-    compactionDecision: input.compactionDecision,
-    foldableSpans: input.foldableSpans?.map((span) => ({
+    calibrationFactor: sessionState.usageCalibration.factor,
+    calibrationSamples: sessionState.usageCalibration.samples,
+    anchorReconcile: state.anchorReconcile,
+    previousStepEstimatedTokens: state.lastStepFinalEstimatedTokens,
+    compactionDecision: input.decisions.compaction,
+    foldableSpans: state.foldableSpans?.map((span) => ({
       spanKey: span.spanKey,
       label: span.label,
       toolCount: span.toolCount,
       estimatedTokens: span.estimatedTokens
     })),
-    sessionTaint: turn.sessionState
-      ? {
-          privateDataRead: turn.sessionState.privateDataRead,
-          untrustedExternalIngested: turn.sessionState.untrustedExternalIngested
-        }
-      : undefined,
-    planFence: input.planFence,
+    sessionTaint: {
+      privateDataRead: sessionState.privateDataRead,
+      untrustedExternalIngested: sessionState.untrustedExternalIngested
+    },
+    planFence: state.planFence,
     youngDaly,
     redactText: redactSecrets
   }
 
   const snapshot = buildContextProjectionSnapshot(projectionInput)
-  const cm = turn.sessionState?.codeModeMetrics
-  if (cm && cm.invocations > 0) {
+  const cm = sessionState.codeModeMetrics
+  if (cm.invocations > 0) {
     const note = `Code Mode ran ${cm.invocations} time(s) with ${cm.liveRpcCalls} live RPCs, ${cm.replayedRpcCalls} replays and ${cm.blockedRpcCalls} blocked calls. Results measured ${cm.rawResultBytes} bytes before selection and ${cm.selectedResultBytes} bytes inline.`
     snapshot.pipeline.wireNotes = snapshot.pipeline.wireNotes
       ? [...snapshot.pipeline.wireNotes, note]

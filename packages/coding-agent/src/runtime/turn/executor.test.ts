@@ -13,6 +13,7 @@ import { defineAgentTool, registerTool } from '../../tools/contract'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { CodingAgent } from '../coding-agent'
+import { SessionRuntime } from '../session-runtime'
 import { SessionModelProfile } from '../../models/model-profile'
 import type { SessionStore, TurnRunHandle } from '../../ports'
 import {
@@ -111,10 +112,12 @@ function createExecutor(
   // simulated here. Desktop integration tests own persistence and recovery.
   const runtime = createMockRuntime({ cancel })
   const models = createTestModels(provider)
+  const sessionStates = new SessionRuntime()
   const executor = new TurnExecutor({
     profiles: new SessionModelProfile({ models, runtime }),
     runtime,
     requestApproval: async () => false,
+    getSessionState: (sessionId) => sessionStates.forTurn(sessionId),
     ...options
   })
   executors.push(executor)
@@ -811,10 +814,12 @@ describe('TurnExecutor event delivery', () => {
     })
     const models = createTestModels(provider)
     const runner = await createExtensionRunner([extension])
+    const sessionStates = new SessionRuntime()
     const executor = new TurnExecutor({
       profiles: new SessionModelProfile({ models, runtime }),
       runtime,
       requestApproval: async () => false,
+      getSessionState: (sessionId) => sessionStates.forTurn(sessionId),
       getExtensionRunner: () => Promise.resolve(runner)
     })
     executors.push(executor)
@@ -1006,10 +1011,12 @@ describe('TurnExecutor event delivery', () => {
       createReasoningSandwichExtension({ planningEffort: 'high' }),
       customEffortExtension
     ])
+    const sessionStates = new SessionRuntime()
     const executor = new TurnExecutor({
       profiles: new SessionModelProfile({ models, runtime }),
       runtime,
       requestApproval: async () => false,
+      getSessionState: (sessionId) => sessionStates.forTurn(sessionId),
       getExtensionRunner: () => Promise.resolve(runner)
     })
     executors.push(executor)
