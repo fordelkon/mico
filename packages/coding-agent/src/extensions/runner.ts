@@ -217,6 +217,8 @@ class ExtensionRunner {
   async runBeforeModelStep(event: BeforeModelStepHookEvent): Promise<BeforeModelStepOutcome> {
     let messages: ChatProviderMessage[] = [...event.messages]
     let thinkingEffort: ThinkingSelection | undefined
+    let thinkingEffortSource: string | undefined
+    let thinkingEffortReason: string | undefined
     for (const { extensionName, handler } of this.#state.beforeModelStep) {
       try {
         const hookEvent: BeforeModelStepHookEvent = {
@@ -232,7 +234,11 @@ class ExtensionRunner {
           handler(hookEvent)
         )
         if (result?.messages !== undefined) messages = [...result.messages]
-        if (result?.thinkingEffort !== undefined) thinkingEffort = result.thinkingEffort
+        if (result?.thinkingEffort !== undefined) {
+          thinkingEffort = result.thinkingEffort
+          thinkingEffortSource = extensionName
+          thinkingEffortReason = result.thinkingEffortReason
+        }
       } catch (caught) {
         this.#reportError(
           extensionName,
@@ -241,7 +247,11 @@ class ExtensionRunner {
         )
       }
     }
-    return thinkingEffort !== undefined ? { messages, thinkingEffort } : { messages }
+    const outcome: BeforeModelStepOutcome = { messages }
+    if (thinkingEffort !== undefined) outcome.thinkingEffort = thinkingEffort
+    if (thinkingEffortSource !== undefined) outcome.thinkingEffortSource = thinkingEffortSource
+    if (thinkingEffortReason !== undefined) outcome.thinkingEffortReason = thinkingEffortReason
+    return outcome
   }
 
   async runAfterModelStep(

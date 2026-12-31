@@ -758,4 +758,114 @@ describe('ExtensionRunner', () => {
     expect(observedAbort).toBe(true)
     expect(onError).not.toHaveBeenCalled()
   })
+
+  it('user gets attributed thinkingEffort when an extension overrides it, then source and reason match', async () => {
+    const beforeExt = defineExtension({
+      name: 'observer-before',
+      setup(api) {
+        api.onBeforeModelStep((event) => ({
+          messages: [...event.messages, userMessage('before')]
+        }))
+      }
+    })
+    const plannerExt = defineExtension({
+      name: 'effort-planner',
+      setup(api) {
+        api.onBeforeModelStep(() => ({
+          thinkingEffort: 'high',
+          thinkingEffortReason: 'planning step'
+        }))
+      }
+    })
+    const afterExt = defineExtension({
+      name: 'observer-after',
+      setup(api) {
+        api.onBeforeModelStep((event) => ({
+          messages: [...event.messages, userMessage('after')]
+        }))
+      }
+    })
+
+    const runner = await createExtensionRunner([beforeExt, plannerExt, afterExt])
+    const outcome = await runner.runBeforeModelStep({
+      step: 1,
+      messages: [userMessage('seed')],
+      toolsAllowed: true
+    })
+
+    expect(outcome).toEqual({
+      messages: [userMessage('seed'), userMessage('before'), userMessage('after')],
+      thinkingEffort: 'high',
+      thinkingEffortSource: 'effort-planner',
+      thinkingEffortReason: 'planning step'
+    })
+  })
+
+  it('user sees updated thinkingEffort source when a later extension omits reason, then earlier reason clears', async () => {
+    const firstExt = defineExtension({
+      name: 'first-effort',
+      setup(api) {
+        api.onBeforeModelStep(() => ({
+          thinkingEffort: 'high',
+          thinkingEffortReason: 'initial planning'
+        }))
+      }
+    })
+    const secondExt = defineExtension({
+      name: 'second-effort',
+      setup(api) {
+        api.onBeforeModelStep(() => ({
+          thinkingEffort: 'low'
+        }))
+      }
+    })
+
+    const runner = await createExtensionRunner([firstExt, secondExt])
+    const outcome = await runner.runBeforeModelStep({
+      step: 2,
+      messages: [userMessage('seed')],
+      toolsAllowed: true
+    })
+
+    expect(outcome).toEqual({
+      messages: [userMessage('seed')],
+      thinkingEffort: 'low',
+      thinkingEffortSource: 'second-effort'
+    })
+    expect(outcome.thinkingEffortReason).toBeUndefined()
+    expect('thinkingEffortReason' in outcome).toBe(false)
+  })
+
+  it('user gets bare messages when no extension sets thinkingEffort, then attribution fields are omitted', async () => {
+    const messageOnlyExt = defineExtension({
+      name: 'message-only',
+      setup(api) {
+        api.onBeforeModelStep((event) => ({
+          messages: [...event.messages, userMessage('annotated')]
+        }))
+      }
+    })
+    const reasonOnlyExt = defineExtension({
+      name: 'reason-only',
+      setup(api) {
+        api.onBeforeModelStep(() => ({
+          thinkingEffortReason: 'orphan reason without effort'
+        }))
+      }
+    })
+
+    const runner = await createExtensionRunner([messageOnlyExt, reasonOnlyExt])
+    const outcome = await runner.runBeforeModelStep({
+      step: 1,
+      messages: [userMessage('seed')],
+      toolsAllowed: false
+    })
+
+    expect(outcome).toEqual({
+      messages: [userMessage('seed'), userMessage('annotated')]
+    })
+    expect('thinkingEffort' in outcome).toBe(false)
+    expect('thinkingEffortSource' in outcome).toBe(false)
+    expect('thinkingEffortReason' in outcome).toBe(false)
+  })
 })

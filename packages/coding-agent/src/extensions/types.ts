@@ -81,11 +81,14 @@ type BeforeModelStepHookEvent = {
 type BeforeModelStepHookResult = {
   messages?: ChatProviderMessage[]
   thinkingEffort?: ThinkingSelection
+  thinkingEffortReason?: string
 }
 
 type BeforeModelStepOutcome = {
   messages: ChatProviderMessage[]
   thinkingEffort?: ThinkingSelection
+  thinkingEffortSource?: string
+  thinkingEffortReason?: string
 }
 
 type AfterModelStepHookEvent = {
