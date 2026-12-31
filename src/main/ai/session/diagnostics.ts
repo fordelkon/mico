@@ -24,7 +24,7 @@ const diagnosticsQuery = `
       COUNT(cached_input_tokens) AS cachedSteps,
       COUNT(cache_write_tokens) AS cacheWriteSteps
     FROM model_steps
-    WHERE session_id = ? AND source_kind = 'model_step'
+    WHERE session_id = ?
     GROUP BY run_id
   ),
   tool_stats AS (

@@ -30,7 +30,6 @@ type ReconciledToolExecution = {
 
 type ModelStepRow = {
   step_index: number
-  source_kind: 'model_step' | 'agent_step'
   session_sequence: number
   assistant_blob_digest: string
   input_tokens: number | null
@@ -39,7 +38,6 @@ type ModelStepRow = {
   cached_input_tokens: number | null
   cache_write_tokens: number | null
   total_tokens: number | null
-  continuation_prompt: string | null
   payload_digest: string
 }
 
@@ -52,7 +50,6 @@ type ToolLedgerRow = {
     | 'accepted'
     | 'started'
     | 'settled'
-    | 'recorded'
     | 'unknown_pending_reconcile'
     | 'reconciled_completed'
     | 'reconciled_failed'

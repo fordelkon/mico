@@ -69,7 +69,6 @@ describe('SQLite continuation replay', () => {
     await runModelLoop({
       provider,
       journal: run,
-      onStep: run.recordStep,
       messages: run.replayMessages,
       signal: new AbortController().signal,
       thinkingEffort: 'none'
@@ -81,7 +80,7 @@ describe('SQLite continuation replay', () => {
     expect(runtime.loadSession(sessionId).messages).toHaveLength(2)
   })
 
-  it('user resumes old history when a continuation is corrupt, then replay stops', async () => {
+  it('user resumes history when a continuation is corrupt, then replay stops', async () => {
     const { database, runtime } = await createSessionStore()
     const { id: sessionId } = runtime.createSession({
       title: 'Review',
@@ -94,19 +93,11 @@ describe('SQLite continuation replay', () => {
       requestId: 'first'
     })
     run.recordModelStep({ index: 1, assistant })
-    // Rows from older hosts stored the built-in continuation directly on the accepted step.
-    runtime.recordAgentStep(run.runId, {
-      index: 1,
-      assistant,
-      toolResults: [],
-      continuationPrompt: 'Continue the answer.'
-    })
     run.recordContinuationPrompt?.({ index: 1, text: 'Recheck the answer.' })
     run.complete(assistant)
     const replay = () =>
       runtime.previewTurn({ sessionId, requestId: 'next', userMessage }).replayMessages
-    expect(replay().slice(2, 4)).toEqual([
-      { role: 'user', parts: [{ type: 'text', text: 'Continue the answer.' }] },
+    expect(replay().slice(2, 3)).toEqual([
       { role: 'user', parts: [{ type: 'text', text: 'Recheck the answer.' }] }
     ])
     database.connection

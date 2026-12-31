@@ -1,7 +1,6 @@
 import type { ObservationBackingStore } from '@main/data/cas-blob-store'
 import type { SessionLeaseKind, SessionLeaseRecord } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import type { ToolExecutionTrace } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   CodeModeReplayStorePort,
@@ -52,7 +51,6 @@ import {
   type ReconcileToolExecutionInput,
   SessionToolJournal
 } from './journal/tool-journal'
-import type { AgentStep } from './journal/transcript'
 import { getSessionPlanState } from './plan-state'
 import { RetainedUserIntentStore } from './retained-intents'
 import { type BeginTurnInput, type RunOutcome, SessionRuns, type StartedRun } from './runs'
@@ -499,14 +497,6 @@ class SqliteSessionStore implements SessionStore {
 
   readTaskProgress(sessionId: string, coveredThrough?: number): TaskProgress | null {
     return this.eventLog.readLatestTaskProgress(sessionId, coveredThrough)
-  }
-
-  recordToolTrace(runId: string, trace: ToolExecutionTrace): void {
-    this.turnCoordinator.recordToolTrace(runId, trace)
-  }
-
-  recordAgentStep(runId: string, step: AgentStep): void {
-    this.turnCoordinator.recordAgentStep(runId, step)
   }
 
   markRequestStarted(runId: string): void {

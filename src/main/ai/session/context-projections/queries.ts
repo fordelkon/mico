@@ -97,7 +97,7 @@ const listStepProjectionsQuery = `
   WITH step_keys AS (
     SELECT run_id, step_index FROM model_step_projections WHERE session_id = ?
     UNION
-    SELECT run_id, step_index FROM model_steps WHERE session_id = ? AND source_kind = 'model_step'
+    SELECT run_id, step_index FROM model_steps WHERE session_id = ?
   )
   SELECT
     sk.run_id AS runId,
@@ -146,7 +146,7 @@ const listStepProjectionsQuery = `
   LEFT JOIN model_step_projections p
     ON p.run_id = sk.run_id AND p.step_index = sk.step_index
   LEFT JOIN model_steps ms
-    ON ms.run_id = sk.run_id AND ms.step_index = sk.step_index AND ms.source_kind = 'model_step'
+    ON ms.run_id = sk.run_id AND ms.step_index = sk.step_index
   WHERE r.session_id = ?
     AND r.branch_id = s.active_branch_id
   ORDER BY t.ordinal DESC, r.attempt DESC, sk.step_index DESC
@@ -191,7 +191,7 @@ const detailStepProjectionQuery = `
   JOIN runs r ON r.id = p.run_id
   JOIN turns t ON t.id = p.turn_id
   LEFT JOIN model_steps ms
-    ON ms.run_id = p.run_id AND ms.step_index = p.step_index AND ms.source_kind = 'model_step'
+    ON ms.run_id = p.run_id AND ms.step_index = p.step_index
   JOIN sessions s ON s.id = r.session_id AND r.branch_id = s.active_branch_id
   WHERE p.session_id = ? AND p.run_id = ? AND p.step_index = ?
 `

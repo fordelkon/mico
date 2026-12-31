@@ -17,7 +17,6 @@ type RelevantReplayRunRow = RunRow & {
   turn_context_blob_digest: string | null
   turn_context_digest: string | null
   checkpoint_event_id: string | null
-  has_accepted_steps: number
 }
 
 function hydrateTurnUserMessage(
@@ -86,12 +85,7 @@ function getSessionReplay(
     `SELECT r.id, r.session_id, r.turn_id, r.attempt, r.status,
             t.user_message_blob_digest, t.user_message_digest,
             t.turn_context_blob_digest, t.turn_context_digest,
-            t.checkpoint_event_id,
-            EXISTS (
-              SELECT 1 FROM model_steps ms
-              WHERE ms.run_id = r.id AND ms.source_kind = 'model_step'
-              LIMIT 1
-            ) AS has_accepted_steps
+            t.checkpoint_event_id
      FROM runs r
      JOIN turns t ON t.id = r.turn_id
      WHERE r.id IN (${visibleRuns})
@@ -122,14 +116,6 @@ function getSessionReplay(
     'throughSequence' in target ? target.throughSequence + 1 : null,
     run?.id ?? null
   )
-  // Legacy assembly remains authoritative unless a checkpoint requires per-run
-  // continuation ownership or this history contains accepted model steps.
-  if (
-    !checkpoint &&
-    !('throughSequence' in target) &&
-    !relevant.some((prior) => prior.has_accepted_steps === 1)
-  )
-    return { ...eventLog.getReplayMessages(target), checkpointCoverage: 0 }
 
   const verifiedCheckpointsById = new Map<string, ContextCheckpoint>()
   if (targetCheckpointId !== null && checkpoint !== undefined) {

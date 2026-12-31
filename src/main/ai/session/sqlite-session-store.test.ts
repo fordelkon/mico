@@ -219,73 +219,15 @@ describe('SqliteSessionStore', () => {
     ])
   })
 
-  it('user sees reasoning replayed when reopening a session with tool steps, then reasoning and trace remain', async () => {
-    const { service, session } = await createSession()
-    const run = startTurn(service, session)
-    service.recordAgentStep(run.runId, {
-      index: 1,
-      assistant: {
-        role: 'assistant',
-        parts: [
-          { type: 'reasoning', text: 'Inspect the requested file first.' },
-          {
-            type: 'tool-call',
-            toolCallId: 'call-1',
-            toolName: 'Read',
-            argumentsJson: '{"file_path":"package.json"}'
-          }
-        ]
-      },
-      toolResults: [
-        {
-          type: 'tool-result',
-          toolCallId: 'call-1',
-          toolName: 'Read',
-          output: '{"name":"mico"}',
-          isError: false
-        }
-      ]
-    })
-    service.recordToolTrace(run.runId, {
-      toolCallId: 'call-1',
-      toolName: 'Read',
-      input: { file_path: 'package.json' },
-      isError: false,
-      output: '{"name":"mico"}',
-      startedAt: 1,
-      finishedAt: 2
-    })
-    completeRun(service, run)
-
-    expect(service.loadSession(session.id).messages).toEqual([
-      userMessage,
-      {
-        role: 'assistant',
-        parts: [
-          { type: 'reasoning', text: 'Inspect the requested file first.' },
-          {
-            type: 'tool-trace',
-            toolCallId: 'call-1',
-            toolName: 'Read',
-            input: { path: 'package.json' },
-            presentation: {
-              type: 'read',
-              content: '{"name":"mico"}',
-              isTruncated: false
-            },
-            state: 'output-available',
-            output: 'Read 1 line.'
-          },
-          { type: 'text', text: 'first answer' }
-        ]
-      }
-    ])
-  })
-
   it('user sees the stream order preserved when the finalized reply embeds tool traces, then events do not duplicate it', async () => {
     const { service, session } = await createSession()
-    const run = startTurn(service, session)
-    service.recordAgentStep(run.runId, {
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'request-1',
+      userMessage,
+      profile
+    })
+    run.recordModelStep({
       index: 1,
       assistant: {
         role: 'assistant',
@@ -298,44 +240,43 @@ describe('SqliteSessionStore', () => {
             argumentsJson: '{"file_path":"package.json"}'
           }
         ]
+      }
+    })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-1', startedAt: 1 })
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        output: '{"name":"mico"}',
+        isError: false
       },
-      toolResults: [
+      trace: {
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        input: { file_path: 'package.json' },
+        isError: false,
+        output: '{"name":"mico"}',
+        startedAt: 1,
+        finishedAt: 2
+      }
+    })
+    run.complete({
+      role: 'assistant',
+      parts: [
+        { type: 'reasoning', text: 'Inspect the requested file first.' },
         {
-          type: 'tool-result',
+          type: 'tool-trace',
           toolCallId: 'call-1',
           toolName: 'Read',
-          output: '{"name":"mico"}',
-          isError: false
-        }
+          input: { path: 'package.json' },
+          state: 'output-available',
+          output: 'Read 1 line.'
+        },
+        { type: 'text', text: 'Found the entry point.' },
+        { type: 'text', text: 'first answer' }
       ]
-    })
-    service.recordToolTrace(run.runId, {
-      toolCallId: 'call-1',
-      toolName: 'Read',
-      input: { file_path: 'package.json' },
-      isError: false,
-      output: '{"name":"mico"}',
-      startedAt: 1,
-      finishedAt: 2
-    })
-    service.finishRun(run.runId, {
-      status: 'completed',
-      assistant: {
-        role: 'assistant',
-        parts: [
-          { type: 'reasoning', text: 'Inspect the requested file first.' },
-          {
-            type: 'tool-trace',
-            toolCallId: 'call-1',
-            toolName: 'Read',
-            input: { path: 'package.json' },
-            state: 'output-available',
-            output: 'Read 1 line.'
-          },
-          { type: 'text', text: 'Found the entry point.' },
-          { type: 'text', text: 'first answer' }
-        ]
-      }
     })
 
     expect(service.loadSession(session.id).messages).toEqual([
@@ -359,9 +300,14 @@ describe('SqliteSessionStore', () => {
     ])
   })
 
-  it('user sees only the successful attempt when a retry completes, then replays skip failed attempts', async () => {
+  it('user completes a retry when an earlier attempt settled tool work, then later turns replay settled steps and final reply', async () => {
     const { service, session } = await createSession()
-    const first = startTurn(service, session)
+    const first = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'request-1',
+      userMessage,
+      profile
+    })
     const assistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
       role: 'assistant',
       parts: [
@@ -378,20 +324,28 @@ describe('SqliteSessionStore', () => {
         }
       ]
     }
-    service.recordAgentStep(first.runId, {
+    first.recordModelStep({ index: 1, assistant })
+    first.recordToolExecutionStarted({ index: 1, toolCallId: 'call-1', startedAt: 1 })
+    first.recordToolExecutionSettled({
       index: 1,
-      assistant,
-      toolResults: [
-        {
-          type: 'tool-result',
-          toolCallId: 'call-1',
-          toolName: 'Read',
-          output: 'contents',
-          isError: false
-        }
-      ]
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        output: 'contents',
+        isError: false
+      },
+      trace: {
+        toolCallId: 'call-1',
+        toolName: 'Read',
+        input: { file_path: 'a.txt' },
+        isError: false,
+        output: 'contents',
+        startedAt: 1,
+        finishedAt: 2
+      }
     })
-    failRun(service, first, { code: 'provider_error', message: 'Offline' })
+    first.fail({ code: 'provider_error', message: 'Offline' })
 
     const retry = service.startTurn({
       sessionId: session.id,
@@ -421,6 +375,19 @@ describe('SqliteSessionStore', () => {
     const next = startTurn(service, session, 'request-2')
     expect(service.getReplayMessages(next.runId)).toEqual([
       { role: 'user', parts: [{ type: 'text', text: 'first prompt' }] },
+      assistant,
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-1',
+            toolName: 'Read',
+            output: 'contents',
+            isError: false
+          }
+        ]
+      },
       { role: 'assistant', parts: [{ type: 'text', text: 'first answer' }] },
       { role: 'user', parts: [{ type: 'text', text: 'first prompt' }] }
     ])
@@ -503,17 +470,48 @@ describe('SqliteSessionStore', () => {
     'user reopens a chat when %s completed, then the search results remain visible',
     async (toolName, output) => {
       const { database, service, session } = await createSession()
-      const run = startTurn(service, session)
-      service.recordToolTrace(run.runId, {
-        toolCallId: 'search-1',
-        toolName,
-        input: { pattern: toolName === 'Grep' ? 'marker' : '**/*.ts' },
-        isError: false,
-        output,
-        startedAt: 1_010,
-        finishedAt: 1_020
+      const run = service.beginTurn({
+        sessionId: session.id,
+        requestId: 'request-1',
+        userMessage,
+        profile
       })
-      completeRun(service, run)
+      const input = { pattern: toolName === 'Grep' ? 'marker' : '**/*.ts' }
+      run.recordModelStep({
+        index: 1,
+        assistant: {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: 'search-1',
+              toolName,
+              argumentsJson: JSON.stringify(input)
+            }
+          ]
+        }
+      })
+      run.recordToolExecutionStarted({ index: 1, toolCallId: 'search-1', startedAt: 1_010 })
+      run.recordToolExecutionSettled({
+        index: 1,
+        result: {
+          type: 'tool-result',
+          toolCallId: 'search-1',
+          toolName,
+          output,
+          isError: false
+        },
+        trace: {
+          toolCallId: 'search-1',
+          toolName,
+          input,
+          isError: false,
+          output,
+          startedAt: 1_010,
+          finishedAt: 1_020
+        }
+      })
+      run.complete(assistantMessage)
 
       const reopened = new SqliteSessionStore({ database })
       expect(reopened.loadSession(session.id).messages.at(-1)?.parts[0]).toMatchObject({
@@ -526,18 +524,48 @@ describe('SqliteSessionStore', () => {
 
   it('user sees completed tool traces when reloading a session, then they appear in the transcript', async () => {
     const { database, service, session } = await createSession()
-    const run = startTurn(service, session)
-
-    service.recordToolTrace(run.runId, {
-      toolCallId: 'call-1',
-      toolName: 'Write',
-      input: { file_path: 'notes.md', content: 'private draft' },
-      isError: false,
-      output: 'Successfully wrote notes.md.',
-      startedAt: 1_010,
-      finishedAt: 1_020
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'request-1',
+      userMessage,
+      profile
     })
-    completeRun(service, run)
+    const input = { file_path: 'notes.md', content: 'private draft' }
+    run.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call-1',
+            toolName: 'Write',
+            argumentsJson: JSON.stringify(input)
+          }
+        ]
+      }
+    })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-1', startedAt: 1_010 })
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-1',
+        toolName: 'Write',
+        output: 'Successfully wrote notes.md.',
+        isError: false
+      },
+      trace: {
+        toolCallId: 'call-1',
+        toolName: 'Write',
+        input,
+        isError: false,
+        output: 'Successfully wrote notes.md.',
+        startedAt: 1_010,
+        finishedAt: 1_020
+      }
+    })
+    run.complete(assistantMessage)
 
     const reloaded = new SqliteSessionStore({ database })
     expect(reloaded.loadSession(session.id).messages).toEqual([
@@ -567,18 +595,48 @@ describe('SqliteSessionStore', () => {
 
   it('user sees a truncated write preview when the recorded content exceeds the limit, then only the head is kept', async () => {
     const { service, session } = await createSession()
-    const run = startTurn(service, session)
-
-    service.recordToolTrace(run.runId, {
-      toolCallId: 'call-1',
-      toolName: 'Write',
-      input: { file_path: 'notes.md', content: 'a'.repeat(64 * 1024 + 1) },
-      isError: false,
-      output: 'Successfully wrote notes.md.',
-      startedAt: 1_010,
-      finishedAt: 1_020
+    const run = service.beginTurn({
+      sessionId: session.id,
+      requestId: 'request-1',
+      userMessage,
+      profile
     })
-    completeRun(service, run)
+    const input = { file_path: 'notes.md', content: 'a'.repeat(64 * 1024 + 1) }
+    run.recordModelStep({
+      index: 1,
+      assistant: {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call-1',
+            toolName: 'Write',
+            argumentsJson: JSON.stringify(input)
+          }
+        ]
+      }
+    })
+    run.recordToolExecutionStarted({ index: 1, toolCallId: 'call-1', startedAt: 1_010 })
+    run.recordToolExecutionSettled({
+      index: 1,
+      result: {
+        type: 'tool-result',
+        toolCallId: 'call-1',
+        toolName: 'Write',
+        output: 'Successfully wrote notes.md.',
+        isError: false
+      },
+      trace: {
+        toolCallId: 'call-1',
+        toolName: 'Write',
+        input,
+        isError: false,
+        output: 'Successfully wrote notes.md.',
+        startedAt: 1_010,
+        finishedAt: 1_020
+      }
+    })
+    run.complete(assistantMessage)
 
     expect(service.loadSession(session.id).messages.at(-1)).toMatchObject({
       role: 'assistant',
@@ -1254,7 +1312,6 @@ describe('SqliteSessionStore', () => {
         finishedAt: 20
       }
     })
-    run.recordStep({ index: 1, assistant: toolStepAssistant, toolResults: [toolResult] })
     run.complete(assistantMessage)
 
     // The ledger, artifact and untruncated Read presentation share one blob.

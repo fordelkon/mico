@@ -29,7 +29,6 @@ run_steps AS (
     SUM(ms.cache_write_tokens) AS cacheWrite
   FROM model_steps ms
   JOIN scoped_runs sr ON sr.id = ms.run_id
-  WHERE ms.source_kind = 'model_step'
   GROUP BY ms.run_id
 ),
 run_tools AS (

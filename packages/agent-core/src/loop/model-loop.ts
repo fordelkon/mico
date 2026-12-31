@@ -19,7 +19,6 @@ import {
   type AggregatedUsage,
   type ExecutionJournal,
   type FailureGuardOptions,
-  type RetryEvent,
   type ToolExecutionPort,
   type ToolExecutionTrace
 } from '../execution/contracts'
@@ -131,8 +130,6 @@ interface ModelLoopInput {
   thinkingEffort?: ThinkingSelection
   signal?: AbortSignal
   emit?: (chunk: AgentStreamChunk) => void
-  onStep?: (step: AgentStep) => void
-  onToolResult?: (trace: ToolExecutionTrace) => void
   onEvent?: (event: AgentEvent) => void
   journal?: ExecutionJournal
   /** Snapshot updates after the preceding step settles. Commit after request admission, once per logical step. */
@@ -162,7 +159,6 @@ interface ModelLoopInput {
   maxRetryAfterMs?: number
   /** Optional per-attempt idle/stall watchdog in ms; resets on every received chunk. */
   stepStallTimeoutMs?: number
-  onRetry?: (event: RetryEvent) => void
   telemetry?: TelemetryContext
 }
 
@@ -210,15 +206,13 @@ function extractAssistantText(step: AgentStep | undefined): string {
     .join('')
 }
 
-async function executeModelLoop({
+async function runModelLoop({
   provider,
   messages,
   registry,
   thinkingEffort = 'none',
   signal = new AbortController().signal,
   emit = noopEmit,
-  onStep,
-  onToolResult,
   onEvent,
   journal,
   getSteering,
@@ -232,7 +226,6 @@ async function executeModelLoop({
   retryDelayMs = 1_000,
   maxRetryAfterMs,
   stepStallTimeoutMs,
-  onRetry,
   telemetry
 }: ModelLoopInput): Promise<AgentRunResult> {
   if (maxSteps !== undefined && (!Number.isInteger(maxSteps) || maxSteps < 1)) {
@@ -256,7 +249,6 @@ async function executeModelLoop({
       } catch {
         // Observers must never disrupt retries.
       }
-      onRetry?.(event)
       onEvent?.({ type: 'retry', ...event })
     }
   })
@@ -478,20 +470,18 @@ async function executeModelLoop({
 
       const batch = prepareToolBatch(response, toolsAllowed, registry)
       responseCount = stepNumber
-      const toolResults = batch
+      const batchResult = batch
         ? await batch.execute({
             step: stepNumber,
             signal,
             journal,
-            onToolResult: (trace) => {
-              toolTraces.push(trace)
-              onToolResult?.(trace)
-            },
             onEvent,
             emit,
             pauseTimer
           })
-        : []
+        : undefined
+      const toolResults = batchResult?.results ?? []
+      if (batchResult?.traces.length) toolTraces.push(...batchResult.traces)
       toolCallsCount += toolResults.length
       const step: AgentStep = { index: stepNumber, assistant, toolResults }
       steps.push(step)
@@ -510,7 +500,6 @@ async function executeModelLoop({
       history = batch
         ? [...history, assistant, { role: 'tool', parts: toolResults }]
         : [...history, assistant]
-      onStep?.(step)
       onEvent?.(buildStepEndEvent(step, usage))
       if (batch && !toolsAllowed)
         throw new ToolLoopError(
@@ -603,10 +592,6 @@ async function executeModelLoop({
   }
 }
 
-async function runModelLoop(input: ModelLoopInput): Promise<void> {
-  await executeModelLoop(input)
-}
-
 /**
  * Policy-free, batteries-included Layer 1 agent execution loop.
  * Accepts simple `prompt` + `tools[]` directly or full `messages` + `registry` + `prepareStep`,
@@ -641,7 +626,7 @@ async function runAgent(input: RunAgentInput): Promise<AgentRunResult> {
         collectPerformanceMetrics: true
       })
 
-  return executeModelLoop({
+  return runModelLoop({
     provider: input.provider,
     messages: initialMessages,
     registry,

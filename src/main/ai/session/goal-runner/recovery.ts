@@ -35,7 +35,7 @@ function queryGoalChildRun(
            MAX(0, CASE WHEN r.status = 'interrupted'
              THEN COALESCE((SELECT MAX(m.created_at) FROM model_steps m WHERE m.run_id = r.id), r.request_started_at, r.started_at)
              ELSE r.finished_at END - r.started_at) AS durationMs,
-           (SELECT COUNT(*) FROM model_steps m WHERE m.run_id = r.id AND m.source_kind = 'model_step')
+           (SELECT COUNT(*) FROM model_steps m WHERE m.run_id = r.id)
            + COALESCE((SELECT SUM(s.steps_used) FROM subagent_runs s WHERE s.parent_run_id = r.id), 0) AS stepsUsed
        FROM runs r WHERE r.session_id = ? AND r.branch_id = ? AND r.request_id = ?
          AND r.finished_at IS NOT NULL`
@@ -58,7 +58,7 @@ function readGoalFinalReport(database: SessionDatabase, runId: string): string {
     >(`SELECT step_index, assistant_blob_digest, payload_digest, has_tool_calls,
               input_tokens, output_tokens, reasoning_tokens, cached_input_tokens,
               cache_write_tokens, total_tokens
-       FROM model_steps WHERE run_id = ? AND source_kind = 'model_step'
+       FROM model_steps WHERE run_id = ?
        ORDER BY step_index DESC LIMIT 1`)
     .get(runId)
   if (!step || step.has_tool_calls) return ''

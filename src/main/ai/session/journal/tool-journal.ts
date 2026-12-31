@@ -81,7 +81,7 @@ class SessionToolJournal {
     return Boolean(
       prepareCached<[string, number]>(
         this.database.connection,
-        "SELECT 1 FROM model_steps WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'"
+        'SELECT 1 FROM model_steps WHERE run_id = ? AND step_index = ?'
       ).get(runId, index)
     )
   }
@@ -108,12 +108,12 @@ class SessionToolJournal {
     const blobs = this.log.blobs
     const existing = prepareCached<[string, number], ModelStepRow>(
       db,
-      `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
+      `SELECT step_index, session_sequence, assistant_blob_digest,
               input_tokens, output_tokens, reasoning_tokens,
               cached_input_tokens, cache_write_tokens, total_tokens,
-              continuation_prompt, payload_digest
+              payload_digest
        FROM model_steps
-       WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'`
+       WHERE run_id = ? AND step_index = ?`
     ).get(run.id, step.index)
     if (existing) {
       const existingAssistantJson = readVerifiedBlob(blobs, existing.assistant_blob_digest)
@@ -172,13 +172,13 @@ class SessionToolJournal {
     >(
       db,
       `INSERT OR IGNORE INTO model_steps (
-         run_id, step_index, source_kind, session_id, turn_id, session_sequence,
+         run_id, step_index, session_id, turn_id, session_sequence,
          assistant_blob_digest, has_tool_calls, tool_call_count,
          continuation_provider, continuation_response_id,
          input_tokens, output_tokens, reasoning_tokens,
          cached_input_tokens, cache_write_tokens, total_tokens,
-         continuation_prompt, payload_digest, created_tx, created_at
-       ) VALUES (?, ?, 'model_step', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
+         payload_digest, created_tx, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       run.id,
       step.index,
@@ -557,12 +557,12 @@ class SessionToolJournal {
 
     const row = prepareCached<[string, number], ModelStepRow>(
       this.database.connection,
-      `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
+      `SELECT step_index, session_sequence, assistant_blob_digest,
               input_tokens, output_tokens, reasoning_tokens,
               cached_input_tokens, cache_write_tokens, total_tokens,
-              continuation_prompt, payload_digest
+              payload_digest
        FROM model_steps
-       WHERE run_id = ? AND step_index = ? AND source_kind = 'model_step'`
+       WHERE run_id = ? AND step_index = ?`
     ).get(runId, index)
     if (!row) throw new Error('Tool execution has no accepted call.')
     const assistantJson = readVerifiedBlob(this.log.blobs, row.assistant_blob_digest)

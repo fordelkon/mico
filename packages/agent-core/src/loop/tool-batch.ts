@@ -31,15 +31,19 @@ interface BatchContext {
   step: number
   signal: AbortSignal
   journal?: ExecutionJournal
-  onToolResult?: (trace: ToolExecutionTrace) => void
   onEvent?: (event: AgentEvent) => void
   emit: (chunk: AgentStreamChunk) => void
   pauseTimer?: (reason: string) => () => void
 }
 
+interface ToolBatchResult {
+  results: ChatProviderToolResultPart[]
+  traces: ToolExecutionTrace[]
+}
+
 interface ToolBatch {
   calls: (ToolCall | null)[]
-  execute(context: BatchContext): Promise<ChatProviderToolResultPart[]>
+  execute(context: BatchContext): Promise<ToolBatchResult>
 }
 
 /** Invalid, disabled and truncated calls settle without a start or a dispatch. */
@@ -136,14 +140,15 @@ function recordToolSpan(
 
 /** Publish each fact as soon as known. Only replay waits for assistant submission order. */
 async function executeToolBatch(
-  { step, signal, journal, onToolResult, onEvent, emit, pauseTimer }: BatchContext,
+  { step, signal, journal, onEvent, emit, pauseTimer }: BatchContext,
   telemetry: TelemetryContext | undefined,
   calls: ToolCall[],
   entries: AssistantResponse['toolEntries'],
   registry: ToolExecutionPort | undefined
-): Promise<ChatProviderToolResultPart[]> {
+): Promise<ToolBatchResult> {
   const started = new Map<string, TelemetrySpanStart>()
   const published = new Set<string>()
+  const traces: ToolExecutionTrace[] = []
 
   const start = (call: ToolCall, startedAt: number): void => {
     journal?.recordToolExecutionStarted({ index: step, toolCallId: call.toolCallId, startedAt })
@@ -173,7 +178,7 @@ async function executeToolBatch(
       recordToolSpan(telemetry, step, execution.trace, started.get(id))
       started.delete(id)
     }
-    onToolResult?.(execution.trace)
+    traces.push(execution.trace)
     onEvent?.({ type: 'tool_execution_end', step, execution })
     emitToolResult(execution.result, emit)
   }
@@ -224,12 +229,13 @@ async function executeToolBatch(
     settle(execution)
     replay.set(execution.result.toolCallId, execution.result)
   }
-  return entries.map((entry) => {
+  const results = entries.map((entry) => {
     if ('result' in entry) return entry.result
     const result = replay.get(entry.toolCallId)
     if (!result) throw new Error('A tool call did not return a result for replay.')
     return result
   })
+  return { results, traces }
 }
 
 function emitToolResult(

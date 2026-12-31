@@ -1,4 +1,4 @@
-import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
+import type { ChatProviderMessage } from '@mico/ai-providers'
 import {
   ChatDocumentPartSchema,
   type ChatMessage,
@@ -11,7 +11,6 @@ import {
   SteeringMarkerSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import type { AgentStep } from '@mico/agent-core'
 import type { CasBlobStore } from '@main/data/cas-blob-store'
 
 import { parseToolTracePayload, type StoredToolTrace } from '@mico/coding-agent'
@@ -62,15 +61,6 @@ const ToolTraceSummarySchema: z.ZodType<ToolTraceSummary> = z.object({
   succeeded: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   summary: z.string().trim().min(1).max(500)
-})
-
-const AgentStepPayloadSchema: z.ZodType<{ step: AgentStep }> = z.object({
-  step: z.object({
-    index: z.number().int().positive(),
-    assistant: z.custom<Extract<ChatProviderMessage, { role: 'assistant' }>>(),
-    toolResults: z.array(z.custom<ChatProviderToolResultPart>()),
-    continuationPrompt: z.string().min(1).optional()
-  })
 })
 
 const PresentationRefSchema = z.discriminatedUnion('type', [
@@ -192,12 +182,6 @@ function parseVisibleMessage(raw: string): VisibleMessage {
   return VisibleMessageSchema.parse(JSON.parse(raw))
 }
 
-function sanitizeAgentStep(step: AgentStep): AgentStep {
-  if (!Number.isInteger(step.index) || step.index < 1 || step.assistant.role !== 'assistant')
-    throw new Error('Invalid agent step.')
-  return AgentStepPayloadSchema.parse({ step: JSON.parse(JSON.stringify(step)) }).step
-}
-
 function toReplayAssistant(
   assistant: Extract<ChatProviderMessage, { role: 'assistant' }>
 ): Extract<ChatProviderMessage, { role: 'assistant' }> {
@@ -209,52 +193,12 @@ function toReplayAssistant(
   }
 }
 
-/** Replay agent steps as alternating assistant/tool messages in recorded order. */
-function assembleReplaySteps(
-  steps: readonly AgentStep[],
-  finalized?: VisibleMessage
-): ChatProviderMessage[] {
-  const messages: ChatProviderMessage[] = []
-  let lastStep: AgentStep | undefined
-  for (const step of steps) {
-    messages.push(toReplayAssistant(step.assistant))
-    if (step.toolResults.length) messages.push({ role: 'tool', parts: step.toolResults })
-    if (step.continuationPrompt)
-      messages.push({ role: 'user', parts: [{ type: 'text', text: step.continuationPrompt }] })
-    lastStep = step
-  }
-  // Empty observations identify a recorded terminal response. Older logs contain
-  // only tool rounds; cancelled streams can also have unrecorded visible text.
-  if (finalized && (!lastStep || lastStep.toolResults.length || lastStep.continuationPrompt)) {
-    const recordedText = messages
-      .filter((message) => message.role === 'assistant')
-      .flatMap((message) => message.parts)
-      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-      .join('')
-    const visibleText = finalized.parts
-      .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-      .join('')
-    // The display cap may shorten already-recorded text and append an ellipsis.
-    // Such a visible projection contributes no additional provider response.
-    const visibleContent = visibleText.endsWith('…') ? visibleText.slice(0, -1) : visibleText
-    if (recordedText && recordedText.startsWith(visibleContent)) return messages
-    const text =
-      recordedText && visibleText.startsWith(recordedText)
-        ? visibleText.slice(recordedText.length)
-        : visibleText
-    if (text) messages.push({ role: 'assistant', parts: [{ type: 'text', text }] })
-  }
-  return messages
-}
-
-export type { AgentStep, StoredToolPresentationRef, ToolTraceSummary, VisibleMessage }
+export type { StoredToolPresentationRef, ToolTraceSummary, VisibleMessage }
 export {
   ToolTraceSummarySchema,
   VisibleMessageSchema,
-  assembleReplaySteps,
   hydrateToolTraceRecord,
   parseVisibleMessage,
-  sanitizeAgentStep,
   stripToolTracePresentation,
   toReplayAssistant,
   visibleMessage

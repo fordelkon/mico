@@ -38,9 +38,8 @@ class ActiveTurn {
     this.afterTurn = runner
   }
 
-  recordStep(step: Parameters<TurnRunHandle['recordStep']>[0]): void {
+  recordStep(): void {
     this.stepCount++
-    if (this.canPersist) this.handle?.recordStep(step)
   }
 
   private async emitAfterTurn(

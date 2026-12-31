@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 import type {
-  AgentStep,
   ModelStepAccepted,
   ToolExecutionSettled,
   ToolExecutionStarted
@@ -239,7 +238,7 @@ interface MessageTreeEntryExtra {
 }
 
 type RunTimelineEvent =
-  | { kind: 'model_step'; step: ModelStepAccepted; recordedResults?: AgentStep['toolResults'] }
+  | { kind: 'model_step'; step: ModelStepAccepted }
   | { kind: 'continuation_injected'; text: string }
   | { kind: 'steering_applied'; id: string; text: string }
 
@@ -372,12 +371,10 @@ function projectRunMessages(
     }
     const { index, assistant } = event.step
     messages.push({ message: structuredClone(assistant) })
-    const toolResults =
-      event.recordedResults ??
-      replayToolResults(assistant, (id) => {
-        const key = toolKey(index, id)
-        return { started: run.startedTools.has(key), result: run.settledTools.get(key)?.result }
-      })
+    const toolResults = replayToolResults(assistant, (id) => {
+      const key = toolKey(index, id)
+      return { started: run.startedTools.has(key), result: run.settledTools.get(key)?.result }
+    })
     if (toolResults.length > 0)
       messages.push({ message: { role: 'tool', parts: structuredClone(toolResults) } })
   }
@@ -829,7 +826,6 @@ class InMemorySessionStore implements SessionStore {
         run.timeline.push({ kind: 'continuation_injected', text })
       },
       recordContext: (messages) => this.recordTurnContext(turn, run, messages),
-      recordStep: (step) => this.recordAgentStep(run, step),
       complete: (assistant) => this.completeRun(session, turn, run, assistant),
       fail: (failure, assistant) => this.failRun(session, run, failure, assistant),
       cancel: (assistant) => this.cancelRun(session, turn, run, assistant)
@@ -1392,20 +1388,6 @@ class InMemorySessionStore implements SessionStore {
       return
     }
     run.settledTools.set(key, structuredClone(execution))
-  }
-
-  private recordAgentStep(run: RunRecord, step: AgentStep): void {
-    // Older callers can submit an assembled step instead of journaling its individual facts.
-    if (run.status !== 'running' || run.modelSteps.has(step.index)) return
-    const accepted = { index: step.index, assistant: structuredClone(step.assistant) }
-    run.modelSteps.set(step.index, accepted)
-    run.timeline.push({
-      kind: 'model_step',
-      step: accepted,
-      recordedResults: structuredClone(step.toolResults)
-    })
-    if (step.continuationPrompt)
-      run.timeline.push({ kind: 'continuation_injected', text: step.continuationPrompt })
   }
 
   private assertAcceptedToolCall(run: RunRecord, index: number, toolCallId: string) {

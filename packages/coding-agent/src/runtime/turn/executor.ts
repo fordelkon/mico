@@ -553,26 +553,35 @@ class TurnExecutor {
         maxAttempts: policy?.maxAttempts ?? this.maxAttempts,
         retryDelayMs: policy?.retryDelayMs ?? this.retryDelayMs,
         stepStallTimeoutMs: policy?.stepStallTimeoutMs ?? this.stepStallTimeoutMs,
-        onRetry: (event) => emit({ type: 'retry', requestId: request.requestId, ...event }),
-        onEvent:
-          this.onAgentEvent || hooks?.onAgentEvent
-            ? (event) => {
-                if (this.onAgentEvent) {
-                  try {
-                    this.onAgentEvent(request.sessionId, request.requestId, event)
-                  } catch {
-                    // Observer errors must never disrupt turn execution.
-                  }
-                }
-                if (hooks?.onAgentEvent) {
-                  try {
-                    hooks.onAgentEvent(event)
-                  } catch {
-                    // Observer errors must never disrupt turn execution.
-                  }
-                }
-              }
-            : undefined,
+        onEvent: (event) => {
+          if (event.type === 'retry') {
+            emit({
+              type: 'retry',
+              requestId: request.requestId,
+              attempt: event.attempt,
+              maxAttempts: event.maxAttempts,
+              retryDelayMs: event.retryDelayMs
+            })
+          } else if (event.type === 'tool_execution_end') {
+            turn.assembler.recordTrace(event.execution.trace)
+          } else if (event.type === 'step_end') {
+            turn.recordStep()
+          }
+          if (this.onAgentEvent) {
+            try {
+              this.onAgentEvent(request.sessionId, request.requestId, event)
+            } catch {
+              // Observer errors must never disrupt turn execution.
+            }
+          }
+          if (hooks?.onAgentEvent) {
+            try {
+              hooks.onAgentEvent(event)
+            } catch {
+              // Observer errors must never disrupt turn execution.
+            }
+          }
+        },
         thinkingEffort: effectiveThinkingEffort,
         signal: turn.controller.signal,
         emit: (chunk) => {
@@ -581,9 +590,7 @@ class TurnExecutor {
           if (visibleChunk)
             emit({ type: 'chunk', requestId: request.requestId, chunk: visibleChunk })
         },
-        journal,
-        onStep: (step) => turn.recordStep(step),
-        onToolResult: (trace) => turn.assembler.recordTrace(trace)
+        journal
       }
       if (telemetry !== undefined) loopInput.telemetry = telemetry
       if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps

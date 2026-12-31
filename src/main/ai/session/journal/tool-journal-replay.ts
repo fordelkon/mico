@@ -2,12 +2,11 @@ import type { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
-import { replayToolResults } from '@mico/coding-agent'
+import { replayToolResults, toProviderReplayContext } from '@mico/coding-agent'
 import * as z from 'zod'
 import {
   assertDigestMatches,
   assertPayloadDigest,
-  buildAgentStepDigestPayload,
   buildModelStepDigestPayload,
   buildSteeringDigestPayload,
   buildToolLedgerDigestPayload,
@@ -21,7 +20,7 @@ import {
   parseReconcileNote,
   type ToolLedgerRow
 } from './tool-journal-types'
-import { toReplayAssistant } from './transcript'
+import { parseVisibleMessage, toReplayAssistant } from './transcript'
 
 /** Verifies ADR-002 payload digests on settled tool ledger rows for a failed/interrupted turn during recovery inspection. */
 function verifyTurnSettlementDigests(
@@ -63,10 +62,9 @@ const ContinuationSchema = z.object({ index: z.number().int().positive(), text: 
 type TimelineEntry =
   | {
       seq: number
-      kind: 'model_step' | 'agent_step'
+      kind: 'model_step'
       stepIndex: number
       assistant: Extract<ChatProviderMessage, { role: 'assistant' }>
-      continuationPrompt: string | null
     }
   | {
       seq: number
@@ -83,18 +81,41 @@ function replayToolJournalRun(
   const blobs = log.blobs
   const stepRows = prepareCached<[string], ModelStepRow>(
     db,
-    `SELECT step_index, source_kind, session_sequence, assistant_blob_digest,
+    `SELECT step_index, session_sequence, assistant_blob_digest,
             input_tokens, output_tokens, reasoning_tokens,
             cached_input_tokens, cache_write_tokens, total_tokens,
-            continuation_prompt, payload_digest
+            payload_digest
      FROM model_steps
      WHERE run_id = ?
      ORDER BY session_sequence ASC`
   ).all(runId)
 
-  const hasAccepted = stepRows.some((row) => row.source_kind === 'model_step')
-  if (!hasAccepted) {
-    return log.getRunReplaySteps(runId)
+  if (stepRows.length === 0) {
+    const finalRow = prepareCached<
+      [string],
+      {
+        final_message_blob_digest: string | null
+        final_message_digest: string | null
+        final_message_kind: 'finalized' | 'snapshot' | null
+      }
+    >(
+      db,
+      'SELECT final_message_blob_digest, final_message_digest, final_message_kind FROM runs WHERE id = ?'
+    ).get(runId)
+    if (
+      finalRow?.final_message_kind === 'finalized' &&
+      finalRow.final_message_blob_digest &&
+      finalRow.final_message_digest
+    ) {
+      const raw = readVerifiedBlob(
+        blobs,
+        finalRow.final_message_blob_digest,
+        finalRow.final_message_digest
+      )
+      const replayed = toProviderReplayContext(parseVisibleMessage(raw))
+      return replayed.parts.length > 0 ? [replayed] : []
+    }
+    return []
   }
 
   const ledgerRows = prepareCached<[string], ToolLedgerRow>(
@@ -109,7 +130,6 @@ function replayToolJournalRun(
 
   const settledByKey = new Map<string, ChatProviderToolResultPart>()
   const startedKeys = new Set<string>()
-  const recordedByStep = new Map<number, ChatProviderToolResultPart[]>()
 
   for (const row of ledgerRows) {
     const key = `${row.step_index}:${row.tool_call_id}`
@@ -120,7 +140,7 @@ function replayToolJournalRun(
     ) {
       startedKeys.add(key)
     }
-    if (row.state === 'settled' || row.state === 'recorded') {
+    if (row.state === 'settled') {
       if (!row.payload_digest || !row.result_blob_digest)
         throw new Error('Runtime event payload digest does not match its stored value.')
       assertDigestMatches(
@@ -135,19 +155,14 @@ function replayToolJournalRun(
         }),
         row.payload_digest
       )
-      const result: ChatProviderToolResultPart = {
-        type: 'tool-result',
-        toolCallId: row.tool_call_id,
-        toolName: row.tool_name,
-        output: readVerifiedBlob(blobs, row.result_blob_digest),
-        isError: row.is_error === 1
-      }
-      if (row.state === 'recorded') {
-        const list = recordedByStep.get(row.step_index) ?? []
-        list.push(result)
-        recordedByStep.set(row.step_index, list)
-      } else if (!settledByKey.has(key)) {
-        settledByKey.set(key, result)
+      if (!settledByKey.has(key)) {
+        settledByKey.set(key, {
+          type: 'tool-result',
+          toolCallId: row.tool_call_id,
+          toolName: row.tool_name,
+          output: readVerifiedBlob(blobs, row.result_blob_digest),
+          isError: row.is_error === 1
+        })
       }
     } else if (
       row.state === 'reconciled_completed' ||
@@ -200,25 +215,14 @@ function replayToolJournalRun(
   }
   for (const row of stepRows) {
     const assistantJson = readVerifiedBlob(blobs, row.assistant_blob_digest)
-    if (row.source_kind === 'model_step') {
-      assertDigestMatches(
-        buildModelStepDigestPayload({
-          stepIndex: row.step_index,
-          assistantJson,
-          usage: reconstructUsageFromRow(row)
-        }),
-        row.payload_digest
-      )
-    } else {
-      assertDigestMatches(
-        buildAgentStepDigestPayload({
-          stepIndex: row.step_index,
-          assistantJson,
-          continuationPrompt: row.continuation_prompt
-        }),
-        row.payload_digest
-      )
-    }
+    assertDigestMatches(
+      buildModelStepDigestPayload({
+        stepIndex: row.step_index,
+        assistantJson,
+        usage: reconstructUsageFromRow(row)
+      }),
+      row.payload_digest
+    )
     // SAFETY: assistant_blob_digest stores a validated assistant ChatProviderMessage.
     const assistant = JSON.parse(assistantJson) as Extract<
       ChatProviderMessage,
@@ -226,11 +230,9 @@ function replayToolJournalRun(
     >
     timeline.push({
       seq: row.session_sequence,
-      kind: row.source_kind,
+      kind: 'model_step',
       stepIndex: row.step_index,
-      assistant,
-      // Older runs stored a single recovery prompt on the step itself.
-      continuationPrompt: row.continuation_prompt
+      assistant
     })
   }
 
@@ -260,16 +262,11 @@ function replayToolJournalRun(
       continue
     }
     messages.push(toReplayAssistant(entry.assistant))
-    const results: ChatProviderToolResultPart[] =
-      entry.kind === 'agent_step'
-        ? (recordedByStep.get(entry.stepIndex) ?? [])
-        : replayToolResults(entry.assistant, (id) => {
-            const key = `${entry.stepIndex}:${id}`
-            return { started: startedKeys.has(key), result: settledByKey.get(key) }
-          })
+    const results = replayToolResults(entry.assistant, (id) => {
+      const key = `${entry.stepIndex}:${id}`
+      return { started: startedKeys.has(key), result: settledByKey.get(key) }
+    })
     if (results.length) messages.push({ role: 'tool', parts: results })
-    if (entry.continuationPrompt)
-      messages.push({ role: 'user', parts: [{ type: 'text', text: entry.continuationPrompt }] })
   }
   return messages
 }

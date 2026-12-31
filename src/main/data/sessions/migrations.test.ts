@@ -570,7 +570,7 @@ describe('Session migrations', () => {
     expect(domains).toEqual([
       { domain: 'artifact', count: 5 },
       { domain: 'audit', count: 29 },
-      { domain: 'node', count: 27 },
+      { domain: 'node', count: 26 },
       { domain: 'projection', count: 3 }
     ])
 

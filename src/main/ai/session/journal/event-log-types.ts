@@ -34,7 +34,6 @@ type SessionNodeKind =
   | 'model_request_started'
   | 'model_step_accepted'
   | 'continuation_injected'
-  | 'agent_step_recorded'
   | 'tool_execution_started'
   | 'tool_execution_settled'
   | 'tool_execution_reconciled'
@@ -141,7 +140,6 @@ type StoredToolTraceRow = {
 
 type StoredStepRow = {
   step_index: number
-  source_kind: 'model_step' | 'agent_step'
   session_sequence: number
   assistant_blob_digest: string
   input_tokens: number | null
@@ -150,19 +148,7 @@ type StoredStepRow = {
   cached_input_tokens: number | null
   cache_write_tokens: number | null
   total_tokens: number | null
-  continuation_prompt: string | null
   payload_digest: string
-}
-
-type RecordedToolResultRow = {
-  step_index: number
-  tool_call_id: string
-  tool_name: string
-  is_error: number | null
-  result_blob_digest: string | null
-  result_handle: string | null
-  trace_meta_json: string | null
-  payload_digest: string | null
 }
 
 type TaskProgressLedgerRow = {
@@ -192,7 +178,6 @@ export type {
   ContextPayload,
   EventLogDependencies,
   ProviderUserMessage,
-  RecordedToolResultRow,
   RunRow,
   RunTranscriptRow,
   SessionNodeKind,

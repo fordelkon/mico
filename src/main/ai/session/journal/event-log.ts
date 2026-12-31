@@ -5,9 +5,8 @@ import { visibleRuns } from '@main/data/sessions/branch-history'
 import { prepareCached } from '@main/data/sqlite-database'
 import type Database from 'better-sqlite3'
 import type { ToolExecutionTrace } from '@mico/agent-core'
-import type { ChatProviderMessage } from '@mico/ai-providers'
 import { type TaskProgress, TaskProgressSchema } from '@mico/coding-agent'
-import type { ChatMessage, ExecutionProfileSnapshot } from '@mico/protocol'
+import type { ExecutionProfileSnapshot } from '@mico/protocol'
 import { SessionCheckpoints } from './checkpoints'
 import {
   assertDigestMatches,
@@ -16,11 +15,7 @@ import {
   digest,
   readVerifiedBlob
 } from './event-integrity'
-import {
-  readLegacyReplayMessages,
-  readRunReplaySteps,
-  readSessionTranscript
-} from './event-log-transcript'
+import { readSessionTranscript } from './event-log-transcript'
 import {
   type AppendedNodeRecord,
   type AppendNodeInput,
@@ -35,13 +30,8 @@ import {
   serializeJson,
   type TaskProgressLedgerRow
 } from './event-log-types'
-import {
-  writeAgentStep,
-  writeToolTrace,
-  writeToolTraceSummary,
-  writeTurnContext
-} from './event-log-writers'
-import { type AgentStep, parseVisibleMessage, type VisibleMessage } from './transcript'
+import { writeToolTrace, writeToolTraceSummary, writeTurnContext } from './event-log-writers'
+import { parseVisibleMessage, type VisibleMessage } from './transcript'
 
 /** Internal session journal backed purely by MVCC + CAS normalized tables. */
 class SessionEventLog {
@@ -287,10 +277,6 @@ class SessionEventLog {
     writeToolTrace(this.dependencies.database, this, run, trace, index)
   }
 
-  recordAgentStep(run: RunRow, stored: AgentStep): void {
-    writeAgentStep(this.dependencies.database, this, run, stored)
-  }
-
   recordTurnContext(run: RunRow, context: ContextPayload): void {
     writeTurnContext(this.dependencies.database, this, run, context)
   }
@@ -400,22 +386,6 @@ class SessionEventLog {
       throw new Error('Runtime event payload digest does not match its stored value.')
     const raw = readVerifiedBlob(this.blobs, row.turn_context_blob_digest, row.turn_context_digest)
     return ContextPayloadSchema.parse(JSON.parse(raw)).messages
-  }
-
-  getReplayMessages(target: RunRow | { sessionId: string; userMessage: ChatMessage }) {
-    return readLegacyReplayMessages(
-      this.dependencies.database,
-      this.blobs,
-      {
-        getTurnUserMessage: (turnId) => this.getTurnUserMessage(turnId),
-        getTurnContext: (turnId) => this.getTurnContext(turnId)
-      },
-      target
-    )
-  }
-
-  getRunReplaySteps(runId: string): ChatProviderMessage[] {
-    return readRunReplaySteps(this.dependencies.database, this.blobs, runId)
   }
 
   appendToolTraceSummary(run: Pick<RunRow, 'id' | 'session_id'> & { turn_id?: string }): void {

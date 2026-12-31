@@ -89,7 +89,6 @@ export function createMockTurnHandle(cwd: string | null): TurnRunHandle {
     recordToolExecutionStarted: vi.fn<TurnRunHandle['recordToolExecutionStarted']>(),
     recordToolExecutionSettled: vi.fn<TurnRunHandle['recordToolExecutionSettled']>(),
     recordContext: vi.fn<TurnRunHandle['recordContext']>(),
-    recordStep: vi.fn<TurnRunHandle['recordStep']>(),
     complete: vi.fn<TurnRunHandle['complete']>(),
     fail: vi.fn<TurnRunHandle['fail']>(),
     cancel: vi.fn<TurnRunHandle['cancel']>()

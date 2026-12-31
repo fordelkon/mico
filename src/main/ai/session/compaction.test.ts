@@ -111,16 +111,34 @@ function completeTurn(runtime: SqliteSessionStore, sessionId: string, requestId:
 
 function completeToolTurn(runtime: SqliteSessionStore, sessionId: string, output: string): void {
   const handle = beginTurn(runtime, sessionId, 'large-result')
-  handle.recordStep({
+  handle.recordModelStep({
     index: 1,
     assistant: {
       role: 'assistant',
       parts: [{ type: 'tool-call', toolCallId: 'read', toolName: 'Read', argumentsJson: '{}' }]
-    },
-    toolResults: [
-      { type: 'tool-result', toolCallId: 'read', toolName: 'Read', output, isError: false }
-    ]
+    }
   })
+  handle.recordToolExecutionStarted({ index: 1, toolCallId: 'read', startedAt: 1 })
+  handle.recordToolExecutionSettled({
+    index: 1,
+    result: {
+      type: 'tool-result',
+      toolCallId: 'read',
+      toolName: 'Read',
+      output,
+      isError: false
+    },
+    trace: {
+      toolCallId: 'read',
+      toolName: 'Read',
+      input: {},
+      output,
+      isError: false,
+      startedAt: 1,
+      finishedAt: 2
+    }
+  })
+  handle.recordModelStep({ index: 2, assistant: assistantMessage })
   handle.complete(assistantMessage)
 }
 

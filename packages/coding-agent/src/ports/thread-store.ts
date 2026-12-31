@@ -1,4 +1,4 @@
-import type { AgentStep, ExecutionJournal, ToolExecution } from '@mico/agent-core'
+import type { ExecutionJournal, ToolExecution } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   ChatMessage,
@@ -55,7 +55,6 @@ interface TurnRunHandle extends ExecutionJournal, TurnContextSource {
   shouldGenerateTitle: boolean
   recordContext(messages: ProviderUserMessage[]): void
   recordContextProjection?(stepIndex: number, projection: ContextProjectionSnapshot): void
-  recordStep(this: void, step: AgentStep): void
   complete(assistant: ChatMessage): void
   fail(failure: TurnFailure, assistant?: ChatMessage): void
   cancel(assistant?: ChatMessage): void

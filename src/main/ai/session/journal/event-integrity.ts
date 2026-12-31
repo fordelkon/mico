@@ -96,22 +96,6 @@ function buildModelStepDigestPayload(input: {
   })
 }
 
-function buildAgentStepDigestPayload(input: {
-  stepIndex: number
-  assistantJson: string
-  continuationPrompt: string | null
-}): string {
-  const assistant: JsonValue = JSON.parse(input.assistantJson)
-  if (input.continuationPrompt === null) {
-    return canonicalJsonFromUnknown({ index: input.stepIndex, assistant })
-  }
-  return canonicalJsonFromUnknown({
-    index: input.stepIndex,
-    assistant,
-    continuationPrompt: input.continuationPrompt
-  })
-}
-
 function buildToolLedgerDigestPayload(input: {
   stepIndex: number
   toolCallId: string
@@ -167,7 +151,6 @@ export type { ModelStepUsageColumns }
 export {
   assertDigestMatches,
   assertPayloadDigest,
-  buildAgentStepDigestPayload,
   buildModelStepDigestPayload,
   buildSteeringDigestPayload,
   buildToolLedgerDigestPayload,

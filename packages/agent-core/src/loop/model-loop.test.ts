@@ -35,7 +35,6 @@ import {
   type ToolExecution,
   type ToolExecutionPort,
   type ToolExecutionSettled,
-  type ToolExecutionTrace,
   type ToolOutputDelta
 } from '../index'
 import { createToolPort, deferred, makeToolExecution, providerOf } from '../test-helpers'
@@ -234,7 +233,9 @@ describe('runModelLoop', () => {
       runModelLoop({
         ...input,
         registry: { executeBatch: dispatch },
-        onStep: (step) => steps.push(step),
+        onEvent: (event) => {
+          if (event.type === 'step_end') steps.push(event.step)
+        },
         journal: {
           recordModelStep: () => {},
           recordToolExecutionStarted: () => {},
@@ -349,32 +350,29 @@ describe('runModelLoop', () => {
       ]
     })
     const executeBatch = vi.fn<ToolExecutionPort['executeBatch']>()
-    const traces: ToolExecutionTrace[] = []
-    const steps: AgentStep[] = []
     const chunks: AgentStreamChunk[] = []
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Write file.' }] }],
       registry: { executeBatch },
       thinkingEffort: 'none',
       signal: new AbortController().signal,
-      emit: (chunk) => chunks.push(chunk),
-      onStep: (step) => steps.push(step),
-      onToolResult: (trace) => traces.push(trace)
+      emit: (chunk) => chunks.push(chunk)
     })
 
     expect(executeBatch).not.toHaveBeenCalled()
-    expect(traces).toHaveLength(1)
-    expect(traces[0]).toMatchObject({
+    expect(result.text).toBe('Retried cleanly.')
+    expect(result.toolTraces).toHaveLength(1)
+    expect(result.toolTraces[0]).toMatchObject({
       toolCallId: 'trunc-1',
       toolName: 'Write',
       input: { path: 'big.txt', content: 'partial' },
       isError: true,
       errorKind: 'execution'
     })
-    expect(traces[0].output).toContain('truncated by the model output token limit')
-    expect(steps[0].toolResults).toEqual([
+    expect(result.toolTraces[0].output).toContain('truncated by the model output token limit')
+    expect(result.steps[0].toolResults).toEqual([
       {
         type: 'tool-result',
         toolCallId: 'trunc-1',
@@ -404,7 +402,6 @@ describe('runModelLoop', () => {
     })
     const emittedOutputs: string[] = []
     const eventEndIds: string[] = []
-    const steps: AgentStep[] = []
 
     const registry: ToolExecutionPort = {
       executeBatch: async ({ calls, callbacks }) => {
@@ -426,7 +423,7 @@ describe('runModelLoop', () => {
       }
     }
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Read two files.' }] }],
       registry,
@@ -437,13 +434,16 @@ describe('runModelLoop', () => {
       },
       onEvent: (event) => {
         if (event.type === 'tool_execution_end') eventEndIds.push(event.execution.result.toolCallId)
-      },
-      onStep: (step) => steps.push(step)
+      }
     })
 
     expect(emittedOutputs).toEqual(['call-b', 'call-a'])
     expect(eventEndIds).toEqual(['call-b', 'call-a'])
-    expect(steps[0].toolResults.map((result) => result.toolCallId)).toEqual(['call-a', 'call-b'])
+    expect(result.toolTraces.map((trace) => trace.toolCallId)).toEqual(['call-b', 'call-a'])
+    expect(result.steps[0].toolResults.map((result) => result.toolCallId)).toEqual([
+      'call-a',
+      'call-b'
+    ])
     const replayedToolMsg = provider.getState().requests[1].messages.find((m) => m.role === 'tool')
     expect(
       replayedToolMsg?.role === 'tool' ? replayedToolMsg.parts.map((p) => p.toolCallId) : []
@@ -479,13 +479,12 @@ describe('runModelLoop', () => {
         ],
         requests
       )
-      const steps: AgentStep[] = []
       const outputs: unknown[] = []
       const ends: string[] = []
-      const traces: string[] = []
       const journal: ToolExecutionSettled[] = []
+      const order: string[] = []
 
-      await runModelLoop({
+      const result = await runModelLoop({
         ...input,
         registry: {
           executeBatch: async ({ calls, callbacks }) => {
@@ -497,21 +496,28 @@ describe('runModelLoop', () => {
           }
         },
         emit: (chunk) => {
-          if (chunk.type === 'tool-output-available') outputs.push(chunk.output)
+          if (chunk.type === 'tool-output-available') {
+            outputs.push(chunk.output)
+            order.push(`emit:${String(chunk.output)}`)
+          }
         },
         onEvent: (event) => {
-          if (event.type === 'tool_execution_end') ends.push(event.execution.result.output)
+          if (event.type === 'tool_execution_end') {
+            ends.push(event.execution.result.output)
+            order.push(`event:${event.execution.result.output}`)
+          }
         },
-        onStep: (step) => steps.push(step),
-        onToolResult: (trace) => traces.push(trace.output),
         journal: {
           recordModelStep: () => {},
           recordToolExecutionStarted: () => {},
-          recordToolExecutionSettled: (entry) => journal.push(entry)
+          recordToolExecutionSettled: (entry) => {
+            journal.push(entry)
+            order.push(`journal:${entry.result.output}`)
+          }
         }
       })
 
-      const ids = steps[0].assistant.parts
+      const ids = result.steps[0].assistant.parts
         .filter((part) => part.type === 'tool-call')
         .map((part) => part.toolCallId)
       expect(ids).toHaveLength(2)
@@ -531,11 +537,14 @@ describe('runModelLoop', () => {
       const expected = published.map((result) => result.output)
       expect(outputs).toEqual(expected)
       expect(ends).toEqual(expected)
-      expect(traces).toEqual(expected)
+      expect(result.toolTraces.map((trace) => trace.output)).toEqual(expected)
+      expect(order).toEqual(
+        expected.flatMap((output) => [`journal:${output}`, `event:${output}`, `emit:${output}`])
+      )
       expect(journal.map(({ index, result }) => ({ index, result }))).toEqual(
         published.map((result) => ({ index: 1, result }))
       )
-      expect(steps[0].toolResults).toEqual(replay)
+      expect(result.steps[0].toolResults).toEqual(replay)
       expect(requests[1].messages).toContainEqual({ role: 'tool', parts: replay })
     }
   )
@@ -655,13 +664,11 @@ describe('runModelLoop', () => {
       },
       { type: 'tool-input-available', toolCallId: 'dup', toolName: 'Read', input: { path } }
     ])
-    const steps: AgentStep[] = []
-    await runModelLoop({
+    const result = await runModelLoop({
       ...scriptedInput([...rounds, [{ type: 'text-delta', id: 'done', delta: 'Done.' }]]),
-      registry: createToolPort(),
-      onStep: (step) => steps.push(step)
+      registry: createToolPort()
     })
-    expect(steps[2].continuationPrompt).toContain(
+    expect(result.steps[2].continuationPrompt).toContain(
       'The tool "Read" has failed with identical arguments 3 times recently.'
     )
   })
@@ -676,23 +683,21 @@ describe('runModelLoop', () => {
         fauxResponse('Replayed with reasoning.')
       ]
     })
-    const steps: AgentStep[] = []
     const registry: ToolExecutionPort = {
       executeBatch: async ({ calls }) =>
         calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'ok'))
     }
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Think quietly.' }] }],
       registry,
       thinkingEffort: 'high',
       signal: new AbortController().signal,
-      emit: () => undefined,
-      onStep: (step) => steps.push(step)
+      emit: () => undefined
     })
 
-    expect(steps[0].assistant.parts[0]).toEqual({
+    expect(result.steps[0].assistant.parts[0]).toEqual({
       type: 'reasoning',
       text: '',
       providerMetadata: { faux: { signature: 'sig-abc', redacted: true } }
@@ -749,7 +754,7 @@ describe('runModelLoop', () => {
       }
     }
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
       registry,
@@ -778,6 +783,24 @@ describe('runModelLoop', () => {
       },
       onEvent: (event) => events.push(event)
     })
+
+    expect(result).toMatchObject({
+      text: 'Final answer.',
+      aborted: false,
+      stopReason: 'completed',
+      usage: {
+        inputTokens: 250,
+        cachedInputTokens: 60,
+        cacheWriteTokens: 10,
+        outputTokens: 55,
+        reasoningTokens: 5,
+        totalTokens: 305,
+        stepsWithUsage: 2
+      }
+    })
+    expect(result.steps).toHaveLength(2)
+    expect(result.toolTraces).toHaveLength(1)
+    expect(result.toolTraces[0]?.toolCallId).toBe('call-1')
 
     expect(events.map((event) => event.type)).toEqual([
       'agent_start',
@@ -861,8 +884,9 @@ describe('runModelLoop', () => {
     })
     const recordedPrompts: Array<{ index: number; text: string }> = []
     const continueEvents: AgentEvent[] = []
+    const lifecycleOrder: string[] = []
 
-    await runModelLoop({
+    const continueResult = await runModelLoop({
       provider: continueProvider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Check work.' }] }],
       thinkingEffort: 'none',
@@ -873,8 +897,13 @@ describe('runModelLoop', () => {
         recordToolExecutionSettled: () => {},
         recordContinuationPrompt: (entry) => recordedPrompts.push(entry)
       },
-      onEvent: (event) => continueEvents.push(event),
+      onEvent: (event) => {
+        continueEvents.push(event)
+        if (event.type === 'step_end') lifecycleOrder.push(`step_end:${event.step.index}`)
+        if (event.type === 'agent_end') lifecycleOrder.push('agent_end')
+      },
       onAfterStep: (step) => {
+        lifecycleOrder.push(`onAfterStep:${step.index}`)
         if (step.index === 1) {
           return { action: 'continue', continuationPrompt: '  Verify before finishing.  ' }
         }
@@ -884,6 +913,18 @@ describe('runModelLoop', () => {
     })
 
     expect(continueProvider.getState().callCount).toBe(3)
+    expect(continueResult.text).toBe('Verified answer.')
+    expect(continueResult.stopReason).toBe('completed')
+    expect(continueResult.steps).toHaveLength(3)
+    expect(lifecycleOrder).toEqual([
+      'step_end:1',
+      'onAfterStep:1',
+      'step_end:2',
+      'onAfterStep:2',
+      'step_end:3',
+      'onAfterStep:3',
+      'agent_end'
+    ])
     expect(continueEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 3 })
     expect(recordedPrompts).toEqual([{ index: 1, text: 'Verify before finishing.' }])
     expect(continueEvents).toContainEqual({
@@ -901,7 +942,7 @@ describe('runModelLoop', () => {
     const stoppedPrompts: Array<{ index: number; text: string }> = []
     const stopEvents: AgentEvent[] = []
 
-    await runModelLoop({
+    const stopResult = await runModelLoop({
       provider: stopProvider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'One step only.' }] }],
       registry: createToolPort(),
@@ -918,6 +959,9 @@ describe('runModelLoop', () => {
     })
 
     expect(stopProvider.getState().callCount).toBe(1)
+    expect(stopResult.stopReason).toBe('stopped_by_hook')
+    expect(stopResult.steps).toHaveLength(1)
+    expect(stopResult.toolTraces).toHaveLength(1)
     expect(stopEvents.at(-1)).toMatchObject({ type: 'agent_end', steps: 1 })
     expect(stoppedPrompts).toEqual([])
     expect(stopEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
@@ -1059,9 +1103,8 @@ describe('runModelLoop', () => {
       toolsAllowedArg: boolean
       context: ModelLoopPrepareStepContext
     }> = []
-    const steps: AgentStep[] = []
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Inspect.' }] }],
       registry: {
@@ -1088,11 +1131,10 @@ describe('runModelLoop', () => {
           ],
           thinkingEffort: context.step === 1 ? 'high' : 'low'
         }
-      },
-      onStep: (step) => steps.push(step)
+      }
     })
 
-    expect(steps).toHaveLength(2)
+    expect(result.steps).toHaveLength(2)
     expect(seenPrepareContexts).toEqual([
       {
         toolsAllowedArg: true,
@@ -1200,17 +1242,15 @@ describe('runModelLoop', () => {
       getModelCapabilities: () => baseProvider.getModelCapabilities(),
       stream: (input) => baseProvider.stream(input)
     }
-    const steps: AgentStep[] = []
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Explain design.' }] }],
       thinkingEffort: 'high',
-      signal: new AbortController().signal,
-      onStep: (step) => steps.push(step)
+      signal: new AbortController().signal
     })
 
-    const assistant = steps[0]?.assistant
+    const assistant = result.steps[0]?.assistant
     expect(assistant?.provider).toBe('anthropic-compatible')
     expect(assistant?.modelId).toBe('claude-sonnet-4')
 
@@ -1246,10 +1286,9 @@ describe('runModelLoop', () => {
       const provider = createFauxChatProvider({
         responses: [...responses, fauxResponse('Final summary without tools.')]
       })
-      const steps: AgentStep[] = []
       const observedToolsAllowed: boolean[] = []
 
-      await runModelLoop({
+      const result = await runModelLoop({
         provider,
         messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run checks.' }] }],
         thinkingEffort: 'none',
@@ -1270,15 +1309,14 @@ describe('runModelLoop', () => {
               inputSchema: { type: 'object' }
             }))
           }
-        },
-        onStep: (step) => steps.push(step)
+        }
       })
 
-      expect(steps[2 * stride].continuationPrompt).toContain(
+      expect(result.steps[2 * stride].continuationPrompt).toContain(
         `The tool "${failing}" has failed with identical arguments 3 times recently.`
       )
-      expect(steps[3 * stride].continuationPrompt).toBeUndefined()
-      expect(steps[4 * stride].continuationPrompt).toContain(
+      expect(result.steps[3 * stride].continuationPrompt).toBeUndefined()
+      expect(result.steps[4 * stride].continuationPrompt).toContain(
         `The tool "${failing}" has failed with identical arguments 5 times recently. Tools are disabled`
       )
       expect(observedToolsAllowed).toEqual([...responses.map(() => true), false])
@@ -1935,7 +1973,6 @@ describe('runModelLoop', () => {
     const events: AgentEvent[] = []
     const chunks: AgentStreamChunk[] = []
     const settledJournal: ToolExecutionSettled[] = []
-    const steps: AgentStep[] = []
     const structuredPayload = { rows: [{ id: 1, ok: true }], nestedCount: 1 }
 
     const registry: ToolExecutionPort = {
@@ -1973,14 +2010,13 @@ describe('runModelLoop', () => {
       }
     }
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run program.' }] }],
       registry,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
       emit: (chunk) => chunks.push(chunk),
-      onStep: (step) => steps.push(step),
       onEvent: (event) => events.push(event),
       journal: {
         recordModelStep: () => {},
@@ -2025,7 +2061,7 @@ describe('runModelLoop', () => {
     expect(settledJournal[0]?.structuredContent).toEqual(structuredPayload)
 
     // Wire tool-result stays lean without structuredContent.
-    expect(steps[0]?.toolResults).toEqual([
+    expect(result.steps[0]?.toolResults).toEqual([
       {
         type: 'tool-result',
         toolCallId: 'parent-1',

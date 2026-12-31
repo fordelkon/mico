@@ -41,7 +41,6 @@ describe('Session recovery', () => {
       parts: [{ type: 'text' as const, text: 'First draft' }]
     }
     run.recordModelStep({ index: 1, assistant: draft })
-    run.recordStep({ index: 1, assistant: draft, toolResults: [] })
     run.steering.apply([request.id])
     const calls = ['a', 'b'].map((id) => ({
       type: 'tool-call' as const,

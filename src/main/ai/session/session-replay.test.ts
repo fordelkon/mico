@@ -83,7 +83,6 @@ function readAcceptedModelSteps(database: SessionDatabase) {
               input_tokens, output_tokens, reasoning_tokens,
               cached_input_tokens, cache_write_tokens, total_tokens
        FROM model_steps
-       WHERE source_kind = 'model_step'
        ORDER BY session_sequence`
     )
     .all()
@@ -144,8 +143,7 @@ describe('Session replay', () => {
         journal: run,
         thinkingEffort: 'none',
         signal: new AbortController().signal,
-        emit: () => undefined,
-        onStep: run.recordStep
+        emit: () => undefined
       })
       run.complete(answer)
       checkpoint()
@@ -295,8 +293,7 @@ describe('Session replay', () => {
       emit: (chunk) => {
         if (chunk.type === 'text-delta') visibleText += chunk.delta
       },
-      onStep: handle.recordStep,
-      onToolResult: handle.recordTrace
+      journal: handle
     })
     handle.complete({ role: 'assistant', parts: [{ type: 'text', text: visibleText }] })
     const reloaded = new SqliteSessionStore({ database })
@@ -335,7 +332,7 @@ describe('Session replay', () => {
         emit: (chunk) => {
           if (chunk.type === 'text-delta') visibleText += chunk.delta
         },
-        onStep: handle.recordStep
+        journal: handle
       })
       const visible = {
         role: 'assistant' as const,
@@ -395,7 +392,7 @@ describe('Session replay', () => {
           thinkingEffort: 'none',
           signal: new AbortController().signal,
           emit: () => undefined,
-          onStep: handle.recordStep
+          journal: handle
         })
       ).rejects.toThrow('Stream interrupted')
       if (status === 'failed') handle.fail({ code: 'provider_error', message: 'Offline' })
@@ -403,9 +400,7 @@ describe('Session replay', () => {
         handle.cancel({ role: 'assistant', parts: [{ type: 'text', text: 'Partial unfinished' }] })
       expect(
         database.connection
-          .prepare(
-            "SELECT COUNT(*) FROM model_steps WHERE run_id = ? AND source_kind = 'agent_step'"
-          )
+          .prepare('SELECT COUNT(*) FROM model_steps WHERE run_id = ?')
           .pluck()
           .get(handle.runId)
       ).toBe(1)
@@ -416,10 +411,7 @@ describe('Session replay', () => {
           role: 'assistant',
           parts: [{ type: 'text', text: 'Partial ' }],
           replay: { provider: 'openai-responses', responseId: 'partial' }
-        },
-        ...(status === 'cancelled'
-          ? [{ role: 'assistant', parts: [{ type: 'text', text: 'unfinished' }] }]
-          : [])
+        }
       ])
     }
   )
@@ -449,7 +441,21 @@ describe('Session replay', () => {
         output: 'contents',
         isError: false
       }
-      handle.recordStep({ index: 1, assistant, toolResults: [tool] })
+      handle.recordModelStep({ index: 1, assistant })
+      handle.recordToolExecutionStarted({ index: 1, toolCallId: 'read', startedAt: 1 })
+      handle.recordToolExecutionSettled({
+        index: 1,
+        result: tool,
+        trace: {
+          toolCallId: 'read',
+          toolName: 'Read',
+          input: {},
+          output: 'contents',
+          isError: false,
+          startedAt: 1,
+          finishedAt: 2
+        }
+      })
       const visible = {
         role: 'assistant' as const,
         parts: [{ type: 'text' as const, text: 'Inspect…' }]
@@ -464,58 +470,6 @@ describe('Session replay', () => {
       ])
     }
   )
-
-  it('user continues legacy tool history when a final reply exists, then only new reply text is appended', async () => {
-    const { service, begin } = await setup()
-    const handle = begin('first')
-    const assistant: Extract<ChatProviderMessage, { role: 'assistant' }> = {
-      role: 'assistant',
-      parts: [
-        { type: 'text', text: 'Inspecting.' },
-        {
-          type: 'tool-call',
-          toolCallId: 'read',
-          toolName: 'Read',
-          argumentsJson: '{}'
-        }
-      ]
-    }
-    service.recordAgentStep(handle.runId, {
-      index: 1,
-      assistant,
-      toolResults: [
-        {
-          type: 'tool-result',
-          toolCallId: 'read',
-          toolName: 'Read',
-          output: 'contents',
-          isError: false
-        }
-      ]
-    })
-    handle.complete({
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'Inspecting.Final answer.' }]
-    })
-    expect(begin('next').replayMessages).toEqual([
-      prompt,
-      assistant,
-      {
-        role: 'tool',
-        parts: [
-          {
-            type: 'tool-result',
-            toolCallId: 'read',
-            toolName: 'Read',
-            output: 'contents',
-            isError: false
-          }
-        ]
-      },
-      { role: 'assistant', parts: [{ type: 'text', text: 'Final answer.' }] },
-      prompt
-    ])
-  })
 
   it('user keeps per-step usage across a restart when a run spans tool and final steps, then each accepted step records its own usage', async () => {
     const directory = await createTemporaryWorkspace('mico-usage-restart-')
@@ -552,8 +506,6 @@ describe('Session replay', () => {
       thinkingEffort: 'none',
       signal: new AbortController().signal,
       emit: () => undefined,
-      onStep: handle.recordStep,
-      onToolResult: handle.recordTrace,
       journal: {
         recordModelStep: handle.recordModelStep,
         recordToolExecutionStarted: handle.recordToolExecutionStarted,

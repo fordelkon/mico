@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { canonicalJson } from '@main/data/canonical-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
-import type { ToolExecution, ToolExecutionTrace } from '@mico/agent-core'
+import type { ToolExecution } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   TurnRunHandle as AgentTurnHandle,
@@ -28,7 +28,6 @@ import {
 import { getSessionReplay } from '../journal/replay'
 import type { SessionSteering } from '../journal/steering'
 import type { SessionToolJournal } from '../journal/tool-journal'
-import { type AgentStep, sanitizeAgentStep } from '../journal/transcript'
 import type { RetainedUserIntentStore } from '../retained-intents'
 import type {
   BeginTurnInput,
@@ -134,7 +133,6 @@ type SessionAuthorizationDecisionInput = SessionAuthorizationAuditRecord & {
 
 interface TurnRunHandle extends AgentTurnHandle {
   steering: NonNullable<AgentTurnHandle['steering']>
-  recordTrace(this: void, trace: ToolExecutionTrace): void
 }
 
 interface TurnHandleCoordinatorDependencies {
@@ -201,19 +199,6 @@ class TurnHandleCoordinator {
       feedback: input.feedback ?? null,
       decisionSource,
       rationale
-    })
-  }
-
-  recordToolTrace(runId: string, trace: ToolExecutionTrace): void {
-    this.deps.database.transaction(() => {
-      this.deps.eventLog.recordToolTrace(this.deps.runs.get(runId), trace)
-    })
-  }
-
-  recordAgentStep(runId: string, step: AgentStep): void {
-    const stored = sanitizeAgentStep(step)
-    this.deps.database.transaction(() => {
-      this.deps.eventLog.recordAgentStep(this.deps.runs.get(runId), stored)
     })
   }
 
@@ -469,11 +454,6 @@ class TurnHandleCoordinator {
         this.deps.database.transaction(() =>
           this.deps.journal.recordContinuationPrompt(this.deps.runs.get(runId), prompt)
         ),
-      recordStep: (step) => {
-        // Only legacy integrations submit assembled steps without first journaling the response.
-        if (!this.deps.journal.hasAcceptedStep(runId, step.index)) this.recordAgentStep(runId, step)
-      },
-      recordTrace: (trace) => this.recordToolTrace(runId, trace),
       complete: (assistant) => this.finishRun(runId, { status: 'completed', assistant }),
       fail: (failure, assistant) => this.finishRun(runId, { status: 'failed', failure, assistant }),
       cancel: (assistant) =>

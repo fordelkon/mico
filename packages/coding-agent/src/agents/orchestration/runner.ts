@@ -811,44 +811,43 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return
         }
         if (event.type === 'step_end') {
+          const { step } = event
+          invocationSteps += 1
+          latestHistory = [...latestHistory, step.assistant]
+          if (step.toolResults.length > 0) {
+            latestHistory = [...latestHistory, { role: 'tool', parts: step.toolResults }]
+            rawReport = ''
+          } else {
+            let stepText = ''
+            for (const part of step.assistant.parts) {
+              if (part.type === 'text') stepText += part.text
+            }
+            if (pendingBaseReportForVerdicts !== undefined) {
+              rawReport = mergePremiseVerdictsFollowUp(
+                pendingBaseReportForVerdicts,
+                stepText,
+                input.outputFormat
+              )
+              pendingBaseReportForVerdicts = undefined
+            } else {
+              rawReport = stepText
+            }
+          }
           invocationUsage = addProviderUsage(invocationUsage, event.usage)
-          input.budgetGuard.recordStepEnd(event.step, event.usage, lastEstimatedInputTokens)
+          input.budgetGuard.recordStepEnd(step, event.usage, lastEstimatedInputTokens)
           notifyFirstStepOnce()
           persistEvent('progress', {
-            message: `Completed step ${event.step.index}.`,
+            message: `Completed step ${step.index}.`,
             payload: {
-              step: event.step.index,
-              toolCalls: event.step.toolResults.length
+              step: step.index,
+              toolCalls: step.toolResults.length
             }
           })
         }
       },
-      onStep(step) {
-        invocationSteps += 1
-        latestHistory = [...latestHistory, step.assistant]
-        if (step.toolResults.length > 0) {
-          latestHistory = [...latestHistory, { role: 'tool', parts: step.toolResults }]
-          rawReport = ''
-          return
-        }
-        let stepText = ''
-        for (const part of step.assistant.parts) {
-          if (part.type === 'text') stepText += part.text
-        }
-        if (pendingBaseReportForVerdicts !== undefined) {
-          rawReport = mergePremiseVerdictsFollowUp(
-            pendingBaseReportForVerdicts,
-            stepText,
-            input.outputFormat
-          )
-          pendingBaseReportForVerdicts = undefined
-        } else {
-          rawReport = stepText
-        }
-      },
       async onAfterStep(step, context, pauseTimer) {
         activeLoopElapsedMs = context.elapsedMs ?? activeLoopElapsedMs
-        // onStep has paired the assistant call with its results. Persist both before another request.
+        // step_end has paired the assistant call with its results. Persist both before another request.
         await pushProgress(currentState, { checkpoint: step.toolResults.length > 0 })
 
         // If we just executed the single wrap-up synthesis step, stop cleanly now.
