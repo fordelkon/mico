@@ -100,10 +100,8 @@ type AfterModelStepHookEvent = {
   elapsedMs?: number
 }
 
-type AfterModelStepHookResult = {
-  action: 'continue' | 'stop'
-  continuationPrompt?: string
-}
+type AfterModelStepHookResult =
+  { action: 'stop' } | { action: 'continue'; continuationPrompt?: string }
 
 type TransformContextHookEvent = {
   sessionId?: string

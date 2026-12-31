@@ -83,16 +83,12 @@ describe('ContextBuilder runtime projection integration', () => {
     const turn = captured.accept(handle)
     const step1 = turn.prepareStep(turn.history, 'medium', true, undefined, {
       step: 1,
-      toolsAllowed: true,
       maxSteps: 10,
-      remainingSteps: 10,
       elapsedMs: 10
     })
     const step2 = turn.prepareStep(turn.history, 'medium', true, undefined, {
       step: 2,
-      toolsAllowed: true,
       maxSteps: 10,
-      remainingSteps: 9,
       elapsedMs: 25
     })
 

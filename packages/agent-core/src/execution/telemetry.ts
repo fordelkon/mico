@@ -1,5 +1,5 @@
 import type { ChatToolChoice, ProviderUsage, ThinkingSelection } from '@mico/ai-providers'
-import type { RetryEvent, ToolErrorKind } from './contracts'
+import { normalizeProviderUsage, type RetryEvent, type ToolErrorKind } from './contracts'
 
 type TelemetrySpanKind = 'turn' | 'model_step' | 'tool_batch' | 'tool_execution'
 type TelemetrySpanStatus = 'ok' | 'error' | 'aborted'
@@ -213,10 +213,6 @@ function startModelStepSpan(
   }
 }
 
-function validNonNegativeNumber(value: number | undefined): number | undefined {
-  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
-}
-
 function summarizeStepUsages(
   stepUsages: readonly (ProviderUsage | undefined)[]
 ): NullableUsageSummary {
@@ -240,22 +236,16 @@ function summarizeStepUsages(
   let cacheAlignedTotalInputSum = 0
 
   for (const usage of stepUsages) {
-    if (!usage) continue
-    const input = validNonNegativeNumber(usage.inputTokens)
-    const cacheRead = validNonNegativeNumber(usage.cachedInputTokens)
-    const cacheWrite = validNonNegativeNumber(usage.cacheWriteTokens)
-    const output = validNonNegativeNumber(usage.outputTokens)
-    const reasoning = validNonNegativeNumber(usage.reasoningTokens)
-    const total = validNonNegativeNumber(usage.totalTokens)
-
-    const hasAny =
-      input !== undefined ||
-      cacheRead !== undefined ||
-      cacheWrite !== undefined ||
-      output !== undefined ||
-      reasoning !== undefined ||
-      total !== undefined
-    if (!hasAny) continue
+    const normalized = normalizeProviderUsage(usage)
+    if (!normalized) continue
+    const {
+      inputTokens: input,
+      cachedInputTokens: cacheRead,
+      cacheWriteTokens: cacheWrite,
+      outputTokens: output,
+      reasoningTokens: reasoning,
+      totalTokens: total
+    } = normalized
 
     stepsWithUsage += 1
     if (input !== undefined) {

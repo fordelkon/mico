@@ -71,7 +71,7 @@ type SubagentCompactionResult =
     }
 
 /**
- * Independent mid-run subagent auto-compaction executed inside `prepareNextStep()`:
+ * Independent mid-run subagent auto-compaction executed inside `prepareStep()`:
  * Triggers ONLY when child estimated input tokens exceed `85%` of `maxInputTokens`
  * and `remainingSteps >= 3`, preserving leading system messages and keeping recent
  * tool-call/result pairs intact via `findSafeCutPoint` + `generateCompactionSummary`.

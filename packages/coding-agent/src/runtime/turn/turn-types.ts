@@ -1,4 +1,3 @@
-import type { ModelLoopPrepareStepContext } from '@mico/agent-core'
 import type {
   CacheRetention,
   ChatProviderMessage,
@@ -96,6 +95,12 @@ interface StepPrepareDiagnostics {
   readonly suppressRuntimeMeter?: boolean
 }
 
+interface TurnStepContext {
+  readonly step: number
+  readonly maxSteps?: number
+  readonly elapsedMs?: number
+}
+
 interface MidTurnBudgetEstimate {
   readonly estimatedInputTokens: number
   readonly applicationInputBudgetTokens?: number
@@ -110,7 +115,7 @@ type PreparedTurnContext = {
     thinkingEffort: ThinkingSelection,
     toolsAllowed: boolean,
     stepBoundary?: number,
-    stepContext?: ModelLoopPrepareStepContext,
+    stepContext?: TurnStepContext,
     diagnostics?: StepPrepareDiagnostics
   ) => PreparedProviderInput
   estimateMidTurnBudget: (
@@ -144,5 +149,6 @@ export type {
   PreparedTurnContext,
   StepPrepareDiagnostics,
   TurnContextOptions,
-  TurnContextSource
+  TurnContextSource,
+  TurnStepContext
 }

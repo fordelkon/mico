@@ -20,6 +20,7 @@ import {
   addProviderUsage,
   createTelemetryCollector,
   emptyAggregatedUsage,
+  OutputTokenLimitError,
   runModelLoop,
   StepLimitError,
   type AfterStepContext,
@@ -29,8 +30,6 @@ import {
   type ExecutionJournal,
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
-  type NextStepContext,
-  type StepLimitContext,
   type ToolCall,
   type ToolExecution,
   type ToolExecutionPort,
@@ -204,6 +203,7 @@ describe('runModelLoop', () => {
   it('user encounters repeated invalid calls when a model ignores the final prompt, then further tools cannot run', async () => {
     const requests: ChatProviderStreamInput[] = []
     const steps: AgentStep[] = []
+    const continuations: Array<{ step: number; text: string }> = []
     const dispatch = vi.fn<ToolExecutionPort['executeBatch']>(async () => [])
     const settle = vi.fn<ExecutionJournal['recordToolExecutionSettled']>()
     const invalid: ProviderStreamPart[][] = Array.from({ length: 5 }, (_, index) => [
@@ -235,6 +235,9 @@ describe('runModelLoop', () => {
         registry: { executeBatch: dispatch },
         onEvent: (event) => {
           if (event.type === 'step_end') steps.push(event.step)
+          if (event.type === 'continuation_injected') {
+            continuations.push({ step: event.step, text: event.text })
+          }
         },
         journal: {
           recordModelStep: () => {},
@@ -251,11 +254,15 @@ describe('runModelLoop', () => {
         trace: expect.objectContaining({ input: { path: 'x' }, errorKind: 'blocked' })
       })
     )
-    expect(steps[2].continuationPrompt).toMatch(/different approach/i)
-    expect(steps[4].continuationPrompt).toMatch(/summarize/i)
+    expect(continuations).toEqual([
+      { step: 3, text: expect.stringMatching(/different approach/i) },
+      { step: 5, text: expect.stringMatching(/summarize/i) }
+    ])
+    expect('continuationPrompt' in steps[2]).toBe(false)
+    expect('continuationPrompt' in steps[4]).toBe(false)
     expect(requests[5].messages.slice(-2)).toEqual([
       { role: 'tool', parts: steps[4].toolResults },
-      { role: 'user', parts: [{ type: 'text', text: steps[4].continuationPrompt }] }
+      { role: 'user', parts: [{ type: 'text', text: continuations[1].text }] }
     ])
   })
 
@@ -664,13 +671,24 @@ describe('runModelLoop', () => {
       },
       { type: 'tool-input-available', toolCallId: 'dup', toolName: 'Read', input: { path } }
     ])
-    const result = await runModelLoop({
+    const continuations: Array<{ step: number; text: string }> = []
+    await runModelLoop({
       ...scriptedInput([...rounds, [{ type: 'text-delta', id: 'done', delta: 'Done.' }]]),
-      registry: createToolPort()
+      registry: createToolPort(),
+      onEvent: (event) => {
+        if (event.type === 'continuation_injected') {
+          continuations.push({ step: event.step, text: event.text })
+        }
+      }
     })
-    expect(result.steps[2].continuationPrompt).toContain(
-      'The tool "Read" has failed with identical arguments 3 times recently.'
-    )
+    expect(continuations).toEqual([
+      {
+        step: 3,
+        text: expect.stringContaining(
+          'The tool "Read" has failed with identical arguments 3 times recently.'
+        )
+      }
+    ])
   })
 
   it('user receives empty signed or redacted reasoning when streaming, then the part is preserved for replay', async () => {
@@ -786,7 +804,6 @@ describe('runModelLoop', () => {
 
     expect(result).toMatchObject({
       text: 'Final answer.',
-      aborted: false,
       stopReason: 'completed',
       usage: {
         inputTokens: 250,
@@ -841,37 +858,52 @@ describe('runModelLoop', () => {
     })
   })
 
-  it('user replaces history with prepareNextStep when continuing, then subsequent steps see the compacted messages', async () => {
+  it('user replaces history in prepareStep when continuing, then subsequent steps see compacted messages', async () => {
     const provider = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
+        fauxResponse([fauxToolCall('Read', { path: 'b.ts' }, 'call-2')]),
         fauxResponse('Done after compaction.')
       ]
     })
-    const seenSteps: number[] = []
+    const seenLastSteps: Array<number | undefined> = []
     const registry: ToolExecutionPort = {
       executeBatch: async ({ calls }) =>
         calls.map((call) => makeExecution(call.toolCallId, call.toolName, 'verbose output'))
     }
 
-    await runModelLoop({
+    const result = await runModelLoop({
       provider,
       messages: [{ role: 'user', parts: [{ type: 'text', text: 'Long conversation.' }] }],
       registry,
       thinkingEffort: 'none',
       signal: new AbortController().signal,
       emit: () => undefined,
-      prepareNextStep: async ({ step, lastStep }) => {
-        seenSteps.push(step)
-        expect(lastStep.index).toBe(1)
-        return [{ role: 'user', parts: [{ type: 'text', text: 'Compacted checkpoint.' }] }]
+      prepareStep: async (history, _toolsAllowed, { step, lastStep }) => {
+        seenLastSteps.push(lastStep?.index)
+        if (step === 2) {
+          const compacted: ChatProviderMessage[] = [
+            { role: 'user', parts: [{ type: 'text', text: 'Compacted checkpoint.' }] }
+          ]
+          return { messages: compacted, replaceHistory: compacted }
+        }
+        return { messages: [...history] }
       }
     })
 
-    expect(seenSteps).toEqual([2])
+    expect(seenLastSteps).toEqual([undefined, 1, 2])
     expect(provider.getState().requests[1].messages).toEqual([
       { role: 'user', parts: [{ type: 'text', text: 'Compacted checkpoint.' }] }
     ])
+    expect('replaceHistory' in provider.getState().requests[1]).toBe(false)
+    expect(provider.getState().requests[2].messages[0]).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Compacted checkpoint.' }]
+    })
+    expect(result.messages[0]).toEqual({
+      role: 'user',
+      parts: [{ type: 'text', text: 'Compacted checkpoint.' }]
+    })
   })
 
   it('user controls loop termination with onAfterStep when continuing or stopping, then journal persists only non-stop prompts', async () => {
@@ -955,7 +987,7 @@ describe('runModelLoop', () => {
         recordContinuationPrompt: (entry) => stoppedPrompts.push(entry)
       },
       onEvent: (event) => stopEvents.push(event),
-      onAfterStep: () => ({ action: 'stop', continuationPrompt: 'Should not persist.' })
+      onAfterStep: () => ({ action: 'stop' })
     })
 
     expect(stopProvider.getState().callCount).toBe(1)
@@ -967,7 +999,7 @@ describe('runModelLoop', () => {
     expect(stopEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
   })
 
-  it('user queues steering before prepareNextStep when prepareStep rejects, then hook sees steering without applying it', async () => {
+  it('user queues steering before async prepareStep when prepareStep rejects, then hook sees steering without applying it', async () => {
     const budgetError = new Error('Step budget exceeded.')
     const seenHistories: Array<readonly ChatProviderMessage[]> = []
     const seenToolsAllowed: boolean[] = []
@@ -998,13 +1030,12 @@ describe('runModelLoop', () => {
                 }
               }
             : undefined,
-        prepareNextStep: ({ history, toolsAllowed }) => {
-          seenHistories.push(history)
-          seenToolsAllowed.push(toolsAllowed)
-          return [...history]
-        },
-        prepareStep: (history) => {
-          if (history.length > 1) throw budgetError
+        prepareStep: async (history, toolsAllowed, { lastStep }) => {
+          if (lastStep !== undefined) {
+            seenHistories.push(history)
+            seenToolsAllowed.push(toolsAllowed)
+            throw budgetError
+          }
           return { messages: [...history] }
         }
       })
@@ -1044,7 +1075,7 @@ describe('runModelLoop', () => {
               }
             }
           : undefined,
-      prepareNextStep: ({ history }) => [...history]
+      prepareStep: async (history) => ({ messages: [...history] })
     })
 
     expect(applyCount).toBe(1)
@@ -1060,7 +1091,7 @@ describe('runModelLoop', () => {
     expect(steeringMessages).toHaveLength(1)
   })
 
-  it('user triggers repeated tool failures when prepareNextStep runs before summary, then toolsAllowed is false', async () => {
+  it('user triggers repeated tool failures when prepareStep runs before summary, then toolsAllowed is false', async () => {
     const failedTurns: ProviderStreamPart[][] = Array.from({ length: 5 }, (_, index) => [
       {
         type: 'tool-input-error',
@@ -1078,8 +1109,9 @@ describe('runModelLoop', () => {
 
     await runModelLoop({
       ...input,
-      prepareNextStep: ({ step, toolsAllowed }) => {
-        observed.push({ step, toolsAllowed })
+      prepareStep: (history, toolsAllowed, { step, lastStep }) => {
+        if (lastStep !== undefined) observed.push({ step, toolsAllowed })
+        return { messages: [...history] }
       }
     })
 
@@ -1152,6 +1184,7 @@ describe('runModelLoop', () => {
         context: {
           step: 2,
           toolsAllowed: true,
+          lastStep: result.steps[0],
           elapsedMs: expect.any(Number),
           pausedMs: 0,
           totalUsage: expect.objectContaining({ stepsWithUsage: expect.any(Number) }),
@@ -1287,8 +1320,9 @@ describe('runModelLoop', () => {
         responses: [...responses, fauxResponse('Final summary without tools.')]
       })
       const observedToolsAllowed: boolean[] = []
+      const continuations = new Map<number, string>()
 
-      const result = await runModelLoop({
+      await runModelLoop({
         provider,
         messages: [{ role: 'user', parts: [{ type: 'text', text: 'Run checks.' }] }],
         thinkingEffort: 'none',
@@ -1299,6 +1333,9 @@ describe('runModelLoop', () => {
             isError: call.toolName === failing
           })
         ),
+        onEvent: (event) => {
+          if (event.type === 'continuation_injected') continuations.set(event.step, event.text)
+        },
         prepareStep: (history, toolsAllowed) => {
           observedToolsAllowed.push(toolsAllowed)
           return {
@@ -1312,11 +1349,11 @@ describe('runModelLoop', () => {
         }
       })
 
-      expect(result.steps[2 * stride].continuationPrompt).toContain(
+      expect(continuations.get(2 * stride + 1)).toContain(
         `The tool "${failing}" has failed with identical arguments 3 times recently.`
       )
-      expect(result.steps[3 * stride].continuationPrompt).toBeUndefined()
-      expect(result.steps[4 * stride].continuationPrompt).toContain(
+      expect(continuations.get(3 * stride + 1)).toBeUndefined()
+      expect(continuations.get(4 * stride + 1)).toContain(
         `The tool "${failing}" has failed with identical arguments 5 times recently. Tools are disabled`
       )
       expect(observedToolsAllowed).toEqual([...responses.map(() => true), false])
@@ -1506,7 +1543,7 @@ describe('runModelLoop', () => {
     expect(dualWarning).toContain('"Bash"')
   })
 
-  it('user sets maxSteps when running step hooks, then prepareStep, prepareNextStep, and onAfterStep receive budget and elapsedMs', async () => {
+  it('user sets maxSteps when running step hooks, then prepareStep and onAfterStep receive budget, lastStep, and elapsedMs', async () => {
     vi.useFakeTimers()
     try {
       const provider = createFauxChatProvider({
@@ -1517,14 +1554,11 @@ describe('runModelLoop', () => {
         ]
       })
       const prepareContexts: ModelLoopPrepareStepContext[] = []
-      const nextContexts: Array<
-        Pick<NextStepContext, 'step' | 'maxSteps' | 'remainingSteps' | 'elapsedMs'>
-      > = []
       const afterContexts: Array<
         Pick<AfterStepContext, 'maxSteps' | 'remainingSteps' | 'elapsedMs'>
       > = []
 
-      await runModelLoop({
+      const result = await runModelLoop({
         provider,
         messages: [{ role: 'user', parts: [{ type: 'text', text: 'Work within budget.' }] }],
         thinkingEffort: 'none',
@@ -1539,9 +1573,6 @@ describe('runModelLoop', () => {
         prepareStep: (history, _toolsAllowed, context) => {
           prepareContexts.push(context)
           return { messages: [...history] }
-        },
-        prepareNextStep: ({ step, maxSteps, remainingSteps, elapsedMs }) => {
-          nextContexts.push({ step, maxSteps, remainingSteps, elapsedMs })
         },
         onAfterStep: (_step, { maxSteps, remainingSteps, elapsedMs }) => {
           afterContexts.push({ maxSteps, remainingSteps, elapsedMs })
@@ -1563,6 +1594,7 @@ describe('runModelLoop', () => {
         {
           step: 2,
           toolsAllowed: true,
+          lastStep: result.steps[0],
           maxSteps: 3,
           remainingSteps: 2,
           elapsedMs: 25,
@@ -1573,6 +1605,7 @@ describe('runModelLoop', () => {
         {
           step: 3,
           toolsAllowed: true,
+          lastStep: result.steps[1],
           maxSteps: 3,
           remainingSteps: 1,
           elapsedMs: 50,
@@ -1580,10 +1613,6 @@ describe('runModelLoop', () => {
           totalUsage: expect.objectContaining({ stepsWithUsage: expect.any(Number) }),
           toolCallsCount: 2
         }
-      ])
-      expect(nextContexts).toEqual([
-        { step: 2, maxSteps: 3, remainingSteps: 2, elapsedMs: 25 },
-        { step: 3, maxSteps: 3, remainingSteps: 1, elapsedMs: 50 }
       ])
       expect(afterContexts).toEqual([
         { maxSteps: 3, remainingSteps: 2, elapsedMs: 25 },
@@ -1691,7 +1720,7 @@ describe('runModelLoop', () => {
     }
   })
 
-  it('user provides onStepLimit wrap_up when maxSteps is reached, then loop runs one tool-free synthesis step and settles', async () => {
+  it('user returns wrap_up from onAfterStep when maxSteps is reached, then loop runs one tool-free synthesis step and settles', async () => {
     vi.useFakeTimers()
     try {
       const readTool = { name: 'Read', description: 'Read file', inputSchema: { type: 'object' } }
@@ -1706,7 +1735,7 @@ describe('runModelLoop', () => {
           fauxResponse('Synthesized final summary.')
         ]
       })
-      const limitContexts: StepLimitContext[] = []
+      const wrapUpContexts: AfterStepContext[] = []
       const recordedPrompts: Array<{ index: number; text: string }> = []
       const events: AgentEvent[] = []
       const prepareCalls: ModelLoopPrepareStepContext[] = []
@@ -1737,17 +1766,23 @@ describe('runModelLoop', () => {
             cacheRetention: 'short'
           }
         },
-        onStepLimit: (context) => {
-          limitContexts.push(context)
-          return { action: 'wrap_up', prompt: '  Summarize findings without calling tools.  ' }
+        onAfterStep: (step, context) => {
+          if (step.toolResults.length > 0 && context.remainingSteps === 0) {
+            wrapUpContexts.push(context)
+            return {
+              action: 'wrap_up',
+              continuationPrompt: '  Summarize findings without calling tools.  '
+            }
+          }
+          return undefined
         },
         onEvent: (event) => events.push(event)
       })
 
-      expect(limitContexts).toHaveLength(1)
-      expect(limitContexts[0]).toMatchObject({
-        step: 2,
+      expect(wrapUpContexts).toHaveLength(1)
+      expect(wrapUpContexts[0]).toMatchObject({
         maxSteps: 2,
+        remainingSteps: 0,
         elapsedMs: 60,
         pausedMs: 0,
         toolCallsCount: 2,
@@ -1786,10 +1821,9 @@ describe('runModelLoop', () => {
     }
   })
 
-  it('user hits maxSteps again after wrap_up when onStepLimit declines or synthesis continues, then StepLimitError is thrown', async () => {
-    const onStepLimitThrow = vi.fn<NonNullable<ModelLoopInput['onStepLimit']>>(() => ({
-      action: 'throw'
-    }))
+  it('user hits maxSteps when wrap_up is blank or exhausted, then StepLimitError throws without phantom prompts', async () => {
+    const blankRecorded: Array<{ index: number; text: string }> = []
+    const blankEvents: AgentEvent[] = []
     await expect(
       runModelLoop({
         provider: createFauxChatProvider({
@@ -1800,15 +1834,68 @@ describe('runModelLoop', () => {
         thinkingEffort: 'none',
         maxSteps: 1,
         signal: new AbortController().signal,
-        onStepLimit: onStepLimitThrow
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => blankRecorded.push(entry)
+        },
+        onEvent: (event) => blankEvents.push(event),
+        onAfterStep: () => ({ action: 'wrap_up', continuationPrompt: '   ' })
       })
     ).rejects.toBeInstanceOf(StepLimitError)
-    expect(onStepLimitThrow).toHaveBeenCalledTimes(1)
+    expect(blankRecorded).toEqual([])
+    expect(blankEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
 
-    const onStepLimitOnce = vi.fn<NonNullable<ModelLoopInput['onStepLimit']>>(() => ({
-      action: 'wrap_up',
-      prompt: 'Wrap up now.'
-    }))
+    // Truncated text at maxSteps exposes pendingContinuation to onAfterStep,
+    // and throws StepLimitError without emitting a phantom continuation_injected or journal entry.
+    const truncatedRecorded: Array<{ index: number; text: string }> = []
+    const truncatedEvents: AgentEvent[] = []
+    let seenPendingContinuation: string | undefined
+    await expect(
+      runModelLoop({
+        provider: createFauxChatProvider({
+          responses: [fauxResponse('Cut off', { finishReason: 'length' })]
+        }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Long answer.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 1,
+        signal: new AbortController().signal,
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => truncatedRecorded.push(entry)
+        },
+        onEvent: (event) => truncatedEvents.push(event),
+        onAfterStep: (_step, context) => {
+          seenPendingContinuation = context.pendingContinuation
+          return undefined
+        }
+      })
+    ).rejects.toBeInstanceOf(StepLimitError)
+    expect(seenPendingContinuation).toMatch(/Output token limit hit/i)
+    expect(truncatedRecorded).toEqual([])
+    expect(truncatedEvents.some((event) => event.type === 'continuation_injected')).toBe(false)
+
+    // Second output truncation at maxSteps preserves OutputTokenLimitError precedence over StepLimitError.
+    await expect(
+      runModelLoop({
+        provider: createFauxChatProvider({
+          responses: [
+            fauxResponse('Part 1', { finishReason: 'length' }),
+            fauxResponse('Part 2', { finishReason: 'length' })
+          ]
+        }),
+        messages: [{ role: 'user', parts: [{ type: 'text', text: 'Very long answer.' }] }],
+        thinkingEffort: 'none',
+        maxSteps: 2,
+        signal: new AbortController().signal
+      })
+    ).rejects.toBeInstanceOf(OutputTokenLimitError)
+
+    // Attempting to continue after the single wrap_up step throws StepLimitError with no extra prompt.
+    const wrapRecorded: Array<{ index: number; text: string }> = []
     const continueProvider = createFauxChatProvider({
       responses: [
         fauxResponse([fauxToolCall('Read', { path: 'a.ts' }, 'call-1')]),
@@ -1823,12 +1910,20 @@ describe('runModelLoop', () => {
         thinkingEffort: 'none',
         maxSteps: 1,
         signal: new AbortController().signal,
-        onStepLimit: onStepLimitOnce,
-        onAfterStep: (step) => (step.index === 2 ? { action: 'continue' } : undefined)
+        journal: {
+          recordModelStep: () => {},
+          recordToolExecutionStarted: () => {},
+          recordToolExecutionSettled: () => {},
+          recordContinuationPrompt: (entry) => wrapRecorded.push(entry)
+        },
+        onAfterStep: (step) =>
+          step.index === 1
+            ? { action: 'wrap_up', continuationPrompt: 'Wrap up now.' }
+            : { action: 'continue', continuationPrompt: 'Should not be recorded.' }
       })
     ).rejects.toBeInstanceOf(StepLimitError)
-    expect(onStepLimitOnce).toHaveBeenCalledTimes(1)
     expect(continueProvider.getState().callCount).toBe(2)
+    expect(wrapRecorded).toEqual([{ index: 1, text: 'Wrap up now.' }])
   })
 
   it('user returns disableTools in getSteering when stepping, then next step disables tools with toolChoice none', async () => {
@@ -1841,7 +1936,6 @@ describe('runModelLoop', () => {
     })
     let steerPending = true
     let applied = 0
-    const nextToolsAllowed: boolean[] = []
     const prepareToolsAllowed: boolean[] = []
 
     await runModelLoop({
@@ -1861,9 +1955,6 @@ describe('runModelLoop', () => {
           }
         }
       },
-      prepareNextStep: ({ toolsAllowed }) => {
-        nextToolsAllowed.push(toolsAllowed)
-      },
       prepareStep: (history, toolsAllowed) => {
         prepareToolsAllowed.push(toolsAllowed)
         return {
@@ -1875,7 +1966,6 @@ describe('runModelLoop', () => {
     })
 
     expect(applied).toBe(1)
-    expect(nextToolsAllowed).toEqual([false])
     expect(prepareToolsAllowed).toEqual([true, false])
     const secondReq = provider.getState().requests[1]
     expect(secondReq?.tools).toEqual([readTool])
@@ -1899,7 +1989,6 @@ describe('runModelLoop', () => {
       const events: AgentEvent[] = []
       const observedAfter: Array<Pick<AfterStepContext, 'elapsedMs' | 'pausedMs'>> = []
       const observedPrepare: Array<Pick<ModelLoopPrepareStepContext, 'elapsedMs' | 'pausedMs'>> = []
-      const observedNext: Array<Pick<NextStepContext, 'elapsedMs' | 'pausedMs'>> = []
 
       const registry: ToolExecutionPort = {
         executeBatch: async ({ calls, pauseTimer }) => {
@@ -1930,9 +2019,6 @@ describe('runModelLoop', () => {
           observedPrepare.push({ elapsedMs: context.elapsedMs, pausedMs: context.pausedMs })
           return { messages: [...history] }
         },
-        prepareNextStep: ({ elapsedMs, pausedMs }) => {
-          observedNext.push({ elapsedMs, pausedMs })
-        },
         onAfterStep: (_step, { elapsedMs, pausedMs }) => {
           observedAfter.push({ elapsedMs, pausedMs })
         }
@@ -1950,7 +2036,6 @@ describe('runModelLoop', () => {
         { elapsedMs: 50, pausedMs: 500 },
         { elapsedMs: 50, pausedMs: 500 }
       ])
-      expect(observedNext).toEqual([{ elapsedMs: 50, pausedMs: 500 }])
       expect(observedPrepare).toEqual([
         { elapsedMs: 0, pausedMs: 0 },
         { elapsedMs: 50, pausedMs: 500 }
@@ -2082,6 +2167,39 @@ describe('runModelLoop', () => {
     ])
     const deltaWithNested: ToolOutputDelta | undefined = updateEvents[0]?.delta
     expect(deltaWithNested?.nestedCall?.phase).toBe('end')
+  })
+
+  it('user disables failureGuard when tools fail repeatedly, then tools are not withdrawn', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        ...Array.from({ length: 6 }, (_, index) =>
+          fauxResponse([fauxToolCall('flaky', { n: 1 }, `f-${index}`)])
+        ),
+        fauxResponse('recovered')
+      ]
+    })
+    let calls = 0
+    const continuations: Array<{ step: number; text: string }> = []
+
+    const result = await runModelLoop({
+      provider,
+      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Try until done' }] }],
+      failureGuard: false,
+      registry: createToolPort((call) => {
+        calls += 1
+        return makeToolExecution(call, { output: 'temporary error', isError: true })
+      }),
+      onEvent: (event) => {
+        if (event.type === 'continuation_injected') {
+          continuations.push({ step: event.step, text: event.text })
+        }
+      }
+    })
+
+    expect(calls).toBe(6)
+    expect(result.text).toBe('recovered')
+    expect(result.toolTraces).toHaveLength(6)
+    expect(continuations).toEqual([])
   })
 })
 

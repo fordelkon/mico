@@ -48,34 +48,6 @@ interface ToolBatchRequest {
   readonly pauseTimer?: (reason: string) => () => void
 }
 
-interface AgentToolContext {
-  readonly toolCallId: string
-  readonly signal: AbortSignal
-  readonly onUpdate?: (delta: ToolOutputDelta) => void
-}
-
-interface AgentToolOutput<TDetails extends JsonValue = JsonValue> {
-  /** Text returned to the model as tool result content. */
-  readonly content: string
-  /** Structured metadata excluded from model context (available on traces/events). */
-  readonly details?: TDetails
-  readonly structuredContent?: JsonValue
-  readonly isError?: boolean
-  readonly errorKind?: ToolErrorKind
-}
-
-/** Ergonomic single-tool contract for direct `runAgent({ tools })` usage. */
-interface AgentTool<
-  TInput extends JsonObject = JsonObject,
-  TDetails extends JsonValue = JsonValue
-> {
-  readonly name: string
-  readonly description: string
-  readonly inputSchema: JsonObject
-  readonly concurrency?: 'parallel' | 'sequential'
-  execute(input: TInput, context: AgentToolContext): Promise<AgentToolOutput<TDetails>>
-}
-
 interface FailureGuardOptions {
   readonly warnAfter?: number
   readonly disableAfter?: number
@@ -84,7 +56,7 @@ interface FailureGuardOptions {
   readonly targetKey?: (toolName: string, input: JsonObject) => string | null
 }
 
-type AgentStopReason = 'completed' | 'aborted' | 'step_limit' | 'stopped_by_hook'
+type AgentStopReason = 'completed' | 'stopped_by_hook'
 
 interface AgentRunResult {
   readonly text: string
@@ -92,7 +64,6 @@ interface AgentRunResult {
   readonly steps: readonly AgentStep[]
   readonly toolTraces: readonly ToolExecutionTrace[]
   readonly usage: AggregatedUsage
-  readonly aborted: boolean
   readonly stopReason: AgentStopReason
 }
 
@@ -105,7 +76,6 @@ interface AgentStep {
   index: number
   assistant: ChatProviderAssistantMessage
   toolResults: ChatProviderToolResultPart[]
-  continuationPrompt?: string
 }
 
 interface ModelStepAccepted {
@@ -170,8 +140,49 @@ type AgentEvent =
       usage: AggregatedUsage
     }
 
+interface NormalizedProviderUsage {
+  readonly inputTokens?: number
+  readonly cachedInputTokens?: number
+  readonly cacheWriteTokens?: number
+  readonly outputTokens?: number
+  readonly reasoningTokens?: number
+  readonly totalTokens?: number
+}
+
 function validTokenCount(value: number | undefined): number | undefined {
   return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+function normalizeProviderUsage(
+  usage: ProviderUsage | undefined
+): NormalizedProviderUsage | undefined {
+  if (!usage) return undefined
+  const inputTokens = validTokenCount(usage.inputTokens)
+  const cachedInputTokens = validTokenCount(usage.cachedInputTokens)
+  const cacheWriteTokens = validTokenCount(usage.cacheWriteTokens)
+  const outputTokens = validTokenCount(usage.outputTokens)
+  const reasoningTokens = validTokenCount(usage.reasoningTokens)
+  const totalTokens = validTokenCount(usage.totalTokens)
+  if (
+    inputTokens === undefined &&
+    cachedInputTokens === undefined &&
+    cacheWriteTokens === undefined &&
+    outputTokens === undefined &&
+    reasoningTokens === undefined &&
+    totalTokens === undefined
+  ) {
+    return undefined
+  }
+  const normalized: {
+    -readonly [K in keyof NormalizedProviderUsage]: NormalizedProviderUsage[K]
+  } = {}
+  if (inputTokens !== undefined) normalized.inputTokens = inputTokens
+  if (cachedInputTokens !== undefined) normalized.cachedInputTokens = cachedInputTokens
+  if (cacheWriteTokens !== undefined) normalized.cacheWriteTokens = cacheWriteTokens
+  if (outputTokens !== undefined) normalized.outputTokens = outputTokens
+  if (reasoningTokens !== undefined) normalized.reasoningTokens = reasoningTokens
+  if (totalTokens !== undefined) normalized.totalTokens = totalTokens
+  return normalized
 }
 
 function emptyAggregatedUsage(): AggregatedUsage {
@@ -187,48 +198,31 @@ function emptyAggregatedUsage(): AggregatedUsage {
 }
 
 function addProviderUsage(acc: AggregatedUsage, usage: ProviderUsage | undefined): AggregatedUsage {
-  if (!usage) return { ...acc }
-  const inputTokens = validTokenCount(usage.inputTokens)
-  const cachedInputTokens = validTokenCount(usage.cachedInputTokens)
-  const cacheWriteTokens = validTokenCount(usage.cacheWriteTokens)
-  const outputTokens = validTokenCount(usage.outputTokens)
-  const reasoningTokens = validTokenCount(usage.reasoningTokens)
-  const totalTokens = validTokenCount(usage.totalTokens)
-  if (
-    inputTokens === undefined &&
-    cachedInputTokens === undefined &&
-    cacheWriteTokens === undefined &&
-    outputTokens === undefined &&
-    reasoningTokens === undefined &&
-    totalTokens === undefined
-  ) {
-    return { ...acc }
-  }
+  const normalized = normalizeProviderUsage(usage)
+  if (!normalized) return { ...acc }
   return {
-    inputTokens: acc.inputTokens + (inputTokens ?? 0),
-    cachedInputTokens: acc.cachedInputTokens + (cachedInputTokens ?? 0),
-    cacheWriteTokens: acc.cacheWriteTokens + (cacheWriteTokens ?? 0),
-    outputTokens: acc.outputTokens + (outputTokens ?? 0),
-    reasoningTokens: acc.reasoningTokens + (reasoningTokens ?? 0),
-    totalTokens: acc.totalTokens + (totalTokens ?? 0),
+    inputTokens: acc.inputTokens + (normalized.inputTokens ?? 0),
+    cachedInputTokens: acc.cachedInputTokens + (normalized.cachedInputTokens ?? 0),
+    cacheWriteTokens: acc.cacheWriteTokens + (normalized.cacheWriteTokens ?? 0),
+    outputTokens: acc.outputTokens + (normalized.outputTokens ?? 0),
+    reasoningTokens: acc.reasoningTokens + (normalized.reasoningTokens ?? 0),
+    totalTokens: acc.totalTokens + (normalized.totalTokens ?? 0),
     stepsWithUsage: acc.stepsWithUsage + 1
   }
 }
 
-export { addProviderUsage, emptyAggregatedUsage }
+export { addProviderUsage, emptyAggregatedUsage, normalizeProviderUsage }
 export type {
   AgentEvent,
   AgentRunResult,
   AgentStep,
   AgentStopReason,
   AgentStreamChunk,
-  AgentTool,
-  AgentToolContext,
-  AgentToolOutput,
   AggregatedUsage,
   ExecutionJournal,
   FailureGuardOptions,
   ModelStepAccepted,
+  NormalizedProviderUsage,
   RetryEvent,
   ToolCall,
   ToolErrorKind,

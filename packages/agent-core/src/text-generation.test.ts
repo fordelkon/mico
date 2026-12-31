@@ -1,14 +1,18 @@
 import {
   type ChatProviderStreamInput,
+  ProviderError,
   type ProviderStreamPart,
   type ProviderUsage,
   providerFinish
 } from '@mico/ai-providers'
+import { createFauxChatProvider, fauxError, fauxResponse } from '@mico/ai-providers/testing'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createTelemetryCollector,
+  generateText,
   TextGeneration,
   TextGenerationRejected,
+  type RetryEvent,
   type TelemetrySpanStart
 } from './index'
 import { deferred, providerOf } from './test-helpers'
@@ -491,5 +495,24 @@ describe('TextGeneration', () => {
       false,
       undefined
     ])
+  })
+
+  it('user enables retries when generateText hits a transient transport error, then ModelStepRetry recovers', async () => {
+    const provider = createFauxChatProvider({
+      responses: [fauxError(new ProviderError('transport')), fauxResponse('Recovered title')]
+    })
+    const onRetry = vi.fn<(event: RetryEvent) => void>()
+
+    const text = await generateText({
+      provider,
+      request: { messages: [{ role: 'user', parts: [{ type: 'text', text: 'Title?' }] }] },
+      maxOutputChars: 100,
+      maxAttempts: 2,
+      retryDelayMs: 0,
+      onRetry
+    })
+
+    expect(text).toBe('Recovered title')
+    expect(onRetry).toHaveBeenCalledTimes(1)
   })
 })

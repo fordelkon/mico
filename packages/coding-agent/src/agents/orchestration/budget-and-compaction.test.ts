@@ -950,4 +950,39 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     expect(immediate.runs[0].state).toBe('failed')
     expect(immediate.runs[0].error).toBe('The subagent returned an empty response.')
   })
+
+  it('user requests JSON output when malformed reply hits maxSteps, then repair prompt is injected exactly once', async () => {
+    const cwd = await createTemporaryWorkspace('mico-json-repair-maxsteps-')
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('not valid json'), fauxResponse('{"ok":true}')]
+    })
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'json-repair-maxsteps',
+      parentRegistry: buildRegistry(cwd).registry,
+      provider
+    })
+
+    const { runs } = await coordinator.spawn({
+      role: 'explorer',
+      task: 'Return JSON status.',
+      outputFormat: 'json',
+      maxSteps: 1
+    })
+
+    expect(runs[0]).toMatchObject({
+      state: 'completed',
+      structuredOutput: { ok: true }
+    })
+    const { requests } = provider.getState()
+    expect(requests).toHaveLength(2)
+    expect(requests[1].toolChoice).toBe('none')
+    const repairPrompts = requests[1].messages.filter(
+      (message) =>
+        message.role === 'user' &&
+        message.parts.some(
+          (part) => part.type === 'text' && part.text.includes('failed JSON validation')
+        )
+    )
+    expect(repairPrompts).toHaveLength(1)
+  })
 })

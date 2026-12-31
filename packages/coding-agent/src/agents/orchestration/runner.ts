@@ -190,8 +190,8 @@ function peerEvidenceMessage(finding: WorkerFinding): ChatProviderMessage {
  * Unified `SubagentRunner` built directly on `@mico/agent-core` `runModelLoop`:
  * - Streams `output_delta`, `event`, and `run_snapshot` to `SubagentEventSink` + `SubagentRunStorePort`.
  * - Projects remaining allowances in `prepareStep`. At 100% or `StopAgent({ mode: 'wrap_up' })`
- *   the worker gets one tool-free report via `onStepLimit`, steering or `onAfterStep`.
- * - Performs independent mid-run subagent auto-compaction inside `prepareNextStep` (>85% tokens, >=3 steps).
+ *   the worker gets one tool-free report via steering or `onAfterStep` (`action: 'wrap_up'`).
+ * - Performs independent mid-run subagent auto-compaction inside `prepareStep` (>85% tokens, >=3 steps).
  * - Supports mid-run steering via `getSteering`, 1-shot JSON / `outputSchema` repair turn and
  *   Premise Verdicts follow-up inside `onAfterStep`, transient retries (`maxAttempts: 2`), and
  *   `stepStallTimeoutMs`.
@@ -229,7 +229,6 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   let rawReport = ''
   let pendingBaseReportForVerdicts: string | undefined
   let jsonRepairUsed = false
-  let jsonRepairPendingPrompt: string | undefined
   let premiseRepairUsed = false
   let firstStepNotified = false
   let lastThinkingStep = 0
@@ -604,69 +603,51 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           }
         }
       },
-      async prepareNextStep(context) {
-        activeLoopElapsedMs = context.elapsedMs ?? activeLoopElapsedMs
-        if (input.budgetGuard.hasStartedWrapUp()) return undefined
-
-        // Independent mid-run subagent auto-compaction (>85% of maxInputTokens & remainingSteps >= 3).
-        const compaction = await maybeCompactSubagentHistory({
-          history: context.history,
-          tools: activeDefinitions,
-          maxInputTokens: Math.max(1_024, effectiveInputBudget - input.forkPrefixTokens),
-          remainingSteps: context.remainingSteps ?? Infinity,
-          provider: input.provider,
-          textGeneration,
-          signal: loopSignal,
-          thresholdRatio: input.budget.compactionThresholdRatio,
-          minRemainingSteps: input.budget.compactionMinRemainingSteps,
-          consecutiveFailures: consecutiveCompactionFailures,
-          telemetry: input.telemetry,
-          onStart: () => {
-            persistEvent('progress', {
-              message: 'Compacting context',
-              payload: { phase: 'compacting', step: context.step }
-            })
-          }
-        })
-        if (compaction.compacted) {
-          compactionsPerformed += 1
-          consecutiveCompactionFailures = 0
-          persistEvent('progress', {
-            message: `Compacted subagent history from ${compaction.tokensBefore} to ${compaction.tokensAfter} estimated tokens.`,
-            payload: {
-              compacted: true,
-              tokensBefore: compaction.tokensBefore,
-              tokensAfter: compaction.tokensAfter
+      async prepareStep(history, toolsAllowed, context) {
+        activeLoopElapsedMs = context.elapsedMs
+        if (context.lastStep !== undefined && !input.budgetGuard.hasStartedWrapUp()) {
+          // Independent mid-run subagent auto-compaction (>85% of maxInputTokens & remainingSteps >= 3).
+          const compaction = await maybeCompactSubagentHistory({
+            history,
+            tools: activeDefinitions,
+            maxInputTokens: Math.max(1_024, effectiveInputBudget - input.forkPrefixTokens),
+            remainingSteps: context.remainingSteps ?? Infinity,
+            provider: input.provider,
+            textGeneration,
+            signal: loopSignal,
+            thresholdRatio: input.budget.compactionThresholdRatio,
+            minRemainingSteps: input.budget.compactionMinRemainingSteps,
+            consecutiveFailures: consecutiveCompactionFailures,
+            telemetry: input.telemetry,
+            onStart: () => {
+              persistEvent('progress', {
+                message: 'Compacting context',
+                payload: { phase: 'compacting', step: context.step }
+              })
             }
           })
-          latestHistory = [...compaction.messages]
-          return latestHistory
+          loopSignal.throwIfAborted()
+          if (compaction.compacted) {
+            compactionsPerformed += 1
+            consecutiveCompactionFailures = 0
+            persistEvent('progress', {
+              message: `Compacted subagent history from ${compaction.tokensBefore} to ${compaction.tokensAfter} estimated tokens.`,
+              payload: {
+                compacted: true,
+                tokensBefore: compaction.tokensBefore,
+                tokensAfter: compaction.tokensAfter
+              }
+            })
+            latestHistory = [...compaction.messages]
+            return {
+              ...buildPreparedStep(latestHistory, toolsAllowed),
+              replaceHistory: latestHistory
+            }
+          }
+          if (compaction.failed) consecutiveCompactionFailures += 1
         }
-        if (compaction.failed) consecutiveCompactionFailures += 1
-        return undefined
-      },
-      prepareStep(history, toolsAllowed, context) {
-        activeLoopElapsedMs = context.elapsedMs ?? activeLoopElapsedMs
         latestHistory = [...history]
         return buildPreparedStep(history, toolsAllowed)
-      },
-      onStepLimit(context) {
-        activeLoopElapsedMs = context.elapsedMs
-        if (jsonRepairPendingPrompt !== undefined) {
-          const repairPrompt = jsonRepairPendingPrompt
-          jsonRepairPendingPrompt = undefined
-          return { action: 'wrap_up', prompt: repairPrompt }
-        }
-        if (!input.budgetGuard.hasStartedWrapUp()) {
-          const reason: WrapUpTriggerReason = input.budgetGuard.hasRequestedExternalWrapUp()
-            ? 'stop_wrap_up'
-            : input.budgetGuard.hasReachedTimeLimit()
-              ? 'time_limit'
-              : 'step_limit'
-          const prompt = transitionToWrapUp(reason)
-          return { action: 'wrap_up', prompt }
-        }
-        return { action: 'throw' }
       },
       onEvent(event: AgentEvent) {
         if (event.type === 'step_start' && projectedFindingIds.length) {
@@ -846,7 +827,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         }
       },
       async onAfterStep(step, context, pauseTimer) {
-        activeLoopElapsedMs = context.elapsedMs ?? activeLoopElapsedMs
+        activeLoopElapsedMs = context.elapsedMs
         // step_end has paired the assistant call with its results. Persist both before another request.
         await pushProgress(currentState, { checkpoint: step.toolResults.length > 0 })
 
@@ -856,18 +837,23 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
           return { action: 'stop' }
         }
 
-        // If the step ran tools and a non-step budget ceiling or StopAgent wrap_up fired
-        // before maxSteps, immediately trigger the 1-shot toolChoice:'none' synthesis step.
+        // If the step ran tools and either maxSteps or a non-step budget ceiling / StopAgent wrap_up
+        // fired, immediately trigger the 1-shot toolChoice:'none' synthesis step.
         const remainingSteps = context.remainingSteps ?? Infinity
-        if (step.toolResults.length > 0 && remainingSteps > 0) {
+        if (step.toolResults.length > 0) {
+          if (remainingSteps === 0) {
+            const reason: WrapUpTriggerReason = input.budgetGuard.hasRequestedExternalWrapUp()
+              ? 'stop_wrap_up'
+              : input.budgetGuard.hasReachedTimeLimit()
+                ? 'time_limit'
+                : 'step_limit'
+            const prompt = transitionToWrapUp(reason)
+            return { action: 'wrap_up', continuationPrompt: prompt }
+          }
           const forcedReason = input.budgetGuard.detectForcedWrapUpReason(activeLoopElapsedMs)
           if (forcedReason !== undefined) {
             const prompt = transitionToWrapUp(forcedReason)
-            return {
-              action: 'continue',
-              disableTools: true,
-              continuationPrompt: prompt
-            }
+            return { action: 'wrap_up', continuationPrompt: prompt }
           }
           // Checkpoint first. A reply wakes the normal steering path, so it enters
           // history only once even if it arrived while the checkpoint was saving.
@@ -900,14 +886,21 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
             const wrapReason: WrapUpTriggerReason = input.budgetGuard.hasRequestedExternalWrapUp()
               ? 'stop_wrap_up'
               : 'time_limit'
-            // Let getSteering consume accepted instructions and the tool-free wrap-up together.
-            // At the step limit, onStepLimit supplies the final prompt instead.
             if (input.steeringQueue.some((entry) => !entry.disableTools)) {
-              return { action: 'continue', disableTools: true }
+              const prompt = transitionToWrapUp(wrapReason)
+              return { action: 'wrap_up', continuationPrompt: prompt }
             }
             transitionToWrapUp(wrapReason)
             input.budgetGuard.markWrapUpCompleted()
             return { action: 'stop' }
+          }
+
+          if (context.pendingContinuation !== undefined) {
+            if (remainingSteps === 0) {
+              const prompt = transitionToWrapUp('step_limit')
+              return { action: 'wrap_up', continuationPrompt: prompt }
+            }
+            return undefined
           }
 
           const candidateReport = rawReport.trim()
@@ -929,14 +922,9 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
                   ? ` Include "premiseVerdicts" for: ${input.requiredMemoryPremises.map((item) => item.label).join(', ')}.`
                   : ''
               const repairPrompt = `Your previous response failed JSON validation (${validation.error}).${schemaNote}${premiseNote} Reformat ONLY your previous findings into strictly valid JSON with no markdown fences or surrounding prose. Do not call any tools.`
-              if (remainingSteps <= 0) {
-                jsonRepairPendingPrompt = repairPrompt
-              }
-              return {
-                action: 'continue',
-                disableTools: true,
-                continuationPrompt: repairPrompt
-              }
+              return remainingSteps <= 0
+                ? { action: 'wrap_up', continuationPrompt: repairPrompt }
+                : { action: 'continue', disableTools: true, continuationPrompt: repairPrompt }
             }
           }
 
@@ -959,12 +947,15 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
                 input.outputFormat === 'json'
                   ? `Your previous JSON report omitted required premiseVerdicts for: ${labels}. Return ONLY a valid JSON object {"premiseVerdicts": {...}} mapping each key to "confirmed", "contradicted (evidence)", or "not checked". Do not call any tools.`
                   : `Your previous report omitted required Premise Verdicts for: ${labels}. Reply ONLY with a "Premise Verdicts:" section classifying each item as "confirmed", "contradicted (evidence)", or "not checked". Do not call any tools.`
-              return {
-                action: 'continue',
-                disableTools: true,
-                continuationPrompt: verdictPrompt
-              }
+              return remainingSteps <= 0
+                ? { action: 'wrap_up', continuationPrompt: verdictPrompt }
+                : { action: 'continue', disableTools: true, continuationPrompt: verdictPrompt }
             }
+          }
+
+          if (remainingSteps === 0 && input.steeringQueue.length > 0) {
+            const prompt = transitionToWrapUp('step_limit')
+            return { action: 'wrap_up', continuationPrompt: prompt }
           }
         }
 

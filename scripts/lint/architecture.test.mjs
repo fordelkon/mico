@@ -423,7 +423,7 @@ describe('Process imports', () => {
     ['packages/agent-core/src/loop/assistant-stream.ts', "import '../text-generation'"],
     ['packages/agent-core/src/execution/telemetry.ts', "import '../loop/model-loop'"],
     ['packages/agent-core/src/execution/model-step-retry.ts', "import '../text-generation'"],
-    ['packages/agent-core/src/execution/contracts.ts', "export * from '../loop/tool-executor'"],
+    ['packages/agent-core/src/execution/contracts.ts', "export * from '../loop/tool-batch'"],
     ['packages/agent-core/src/text-generation.ts', "import './loop/model-loop'"],
     [
       'packages/ai-providers/src/adapters/openai.js',

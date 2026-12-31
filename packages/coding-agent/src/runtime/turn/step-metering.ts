@@ -1,4 +1,3 @@
-import type { ModelLoopPrepareStepContext } from '@mico/agent-core'
 import type {
   CacheRetention,
   ChatProviderMessage,
@@ -24,6 +23,7 @@ import type { ActiveContextFold } from '../../context/compression/snip-and-archi
 import type { SubagentForkContext } from '../../agents/orchestration/types'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import { collectFoldedCallIds, type Ring1PrefixBundle } from './ring-assembly'
+import type { TurnStepContext } from './turn-types'
 
 const SHORT_CACHE_TTL_MS = 5.5 * 60_000
 const LONG_CACHE_TTL_MS = 55 * 60_000
@@ -199,7 +199,7 @@ function applyVerifyNudge(
 interface ApplyRuntimeMeterInput {
   readonly prepared: PreparedProviderInput
   readonly history: readonly ChatProviderMessage[]
-  readonly stepContext: ModelLoopPrepareStepContext | undefined
+  readonly stepContext: TurnStepContext | undefined
   readonly runtimeMeterEnabled: boolean
   readonly suppressRuntimeMeter: boolean | undefined
   readonly maxDurationMs: number | undefined
@@ -292,7 +292,7 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): RuntimeMeterSte
 interface FinalizeStepMeteringInput {
   readonly prepared: PreparedProviderInput
   readonly history: readonly ChatProviderMessage[]
-  readonly stepContext: ModelLoopPrepareStepContext | undefined
+  readonly stepContext: TurnStepContext | undefined
   readonly sessionId: string | undefined
   readonly sessionState: SessionTurnState | undefined
   readonly localLastCacheHitRate: number | undefined

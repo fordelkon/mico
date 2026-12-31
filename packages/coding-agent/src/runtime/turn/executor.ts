@@ -1,4 +1,4 @@
-import type { ChatProvider, ChatProviderMessage } from '@mico/ai-providers'
+import type { ChatProvider, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import {
   type SteeringReceipt,
   type TurnStartRequest,
@@ -22,7 +22,6 @@ import {
 } from '../../context/context-estimator'
 import { getMessageText, toProviderCheckpointContext } from '../../context/provider-messages'
 import { createLazyExtensionRunner, type ExtensionRunner } from '../../extensions/runner'
-import { StepProjection } from '../../extensions/step-projection'
 import type { Extension, ExtensionErrorEvent } from '../../extensions/types'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
 import { resolveTransformedBoundary, type StepPrepareDiagnostics } from './context'
@@ -363,9 +362,6 @@ class TurnExecutor {
         if (turn.canPersist) action()
       }
 
-      const projection = new StepProjection(request.sessionId)
-      let transformedBoundary: number | undefined
-      let extensionPrefixMessages: ChatProviderMessage[] = []
       let midTurnCompacted = false
       let repairingResponse = false
       let lastPreparedEstimatedTokens: number | undefined
@@ -375,227 +371,6 @@ class TurnExecutor {
       const effectiveValidateResponse =
         hooks?.validateResponse ?? policy?.validateResponse ?? this.validateResponse
       const injectedContinuationPrompts = new Set<string>()
-      const prepareExtensionStep = async (
-        stepNumber: number,
-        history: readonly ChatProviderMessage[],
-        toolsAllowed: boolean
-      ): Promise<void> => {
-        if (!extensionRunner) {
-          extensionPrefixMessages = []
-          return
-        }
-        const messages = await projection.prepare(
-          extensionRunner,
-          stepNumber,
-          history,
-          toolsAllowed,
-          provider.isAdaptiveThinking?.()
-        )
-        transformedBoundary = resolveTransformedBoundary(history, context.boundary, messages)
-        extensionPrefixMessages = extractExtensionPrefixMessages(history, messages)
-      }
-      await prepareExtensionStep(1, context.history, true)
-      turn.controller.signal.throwIfAborted()
-
-      const journal: NonNullable<ModelLoopInput['journal']> = {
-        recordModelStep: (step) =>
-          persist(() => {
-            handle.recordModelStep(step)
-            context.acknowledgeBackgroundNotices()
-          }),
-        recordToolExecutionStarted: (execution) => {
-          turn.controller.signal.throwIfAborted()
-          if (!turn.canPersist) throw new Error('Tool execution cannot start after shutdown.')
-          handle.recordToolExecutionStarted(execution)
-        },
-        recordToolExecutionSettled: (execution) =>
-          persist(() => {
-            handle.recordToolExecutionSettled(execution)
-            if (execution.result.toolName === 'WaitAgents' && !execution.result.isError) {
-              context.acknowledgeWaitedSubagents(execution.trace.details)
-            }
-          })
-      }
-      if (handle.recordContinuationPrompt) {
-        const recordContinuationPrompt = handle.recordContinuationPrompt
-        journal.recordContinuationPrompt = (step) => persist(() => recordContinuationPrompt(step))
-      }
-
-      const loopInput: ModelLoopInput = {
-        provider,
-        messages: context.history,
-        registry: context.registry,
-        getSteering: () => {
-          const journal = handle.steering
-          if (!journal || !turn.pending.size) return undefined
-          const batch = [...turn.pending.values()]
-          return {
-            texts: batch.map((item) => item.text),
-            apply: () => {
-              journal.apply(batch.map((item) => item.id))
-              for (const item of batch) turn.pending.delete(item.id)
-              turn.onSteeringChange?.(turn.pending.size > 0)
-              for (const item of batch) {
-                turn.assembler.recordSteering(item.id)
-                emit({
-                  type: 'steering',
-                  requestId: request.requestId,
-                  receipt: { ...item, status: 'applied' }
-                })
-              }
-            }
-          }
-        },
-        prepareStep: (history, toolsAllowed, stepContext) => {
-          // The loop already excludes overlapping approval waits from elapsedMs.
-          if (policy?.maxDurationMs && (stepContext.elapsedMs ?? 0) >= policy.maxDurationMs) {
-            throw new StepLimitError(
-              'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.'
-            )
-          }
-          const { messages, thinkingEffort } = projection.take(history)
-          const stepBoundary = transformedBoundary
-          transformedBoundary = undefined
-          const originalHistorySet = extensionRunner ? new Set(history) : undefined
-          const extensionInjectedMessages =
-            originalHistorySet && messages !== history
-              ? new Set(messages.filter((msg) => !originalHistorySet.has(msg)))
-              : undefined
-          const resolvedThinkingEffort = thinkingEffort ?? effectiveThinkingEffort
-          const activeExtensions = extensionRunner?.extensionNames
-          const diagnostics: StepPrepareDiagnostics = {
-            thinkingEffortOriginal: effectiveThinkingEffort,
-            thinkingEffortOverrideReason:
-              thinkingEffort !== undefined && thinkingEffort !== effectiveThinkingEffort
-                ? activeExtensions?.includes('reasoning-sandwich')
-                  ? `Overridden by reasoning-sandwich extension (${effectiveThinkingEffort} -> ${thinkingEffort})`
-                  : `Overridden by beforeModelStep extension hook (${effectiveThinkingEffort} -> ${thinkingEffort})`
-                : undefined,
-            activeExtensions: activeExtensions?.length ? activeExtensions : undefined,
-            extensionInjectedMessages:
-              extensionInjectedMessages && extensionInjectedMessages.size > 0
-                ? extensionInjectedMessages
-                : undefined,
-            extensionPrefixMessages:
-              extensionPrefixMessages.length > 0 ? extensionPrefixMessages : undefined,
-            continuationPromptTexts:
-              injectedContinuationPrompts.size > 0 ? injectedContinuationPrompts : undefined,
-            suppressRuntimeMeter: repairingResponse
-          }
-          const prepared = context.prepareStep(
-            messages,
-            resolvedThinkingEffort,
-            toolsAllowed,
-            stepBoundary,
-            stepContext,
-            diagnostics
-          )
-          const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
-          lastPreparedEstimatedTokens = estimatedInputTokens
-          lastPreparedApplicationBudget = applicationInputBudgetTokens
-          lastPreparedHistoryLength = history.length
-          lastPreparedToolsAllowed = toolsAllowed
-          if (
-            applicationInputBudgetTokens &&
-            estimatedInputTokens >= Math.floor(applicationInputBudgetTokens * 0.85)
-          ) {
-            context.enableMidTurnSnip()
-          }
-          const budgetExceeded = Boolean(
-            applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens
-          )
-          if (!turn.controller.signal.aborted && !turn.terminal) {
-            const measurement = {
-              ...prepared.measurement,
-              modelEntryId: handle.profile.modelEntryId
-            }
-            if (contextWindow !== undefined) measurement.contextWindow = contextWindow
-            const outputLimit = prepared.request.maxTokens ?? maxTokens
-            if (outputLimit !== undefined) measurement.maxTokens = outputLimit
-            if (prepared.projection && handle.recordContextProjection) {
-              const stepNumber = stepContext?.step ?? prepared.projection.stepIndex
-              const snapshot = budgetExceeded
-                ? {
-                    ...prepared.projection,
-                    measurement,
-                    pipeline: {
-                      ...prepared.projection.pipeline,
-                      budgetExceeded: true
-                    }
-                  }
-                : {
-                    ...prepared.projection,
-                    measurement
-                  }
-              persist(() => {
-                try {
-                  handle.recordContextProjection?.(stepNumber, snapshot)
-                } catch {
-                  // Best-effort diagnostic persistence never disrupts model execution.
-                }
-              })
-            }
-            if (!budgetExceeded) {
-              emit({
-                type: 'context-measurement',
-                requestId: request.requestId,
-                measurement
-              })
-            }
-          }
-          if (budgetExceeded) {
-            throw new StepBudgetExceeded(
-              `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
-            )
-          }
-          return prepared.request
-        },
-        maxAttempts: policy?.maxAttempts ?? this.maxAttempts,
-        retryDelayMs: policy?.retryDelayMs ?? this.retryDelayMs,
-        stepStallTimeoutMs: policy?.stepStallTimeoutMs ?? this.stepStallTimeoutMs,
-        onEvent: (event) => {
-          if (event.type === 'retry') {
-            emit({
-              type: 'retry',
-              requestId: request.requestId,
-              attempt: event.attempt,
-              maxAttempts: event.maxAttempts,
-              retryDelayMs: event.retryDelayMs
-            })
-          } else if (event.type === 'tool_execution_end') {
-            turn.assembler.recordTrace(event.execution.trace)
-          } else if (event.type === 'step_end') {
-            turn.recordStep()
-          }
-          if (this.onAgentEvent) {
-            try {
-              this.onAgentEvent(request.sessionId, request.requestId, event)
-            } catch {
-              // Observer errors must never disrupt turn execution.
-            }
-          }
-          if (hooks?.onAgentEvent) {
-            try {
-              hooks.onAgentEvent(event)
-            } catch {
-              // Observer errors must never disrupt turn execution.
-            }
-          }
-        },
-        thinkingEffort: effectiveThinkingEffort,
-        signal: turn.controller.signal,
-        emit: (chunk) => {
-          if (turn.controller.signal.aborted) return
-          const visibleChunk = turn.assembler.observeChunk(chunk)
-          if (visibleChunk)
-            emit({ type: 'chunk', requestId: request.requestId, chunk: visibleChunk })
-        },
-        journal
-      }
-      if (telemetry !== undefined) loopInput.telemetry = telemetry
-      if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
-      if (policy?.maxSteps !== undefined)
-        loopInput.maxSteps = Math.min(this.maxSteps ?? policy.maxSteps, policy.maxSteps)
       const tryMidTurnCompaction = async (
         history: readonly ChatProviderMessage[],
         toolsAllowed: boolean,
@@ -701,14 +476,238 @@ class TurnExecutor {
         })
         return [toProviderCheckpointContext(outcome.summary), ...toKeep]
       }
-      loopInput.prepareNextStep = async ({ step, history, toolsAllowed }) => {
-        const compacted = await tryMidTurnCompaction(history, toolsAllowed, undefined)
-        const nextHistory = compacted ?? history
-        if (extensionRunner) {
-          await prepareExtensionStep(step, nextHistory, toolsAllowed)
-        }
-        return compacted
+
+      const journal: NonNullable<ModelLoopInput['journal']> = {
+        recordModelStep: (step) =>
+          persist(() => {
+            handle.recordModelStep(step)
+            context.acknowledgeBackgroundNotices()
+          }),
+        recordToolExecutionStarted: (execution) => {
+          turn.controller.signal.throwIfAborted()
+          if (!turn.canPersist) throw new Error('Tool execution cannot start after shutdown.')
+          handle.recordToolExecutionStarted(execution)
+        },
+        recordToolExecutionSettled: (execution) =>
+          persist(() => {
+            handle.recordToolExecutionSettled(execution)
+            if (execution.result.toolName === 'WaitAgents' && !execution.result.isError) {
+              context.acknowledgeWaitedSubagents(execution.trace.details)
+            }
+          })
       }
+      if (handle.recordContinuationPrompt) {
+        const recordContinuationPrompt = handle.recordContinuationPrompt
+        journal.recordContinuationPrompt = (step) => persist(() => recordContinuationPrompt(step))
+      }
+
+      const loopInput: ModelLoopInput = {
+        provider,
+        messages: context.history,
+        registry: context.registry,
+        getSteering: () => {
+          const journal = handle.steering
+          if (!journal || !turn.pending.size) return undefined
+          const batch = [...turn.pending.values()]
+          return {
+            texts: batch.map((item) => item.text),
+            apply: () => {
+              journal.apply(batch.map((item) => item.id))
+              for (const item of batch) turn.pending.delete(item.id)
+              turn.onSteeringChange?.(turn.pending.size > 0)
+              for (const item of batch) {
+                turn.assembler.recordSteering(item.id)
+                emit({
+                  type: 'steering',
+                  requestId: request.requestId,
+                  receipt: { ...item, status: 'applied' }
+                })
+              }
+            }
+          }
+        },
+        prepareStep: async (history, toolsAllowed, stepContext) => {
+          // The loop already excludes overlapping approval waits from elapsedMs.
+          if (policy?.maxDurationMs && stepContext.elapsedMs >= policy.maxDurationMs) {
+            throw new StepLimitError(
+              'The turn reached its time limit. Review progress before continuing, or adjust the limit in Agents.'
+            )
+          }
+          const compacted =
+            stepContext.lastStep !== undefined
+              ? await tryMidTurnCompaction(history, toolsAllowed, undefined)
+              : undefined
+          turn.controller.signal.throwIfAborted()
+          const currentHistory = compacted ?? history
+
+          let messages: readonly ChatProviderMessage[] = currentHistory
+          let thinkingEffort: ThinkingSelection | undefined
+          let stepBoundary: number | undefined
+          let extensionPrefixMessages: ChatProviderMessage[] = []
+          if (extensionRunner) {
+            const transformed = await extensionRunner.runTransformContext(
+              currentHistory,
+              request.sessionId
+            )
+            turn.controller.signal.throwIfAborted()
+            const beforeEvent: Parameters<ExtensionRunner['runBeforeModelStep']>[0] = {
+              sessionId: request.sessionId,
+              step: stepContext.step,
+              messages: transformed,
+              toolsAllowed
+            }
+            const adaptiveThinking = provider.isAdaptiveThinking?.()
+            if (adaptiveThinking !== undefined) beforeEvent.adaptiveThinking = adaptiveThinking
+            const outcome = await extensionRunner.runBeforeModelStep(beforeEvent)
+            turn.controller.signal.throwIfAborted()
+            messages = outcome.messages
+            thinkingEffort = outcome.thinkingEffort
+            stepBoundary = resolveTransformedBoundary(currentHistory, context.boundary, messages)
+            extensionPrefixMessages = extractExtensionPrefixMessages(currentHistory, messages)
+          }
+
+          const originalHistorySet = extensionRunner ? new Set(currentHistory) : undefined
+          const extensionInjectedMessages =
+            originalHistorySet && messages !== currentHistory
+              ? new Set(messages.filter((msg) => !originalHistorySet.has(msg)))
+              : undefined
+          const resolvedThinkingEffort = thinkingEffort ?? effectiveThinkingEffort
+          const activeExtensions = extensionRunner?.extensionNames
+          const diagnostics: StepPrepareDiagnostics = {
+            thinkingEffortOriginal: effectiveThinkingEffort,
+            thinkingEffortOverrideReason:
+              thinkingEffort !== undefined && thinkingEffort !== effectiveThinkingEffort
+                ? activeExtensions?.includes('reasoning-sandwich')
+                  ? `Overridden by reasoning-sandwich extension (${effectiveThinkingEffort} -> ${thinkingEffort})`
+                  : `Overridden by beforeModelStep extension hook (${effectiveThinkingEffort} -> ${thinkingEffort})`
+                : undefined,
+            activeExtensions: activeExtensions?.length ? activeExtensions : undefined,
+            extensionInjectedMessages:
+              extensionInjectedMessages && extensionInjectedMessages.size > 0
+                ? extensionInjectedMessages
+                : undefined,
+            extensionPrefixMessages:
+              extensionPrefixMessages.length > 0 ? extensionPrefixMessages : undefined,
+            continuationPromptTexts:
+              injectedContinuationPrompts.size > 0 ? injectedContinuationPrompts : undefined,
+            suppressRuntimeMeter: repairingResponse
+          }
+          const prepared = context.prepareStep(
+            messages,
+            resolvedThinkingEffort,
+            toolsAllowed,
+            stepBoundary,
+            stepContext,
+            diagnostics
+          )
+          const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
+          lastPreparedEstimatedTokens = estimatedInputTokens
+          lastPreparedApplicationBudget = applicationInputBudgetTokens
+          lastPreparedHistoryLength = currentHistory.length
+          lastPreparedToolsAllowed = toolsAllowed
+          if (
+            applicationInputBudgetTokens &&
+            estimatedInputTokens >= Math.floor(applicationInputBudgetTokens * 0.85)
+          ) {
+            context.enableMidTurnSnip()
+          }
+          const budgetExceeded = Boolean(
+            applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens
+          )
+          if (!turn.controller.signal.aborted && !turn.terminal) {
+            const measurement = {
+              ...prepared.measurement,
+              modelEntryId: handle.profile.modelEntryId
+            }
+            if (contextWindow !== undefined) measurement.contextWindow = contextWindow
+            const outputLimit = prepared.request.maxTokens ?? maxTokens
+            if (outputLimit !== undefined) measurement.maxTokens = outputLimit
+            if (prepared.projection && handle.recordContextProjection) {
+              const stepNumber = stepContext?.step ?? prepared.projection.stepIndex
+              const snapshot = budgetExceeded
+                ? {
+                    ...prepared.projection,
+                    measurement,
+                    pipeline: {
+                      ...prepared.projection.pipeline,
+                      budgetExceeded: true
+                    }
+                  }
+                : {
+                    ...prepared.projection,
+                    measurement
+                  }
+              persist(() => {
+                try {
+                  handle.recordContextProjection?.(stepNumber, snapshot)
+                } catch {
+                  // Best-effort diagnostic persistence never disrupts model execution.
+                }
+              })
+            }
+            if (!budgetExceeded) {
+              emit({
+                type: 'context-measurement',
+                requestId: request.requestId,
+                measurement
+              })
+            }
+          }
+          if (budgetExceeded) {
+            throw new StepBudgetExceeded(
+              `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
+            )
+          }
+          return compacted ? { ...prepared.request, replaceHistory: compacted } : prepared.request
+        },
+        maxAttempts: policy?.maxAttempts ?? this.maxAttempts,
+        retryDelayMs: policy?.retryDelayMs ?? this.retryDelayMs,
+        stepStallTimeoutMs: policy?.stepStallTimeoutMs ?? this.stepStallTimeoutMs,
+        onEvent: (event) => {
+          if (event.type === 'retry') {
+            emit({
+              type: 'retry',
+              requestId: request.requestId,
+              attempt: event.attempt,
+              maxAttempts: event.maxAttempts,
+              retryDelayMs: event.retryDelayMs
+            })
+          } else if (event.type === 'tool_execution_end') {
+            turn.assembler.recordTrace(event.execution.trace)
+          } else if (event.type === 'continuation_injected') {
+            injectedContinuationPrompts.add(event.text)
+          } else if (event.type === 'step_end') {
+            turn.recordStep()
+          }
+          if (this.onAgentEvent) {
+            try {
+              this.onAgentEvent(request.sessionId, request.requestId, event)
+            } catch {
+              // Observer errors must never disrupt turn execution.
+            }
+          }
+          if (hooks?.onAgentEvent) {
+            try {
+              hooks.onAgentEvent(event)
+            } catch {
+              // Observer errors must never disrupt turn execution.
+            }
+          }
+        },
+        thinkingEffort: effectiveThinkingEffort,
+        signal: turn.controller.signal,
+        emit: (chunk) => {
+          if (turn.controller.signal.aborted) return
+          const visibleChunk = turn.assembler.observeChunk(chunk)
+          if (visibleChunk)
+            emit({ type: 'chunk', requestId: request.requestId, chunk: visibleChunk })
+        },
+        journal
+      }
+      if (telemetry !== undefined) loopInput.telemetry = telemetry
+      if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
+      if (policy?.maxSteps !== undefined)
+        loopInput.maxSteps = Math.min(this.maxSteps ?? policy.maxSteps, policy.maxSteps)
       // Register onAfterStep unconditionally so cache hit rate and reported input watermarks
       // always update SessionTurnState even when no extensions are attached.
       loopInput.onAfterStep = async (step, afterContext) => {
@@ -720,31 +719,28 @@ class TurnExecutor {
             step,
             history: afterContext.history,
             cwd: handle.cwd,
-            signal: turn.controller.signal
+            signal: turn.controller.signal,
+            elapsedMs: afterContext.elapsedMs
           }
           if (afterContext.usage !== undefined) event.usage = afterContext.usage
           if (afterContext.maxSteps !== undefined) event.maxSteps = afterContext.maxSteps
           if (afterContext.remainingSteps !== undefined) {
             event.remainingSteps = afterContext.remainingSteps
           }
-          if (afterContext.elapsedMs !== undefined) event.elapsedMs = afterContext.elapsedMs
           afterDecision = await extensionRunner.runAfterModelStep(event)
-          if (afterDecision?.action === 'continue' && afterDecision.continuationPrompt?.trim()) {
-            injectedContinuationPrompts.add(afterDecision.continuationPrompt.trim())
-          }
         }
         // Keep this turn open for its workers. Only new evidence warrants another
         // model request. User steering and cancellation interrupt the same wait.
         if (
           !afterDecision &&
           !repairingResponse &&
-          !step.continuationPrompt &&
+          !afterContext.pendingContinuation &&
           !step.toolResults.length &&
           !turn.pending.size &&
           afterContext.remainingSteps !== 0
         ) {
           const remaining = policy?.maxDurationMs
-            ? Math.max(0, policy.maxDurationMs - (afterContext.elapsedMs ?? 0))
+            ? Math.max(0, policy.maxDurationMs - afterContext.elapsedMs)
             : undefined
           if (await context.awaitBackgroundNotices(remaining)) {
             turn.assembler.continueAfterWorkerUpdate()
@@ -754,7 +750,7 @@ class TurnExecutor {
         if (!effectiveValidateResponse || step.toolResults.length > 0) {
           return afterDecision
         }
-        if (step.continuationPrompt || afterDecision?.action === 'continue') {
+        if (afterContext.pendingContinuation || afterDecision?.action === 'continue') {
           if (repairingResponse) {
             throw new ResponseValidationError(
               'The response format repair did not finish in one step.'
@@ -787,7 +783,6 @@ class TurnExecutor {
         const repairPrompt = detail
           ? `Reformat the previous reply to match the requested response format exactly. Issue: ${detail}. Preserve the observed outcome. Do not call tools or add commentary.`
           : 'Reformat the previous reply to match the requested response format exactly. Preserve the observed outcome. Do not call tools or add commentary.'
-        injectedContinuationPrompts.add(repairPrompt)
         return {
           action: 'continue',
           disableTools: true,

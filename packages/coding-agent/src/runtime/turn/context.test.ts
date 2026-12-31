@@ -749,7 +749,6 @@ describe('Turn context skill admission', () => {
     // Below 60% step cap and below 70% budget: no runtime meter.
     const step1 = prepared.prepareStep(prepared.history, 'none', true, undefined, {
       step: 1,
-      toolsAllowed: true,
       maxSteps: 10
     })
     expect(JSON.stringify(step1.request.messages)).not.toContain('[Runtime meter:')
@@ -796,7 +795,6 @@ describe('Turn context skill admission', () => {
     // Step 6/10 (60%): transient runtime meter appears at tail with cache % and unverified edit count.
     const step6 = prepared.prepareStep(historyStep6, 'none', true, undefined, {
       step: 6,
-      toolsAllowed: true,
       maxSteps: 10
     })
     expect(historyStep6).toEqual(historySnapshotBefore)
@@ -845,7 +843,6 @@ describe('Turn context skill admission', () => {
     ]
     const step7 = prepared.prepareStep(historyStep7, 'none', true, undefined, {
       step: 7,
-      toolsAllowed: true,
       maxSteps: 10
     })
     const meterMessages = step7.request.messages.filter(
@@ -1279,7 +1276,6 @@ describe('Turn context skill admission', () => {
     // Trigger runtime meter on parent step to prove fork context excludes transient meter noise.
     const parentStep = prepared.prepareStep(prepared.history, 'none', true, undefined, {
       step: 8,
-      toolsAllowed: true,
       maxSteps: 10
     })
     expect(JSON.stringify(parentStep.request.messages.at(-1))).toContain('[Runtime meter:')
