@@ -655,6 +655,10 @@
       "code": "prepareStep / FoldContext / runAfterModelStep",
       "sources": [
         "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts",
+        "packages/coding-agent/src/runtime/turn/step-gate.ts",
+        "packages/coding-agent/src/runtime/turn/extension-step.ts",
+        "packages/coding-agent/src/runtime/turn/response-validation.ts",
         "packages/coding-agent/src/runtime/turn/step-preparer.ts",
         "packages/coding-agent/src/runtime/compaction/automatic.ts",
         "packages/coding-agent/src/context/compression/snip-and-archive.ts",

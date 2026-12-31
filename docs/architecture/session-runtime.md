@@ -161,7 +161,7 @@ The [context estimator](../../packages/coding-agent/src/context/context-estimato
 
 **During a turn**, [request projection](../../packages/coding-agent/src/context/provider-input.ts) shortens a copy of the history. [Compression](../../packages/coding-agent/src/context/compression/) bounds individual observations, reduces repeated or superseded reads and can replace settled write arguments with a reference. [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) can summarize a completed exploration span. The journal retains the original execution facts.
 
-**Between steps**, the [executor](../../packages/coding-agent/src/runtime/turn/executor.ts) can try mid-turn compaction once if enabled, tool history is present, no outcomes are unresolved and the estimated request exceeds its budget. It preserves trailing steering text. If required input still cannot fit, dispatch stops. Inspect completed actions, then compact or narrow the next request. See [context and memory](context-and-memory.md#observations-crushing-and-folding).
+**Between steps**, the [mid-turn compaction controller](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts) can try mid-turn compaction once if enabled, tool history is present, no outcomes are unresolved and the estimated request exceeds its budget. It preserves trailing steering text. If required input still cannot fit, dispatch stops. Inspect completed actions, then compact or narrow the next request. See [context and memory](context-and-memory.md#observations-crushing-and-folding).
 
 ### Recover the exact observation
 

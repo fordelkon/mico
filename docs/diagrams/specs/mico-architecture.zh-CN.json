@@ -448,8 +448,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 790,
-          "end_line": 809
+          "line": 522,
+          "end_line": 541
         }
       ],
       "icon": "bot"
@@ -821,8 +821,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 384,
-          "end_line": 413
+          "line": 374,
+          "end_line": 403
         }
       ]
     },
@@ -835,8 +835,8 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 794,
-          "end_line": 813
+          "line": 522,
+          "end_line": 541
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",

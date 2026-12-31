@@ -91,7 +91,7 @@ The [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts)
 - [`findSafeCutPoint`](../../packages/coding-agent/src/context/compaction/cut-point.ts) never starts the retained suffix with a tool result. It searches forward, then back if only results remain. A cut within a turn returns its prefix separately.
 - By default, `SessionCompactor.selectSource` tries to retain the latest completed turn when it fits within 8,000 estimated tokens and the remaining budget can also fit the summary.
 
-The [turn executor](../../packages/coding-agent/src/runtime/turn/executor.ts) can attempt one mid-turn summary before another step when projected input still exceeds budget, tool history exists and no tool outcomes are unsettled. It first tries retaining a recent suffix, then preserving trailing user steering while summarizing settled steps. The runtime rechecks tool state before commit. A durable checkpoint advances only through a newly covered completed boundary. If input still exceeds budget, dispatch stops.
+The [mid-turn compaction controller](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts) can attempt one mid-turn summary before another step when projected input still exceeds budget, tool history exists and no tool outcomes are unsettled. It first tries retaining a recent suffix, then preserving trailing user steering while summarizing settled steps. The runtime rechecks tool state before commit. A durable checkpoint advances only through a newly covered completed boundary. If input still exceeds budget, dispatch stops.
 
 ### 5-Class TypeCompact Triage and Deterministic Sections
 

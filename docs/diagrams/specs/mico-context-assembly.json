@@ -202,8 +202,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 549,
-          "end_line": 555
+          "line": 426,
+          "end_line": 440
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
@@ -329,14 +329,14 @@
           "end_line": 311
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 507,
-          "end_line": 509
+          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
+          "line": 33,
+          "end_line": 36
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 549,
-          "end_line": 554
+          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
+          "line": 80,
+          "end_line": 85
         }
       ]
     },
@@ -524,8 +524,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 549,
-          "end_line": 555
+          "line": 426,
+          "end_line": 440
         }
       ]
     },
@@ -538,14 +538,14 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 488,
-          "end_line": 509
+          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
+          "line": 25,
+          "end_line": 36
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 549,
-          "end_line": 553
+          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
+          "line": 80,
+          "end_line": 85
         }
       ]
     },

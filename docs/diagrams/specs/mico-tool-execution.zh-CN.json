@@ -377,9 +377,9 @@
           "end_line": 551
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 600,
-          "end_line": 611
+          "path": "packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts",
+          "line": 63,
+          "end_line": 72
         },
         {
           "path": "src/main/ai/session/stores/compaction-repo.ts",

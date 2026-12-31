@@ -451,7 +451,7 @@ Executed in an isolated worktree (`HEAD` + 15 changed files) across 3 specialize
 
 | Capability | What still needs a runtime check |
 | --- | --- |
-| [Mid-turn compaction](../../packages/coding-agent/src/runtime/turn/executor.ts) | Interrupt execution on both sides of compaction. Check that recovery never repeats a tool call. |
+| [Mid-turn compaction](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts) | Interrupt execution on both sides of compaction. Check that recovery never repeats a tool call. |
 | [Writable workers](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts) | Check [host policy](../../src/main/ai/session/agent-policy.ts) first. Exercise isolation, patch review, base drift and rollback. |
 | [Memory recall](../../src/main/ai/memory/recall/) | Compare any proposed semantic consolidation against BM25 and FTS5 on precision, omissions, deletion fidelity and project isolation. |
 | [Goal recovery](../../src/main/ai/session/goal-runner/) | Check durable budgets, unknown-outcome blocking and stale approvals across restart. |

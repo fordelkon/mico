@@ -143,8 +143,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 790,
-          "end_line": 809
+          "line": 522,
+          "end_line": 541
         }
       ],
       "drilldowns": [
@@ -465,8 +465,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 384,
-          "end_line": 413
+          "line": 374,
+          "end_line": 403
         }
       ]
     },

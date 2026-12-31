@@ -567,13 +567,13 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 403,
-          "end_line": 416
+          "line": 393,
+          "end_line": 406
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 310,
-          "end_line": 332
+          "line": 237,
+          "end_line": 259
         }
       ]
     },
@@ -709,8 +709,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 403,
-          "end_line": 416
+          "line": 309,
+          "end_line": 326
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
@@ -850,8 +850,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 581,
-          "end_line": 587
+          "line": 453,
+          "end_line": 468
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",

@@ -91,7 +91,7 @@ modelInputLimit = max(1, contextWindow - reserve)
 - [`findSafeCutPoint`](../../packages/coding-agent/src/context/compaction/cut-point.ts) 确保保留后缀不以工具结果开头。优先向后查找，若只剩工具结果则回退。切点位于回合内时会单独返回回合前缀。
 - 默认情况下，当最新已完成回合不超过 8,000 个估算 Token 且剩余预算还能容纳摘要时，`SessionCompactor.selectSource` 会尝试保留该回合。
 
-当下一步的预计输入仍超出预算、存在工具历史且没有待结算工具时，[回合执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)可在回合中尝试一次摘要。先尝试保留近期后缀，必要时只保留尾部用户引导并总结已结算步骤。提交前再次检查工具状态。持久化检查点只推进到新覆盖的已完成边界。如果输入仍超限，停止发送请求。
+当下一步的预计输入仍超出预算、存在工具历史且没有待结算工具时，[回合内压缩控制器](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts)可在回合中尝试一次摘要。先尝试保留近期后缀，必要时只保留尾部用户引导并总结已结算步骤。提交前再次检查工具状态。持久化检查点只推进到新覆盖的已完成边界。如果输入仍超限，停止发送请求。
 
 ### 5 类 TypeCompact 知识分级与确定性结构区块
 

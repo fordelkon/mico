@@ -231,8 +231,8 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 541,
-          "end_line": 554
+          "line": 426,
+          "end_line": 443
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
@@ -358,8 +358,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 794,
-          "end_line": 801
+          "line": 524,
+          "end_line": 529
         }
       ],
       "width": 144
@@ -452,13 +452,13 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 419,
-          "end_line": 421
+          "line": 409,
+          "end_line": 411
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 245,
-          "end_line": 251
+          "path": "packages/coding-agent/src/runtime/turn/turn-registry.ts",
+          "line": 100,
+          "end_line": 115
         }
       ],
       "width": 144
@@ -480,8 +480,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 824,
-          "end_line": 837
+          "line": 542,
+          "end_line": 552
         }
       ],
       "width": 144
@@ -554,13 +554,13 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 403,
-          "end_line": 416
+          "line": 393,
+          "end_line": 406
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 162,
-          "end_line": 184
+          "line": 122,
+          "end_line": 140
         }
       ]
     },
@@ -602,13 +602,13 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 318,
-          "end_line": 343
+          "line": 245,
+          "end_line": 270
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 403,
-          "end_line": 430
+          "line": 309,
+          "end_line": 340
         }
       ]
     },
@@ -626,8 +626,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 403,
-          "end_line": 408
+          "line": 309,
+          "end_line": 318
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
@@ -700,8 +700,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 581,
-          "end_line": 585
+          "line": 460,
+          "end_line": 468
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
@@ -725,8 +725,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 581,
-          "end_line": 585
+          "line": 453,
+          "end_line": 468
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
@@ -754,8 +754,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 794,
-          "end_line": 800
+          "line": 522,
+          "end_line": 528
         }
       ]
     },
@@ -792,8 +792,8 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 794,
-          "end_line": 800
+          "line": 524,
+          "end_line": 528
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
@@ -888,9 +888,9 @@
           "end_line": 94
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 245,
-          "end_line": 251
+          "path": "packages/coding-agent/src/runtime/turn/turn-registry.ts",
+          "line": 100,
+          "end_line": 107
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
@@ -908,8 +908,8 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 827,
-          "end_line": 837
+          "line": 544,
+          "end_line": 552
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",

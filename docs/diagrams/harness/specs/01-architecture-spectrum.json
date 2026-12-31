@@ -752,6 +752,9 @@
       "sources": [
         "packages/coding-agent/src/runtime/coding-agent.ts",
         "packages/coding-agent/src/runtime/turn/executor.ts",
+        "packages/coding-agent/src/runtime/turn/turn-registry.ts",
+        "packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts",
+        "packages/coding-agent/src/runtime/turn/step-gate.ts",
         "packages/coding-agent/src/runtime/turn/settlement.ts",
         "packages/coding-agent/src/runtime/session-runtime.ts",
         "packages/coding-agent/src/runtime/turn/admission.ts",

@@ -161,7 +161,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 **回合执行期间**，[请求投影](../../packages/coding-agent/src/context/provider-input.ts)缩短历史副本。[压缩逻辑](../../packages/coding-agent/src/context/compression/)限制单条观察结果的大小，精简重复或过时的读取，并可将已结算的写入参数替换为引用。[`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 可摘要一段已完成的调查。日志保留原始执行事实。
 
-**步骤之间**，若已启用回合内压缩，历史含工具结果、没有未决结果且请求估算超出预算，[执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)最多尝试一次回合内压缩，保留尾部纠正。必要输入仍无法放入预算时停止派发。先检查已完成操作，再压缩或缩小下一次请求范围。详见[上下文与记忆](context-and-memory.zh-CN.md#观察生命周期确定性压缩与上下文折叠)。
+**步骤之间**，若已启用回合内压缩，历史含工具结果、没有未决结果且请求估算超出预算，[回合内压缩控制器](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts)最多尝试一次回合内压缩，保留尾部纠正。必要输入仍无法放入预算时停止派发。先检查已完成操作，再压缩或缩小下一次请求范围。详见[上下文与记忆](context-and-memory.zh-CN.md#观察生命周期确定性压缩与上下文折叠)。
 
 ### 回读当时的原始结果
 

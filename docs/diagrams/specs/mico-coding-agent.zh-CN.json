@@ -164,8 +164,8 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 384,
-          "end_line": 413
+          "line": 374,
+          "end_line": 403
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
@@ -174,8 +174,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 790,
-          "end_line": 809
+          "line": 522,
+          "end_line": 541
         }
       ],
       "icon": "bot"
@@ -226,8 +226,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 403,
-          "end_line": 421
+          "line": 309,
+          "end_line": 331
         }
       ],
       "icon": "doc"
@@ -298,8 +298,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 549,
-          "end_line": 554
+          "line": 412,
+          "end_line": 440
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
@@ -529,8 +529,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 384,
-          "end_line": 413
+          "line": 374,
+          "end_line": 403
         }
       ]
     },
@@ -672,13 +672,13 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 452,
-          "end_line": 460
+          "line": 372,
+          "end_line": 393
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 488,
-          "end_line": 510
+          "line": 412,
+          "end_line": 439
         }
       ]
     },
@@ -691,13 +691,13 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 403,
-          "end_line": 421
+          "line": 309,
+          "end_line": 331
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 790,
-          "end_line": 797
+          "line": 522,
+          "end_line": 528
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
