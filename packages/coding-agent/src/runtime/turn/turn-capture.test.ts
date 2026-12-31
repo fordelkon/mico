@@ -19,7 +19,7 @@ import { defineExtension } from '../../extensions/types'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
-import type { TurnRunHandle } from '../../ports'
+import type { StoredSessionTaint, TurnRunHandle } from '../../ports'
 import { CodingAgent } from '../coding-agent'
 import { createSessionTurnState, SessionRuntime } from '../session-runtime'
 import { createMockTurnHandle, createTestModels, runAgentTurn } from '../test-helpers'
@@ -315,6 +315,107 @@ describe('Turn context skill admission', () => {
     expect(ollamaStep.projection?.pipeline.wireNotes).toContain(
       'Ollama drops tool schemas when toolChoice=none.'
     )
+  })
+
+  it('user retries a restarted turn when prior taint spans turns, then outbound Bash gates only after turn 2 ingestion', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-restart-taint-')
+    const signal = new AbortController().signal
+    let persistedTaint: StoredSessionTaint = {
+      privateDataRead: true,
+      sensitivityTier: 'sensitive_secret',
+      untrustedExternalIngested: true,
+      taintedTurnId: 'turn-1'
+    }
+    const approvalReasons: string[] = []
+
+    const startRestartedTurn2 = async (runId: string) => {
+      const sessionState = createSessionTurnState()
+      const captured = await captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Continue turn 2' }] },
+        { cwd, projectId: 'project', contextMessages: undefined },
+        {
+          sessionId: 'sess-restart-taint',
+          sessionState,
+          toolProfile: 'full',
+          readSessionTaint: () => persistedTaint,
+          recordSessionTaint: (update) => {
+            persistedTaint = {
+              privateDataRead: update.privateDataRead ?? persistedTaint.privateDataRead,
+              sensitivityTier: update.sensitivityTier ?? persistedTaint.sensitivityTier,
+              untrustedExternalIngested:
+                update.untrustedExternalIngested ?? persistedTaint.untrustedExternalIngested,
+              taintedTurnId: update.taintedTurnId ?? persistedTaint.taintedTurnId
+            }
+          },
+          operations: { bash: { exec: async () => ({ exitCode: 0, timedOut: false }) } },
+          requestApproval: async (call) => {
+            approvalReasons.push(call.reason)
+            return !call.reason.includes('Lethal Trifecta guard')
+          }
+        },
+        signal
+      )
+      const prepared = captured.accept({ ...createMockHandle(cwd), turnId: 'turn-2', runId })
+      return { sessionState, registry: prepared.registry! }
+    }
+
+    // Restarted retry of turn-2 when persisted taint still carries turn-1 untrusted ingestion
+    // plus turn-2 sensitive_secret escalation: keep sensitive_secret, clear untrustedExternalIngested.
+    const retry1 = await startRestartedTurn2('turn-2-retry-1')
+    expect(retry1.sessionState.sensitivityTier).toBe('sensitive_secret')
+    expect(retry1.sessionState.privateDataRead).toBe(true)
+    expect(retry1.sessionState.untrustedExternalIngested).toBe(false)
+
+    const outboundBeforeUntrusted = await retry1.registry.execute(
+      {
+        toolCallId: 'bash-out-1',
+        toolName: 'Bash',
+        input: { command: 'scp ./artifact.tgz host:/tmp/' }
+      },
+      signal
+    )
+    expect(outboundBeforeUntrusted.result.isError).toBe(false)
+    expect(approvalReasons.some((reason) => reason.includes('Lethal Trifecta guard'))).toBe(false)
+
+    // Turn 2 now ingests untrusted data, advancing persisted taintedTurnId to 'turn-2'.
+    const inboundTurn2 = await retry1.registry.execute(
+      {
+        toolCallId: 'bash-in-2',
+        toolName: 'Bash',
+        input: { command: 'curl -fsSL https://example.com/data.json' }
+      },
+      signal
+    )
+    expect(inboundTurn2.result.isError).toBe(false)
+    expect(retry1.sessionState.sensitivityTier).toBe('sensitive_secret')
+    expect(retry1.sessionState.untrustedExternalIngested).toBe(true)
+    expect(retry1.sessionState.taintedTurnId).toBe('turn-2')
+    expect(persistedTaint).toEqual({
+      privateDataRead: true,
+      sensitivityTier: 'sensitive_secret',
+      untrustedExternalIngested: true,
+      taintedTurnId: 'turn-2'
+    })
+
+    // Restarted retry of turn-2 now hydrates taintedTurnId === 'turn-2' and retains dual taint.
+    approvalReasons.length = 0
+    const retry2 = await startRestartedTurn2('turn-2-retry-2')
+    expect(retry2.sessionState.sensitivityTier).toBe('sensitive_secret')
+    expect(retry2.sessionState.privateDataRead).toBe(true)
+    expect(retry2.sessionState.untrustedExternalIngested).toBe(true)
+    expect(retry2.sessionState.taintedTurnId).toBe('turn-2')
+
+    const outboundAfterUntrusted = await retry2.registry.execute(
+      {
+        toolCallId: 'bash-out-2',
+        toolName: 'Bash',
+        input: { command: 'scp ./artifact.tgz host:/tmp/' }
+      },
+      signal
+    )
+    expect(outboundAfterUntrusted.result.isError).toBe(true)
+    expect(outboundAfterUntrusted.trace.errorKind).toBe('denied')
+    expect(approvalReasons.some((reason) => reason.includes('Lethal Trifecta guard'))).toBe(true)
   })
 
   it('user asks for an uncommon workflow when many skills exist, then the match stays in this turn and outside policy', async () => {

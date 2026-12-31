@@ -16,15 +16,4 @@ interface StoredSessionTaintUpdate {
   readonly declassifiedAtTx?: number | null
 }
 
-interface DeclassifySessionTaintPortOptions {
-  readonly txId?: number
-  readonly actor?: string
-  readonly now?: number
-}
-
-export type {
-  DeclassifySessionTaintPortOptions,
-  SessionSensitivityTier,
-  StoredSessionTaint,
-  StoredSessionTaintUpdate
-}
+export type { SessionSensitivityTier, StoredSessionTaint, StoredSessionTaintUpdate }

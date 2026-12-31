@@ -2,7 +2,6 @@ import type { CodeModeReplayStorePort, CodeModeStorePort } from '@mico/code-mode
 import type { ApprovalGrantStorePort } from '../governance/ports/approval-grants'
 import type { SessionAuthorizationAuditRecord } from '../governance/ports/authorization-audit'
 import type {
-  DeclassifySessionTaintPortOptions,
   StoredSessionTaint,
   StoredSessionTaintUpdate
 } from '../governance/ports/session-taint'
@@ -53,11 +52,6 @@ interface SessionGovernanceStore {
   /** Optional durable session taint flags (monotonic within a scope across restarts and compaction). */
   readSessionTaint?(sessionId: string): StoredSessionTaint | null
   recordSessionTaint?(sessionId: string, update: StoredSessionTaintUpdate): void
-  /** Optional explicit human-boundary taint declassification hook. */
-  declassifySessionTaint?(
-    sessionId: string,
-    options?: DeclassifySessionTaintPortOptions
-  ): StoredSessionTaint | void
   /** Optional tamper-evident authorization decision audit ledger hook. */
   recordAuthorizationDecision?(
     input: SessionAuthorizationAuditRecord & {
@@ -110,7 +104,6 @@ type TurnAdmissionStore = Pick<
   | 'getObservationBackingStore'
   | 'readSessionTaint'
   | 'recordSessionTaint'
-  | 'declassifySessionTaint'
   | 'recordAuthorizationDecision'
   | 'getTaskGraphStore'
   | 'hasUnsettledToolOutcomes'
@@ -178,7 +171,6 @@ export type {
   SessionAuthorizationDecisionKind
 } from '../governance/ports/authorization-audit'
 export type {
-  DeclassifySessionTaintPortOptions,
   SessionSensitivityTier,
   StoredSessionTaint,
   StoredSessionTaintUpdate

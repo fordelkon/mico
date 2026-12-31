@@ -592,9 +592,10 @@ describe('AuthorizationLedger', () => {
     })
   })
 
-  it('user escalates sensitivity tier and declassifies session taint when managing trifecta state, then watermarks persist monotonically', async () => {
+  it('user escalates taint across turns when tools run, then turn attribution stays scoped', async () => {
     const database = await openSessionDatabase()
     insertSessionRow(database, 'session-tier')
+    insertSessionRow(database, 'session-tier-clean')
 
     let clock = 5_000
     const ledger = new AuthorizationLedger({
@@ -602,54 +603,81 @@ describe('AuthorizationLedger', () => {
       now: () => (clock += 100)
     })
 
-    const workspaceTaint = ledger.recordSessionTaint('session-tier', {
+    // 1. Turn 1 records workspace_source + untrusted external ingestion.
+    const turn1Taint = ledger.recordSessionTaint('session-tier', {
       privateDataRead: true,
       sensitivityTier: 'workspace_source',
+      untrustedExternalIngested: true,
       taintedTurnId: 'turn-1'
     })
-    expect(workspaceTaint.privateDataRead).toBe(true)
-    expect(workspaceTaint.sensitivityTier).toBe('workspace_source')
-    expect(workspaceTaint.taintedTurnId).toBe('turn-1')
-    expect(workspaceTaint.declassifiedAtTx).toBeNull()
+    expect(turn1Taint.privateDataRead).toBe(true)
+    expect(turn1Taint.untrustedExternalIngested).toBe(true)
+    expect(turn1Taint.sensitivityTier).toBe('workspace_source')
+    expect(turn1Taint.taintedTurnId).toBe('turn-1')
+    expect(turn1Taint.declassifiedAtTx).toBeNull()
+    expect(turn1Taint.taintedAtTx).toBeGreaterThan(0)
 
-    const secretTaint = ledger.recordSessionTaint('session-tier', {
+    // 2. Turn 2 escalates to sensitive_secret WITHOUT untrusted ingestion:
+    // persists sensitive_secret, keeps monotonic untrustedExternalIngested, advances
+    // taintedAtTx, and preserves taintedTurnId as 'turn-1' so Turn 1's untrusted
+    // ingestion is never re-attributed to 'turn-2' across restarts.
+    const turn2SecretEscalation = ledger.recordSessionTaint('session-tier', {
+      sensitivityTier: 'sensitive_secret',
+      untrustedExternalIngested: false,
+      taintedTurnId: 'turn-2'
+    })
+    expect(turn2SecretEscalation.privateDataRead).toBe(true)
+    expect(turn2SecretEscalation.untrustedExternalIngested).toBe(true)
+    expect(turn2SecretEscalation.sensitivityTier).toBe('sensitive_secret')
+    expect(turn2SecretEscalation.taintedTurnId).toBe('turn-1')
+    expect(turn2SecretEscalation.taintedAtTx).toBeGreaterThan(turn1Taint.taintedAtTx)
+
+    // 3. Turn 2 subsequently ingests untrusted data: refreshes taintedTurnId to 'turn-2'
+    // and advances taintedAtTx so retry recovery preserves Turn 2's untrusted taint.
+    const turn2UntrustedRefresh = ledger.recordSessionTaint('session-tier', {
+      untrustedExternalIngested: true,
+      taintedTurnId: 'turn-2'
+    })
+    expect(turn2UntrustedRefresh.privateDataRead).toBe(true)
+    expect(turn2UntrustedRefresh.untrustedExternalIngested).toBe(true)
+    expect(turn2UntrustedRefresh.sensitivityTier).toBe('sensitive_secret')
+    expect(turn2UntrustedRefresh.taintedTurnId).toBe('turn-2')
+    expect(turn2UntrustedRefresh.taintedAtTx).toBeGreaterThan(turn2SecretEscalation.taintedAtTx)
+
+    // 4. Turn 3 downgrade attempt never downgrades sensitivityTier and keeps taintedTurnId 'turn-2'.
+    const turn3DowngradeAttempt = ledger.recordSessionTaint('session-tier', {
+      sensitivityTier: 'workspace_source',
+      untrustedExternalIngested: false,
+      taintedTurnId: 'turn-3'
+    })
+    expect(turn3DowngradeAttempt.privateDataRead).toBe(true)
+    expect(turn3DowngradeAttempt.untrustedExternalIngested).toBe(true)
+    expect(turn3DowngradeAttempt.sensitivityTier).toBe('sensitive_secret')
+    expect(turn3DowngradeAttempt.taintedTurnId).toBe('turn-2')
+    expect(turn3DowngradeAttempt.taintedAtTx).toBe(turn2UntrustedRefresh.taintedAtTx)
+
+    // 5. Escalation from clean workspace_source (untrusted: false, turn-1) to
+    // sensitive_secret + untrusted: true (turn-2) advances taintedTurnId to 'turn-2'.
+    const cleanWorkspace = ledger.recordSessionTaint('session-tier-clean', {
+      privateDataRead: true,
+      sensitivityTier: 'workspace_source',
+      untrustedExternalIngested: false,
+      taintedTurnId: 'turn-1'
+    })
+    expect(cleanWorkspace.privateDataRead).toBe(true)
+    expect(cleanWorkspace.untrustedExternalIngested).toBe(false)
+    expect(cleanWorkspace.sensitivityTier).toBe('workspace_source')
+    expect(cleanWorkspace.taintedTurnId).toBe('turn-1')
+
+    const cleanToSecretUntrusted = ledger.recordSessionTaint('session-tier-clean', {
       sensitivityTier: 'sensitive_secret',
       untrustedExternalIngested: true,
       taintedTurnId: 'turn-2'
     })
-    expect(secretTaint.sensitivityTier).toBe('sensitive_secret')
-    expect(secretTaint.taintedTurnId).toBe('turn-2')
-    expect(secretTaint.taintedAtTx).toBeGreaterThan(workspaceTaint.taintedAtTx)
-
-    // recordSessionTaint never downgrades sensitivityTier.
-    const downgradedAttempt = ledger.recordSessionTaint('session-tier', {
-      sensitivityTier: 'workspace_source',
-      taintedTurnId: 'turn-3'
-    })
-    expect(downgradedAttempt.sensitivityTier).toBe('sensitive_secret')
-    expect(downgradedAttempt.taintedTurnId).toBe('turn-2')
-
-    // Explicit declassification clears active taint and records declassifiedAtTx watermark.
-    const declassified = ledger.declassifySessionTaint('session-tier', {
-      txId: secretTaint.taintedAtTx + 10
-    })
-    expect(declassified.privateDataRead).toBe(false)
-    expect(declassified.untrustedExternalIngested).toBe(false)
-    expect(declassified.sensitivityTier).toBe('none')
-    expect(declassified.taintedTurnId).toBeNull()
-    expect(declassified.declassifiedAtTx).toBe(secretTaint.taintedAtTx + 10)
-    expect(declassified.taintedAtTx).toBe(secretTaint.taintedAtTx)
-
-    // Subsequent taint after declassification records a new taintedAtTx while preserving watermark.
-    const retainted = ledger.recordSessionTaint('session-tier', {
-      privateDataRead: true,
-      sensitivityTier: 'workspace_source',
-      taintedTurnId: 'turn-4'
-    })
-    expect(retainted.privateDataRead).toBe(true)
-    expect(retainted.sensitivityTier).toBe('workspace_source')
-    expect(retainted.taintedTurnId).toBe('turn-4')
-    expect(retainted.declassifiedAtTx).toBe(secretTaint.taintedAtTx + 10)
-    expect(retainted.taintedAtTx).toBeGreaterThan(secretTaint.taintedAtTx)
+    expect(cleanToSecretUntrusted.privateDataRead).toBe(true)
+    expect(cleanToSecretUntrusted.untrustedExternalIngested).toBe(true)
+    expect(cleanToSecretUntrusted.sensitivityTier).toBe('sensitive_secret')
+    expect(cleanToSecretUntrusted.taintedTurnId).toBe('turn-2')
+    expect(cleanToSecretUntrusted.taintedAtTx).toBeGreaterThan(cleanWorkspace.taintedAtTx)
   })
 })

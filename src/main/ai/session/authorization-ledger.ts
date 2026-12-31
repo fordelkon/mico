@@ -124,12 +124,6 @@ type SessionTaintUpdate = {
   now?: number
 }
 
-type DeclassifySessionTaintOptions = {
-  txId?: number
-  actor?: string
-  now?: number
-}
-
 type DecisionRow = {
   id: string
   tx_id: number
@@ -733,8 +727,10 @@ class AuthorizationLedger {
 
   /**
    * Monotonically records Lethal Trifecta session taint flags and sensitivity tier.
-   * Once set, taint never downgrades via `recordSessionTaint`; only an explicit
-   * `declassifySessionTaint` call clears active taint and records `declassified_at_tx`.
+   * Once set, `private_data_read`, `untrusted_external_ingested`, and `sensitivity_tier`
+   * never downgrade across turns or restarts. `tainted_turn_id` tracks turn-scoped
+   * attribution without re-attributing prior-turn untrusted ingestion to a later turn
+   * that did not actively ingest untrusted data.
    */
   recordSessionTaint(sessionId: string, update: SessionTaintUpdate): SessionTaintRecord {
     const requestedTier = update.sensitivityTier
@@ -768,8 +764,25 @@ class AuthorizationLedger {
         nextUntrusted > existing.untrusted_external_ingested ||
         SENSITIVITY_TIER_RANK[nextTier] > SENSITIVITY_TIER_RANK[existingTier]
 
+      const incomingTurnId = update.taintedTurnId?.trim() || null
+      // Never advance tainted_turn_id when the row already holds prior-turn
+      // untrusted_external_ingested = 1 and the incoming turn has untrustedBit === 0,
+      // so a later turn's sensitive_secret escalation cannot re-attribute prior-turn
+      // untrusted ingestion to the new turn across restarts. Conversely, when a later
+      // turn actively ingests untrusted data (untrustedBit === 1), refresh tainted_turn_id
+      // and tainted_at_tx so retry recovery preserves that turn's untrusted taint.
+      const preservesStaleUntrusted =
+        existing?.untrusted_external_ingested === 1 && untrustedBit === 0
+      const untrustedRefreshed =
+        untrustedBit === 1 &&
+        incomingTurnId !== null &&
+        incomingTurnId !== (existing?.tainted_turn_id ?? null)
+
       let taintedAtTx = existing?.tainted_at_tx ?? 0
-      if (newlyTainted && (nextPrivate === 1 || nextUntrusted === 1 || nextTier !== 'none')) {
+      if (
+        (newlyTainted || untrustedRefreshed) &&
+        (nextPrivate === 1 || nextUntrusted === 1 || nextTier !== 'none')
+      ) {
         taintedAtTx = beginTx(db, {
           sessionId,
           actor: update.actor ?? 'runtime',
@@ -778,9 +791,10 @@ class AuthorizationLedger {
         })
       }
 
-      const incomingTurnId = update.taintedTurnId?.trim() || null
       const nextTaintedTurnId =
-        incomingTurnId !== null && (newlyTainted || !existing?.tainted_turn_id)
+        incomingTurnId !== null &&
+        !preservesStaleUntrusted &&
+        (newlyTainted || untrustedRefreshed || !existing?.tainted_turn_id)
           ? incomingTurnId
           : (existing?.tainted_turn_id ?? null)
       const nextDeclassifiedAtTx = existing?.declassified_at_tx ?? null
@@ -841,76 +855,6 @@ class AuthorizationLedger {
       return toTaintRecord(persisted)
     })
   }
-
-  /**
-   * Explicitly declassifies active session taint and records the MVCC transaction watermark
-   * (`declassified_at_tx`) while preserving the prior `tainted_at_tx` audit timestamp.
-   */
-  declassifySessionTaint(
-    sessionId: string,
-    options: DeclassifySessionTaintOptions = {}
-  ): SessionTaintRecord {
-    return this.#database.transaction(() => {
-      const db = this.#database.connection
-      const existing = prepareCached<[string], SessionTaintRow>(
-        db,
-        `SELECT session_id, private_data_read, untrusted_external_ingested,
-                sensitivity_tier, tainted_turn_id, declassified_at_tx,
-                tainted_at_tx, updated_at
-         FROM session_taint
-         WHERE session_id = ?`
-      ).get(sessionId)
-
-      const now = options.now ?? this.#now()
-      const txId =
-        options.txId !== undefined
-          ? Math.max(0, Math.trunc(options.txId))
-          : beginTx(db, {
-              sessionId,
-              actor: options.actor ?? 'runtime',
-              op: 'session_taint_declassified',
-              now
-            })
-      const nextDeclassifiedAtTx =
-        existing?.declassified_at_tx !== null && existing?.declassified_at_tx !== undefined
-          ? Math.max(existing.declassified_at_tx, txId)
-          : txId
-      const taintedAtTx = existing?.tainted_at_tx ?? 0
-      const nextUpdatedAt = existing ? Math.max(existing.updated_at, now) : now
-
-      const persisted = prepareCached<[string, number, number, number], SessionTaintRow>(
-        db,
-        `INSERT INTO session_taint (
-           session_id, private_data_read, untrusted_external_ingested,
-           sensitivity_tier, tainted_turn_id, declassified_at_tx,
-           tainted_at_tx, updated_at
-         ) VALUES (?, 0, 0, 'none', NULL, ?, ?, ?)
-         ON CONFLICT(session_id) DO UPDATE SET
-           private_data_read = 0,
-           untrusted_external_ingested = 0,
-           sensitivity_tier = 'none',
-           tainted_turn_id = NULL,
-           declassified_at_tx = excluded.declassified_at_tx,
-           updated_at = excluded.updated_at
-         RETURNING session_id, private_data_read, untrusted_external_ingested,
-                   sensitivity_tier, tainted_turn_id, declassified_at_tx,
-                   tainted_at_tx, updated_at`
-      ).get(sessionId, nextDeclassifiedAtTx, taintedAtTx, nextUpdatedAt)
-      if (!persisted) {
-        return {
-          sessionId,
-          privateDataRead: false,
-          untrustedExternalIngested: false,
-          sensitivityTier: 'none',
-          taintedTurnId: null,
-          declassifiedAtTx: nextDeclassifiedAtTx,
-          taintedAtTx,
-          updatedAt: nextUpdatedAt
-        }
-      }
-      return toTaintRecord(persisted)
-    })
-  }
 }
 
 export { AuthorizationLedger }
@@ -920,7 +864,6 @@ export type {
   AuthorizationDecisionSource,
   AuthorizationLedgerDecision,
   AuthorizationLedgerDependencies,
-  DeclassifySessionTaintOptions,
   DischargeDecisionForToolCallInput,
   RecordAuthorizationDecisionInput,
   SessionSensitivityTier,
