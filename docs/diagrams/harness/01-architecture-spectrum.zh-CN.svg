@@ -230,10 +230,10 @@
       <rect x="66" y="408" width="87" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="74" y="420.2" class="node-badge" fill="var(--tone-teal-badge-fg)">L1 · 执行循环</text>
       <text x="66" y="444.5" class="node-title">模型循环</text>
-      <text x="66" y="463.5" class="node-subtitle">runAgent 驱动循环。ModelStepRetry 处理符</text>
-      <text x="66" y="478.0" class="node-subtitle">合重试条件的流错误。</text>
+      <text x="66" y="463.5" class="node-subtitle">runModelLoop 驱动循环。ModelStepRetry 处</text>
+      <text x="66" y="478.0" class="node-subtitle">理符合重试条件的流错误。</text>
       <rect x="66" y="487.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="499.7" class="node-code">runAgent / runModelLoop</text>
+      <text x="72" y="499.7" class="node-code">runModelLoop</text>
     </g>
     <g id="n-assistant-stream">
       <rect x="332" y="398" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>

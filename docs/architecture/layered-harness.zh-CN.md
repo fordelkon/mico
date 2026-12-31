@@ -62,7 +62,7 @@ Provider 传输重试在首个分片之前复用准备好的请求。桌面中�
 
 ### Level 1 · 模型循环
 
-这个示例传入一条用户消息，逐块消费文本。[`runModelLoop`](../../packages/agent-core/README.zh-CN.md) 完成时没有返回值。可用 `onStep` 收集步骤，或从 `agent_end` 读取完成后的历史。有输出上限且无需工具的文本任务可以使用 `TextGeneration`。
+这个示例传入一条用户消息，逐块消费文本。[`runModelLoop`](../../packages/agent-core/README.zh-CN.md) 完成时返回包含 `text`、`messages`、`steps`、`toolTraces`、`usage` 与 `stopReason`（`'completed' | 'stopped_by_hook' | 'wrapped_up'`）的 `AgentRunResult`；通过 `onEvent` 订阅增量流式与生命周期事件。有输出上限且无需工具的文本任务可以使用 `TextGeneration`。
 
 ```ts
 import { runModelLoop } from '@mico/agent-core'
@@ -75,14 +75,14 @@ export async function runOneStep(provider: ChatProvider, signal: AbortSignal) {
     messages: [{ role: 'user', parts: [{ type: 'text', text: 'Summarize the failure.' }] }],
     thinkingEffort: 'none',
     maxSteps: 1,
-    emit(chunk) {
-      if (chunk.type === 'text-delta') console.log(chunk.delta)
+    onEvent(event) {
+      if (event.type === 'text_delta') console.log(event.delta)
     }
   })
 }
 ```
 
-本示例没有提供工具注册表，模型请求执行工具时会失败。若文本超限需要续写，一步额度已用尽，默认抛出 `StepLimitError`。子代理等调用方可以通过 `onStepLimit` 请求额外一次禁用工具的收尾。等待审批时可暂停循环的活跃计时。
+本示例没有提供工具注册表，模型请求执行工具时会失败。若文本超限需要续写，一步额度已用尽，默认抛出 `StepLimitError`（`limit: 'steps'`，或在 `maxDurationMs` 到期时为 `'time'`）。响应格式修复或子代理等调用方可在 `onAfterStep` 中返回 `{ action: 'wrap_up', continuationPrompt, allowStepOverrun? }` 请求一次禁用工具的收尾步骤（`allowStepOverrun` 默认为 `false`，`true` 可申请超出 `maxSteps` 的一次宽限步骤，但 `maxDurationMs` 仍生效）；重复工具失败禁用工具时也会在 `maxSteps` 内进入同一单步收尾流程。随后循环以 `stopReason: 'wrapped_up'` 结束（若模型擅自请求工具，则抛出 `ToolLoopError`）。等待审批时可暂停循环的活跃计时。
 
 ### Level 2 和 3 · 会话配置
 

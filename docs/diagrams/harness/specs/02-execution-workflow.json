@@ -652,7 +652,7 @@
         "en": "Apply extensions and folds, check the budget and compact if eligible.",
         "zh": "应用扩展和折叠，检查预算，在符合条件时压缩。"
       },
-      "code": "prepareNextStep / FoldContext / runAfterModelStep",
+      "code": "prepareStep / FoldContext / runAfterModelStep",
       "sources": [
         "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/coding-agent/src/runtime/turn/step-preparer.ts",
@@ -664,7 +664,7 @@
         "packages/coding-agent/src/context/provider-input.ts"
       ],
       "symbols": [
-        "prepareNextStep",
+        "prepareStep",
         "createFoldContextTool",
         "snipSupersededExplorations",
         "runAfterModelStep",

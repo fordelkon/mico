@@ -71,16 +71,15 @@ The [worker loop](../../packages/coding-agent/src/agents/orchestration/runner.ts
 
 For a top-level call with a durable approval, [settlement](../../src/main/ai/session/stores/turn-handle.ts) records the known result and trace even if the approval expires before settlement. The approval becomes `expired`. Both authorization witnesses remain empty on replay. A storage error rolls back the transaction, so recovery still requires review of an unsettled start.
 
-### 8-State Tool Ledger and Explicit Crash Reconciliation
+### 7-State Tool Ledger and Explicit Crash Reconciliation
 
-[`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) tracks every tool call in `tool_ledger` (`PRIMARY KEY (run_id, step_index, tool_call_id)`) across **8 explicit states**:
+[`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) tracks every tool call in `tool_ledger` (`PRIMARY KEY (run_id, step_index, tool_call_id)`) across **7 explicit states**:
 
 | State | Meaning & Transition |
 | --- | --- |
 | `accepted` | Model step persisted; tool call arguments stored in CAS (`args_blob_digest`, `args_sha256`) before dispatch. |
 | `started` | Tool execution recorded (`started_seq`, `started_at`) immediately before invoking external/workspace side effects. |
 | `settled` | Tool finished cleanly or errored; complete output persisted to CAS + `ArtifactHandleStore` (`result_blob_digest`, `result_handle`, `is_error`, `error_kind`, `is_permission_denied`, `duration_ms`, `settled_seq`). |
-| `recorded` | Tool result captured via an `agent_step_recorded` step write. |
 | `unknown_pending_reconcile` | Run failed, cancelled, or crashed after `started` without durable settlement (`markUnsettledAsUnknown`). Blocks automatic retry and compaction acceptance until inspected. |
 | `reconciled_completed` | Explicitly resolved as completed via `reconcileToolExecution()`. |
 | `reconciled_failed` | Explicitly resolved as failed via `reconcileToolExecution()`. |

@@ -299,9 +299,8 @@
       <text x="490" y="922.2" class="node-badge" fill="var(--tone-violet-badge-fg)">11 · 步间准备</text>
       <text x="482" y="946.5" class="node-title">准备下一个模型步骤</text>
       <text x="482" y="965.5" class="node-subtitle">应用扩展和折叠，检查预算，在符合条件时压缩。</text>
-      <rect x="482" y="975.0" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="987.2" class="node-code">prepareNextStep / FoldContext /</text>
-      <text x="488" y="1000.2" class="node-code">runAfterModelStep</text>
+      <rect x="482" y="975.0" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="987.2" class="node-code">prepareStep / FoldContext / runAfterModelStep</text>
     </g>
     <g id="n-followup">
       <rect x="854" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>

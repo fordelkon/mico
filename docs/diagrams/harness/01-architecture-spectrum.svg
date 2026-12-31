@@ -230,10 +230,11 @@
       <rect x="66" y="408" width="66" height="18" rx="5" fill="var(--tone-teal-badge-bg)"/>
       <text x="74" y="420.2" class="node-badge" fill="var(--tone-teal-badge-fg)">L1 · Loop</text>
       <text x="66" y="444.5" class="node-title">Model loop</text>
-      <text x="66" y="463.5" class="node-subtitle">runAgent drives the loop. ModelStepRetry</text>
-      <text x="66" y="478.0" class="node-subtitle">handles eligible stream failures.</text>
-      <rect x="66" y="487.5" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="72" y="499.7" class="node-code">runAgent / runModelLoop</text>
+      <text x="66" y="463.5" class="node-subtitle">runModelLoop drives the loop.</text>
+      <text x="66" y="478.0" class="node-subtitle">ModelStepRetry handles eligible stream</text>
+      <text x="66" y="492.5" class="node-subtitle">failures.</text>
+      <rect x="66" y="502.0" width="238" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="72" y="514.2" class="node-code">runModelLoop</text>
     </g>
     <g id="n-assistant-stream">
       <rect x="332" y="398" width="264" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-teal-border)" stroke-width="1.5" filter="url(#card-shadow)"/>

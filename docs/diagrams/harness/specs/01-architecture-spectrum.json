@@ -323,10 +323,10 @@
         "zh": "模型循环"
       },
       "subtitle": {
-        "en": "runAgent drives the loop. ModelStepRetry handles eligible stream failures.",
-        "zh": "runAgent 驱动循环。ModelStepRetry 处理符合重试条件的流错误。"
+        "en": "runModelLoop drives the loop. ModelStepRetry handles eligible stream failures.",
+        "zh": "runModelLoop 驱动循环。ModelStepRetry 处理符合重试条件的流错误。"
       },
-      "code": "runAgent / runModelLoop",
+      "code": "runModelLoop",
       "sources": [
         "packages/agent-core/src/index.ts",
         "packages/agent-core/src/loop/model-loop.ts",
@@ -336,7 +336,6 @@
         "packages/agent-core/src/loop/repeated-tool-failures.ts"
       ],
       "symbols": [
-        "runAgent",
         "runModelLoop",
         "ModelStepRetry",
         "RepeatedToolFailures",
@@ -426,11 +425,11 @@
       ],
       "invariants": {
         "en": [
-          "The runtime depends on @mico/protocol and @mico/ai-providers. AgentStreamChunk is a protocol type.",
+          "The runtime depends on @mico/protocol and @mico/ai-providers. Model-loop streaming emits AgentEvent; TurnStreamChunk is a protocol type.",
           "If a journal write fails, the error propagates to the caller."
         ],
         "zh": [
-          "运行时依赖 @mico/protocol 与 @mico/ai-providers。AgentStreamChunk 由协议包定义。",
+          "运行时依赖 @mico/protocol 与 @mico/ai-providers。模型循环通过 AgentEvent 输出流式与生命周期事件；TurnStreamChunk 由协议包定义。",
           "日志写入失败时，错误会传递给调用方。"
         ]
       },

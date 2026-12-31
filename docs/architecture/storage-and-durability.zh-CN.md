@@ -71,16 +71,15 @@
 
 带有持久化审批的顶层工具调用在[结算](../../src/main/ai/session/stores/turn-handle.ts)时，即使审批已到期，仍记录已知结果和轨迹。审批变为 `expired`，重放后两处授权见证仍为空。若存储写入出错，事务整体回滚，恢复时仍需人工核对已启动但未结算的调用。
 
-### 8 状态工具账本与显式崩溃和解
+### 7 状态工具账本与显式崩溃和解
 
-[`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) 在 `tool_ledger`（`PRIMARY KEY (run_id, step_index, tool_call_id)`）中以 **8 种显式状态** 追踪每次工具调用：
+[`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) 在 `tool_ledger`（`PRIMARY KEY (run_id, step_index, tool_call_id)`）中以 **7 种显式状态** 追踪每次工具调用：
 
 | 状态 | 含义与状态转换 |
 | --- | --- |
 | `accepted` | 模型步骤已落盘；工具调用参数在派发前已存入 CAS（`args_blob_digest`、`args_sha256`）。 |
 | `started` | 在触发外部或工作区副作用前已登记执行开始（`started_seq`、`started_at`）。 |
 | `settled` | 工具正常完成或报错；完整输出已持久化到 CAS 与 `ArtifactHandleStore`（`result_blob_digest`、`result_handle`、`is_error`、`error_kind`、`is_permission_denied`、`duration_ms`、`settled_seq`）。 |
-| `recorded` | 通过 `agent_step_recorded` 步骤写入记录的工具结果。 |
 | `unknown_pending_reconcile` | 运行在 `started` 后发生失败、取消或崩溃且未完成结算（`markUnsettledAsUnknown`）；在人工核查前阻止自动重试与检查点接收。 |
 | `reconciled_completed` | 通过 `reconcileToolExecution()` 显式和解为已完成。 |
 | `reconciled_failed` | 通过 `reconcileToolExecution()` 显式和解为已失败。 |

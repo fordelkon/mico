@@ -62,7 +62,7 @@ Use the [provider quick start](../../packages/ai-providers/README.md#quick-start
 
 ### Level 1 · Model loop
 
-This example supplies one user message and consumes text as it arrives. [`runModelLoop`](../../packages/agent-core/README.md) resolves with no value. Capture steps via `onStep` or inspect `agent_end` for completed history. Use `TextGeneration` for a bounded tool-free result.
+This example supplies one user message and consumes text as it arrives. [`runModelLoop`](../../packages/agent-core/README.md) resolves with an `AgentRunResult` carrying `text`, `messages`, `steps`, `toolTraces`, `usage`, and `stopReason` (`'completed' | 'stopped_by_hook' | 'wrapped_up'`); subscribe to `onEvent` for incremental stream and lifecycle events. Use `TextGeneration` for a bounded tool-free result.
 
 ```ts
 import { runModelLoop } from '@mico/agent-core'
@@ -75,14 +75,14 @@ export async function runOneStep(provider: ChatProvider, signal: AbortSignal) {
     messages: [{ role: 'user', parts: [{ type: 'text', text: 'Summarize the failure.' }] }],
     thinkingEffort: 'none',
     maxSteps: 1,
-    emit(chunk) {
-      if (chunk.type === 'text-delta') console.log(chunk.delta)
+    onEvent(event) {
+      if (event.type === 'text_delta') console.log(event.delta)
     }
   })
 }
 ```
 
-This example supplies no registry, so a model request to execute a tool fails. If the text needs a length continuation, the one-step budget is already spent and the default is `StepLimitError`. Callers such as subagents can opt into one additional tool-free synthesis via `onStepLimit`. Approval waits can pause the loop's active clock.
+This example supplies no registry, so a model request to execute a tool fails. If the text needs a length continuation, the one-step budget is already spent and the default is `StepLimitError` (`limit: 'steps'`, or `'time'` when `maxDurationMs` expires). Callers such as response-format repair or subagents can request one tool-free synthesis step by returning `{ action: 'wrap_up', continuationPrompt, allowStepOverrun? }` from `onAfterStep` (`allowStepOverrun` defaults to `false`; `true` opts into one grace step beyond `maxSteps`, while `maxDurationMs` still applies); repeated tool failures disabling tools enter the same single-step wrap-up within `maxSteps`. The loop then closes with `stopReason: 'wrapped_up'` (or raises `ToolLoopError` on unsolicited tool calls). Approval waits can pause the loop's active clock.
 
 ### Levels 2 and 3 · Session configuration
 

@@ -304,9 +304,8 @@
       <text x="482" y="946.5" class="node-title">Prepare the next step</text>
       <text x="482" y="965.5" class="node-subtitle">Apply extensions and folds, check the budget and</text>
       <text x="482" y="980.0" class="node-subtitle">compact if eligible.</text>
-      <rect x="482" y="989.5" width="306" height="33" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
-      <text x="488" y="1001.7" class="node-code">prepareNextStep / FoldContext /</text>
-      <text x="488" y="1014.7" class="node-code">runAfterModelStep</text>
+      <rect x="482" y="989.5" width="306" height="20" rx="5" fill="var(--bg-code)" stroke="var(--hairline)" stroke-width="0.9"/>
+      <text x="488" y="1001.7" class="node-code">prepareStep / FoldContext / runAfterModelStep</text>
     </g>
     <g id="n-followup">
       <rect x="854" y="900" width="332" height="142" rx="10" fill="var(--bg-card)" stroke="var(--tone-violet-border)" stroke-width="1.5" filter="url(#card-shadow)"/>
