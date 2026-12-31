@@ -1,5 +1,5 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { estimatePreparedContextTokens } from '../context-estimator'
+import { estimateInputTokens } from '../context-estimator'
 
 interface CutPointResult {
   cutIndex: number
@@ -7,10 +7,6 @@ interface CutPointResult {
   toKeep: ChatProviderMessage[]
   isSplitTurn: boolean
   turnPrefix: ChatProviderMessage[]
-}
-
-function estimateMessageTokens(message: ChatProviderMessage): number {
-  return estimatePreparedContextTokens([message]).estimatedInputTokens
 }
 
 /** Tool messages must never start a kept suffix because their preceding assistant tool-call would be separated. */
@@ -51,7 +47,7 @@ function findSafeCutPoint(
   let accumulatedTokens = 0
   let targetIndex = -1
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    accumulatedTokens += estimateMessageTokens(messages[index])
+    accumulatedTokens += estimateInputTokens([messages[index]])
     if (accumulatedTokens >= keepRecentTokens) {
       targetIndex = index
       break
@@ -127,7 +123,7 @@ function findSafeCutPoint(
 }
 
 export type { CutPointResult }
-export { estimateMessageTokens, findSafeCutPoint }
+export { findSafeCutPoint }
 
 // Re-export moved compaction section parsers, knowledge triage, and economics helpers
 // so external callers importing from `./cut-point` stay 100% compatible.

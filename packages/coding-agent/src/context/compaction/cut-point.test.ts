@@ -2,7 +2,6 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import {
   classifyKnowledgeEntry,
-  estimateMessageTokens,
   extractEvictionLandmarks,
   extractFileOperations,
   extractPinnedConstraints,
@@ -22,6 +21,7 @@ import {
   stripFileOperationsSection,
   stripVerifiedDeadEndsSection
 } from './cut-point'
+import { estimateInputTokens } from '../context-estimator'
 import { toProviderCheckpointContext } from '../provider-messages'
 
 function systemMsg(text: string): ChatProviderMessage {
@@ -111,7 +111,7 @@ describe('findSafeCutPoint', () => {
     const u2 = userMsg('c'.repeat(80))
     const a2 = assistantTextMsg('d'.repeat(80))
     const messages = [u1, a1, u2, a2]
-    const keepRecentTokens = estimateMessageTokens(u2) + estimateMessageTokens(a2)
+    const keepRecentTokens = estimateInputTokens([u2]) + estimateInputTokens([a2])
 
     const result = findSafeCutPoint(messages, { keepRecentTokens })
 
@@ -130,7 +130,7 @@ describe('findSafeCutPoint', () => {
     const tool = toolResultMsg('c1', 'Read', 'x'.repeat(1_200))
     const finalReply = assistantTextMsg('done')
     const messages = [u1, a1, u2, call, tool, finalReply]
-    const keepRecentTokens = estimateMessageTokens(finalReply) + 20
+    const keepRecentTokens = estimateInputTokens([finalReply]) + 20
 
     const result = findSafeCutPoint(messages, { keepRecentTokens })
 
@@ -182,7 +182,7 @@ describe('findSafeCutPoint', () => {
     const a2 = assistantTextMsg('b'.repeat(400))
     const messages = [s, a1, a2]
 
-    const result = findSafeCutPoint(messages, { keepRecentTokens: estimateMessageTokens(a2) })
+    const result = findSafeCutPoint(messages, { keepRecentTokens: estimateInputTokens([a2]) })
 
     expect(result.cutIndex).toBe(2)
     expect(result.isSplitTurn).toBe(false)

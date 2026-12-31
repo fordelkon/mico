@@ -1,6 +1,6 @@
 import type { ChatProviderMessage, ChatProviderStreamInput } from '@mico/ai-providers'
 import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
-import { addContextMeasurementBucket, estimatePreparedContextTokens } from './context-estimator'
+import { addContextMeasurementBucket, estimateInputTokens } from './context-estimator'
 
 const RUNTIME_METER_STEP_RATIO = 0.6
 const RUNTIME_METER_BUDGET_RATIO = 0.7
@@ -13,7 +13,7 @@ const MAX_FOLDABLE_SPAN_EXAMPLES = 3
 
 function optionalReference(text: string, bucket: keyof ContextTokenBreakdown) {
   const message: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text }] }
-  return { message, bucket, cost: estimatePreparedContextTokens([message]).estimatedInputTokens }
+  return { message, bucket, cost: estimateInputTokens([message]) }
 }
 
 /** Only the outgoing request owns this array. A missing measurement means an unbudgeted step. */
@@ -210,8 +210,7 @@ function appendRuntimeMeter(
   }
 
   const estimatedInputTokens =
-    measurement?.estimatedInputTokens ??
-    estimatePreparedContextTokens(request.messages, request.tools).estimatedInputTokens
+    measurement?.estimatedInputTokens ?? estimateInputTokens(request.messages, request.tools)
   const segments: string[] = []
   if (hasStepCap) {
     segments.push(`step ${step}/${maxSteps}`)

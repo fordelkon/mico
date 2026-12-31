@@ -495,15 +495,6 @@ function estimatePreparedContextTokens(
   return measurement
 }
 
-/** Measures the full bucket breakdown with optional provider-calibrated multiplier. */
-function measureContextBreakdown(
-  messages: readonly ChatProviderMessage[],
-  tools: readonly ChatProviderTool[] = [],
-  options?: EstimateContextOptions
-): ContextMeasurement {
-  return estimatePreparedContextTokens(messages, tools, options)
-}
-
 /** Estimates total prepared input tokens with optional provider-calibrated multiplier. */
 function estimateInputTokens(
   messages: readonly ChatProviderMessage[],
@@ -523,7 +514,6 @@ export {
   estimateInputTokens,
   estimatePreparedContextTokens,
   estimateTextTokens,
-  measureContextBreakdown,
   updateTokenCalibration
 }
 export type { EstimateContextOptions, UsageCalibrationState }

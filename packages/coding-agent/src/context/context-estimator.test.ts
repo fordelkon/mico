@@ -5,7 +5,6 @@ import {
   addContextMeasurementBucket,
   estimateInputTokens,
   estimatePreparedContextTokens,
-  measureContextBreakdown,
   updateTokenCalibration
 } from './context-estimator'
 
@@ -212,8 +211,8 @@ describe('estimatePreparedContextTokens', () => {
       userMessage('Historical conversation checkpoint:\n"Previous summary"'),
       userMessage('Inspect src/main.ts and fix the failing assertion.')
     ]
-    const baseline = measureContextBreakdown(messages, [tool])
-    const scaled = measureContextBreakdown(messages, [tool], { calibrationFactor: 1.5 })
+    const baseline = estimatePreparedContextTokens(messages, [tool])
+    const scaled = estimatePreparedContextTokens(messages, [tool], { calibrationFactor: 1.5 })
     expect(scaled.estimatedInputTokens).toBeGreaterThan(baseline.estimatedInputTokens)
     expect(scaled.breakdown?.compactionCheckpoint).toBeGreaterThan(
       baseline.breakdown?.compactionCheckpoint ?? 0
