@@ -15,44 +15,36 @@ import {
   type ModelLoopInput,
   type TelemetryContext
 } from '@mico/agent-core'
-import { findSafeCutPoint } from '../../context/compaction/cut-point'
-import {
-  estimatePreparedContextTokens,
-  TOKEN_CALIBRATION_MAX_FACTOR
-} from '../../context/context-estimator'
-import { getMessageText, toProviderCheckpointContext } from '../../context/provider-messages'
+import { getMessageText } from '../../context/provider-messages'
 import { createLazyExtensionRunner, type ExtensionRunner } from '../../extensions/runner'
 import type { Extension, ExtensionErrorEvent } from '../../extensions/types'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
-import { resolveTransformedBoundary, type StepPrepareDiagnostics } from './context'
+import type { StepPrepareDiagnostics } from './context'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
 import { projectAgentEventToTurnChunk } from '../../presentation/stream-projection'
 import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './admission'
-import { ResponseValidationError } from './failure'
-import { ActiveTurn, StepBudgetExceeded } from './settlement'
+import {
+  diffExtensionTransform,
+  formatThinkingEffortOverrideReason,
+  type ExtensionStepDiff
+} from './extension-step'
+import { resolveTurnLoopSettings, type TurnLoopDefaults } from './loop-settings'
+import { createMidTurnCompactionController } from './mid-turn-compaction'
+import { createResponseFormatValidator } from './response-validation'
+import { ActiveTurn } from './settlement'
+import { evaluatePreparedStepBudget } from './step-gate'
 
-function extractExtensionPrefixMessages(
-  originalHistory: readonly ChatProviderMessage[],
-  transformedHistory: readonly ChatProviderMessage[]
-): ChatProviderMessage[] {
-  if (originalHistory.length === 0 || transformedHistory.length <= originalHistory.length) {
-    return []
+function invokeSafely<Args extends readonly unknown[]>(
+  fn: ((...args: Args) => void) | undefined,
+  ...args: Args
+): void {
+  if (!fn) return
+  try {
+    fn(...args)
+  } catch {
+    // Observer errors must never disrupt turn execution or settlement.
   }
-  const firstOriginal = originalHistory[0]
-  const firstOriginalJson = JSON.stringify(firstOriginal)
-  const candidatePrefixLen = transformedHistory.length - originalHistory.length
-  const candidateMsg = transformedHistory[candidatePrefixLen]
-  if (candidateMsg === firstOriginal || JSON.stringify(candidateMsg) === firstOriginalJson) {
-    return structuredClone(transformedHistory.slice(0, candidatePrefixLen))
-  }
-  const matchIndex = transformedHistory.findIndex(
-    (msg) => msg === firstOriginal || JSON.stringify(msg) === firstOriginalJson
-  )
-  if (matchIndex > 0) {
-    return structuredClone(transformedHistory.slice(0, matchIndex))
-  }
-  return []
 }
 
 interface TurnExecutionHooks {
@@ -90,13 +82,8 @@ class TurnExecutor {
   private admissionClosed = false
   private readonly runtime: TurnExecutorOptions['runtime']
   private readonly compactor?: TurnAdmissionOptions['compactor']
-  private readonly maxSteps?: number
-  private readonly maxAttempts?: number
+  private readonly loopDefaults: TurnLoopDefaults
   private readonly maxAssistantTextChars: number
-  private readonly retryDelayMs?: number
-  private readonly stepStallTimeoutMs?: number
-  private readonly validateResponse?: (text: string) => string | null
-  private readonly disableMidTurnCompaction?: boolean
   private readonly onAgentEvent?: (sessionId: string, requestId: string, event: AgentEvent) => void
   private readonly onTurnError?: (sessionId: string, requestId: string, error: Error) => void
   private readonly getSessionState?: TurnAdmissionOptions['getSessionState']
@@ -128,13 +115,15 @@ class TurnExecutor {
     this.compactor = admissionOptions.compactor
     this.accept = createTurnAdmission({ ...admissionOptions, runtime, maxSteps })
     this.getSessionState = admissionOptions.getSessionState
-    this.maxSteps = maxSteps
-    this.maxAttempts = maxAttempts
+    this.loopDefaults = {
+      maxSteps,
+      maxAttempts,
+      retryDelayMs,
+      stepStallTimeoutMs,
+      validateResponse,
+      disableMidTurnCompaction
+    }
     this.maxAssistantTextChars = maxAssistantTextChars
-    this.retryDelayMs = retryDelayMs
-    this.stepStallTimeoutMs = stepStallTimeoutMs
-    this.validateResponse = validateResponse
-    this.disableMidTurnCompaction = disableMidTurnCompaction
     this.onAgentEvent = onAgentEvent
     this.onTurnError = onTurnError
     const extensionOptions =
@@ -363,120 +352,21 @@ class TurnExecutor {
         if (turn.canPersist) action()
       }
 
-      let midTurnCompacted = false
-      let repairingResponse = false
-      let lastPreparedEstimatedTokens: number | undefined
-      let lastPreparedApplicationBudget: number | undefined
-      let lastPreparedHistoryLength = 0
-      let lastPreparedToolsAllowed: boolean | undefined
-      const effectiveValidateResponse =
-        hooks?.validateResponse ?? policy?.validateResponse ?? this.validateResponse
+      const loopSettings = resolveTurnLoopSettings(this.loopDefaults, policy, hooks)
+      const midTurnCompactor = createMidTurnCompactionController({
+        sessionId: request.sessionId,
+        runId: handle.runId,
+        disabled: loopSettings.disableMidTurnCompaction,
+        hasExtensions: Boolean(extensionRunner),
+        effectiveThinkingEffort,
+        compactor: this.compactor,
+        runtime: this.runtime,
+        context,
+        signal: turn.controller.signal
+      })
+      const responseValidator = createResponseFormatValidator(loopSettings.validateResponse)
       const injectedContinuationPrompts = new Set<string>()
-      const tryMidTurnCompaction = async (
-        history: readonly ChatProviderMessage[],
-        toolsAllowed: boolean,
-        stepBoundary: number | undefined
-      ): Promise<ChatProviderMessage[] | undefined> => {
-        if (
-          midTurnCompacted ||
-          this.disableMidTurnCompaction ||
-          policy?.disableMidTurnCompaction ||
-          policy?.disableCompaction ||
-          !this.compactor?.compactMidTurn ||
-          this.compactor.isAutoCompactionCircuitOpen?.(request.sessionId) ||
-          this.runtime.hasUnsettledToolOutcomes?.(request.sessionId) ||
-          !history.some((message) => message.role === 'tool')
-        ) {
-          return undefined
-        }
-        if (
-          !extensionRunner &&
-          stepBoundary === undefined &&
-          lastPreparedApplicationBudget !== undefined &&
-          lastPreparedApplicationBudget > 0 &&
-          lastPreparedEstimatedTokens !== undefined &&
-          lastPreparedToolsAllowed === toolsAllowed &&
-          history.length >= lastPreparedHistoryLength
-        ) {
-          const addedMessages = history.slice(lastPreparedHistoryLength)
-          const addedRawTokens =
-            addedMessages.length > 0
-              ? estimatePreparedContextTokens(addedMessages).estimatedInputTokens
-              : 0
-          const upperBoundTokens =
-            lastPreparedEstimatedTokens +
-            Math.ceil(addedRawTokens * TOKEN_CALIBRATION_MAX_FACTOR) +
-            2_048
-          if (upperBoundTokens <= Math.floor(lastPreparedApplicationBudget * 0.8)) {
-            return undefined
-          }
-        }
-        const budgetCheck = context.estimateMidTurnBudget(
-          history,
-          effectiveThinkingEffort,
-          toolsAllowed,
-          stepBoundary
-        )
-        const budget = budgetCheck.applicationInputBudgetTokens
-        if (!budget || budgetCheck.estimatedInputTokens <= budget) {
-          return undefined
-        }
-        const keepRecentTokens = Math.min(8_000, Math.max(256, Math.floor(budget * 0.25)))
-        const cut = findSafeCutPoint(history, { keepRecentTokens })
-        let messagesToSummarize: ChatProviderMessage[] = [...cut.toSummarize, ...cut.turnPrefix]
-        let toKeep: ChatProviderMessage[] = [...cut.toKeep]
-
-        const fitsAfterCompact = (
-          summarizeCandidate: readonly ChatProviderMessage[],
-          keepCandidate: readonly ChatProviderMessage[]
-        ): boolean => {
-          if (
-            summarizeCandidate.length < 2 ||
-            estimatePreparedContextTokens(summarizeCandidate).estimatedInputTokens < 256
-          ) {
-            return false
-          }
-          const keptCheck = context.estimateMidTurnBudget(
-            [toProviderCheckpointContext(''), ...keepCandidate],
-            effectiveThinkingEffort,
-            toolsAllowed,
-            1
-          )
-          return keptCheck.estimatedInputTokens < budget
-        }
-
-        if (!fitsAfterCompact(messagesToSummarize, toKeep)) {
-          // If keeping the recent suffix still exceeds budget, fall back to summarizing all
-          // settled steps while preserving any trailing user steering messages intact.
-          let trailingUserStart = history.length
-          while (trailingUserStart > 1 && history[trailingUserStart - 1].role === 'user') {
-            trailingUserStart -= 1
-          }
-          messagesToSummarize = history.slice(0, trailingUserStart)
-          toKeep = history.slice(trailingUserStart)
-          if (!fitsAfterCompact(messagesToSummarize, toKeep)) {
-            return undefined
-          }
-        }
-
-        midTurnCompacted = true
-        const outcome = await this.compactor.compactMidTurn(request.sessionId, {
-          runId: handle.runId,
-          messagesToSummarize,
-          signal: turn.controller.signal
-        })
-        turn.controller.signal.throwIfAborted()
-        if (outcome.status !== 'accepted') {
-          return undefined
-        }
-        context.applyMidTurnCompaction(outcome.retainedObservationHandles, {
-          outcome: 'compacted',
-          effectiveTokens: budgetCheck.estimatedInputTokens,
-          thresholdTokens: budget,
-          reason: 'Mid-turn automatic compaction accepted'
-        })
-        return [toProviderCheckpointContext(outcome.summary), ...toKeep]
-      }
+      const recordContextProjection = handle.recordContextProjection?.bind(handle)
 
       const journal: NonNullable<ModelLoopInput['journal']> = {
         recordModelStep: (step) =>
@@ -531,15 +421,16 @@ class TurnExecutor {
           const { history, toolsAllowed } = stepContext
           const compacted =
             stepContext.lastStep !== undefined
-              ? await tryMidTurnCompaction(history, toolsAllowed, undefined)
+              ? await midTurnCompactor.maybeCompact(history, toolsAllowed)
               : undefined
           turn.controller.signal.throwIfAborted()
           const currentHistory = compacted ?? history
 
           let messages: readonly ChatProviderMessage[] = currentHistory
           let thinkingEffort: ThinkingSelection | undefined
-          let stepBoundary: number | undefined
-          let extensionPrefixMessages: ChatProviderMessage[] = []
+          let thinkingEffortSource: string | undefined
+          let thinkingEffortReason: string | undefined
+          let stepDiff: ExtensionStepDiff = {}
           if (extensionRunner) {
             const transformed = await extensionRunner.runTransformContext(
               currentHistory,
@@ -558,107 +449,60 @@ class TurnExecutor {
             turn.controller.signal.throwIfAborted()
             messages = outcome.messages
             thinkingEffort = outcome.thinkingEffort
-            stepBoundary = resolveTransformedBoundary(currentHistory, context.boundary, messages)
-            extensionPrefixMessages = extractExtensionPrefixMessages(currentHistory, messages)
+            thinkingEffortSource = outcome.thinkingEffortSource
+            thinkingEffortReason = outcome.thinkingEffortReason
+            stepDiff = diffExtensionTransform(currentHistory, context.boundary, messages)
           }
 
-          const originalHistorySet = extensionRunner ? new Set(currentHistory) : undefined
-          const extensionInjectedMessages =
-            originalHistorySet && messages !== currentHistory
-              ? new Set(messages.filter((msg) => !originalHistorySet.has(msg)))
-              : undefined
           const resolvedThinkingEffort = thinkingEffort ?? effectiveThinkingEffort
           const activeExtensions = extensionRunner?.extensionNames
           const diagnostics: StepPrepareDiagnostics = {
             thinkingEffortOriginal: effectiveThinkingEffort,
-            thinkingEffortOverrideReason:
-              thinkingEffort !== undefined && thinkingEffort !== effectiveThinkingEffort
-                ? activeExtensions?.includes('reasoning-sandwich')
-                  ? `Overridden by reasoning-sandwich extension (${effectiveThinkingEffort} -> ${thinkingEffort})`
-                  : `Overridden by beforeModelStep extension hook (${effectiveThinkingEffort} -> ${thinkingEffort})`
-                : undefined,
+            thinkingEffortOverrideReason: formatThinkingEffortOverrideReason({
+              original: effectiveThinkingEffort,
+              overridden: thinkingEffort,
+              source: thinkingEffortSource,
+              reason: thinkingEffortReason
+            }),
             activeExtensions: activeExtensions?.length ? activeExtensions : undefined,
-            extensionInjectedMessages:
-              extensionInjectedMessages && extensionInjectedMessages.size > 0
-                ? extensionInjectedMessages
-                : undefined,
-            extensionPrefixMessages:
-              extensionPrefixMessages.length > 0 ? extensionPrefixMessages : undefined,
+            extensionInjectedMessages: stepDiff.extensionInjectedMessages,
+            extensionPrefixMessages: stepDiff.extensionPrefixMessages,
             continuationPromptTexts:
               injectedContinuationPrompts.size > 0 ? injectedContinuationPrompts : undefined,
-            suppressRuntimeMeter: repairingResponse
+            suppressRuntimeMeter: responseValidator.isRepairing()
           }
           const prepared = context.prepareStep(
             messages,
             resolvedThinkingEffort,
             toolsAllowed,
-            stepBoundary,
+            stepDiff.stepBoundary,
             stepContext,
             diagnostics
           )
-          const { estimatedInputTokens, applicationInputBudgetTokens } = prepared.measurement
-          lastPreparedEstimatedTokens = estimatedInputTokens
-          lastPreparedApplicationBudget = applicationInputBudgetTokens
-          lastPreparedHistoryLength = currentHistory.length
-          lastPreparedToolsAllowed = toolsAllowed
-          if (
-            applicationInputBudgetTokens &&
-            estimatedInputTokens >= Math.floor(applicationInputBudgetTokens * 0.85)
-          ) {
-            context.enableMidTurnSnip()
-          }
-          const budgetExceeded = Boolean(
-            applicationInputBudgetTokens && estimatedInputTokens > applicationInputBudgetTokens
-          )
-          if (!turn.controller.signal.aborted && !turn.terminal) {
-            const measurement = {
-              ...prepared.measurement,
-              modelEntryId: handle.profile.modelEntryId
-            }
-            if (contextWindow !== undefined) measurement.contextWindow = contextWindow
-            const outputLimit = prepared.request.maxTokens ?? maxTokens
-            if (outputLimit !== undefined) measurement.maxTokens = outputLimit
-            if (prepared.projection && handle.recordContextProjection) {
-              const stepNumber = stepContext?.step ?? prepared.projection.stepIndex
-              const snapshot = budgetExceeded
-                ? {
-                    ...prepared.projection,
-                    measurement,
-                    pipeline: {
-                      ...prepared.projection.pipeline,
-                      budgetExceeded: true
-                    }
-                  }
-                : {
-                    ...prepared.projection,
-                    measurement
-                  }
-              persist(() => {
-                try {
-                  handle.recordContextProjection?.(stepNumber, snapshot)
-                } catch {
-                  // Best-effort diagnostic persistence never disrupts model execution.
-                }
-              })
-            }
-            if (!budgetExceeded) {
-              emit({
-                type: 'context-measurement',
-                requestId: request.requestId,
-                measurement
-              })
-            }
-          }
-          if (budgetExceeded) {
-            throw new StepBudgetExceeded(
-              `This turn needs about ${estimatedInputTokens} input tokens, above the ${applicationInputBudgetTokens}-token application input budget. Mico stopped before sending another request. Review completed actions and use /compact before continuing.`
-            )
-          }
+          midTurnCompactor.recordPrepared({
+            estimatedTokens: prepared.measurement.estimatedInputTokens,
+            applicationBudget: prepared.measurement.applicationInputBudgetTokens,
+            historyLength: currentHistory.length,
+            toolsAllowed
+          })
+          evaluatePreparedStepBudget({
+            prepared,
+            requestId: request.requestId,
+            modelEntryId: handle.profile.modelEntryId,
+            contextWindow,
+            fallbackMaxTokens: maxTokens,
+            stepNumber: stepContext.step,
+            suppressed: turn.controller.signal.aborted || turn.terminal,
+            onEnableMidTurnSnip: () => context.enableMidTurnSnip(),
+            persist,
+            recordContextProjection,
+            emit
+          })
           return compacted ? { ...prepared.request, replaceHistory: compacted } : prepared.request
         },
-        maxAttempts: policy?.maxAttempts ?? this.maxAttempts,
-        retryDelayMs: policy?.retryDelayMs ?? this.retryDelayMs,
-        stepStallTimeoutMs: policy?.stepStallTimeoutMs ?? this.stepStallTimeoutMs,
+        maxAttempts: loopSettings.maxAttempts,
+        retryDelayMs: loopSettings.retryDelayMs,
+        stepStallTimeoutMs: loopSettings.stepStallTimeoutMs,
         onEvent: (event) => {
           if (event.type === 'retry') {
             emit({
@@ -684,31 +528,18 @@ class TurnExecutor {
               }
             }
           }
-          if (this.onAgentEvent) {
-            try {
-              this.onAgentEvent(request.sessionId, request.requestId, event)
-            } catch {
-              // Observer errors must never disrupt turn execution.
-            }
-          }
-          if (hooks?.onAgentEvent) {
-            try {
-              hooks.onAgentEvent(event)
-            } catch {
-              // Observer errors must never disrupt turn execution.
-            }
-          }
+          invokeSafely(this.onAgentEvent, request.sessionId, request.requestId, event)
+          invokeSafely(hooks?.onAgentEvent, event)
         },
         thinkingEffort: effectiveThinkingEffort,
         signal: turn.controller.signal,
         journal
       }
       if (telemetry !== undefined) loopInput.telemetry = telemetry
-      if (this.maxSteps !== undefined) loopInput.maxSteps = this.maxSteps
-      if (policy?.maxSteps !== undefined)
-        loopInput.maxSteps = Math.min(this.maxSteps ?? policy.maxSteps, policy.maxSteps)
-      if (policy?.maxDurationMs && policy.maxDurationMs > 0)
-        loopInput.maxDurationMs = policy.maxDurationMs
+      if (loopSettings.maxSteps !== undefined) loopInput.maxSteps = loopSettings.maxSteps
+      if (loopSettings.maxDurationMs !== undefined) {
+        loopInput.maxDurationMs = loopSettings.maxDurationMs
+      }
       // Register onAfterStep unconditionally so cache hit rate and reported input watermarks
       // always update SessionTurnState even when no extensions are attached.
       loopInput.onAfterStep = async (step, afterContext) => {
@@ -734,61 +565,21 @@ class TurnExecutor {
         // model request. User steering and cancellation interrupt the same wait.
         if (
           !afterDecision &&
-          !repairingResponse &&
+          !responseValidator.isRepairing() &&
           afterContext.pendingContinuations.length === 0 &&
           !step.toolResults.length &&
           !turn.pending.size &&
           afterContext.remainingSteps !== 0
         ) {
-          const remaining = policy?.maxDurationMs
-            ? Math.max(0, policy.maxDurationMs - afterContext.elapsedMs)
+          const remaining = loopSettings.maxDurationMs
+            ? Math.max(0, loopSettings.maxDurationMs - afterContext.elapsedMs)
             : undefined
           if (await context.awaitBackgroundNotices(remaining)) {
             turn.assembler.continueAfterWorkerUpdate()
             return { action: 'continue' }
           }
         }
-        if (!effectiveValidateResponse || step.toolResults.length > 0) {
-          return afterDecision
-        }
-        if (afterContext.pendingContinuations.length > 0 || afterDecision?.action === 'continue') {
-          if (repairingResponse) {
-            throw new ResponseValidationError(
-              'The response format repair did not finish in one step.'
-            )
-          }
-          return afterDecision
-        }
-        const assistantText = step.assistant.parts
-          .filter((part) => part.type === 'text')
-          .map((part) => part.text)
-          .join('')
-        const validationError = effectiveValidateResponse(assistantText)
-        if (validationError === null) {
-          return afterDecision
-        }
-        if (
-          repairingResponse ||
-          // wrap_up defaults to no step overrun; failing here ensures ResponseValidationError instead of StepLimitError.
-          afterContext.remainingSteps === 0 ||
-          afterDecision?.action === 'stop'
-        ) {
-          const detail = validationError.trim()
-          throw new ResponseValidationError(
-            detail
-              ? `The reply failed the response format check: ${detail}`
-              : 'The reply failed the response format check. Review the requested format and step budget.'
-          )
-        }
-        repairingResponse = true
-        const detail = validationError.trim()
-        const repairPrompt = detail
-          ? `Reformat the previous reply to match the requested response format exactly. Issue: ${detail}. Preserve the observed outcome. Do not call tools or add commentary.`
-          : 'Reformat the previous reply to match the requested response format exactly. Preserve the observed outcome. Do not call tools or add commentary.'
-        return {
-          action: 'wrap_up',
-          continuationPrompt: repairPrompt
-        }
+        return responseValidator.evaluate(step, afterContext, afterDecision)
       }
 
       await runModelLoop(loopInput)
@@ -806,20 +597,8 @@ class TurnExecutor {
         if (failedState) failedState.consecutiveStepLimitTurns += 1
       }
       if (!turn.controller.signal.aborted) {
-        if (this.onTurnError) {
-          try {
-            this.onTurnError(request.sessionId, request.requestId, normalizedError)
-          } catch {
-            // Observer errors must never mask turn settlement.
-          }
-        }
-        if (hooks?.onTurnError) {
-          try {
-            hooks.onTurnError(normalizedError)
-          } catch {
-            // Observer errors must never mask turn settlement.
-          }
-        }
+        invokeSafely(this.onTurnError, request.sessionId, request.requestId, normalizedError)
+        invokeSafely(hooks?.onTurnError, normalizedError)
       }
       if (turn.terminal && !turn.controller.signal.aborted) throw error
       turn.emitTerminal(await turn.fail(normalizedError))

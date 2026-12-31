@@ -5,7 +5,8 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import type { TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
+import type { ContextProjectionSnapshot, TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
+import { createReasoningSandwichExtension } from '../../extensions/builtin/reasoning-sandwich'
 import { defineExtension } from '../../extensions/types'
 import { defineAgentTool, registerTool } from '../../tools/contract'
 import { InMemorySessionStore } from '../../session'
@@ -53,6 +54,7 @@ function createMockRuntime(
   overrides: {
     cancel?: TurnRunHandle['cancel']
     recordContinuationPrompt?: TurnRunHandle['recordContinuationPrompt']
+    recordContextProjection?: TurnRunHandle['recordContextProjection']
   } = {}
 ) {
   return {
@@ -83,6 +85,9 @@ function createMockRuntime(
       }
       if (overrides.recordContinuationPrompt) {
         handle.recordContinuationPrompt = overrides.recordContinuationPrompt
+      }
+      if (overrides.recordContextProjection) {
+        handle.recordContextProjection = overrides.recordContextProjection
       }
       return handle
     }),
@@ -912,5 +917,96 @@ describe('TurnExecutor event delivery', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('user runs a custom effort override when reasoning-sandwich is passive in budget mode, then diagnostics attribute custom-effort', async () => {
+    const recordedSnapshots: ContextProjectionSnapshot[] = []
+    const baseProvider = createFauxChatProvider({
+      responses: [fauxResponse('Done.')],
+      capabilities: {
+        availability: 'supported',
+        selectableEfforts: ['none', 'low', 'medium', 'high'],
+        defaultEffort: 'medium'
+      }
+    })
+    const budgetProvider: ChatProvider = {
+      ...baseProvider,
+      isAdaptiveThinking: () => false
+    }
+    const customEffortExtension = defineExtension({
+      name: 'custom-effort',
+      setup(api) {
+        api.onBeforeModelStep(() => ({ thinkingEffort: 'high' }))
+      }
+    })
+    const runtime = createMockRuntime({
+      recordContextProjection: (_stepIndex, projection) => {
+        recordedSnapshots.push(projection)
+      }
+    })
+    const models = createTestModels(budgetProvider)
+    const executor = new TurnExecutor({
+      profiles: new SessionModelProfile({ models, runtime }),
+      runtime,
+      requestApproval: async () => false,
+      extensions: [
+        createReasoningSandwichExtension({ planningEffort: 'high' }),
+        customEffortExtension
+      ]
+    })
+    executors.push(executor)
+
+    const recorded = collectEvents()
+    executor.startTurn(
+      {
+        ownerId: 'window-1',
+        request: { ...request, thinkingEffort: 'low' }
+      },
+      recorded.emit
+    )
+    await recorded.terminal
+
+    expect(recorded.events.at(-1)).toEqual({ type: 'finish', requestId: 'request-1' })
+    expect(recordedSnapshots).toHaveLength(1)
+    expect(recordedSnapshots[0]?.pipeline.thinkingEffort).toBe('high')
+    expect(recordedSnapshots[0]?.pipeline.thinkingEffortOriginal).toBe('low')
+    expect(recordedSnapshots[0]?.pipeline.thinkingEffortOverrideReason).toContain('custom-effort')
+    expect(recordedSnapshots[0]?.pipeline.thinkingEffortOverrideReason).not.toContain(
+      'reasoning-sandwich'
+    )
+    expect(recordedSnapshots[0]?.pipeline.activeExtensions).toEqual([
+      'reasoning-sandwich',
+      'custom-effort'
+    ])
+  })
+
+  it('user passes throwing turn observer hooks when a turn completes or fails, then settlement succeeds undisturbed', async () => {
+    const finishEvents = collectEvents()
+    const finishService = createExecutor(createProvider(async () => streamFrom([textChunk])))
+    finishService.startTurn({ ownerId: 'window-1', request }, finishEvents.emit, undefined, {
+      onAgentEvent: () => {
+        throw new Error('event observer crash')
+      }
+    })
+    await finishEvents.terminal
+    expect(finishEvents.events.at(-1)).toEqual({ type: 'finish', requestId: 'request-1' })
+
+    const errorEvents = collectEvents()
+    const errorService = createExecutor(
+      createProvider(async () => {
+        throw new Error('provider failure')
+      })
+    )
+    errorService.startTurn({ ownerId: 'window-1', request }, errorEvents.emit, undefined, {
+      onTurnError: () => {
+        throw new Error('error observer crash')
+      }
+    })
+    await errorEvents.terminal
+    expect(errorEvents.events.at(-1)).toEqual({
+      type: 'error',
+      requestId: 'request-1',
+      message: "Couldn't generate a response. Please try again."
+    })
   })
 })
