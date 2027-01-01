@@ -6,7 +6,7 @@
 
 | 入口 | 内容 | 使用方 |
 | --- | --- | --- |
-| [`@mico/protocol`](src/index.ts) | TypeScript 类型、常量、[上下文预算](src/context-budget.ts)、[IPC 结果](src/ipc-result.ts)、知识安全与工具展示辅助函数 | 包括渲染端和预加载。根入口无运行时 Zod 依赖。 |
+| [`@mico/protocol`](src/index.ts) | TypeScript 类型、常量、[上下文预算](src/context-budget.ts)、[IPC 结果](src/ipc-result.ts)、[归属上下文](src/attributed-context.ts)、[文本截断](src/text-truncation.ts)、[工具能力矩阵](src/tool-capabilities.ts)、[行级差异](src/line-diff.ts)、知识安全与工具展示辅助函数 | 包括渲染端和预加载。根入口无运行时 Zod 依赖。 |
 | [`@mico/protocol/schemas`](src/schemas/index.ts) | 根入口导出及 Zod 校验规则与解析器 | 主进程、共享契约、编码代理与评测边界 |
 
 ## 查找契约

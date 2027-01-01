@@ -106,6 +106,16 @@ const CodeModeExecutionEventSchema = z.discriminatedUnion('type', [
   })
 ]) satisfies z.ZodType<CodeModeExecutionEvent>
 
+const MutatedWorkspaceDetailsSchema = z.object({
+  mutatedWorkspace: z.literal(true)
+})
+
+function hasMutatedWorkspaceFlag(
+  details: Parameters<typeof MutatedWorkspaceDetailsSchema.safeParse>[0]
+): boolean {
+  return details !== undefined && MutatedWorkspaceDetailsSchema.safeParse(details).success
+}
+
 export {
   CodeModeEpochPhaseSchema,
   CodeModeExecutionEventSchema,
@@ -115,5 +125,7 @@ export {
   CodeModeLoadoutSchema,
   CodeModeMetricsSchema,
   CodeModeNamespaceSchema,
-  ToolOutputSchemaSchema
+  MutatedWorkspaceDetailsSchema,
+  ToolOutputSchemaSchema,
+  hasMutatedWorkspaceFlag
 }

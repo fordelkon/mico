@@ -6,7 +6,7 @@ Mico shares data shapes between the desktop, agent runtime and evaluation code t
 
 | Entry | Contents | Consumers |
 | --- | --- | --- |
-| [`@mico/protocol`](src/index.ts) | TypeScript types, constants, [context budgets](src/context-budget.ts), [IPC results](src/ipc-result.ts), knowledge safety and tool presentation helpers | Includes renderer and preload. The root has no runtime Zod dependency. |
+| [`@mico/protocol`](src/index.ts) | TypeScript types, constants, [context budgets](src/context-budget.ts), [IPC results](src/ipc-result.ts), [attributed context](src/attributed-context.ts), [text truncation](src/text-truncation.ts), [tool capabilities](src/tool-capabilities.ts), [line diff](src/line-diff.ts), knowledge safety and tool presentation helpers | Includes renderer and preload. The root has no runtime Zod dependency. |
 | [`@mico/protocol/schemas`](src/schemas/index.ts) | Root exports plus Zod schemas and parsers | Main, shared contracts, coding agent and evaluation boundaries |
 
 ## Find a contract
