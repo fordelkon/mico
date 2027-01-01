@@ -1,0 +1,669 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · Domain map",
+    "locale": "en",
+    "output": "docs/diagrams/mico-domains.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    },
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "Desktop"
+        },
+        "backend": {
+          "label": "Session services"
+        },
+        "security": {
+          "label": "Authorization"
+        },
+        "database": {
+          "label": "Stored state"
+        },
+        "cloud": {
+          "label": "Model access"
+        },
+        "external": {
+          "label": "External roles"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "Desktop",
+      "sublabel": "Window · IPC · consent",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 75
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-architecture.html",
+          "label": "Desktop access",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-system-context.html",
+          "label": "Desktop data ownership",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "session",
+      "type": "backend",
+      "icon": "server",
+      "label": "Sessions",
+      "sublabel": "Turn admission · attempt",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 376,
+          "end_line": 399
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 453
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.html",
+          "label": "Turn lifecycle",
+          "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-coding-agent.html",
+          "label": "Host composition",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "headless",
+      "type": "backend",
+      "icon": "terminal",
+      "label": "Headless session",
+      "sublabel": "createAgentSession",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 306
+        },
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 319,
+          "end_line": 331
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.html",
+          "label": "Host composition",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-history.html",
+          "label": "Session history",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "type": "external",
+      "icon": "chart",
+      "label": "Evaluation",
+      "sublabel": "Controlled workspace",
+      "row": 0,
+      "col": 3,
+      "sources": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        },
+        {
+          "path": "packages/coding-agent/src/testing.ts",
+          "line": 53,
+          "end_line": 66
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-evaluation.html",
+          "label": "Evaluation",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "context",
+      "type": "backend",
+      "icon": "brain",
+      "label": "Context",
+      "sublabel": "History · input budget",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 466,
+          "end_line": 479
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.html",
+          "label": "Context budget",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-history.html",
+          "label": "Session history",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "loop",
+      "type": "backend",
+      "icon": "bot",
+      "label": "Model loop",
+      "sublabel": "One step at a time",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 520
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 525,
+          "end_line": 530
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.html",
+          "label": "Turn lifecycle",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "icon": "tool",
+      "label": "Tool execution",
+      "sublabel": "Batch · call order",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 180,
+          "end_line": 205
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Tool authorization",
+          "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-mcp.html",
+          "label": "MCP dispatch",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-nested.html",
+          "label": "RunCode and subagents",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "icon": "lock",
+      "label": "Authorization",
+      "sublabel": "Allow · ask · deny",
+      "row": 1,
+      "col": 3,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 449,
+          "end_line": 475
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Tool authorization",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "knowledge",
+      "type": "database",
+      "icon": "bookmark",
+      "label": "Knowledge",
+      "sublabel": "Scoped recall · skills",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 247,
+          "end_line": 250
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 123,
+          "end_line": 136
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.html",
+          "label": "Context budget",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "type": "cloud",
+      "icon": "cloud",
+      "label": "Model access",
+      "sublabel": "Protocol · stream",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 27,
+          "end_line": 58
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 99,
+          "end_line": 112
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.html",
+          "label": "Model routing",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-provider-stream.html",
+          "label": "Tool arguments",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "journal",
+      "type": "database",
+      "icon": "database",
+      "label": "Run journal",
+      "sublabel": "Desktop · sessions.db",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 148,
+          "end_line": 176
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 538
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.html",
+          "label": "Recovery decisions",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "type": "external",
+      "icon": "briefcase",
+      "label": "Workspace & MCP",
+      "sublabel": "Authorized effects",
+      "row": 2,
+      "col": 3,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 70
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 221
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-mcp.html",
+          "label": "MCP dispatch",
+          "diagram_type": "architecture"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "01   Entry & session ownership",
+      "wraps": ["desktop", "session", "headless", "test"]
+    },
+    {
+      "kind": "region",
+      "label": "02   Decisions within an attempt",
+      "wraps": ["context", "loop", "tools", "policy"]
+    },
+    {
+      "kind": "region",
+      "label": "03   Resources & durable state",
+      "wraps": ["knowledge", "model", "journal", "workspace"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "desktop-session",
+      "from": "desktop",
+      "to": "session",
+      "label": "Send",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 74
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
+          "line": 377,
+          "end_line": 405
+        }
+      ]
+    },
+    {
+      "id": "headless-session",
+      "from": "headless",
+      "to": "session",
+      "label": "Prompt",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 306
+        },
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 319,
+          "end_line": 331
+        }
+      ]
+    },
+    {
+      "id": "test-headless",
+      "from": "test",
+      "to": "headless",
+      "label": "Open",
+      "citations": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        },
+        {
+          "path": "packages/coding-agent/src/testing.ts",
+          "line": 53,
+          "end_line": 66
+        }
+      ]
+    },
+    {
+      "id": "session-loop",
+      "from": "session",
+      "to": "loop",
+      "label": "Run attempt",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 446
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 504,
+          "end_line": 513
+        }
+      ]
+    },
+    {
+      "id": "loop-context",
+      "from": "loop",
+      "to": "context",
+      "label": "Prepare",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 466,
+          "end_line": 479
+        }
+      ]
+    },
+    {
+      "id": "knowledge-context",
+      "from": "knowledge",
+      "to": "context",
+      "label": "Recall",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 247,
+          "end_line": 250
+        }
+      ]
+    },
+    {
+      "id": "loop-model",
+      "from": "loop",
+      "to": "model",
+      "label": "Stream",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 505
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 52,
+          "end_line": 68
+        }
+      ]
+    },
+    {
+      "id": "loop-tools",
+      "from": "loop",
+      "to": "tools",
+      "label": "Calls",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 520
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 525,
+          "end_line": 530
+        }
+      ]
+    },
+    {
+      "id": "tools-policy",
+      "from": "tools",
+      "to": "policy",
+      "label": "Check",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 449,
+          "end_line": 475
+        }
+      ]
+    },
+    {
+      "id": "policy-workspace",
+      "from": "policy",
+      "to": "workspace",
+      "label": "If allowed",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 460,
+          "end_line": 475
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 70
+        }
+      ]
+    },
+    {
+      "id": "tools-journal",
+      "from": "tools",
+      "to": "journal",
+      "label": "Start · result",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 148,
+          "end_line": 176
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 538
+        }
+      ]
+    },
+    {
+      "id": "workspace-journal",
+      "from": "workspace",
+      "to": "journal",
+      "label": "If known",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 112,
+          "end_line": 121
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 155,
+          "end_line": 176
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "One turn, multiple steps",
+      "items": [
+        "A retry opens another attempt. Each model step gets a fresh projection of history."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Check before repeating",
+      "items": ["An unresolved tool start blocks desktop retry. Inspect the workspace first."]
+    }
+  ]
+}

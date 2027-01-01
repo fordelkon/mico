@@ -4,6 +4,8 @@
 
 桌面端将应用数据存放在 Electron 的 `userData` 目录。[启动过程](../../src/main/main.ts)创建[路径表](../../src/main/desktop/paths.ts)，在注册 IPC 前初始化服务。需要隔离运行时，可将 `MICO_USER_DATA_DIR` 指向独立目录。遇到未知迁移时，请保留数据目录并使用兼容版本打开。
 
+**该查哪条记录？** 先定位回合。重试沿用回合 ID 并创建新的执行 ID。核查一次操作时，在[工具日志](../../src/main/ai/session/journal/tool-journal.ts)中匹配执行 ID、步骤序号与工具调用 ID。判断能否重试时，[恢复逻辑](../../src/main/ai/session/runs.ts)会检查整个回合中尚未核实的开始记录。仅凭聊天预览无法回答这两个问题。
+
 ## 共享 SQLite 引擎
 
 四个存储均通过 [`SqliteDatabase`](../../src/main/data/sqlite-database.ts) 调用 `better-sqlite3`，均支持 `:memory:` 隔离测试。在 POSIX 上，数据库及已存在的 `-wal` 和 `-shm` 文件均设置为仅所有者可读写（`0600`）。Windows 跳过此步骤。
@@ -13,6 +15,8 @@
 - 各库独立登记迁移。启动时检查每个已登记 ID，对缺失的迁移逐项执行，每项的 SQL、可选回填与登记处于同一事务中。未知 ID 或迁移错误会关闭连接并中止初始化。
 
 ## 四个 SQLite 数据库
+
+[![一条记录属于哪个桌面数据库？](../diagrams/mico-system-context.zh-CN.svg)](../diagrams/mico-system-context.zh-CN.html)
 
 | `userData` 下的文件 | 所有者与结构 | 存储内容 |
 | --- | --- | --- |
@@ -73,6 +77,8 @@
 带有持久化审批的顶层工具调用在[结算](../../src/main/ai/session/stores/turn-handle.ts)时，即使审批已到期，仍记录已知结果和轨迹。审批变为 `expired`，重放后两处授权见证仍为空。若存储写入出错，事务整体回滚，恢复时仍需人工核对已启动但未结算的调用。
 
 ### 7 状态工具账本与显式崩溃和解
+
+[![中断后什么情况会阻止重试？](../diagrams/mico-durability-recovery.zh-CN.svg)](../diagrams/mico-durability-recovery.zh-CN.html)
 
 [`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) 在 `tool_ledger`（`PRIMARY KEY (run_id, step_index, tool_call_id)`）中以 **7 种显式状态** 追踪每次工具调用：
 

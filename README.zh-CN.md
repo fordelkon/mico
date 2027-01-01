@@ -27,61 +27,18 @@ Mico 是一个仍在早期开发中的开源项目，使用 Electron、React 和
 
 ## 架构导览
 
-桌面端和通过 `createAgentSession` 打开的无界面会话共用 [`@mico/coding-agent`](packages/coding-agent/README.zh-CN.md) 的 [CodingAgent](packages/coding-agent/src/runtime/coding-agent.ts)。它核对输入预算、调用[模型循环](packages/agent-core/src/loop/model-loop.ts)，并在独立的 [`@mico/code-mode`](packages/code-mode/README.zh-CN.md) QuickJS 沙箱上执行嵌套脚本。[工具注册表](packages/coding-agent/src/tools/core/registry.ts)检查权限并派发调用，桌面非会话适配器则通过 `@mico/coding-agent/knowledge` 与 `@mico/coding-agent/sandbox` 消费叶子辅助能力。
+从**会话**开始读图。宿主接收请求，模型循环按步骤组装上下文，工具在授权后才能操作工作区。桌面端把执行证据写入日志，用于恢复和重试。
 
-| 入口 | 到达运行时的路径 | 历史与授权 |
-| --- | --- | --- |
-| 桌面 | React → [渲染端 API](src/renderer/api/) → 隔离预加载层 → [主进程 IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | 四个 SQLite 数据库分别保存会话、记忆、目录和模型配置。所属窗口负责交互审批。已启动的工具结果未知时，原回合不能重试。 |
-| 无界面 | [createAgentSession](packages/coding-agent/README.zh-CN.md#入口选型) → [AgentSession](packages/coding-agent/src/runtime/agent-session.ts) | 默认使用内存会话树与最小工具配置，可选 JSONL。默认拒绝需要审批的操作。 |
-| 测试 | [createTestHarness](packages/coding-agent/src/testing.ts) → 同一会话工厂。[评测包](packages/eval/README.zh-CN.md)也导出此助手。 | 在临时工作区使用脚本化模型。此助手默认自动批准。 |
+[![宿主接入、一次尝试中的决策及其依赖的资源](docs/diagrams/mico-domains.zh-CN.svg)](docs/diagrams/mico-domains.zh-CN.html)
 
-**跟踪一次请求。** 对话传输层先订阅，再发起请求。主进程校验发送方和参数。文本可在模型步骤完成前显示，最终工具结果先写入日志再发布。MCP 检索读取本地目录，实际调用另行授权并复核目录。
-
-![桌面架构中渲染进程、预加载层、主进程和智能体包的依赖关系](docs/diagrams/mico-architecture.zh-CN.svg)
-
-[交互式桌面总览](docs/diagrams/mico-architecture.zh-CN.html) · [上下文与审批流程](docs/diagrams/mico-context-assembly.zh-CN.html) · [架构总览](docs/architecture/README.zh-CN.md) · [按行为定位源码](docs/architecture/layered-harness.zh-CN.md#按行为定位源码) · [架构决策记录](docs/adr/README.zh-CN.md)
-
-在 GitHub 上可以直接查看 SVG。要使用交互式图表，请在本地打开 HTML，并将所有图保留在 [docs/diagrams](docs/diagrams/) 同一目录下，以便离线跳转。九张架构图均提供中英文版本，图内跳转保持当前语言。
-
-| 想了解的问题 | 图表 | 源码入口 |
-| --- | --- | --- |
-| 系统外部有哪些参与者，信任边界在哪里？ | [系统上下文](docs/diagrams/mico-system-context.zh-CN.html) · [SVG](docs/diagrams/mico-system-context.zh-CN.svg) | [系统图源](docs/diagrams/specs/mico-system-context.zh-CN.json) |
-| 哪些数据在显示前已持久化，如何阻止不安全的重试？ | [持久化与恢复](docs/diagrams/mico-durability-recovery.zh-CN.html) · [SVG](docs/diagrams/mico-durability-recovery.zh-CN.svg) | [恢复流程图源](docs/diagrams/specs/mico-durability-recovery.zh-CN.json) |
-| 用户操作如何到达桌面宿主？ | [桌面架构](docs/diagrams/mico-architecture.zh-CN.html) · [SVG](docs/diagrams/mico-architecture.zh-CN.svg) | [对话工作区](src/renderer/hooks/chat/use-chat-workspace.ts) → [预加载桥接](src/preload/desktop-api.ts) → [IPC 注册](src/main/ipc/register.ts) |
-| 编程智能体、Code Mode 沙箱和桌面宿主如何协作？ | [编程智能体](docs/diagrams/mico-coding-agent.zh-CN.html) · [SVG](docs/diagrams/mico-coding-agent.zh-CN.svg) | [会话宿主](src/main/ai/session/session-host.ts) · [工具组装](packages/coding-agent/src/runtime/tools/workspace-tools.ts) |
-| 技能、记忆和 MCP 如何进入模型步骤？ | [上下文与审批](docs/diagrams/mico-context-assembly.zh-CN.html) · [SVG](docs/diagrams/mico-context-assembly.zh-CN.svg) | [上下文组装](packages/coding-agent/src/runtime/context/turn-capture.ts) · [MCP 宿主](src/main/ai/mcp/servers.ts) |
-| 四种协议如何输出统一的事件流？ | [模型服务](docs/diagrams/mico-ai-providers.zh-CN.html) · [SVG](docs/diagrams/mico-ai-providers.zh-CN.svg) | [协议注册表](packages/ai-providers/src/provider-registry.ts) · [适配器工厂](packages/ai-providers/src/create-provider.ts) |
-| 回复何时显示，何时保存？ | [桌面回合](docs/diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](docs/diagrams/mico-runtime-workflow.zh-CN.svg) | [对话传输](src/renderer/services/ai-transport/electron-chat-transport.ts) · [回合结算](packages/coding-agent/src/runtime/turn/active-turn.ts) |
-| 哪些工具调用可以执行或重试？ | [工具执行与恢复](docs/diagrams/mico-tool-execution.zh-CN.html) · [SVG](docs/diagrams/mico-tool-execution.zh-CN.svg) | [工具注册表](packages/coding-agent/src/tools/core/registry.ts) · [运行恢复](src/main/ai/session/runs.ts) |
-| 流式参数何时构成完整的工具调用？ | [Chat Completions 流式解析](docs/diagrams/mico-provider-stream.zh-CN.html) · [SVG](docs/diagrams/mico-provider-stream.zh-CN.svg) | [SSE 适配器](packages/ai-providers/src/adapters/openai-compatible.ts) · [工具调用组装器](packages/ai-providers/src/streaming/tool-calls.ts) |
+[打开交互总图](docs/diagrams/mico-domains.zh-CN.html) · [按领域查找专题图](docs/architecture/README.zh-CN.md) · [术语表](CONTEXT.zh-CN.md) · [设计决策](docs/adr/README.zh-CN.md)
 
 ## 编程智能体如何工作
 
-可以沿着一次 CI 排查，从首条消息跟踪到工具审批、上下文压缩和中断恢复。指南说明更正何时送达模型，以及如何在不重跑命令的情况下查阅历史工具结果。
-
-[查看从协议适配到评测的六个层级](docs/diagrams/harness/01-architecture-spectrum.zh-CN.svg) · [各图覆盖范围](docs/architecture/layered-harness.zh-CN.md#架构视图评估)
-
-| 指南 | English | 简体中文 |
-| --- | --- | --- |
-| 交互式架构浏览器 | [Harness explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式 Harness 浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
-| 架构总览 | [Architecture hub](docs/architecture/README.md) | [架构总览](docs/architecture/README.zh-CN.md) |
-| 渐进式架构（L0–L5） | [Layered harness](docs/architecture/layered-harness.md) | [渐进式 Harness 架构设计](docs/architecture/layered-harness.zh-CN.md) |
-| 会话执行与恢复 | [Session runtime](docs/architecture/session-runtime.md) | [会话执行与中断恢复](docs/architecture/session-runtime.zh-CN.md) |
-| 存储与持久化（4 SQLite 库） | [Storage and durability](docs/architecture/storage-and-durability.md) | [存储与持久化架构](docs/architecture/storage-and-durability.zh-CN.md) |
-| 上下文、压缩与记忆 | [Context and memory](docs/architecture/context-and-memory.md) | [上下文、压缩与双时态记忆](docs/architecture/context-and-memory.zh-CN.md) |
-| 工具、技能与 MCP | [Tools, skills, and MCP](docs/architecture/tools-skills-mcp.md) | [工作区工具、技能与 MCP](docs/architecture/tools-skills-mcp.zh-CN.md) |
-| 桌面宿主与 IPC | [Desktop host](docs/architecture/desktop-host.md) | [桌面宿主与 IPC](docs/architecture/desktop-host.zh-CN.md) |
-| Provider 协议与重放 | [Provider protocols](docs/architecture/provider-protocols.md) | [Provider 协议与重放规整](docs/architecture/provider-protocols.zh-CN.md) |
-| 评测与 TLA+ 形式化验证 | [Evaluation and verification](docs/architecture/evaluation-and-verification.md) | [评测、形式化验证与基准](docs/architecture/evaluation-and-verification.zh-CN.md) |
-| MCP 连接与审批 | [MCP guide](docs/architecture/session-runtime.md#mcp) | [MCP 接入与审批](docs/architecture/session-runtime.zh-CN.md#mcp) |
-| 上下文与审批图谱 | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
-| 编程智能体套件 | [Coding agent](packages/coding-agent/README.md) | [编程智能体套件](packages/coding-agent/README.zh-CN.md) |
-| Code Mode 沙箱 | [Code Mode](packages/code-mode/README.md) | [Code Mode 沙箱](packages/code-mode/README.zh-CN.md) |
-| 智能体核心循环 | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
-| 模型服务适配器 | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
-| 共享协议 | [Protocol](packages/protocol/README.md) | [共享协议](packages/protocol/README.zh-CN.md) |
-| 评测与夹具 | [Evaluation package](packages/eval/README.md) | [评测包](packages/eval/README.zh-CN.md) |
-| 共享组件 | [UI package](packages/ui/README.md) | [共享 UI](packages/ui/README.zh-CN.md) |
+- [追踪一次回合](docs/architecture/session-runtime.zh-CN.md)，了解纠偏何时生效、排队消息何时开始。
+- [检查工具授权](docs/architecture/tools-skills-mcp.zh-CN.md)，区分模型提议、用户批准与实际执行。
+- [判断能否重试](docs/architecture/storage-and-durability.zh-CN.md)，核实中断前的写入结果。
+- [选择接入方式](docs/architecture/layered-harness.zh-CN.md)，比较桌面端、无头会话与测试环境的存储和审批策略。
 
 ## 快速开始
 

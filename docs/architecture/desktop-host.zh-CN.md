@@ -4,27 +4,11 @@
 
 跟踪聊天请求时从[渲染端传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)开始。新增原生操作时从 [IPC 清单](../../src/shared/IpcChannel.ts)开始。修改准入后的轮次行为请参阅[会话执行](session-runtime.zh-CN.md)。
 
+**请求归谁？** [聊天处理器](../../src/main/ipc/handlers/chat.ts)将请求绑定到发起窗口。[回合注册表](../../packages/coding-agent/src/runtime/turn/registry.ts)按窗口身份和请求 ID 定位活动任务。停止操作看似没有生效时，先核对这两个标识，再查[回合结算](session-runtime.zh-CN.md)。渲染端可能先关闭流，宿主随后才完成取消。
+
 ## 进程生命周期与 IPC
 
-```mermaid
-flowchart LR
-  UI["聊天钩子与设置"] --> API["@renderer/api"]
-  UI --> Stores["渲染端状态仓库"] --> API
-  Workers["子代理与授权管理"] --> Stores
-  API --> Bridge["沙箱预加载 · window.api"]
-  Bridge --> Gate{"帧受信且输入有效？"}
-  Gate -->|否| Error["IpcResult 错误"]
-  Gate -->|是| Handler["主进程领域处理器"]
-  Handler --> Host["SessionHost / CodingAgent"]
-  Handler --> Controls["授权与工作树操作"] --> Host
-  Handler --> Result["校验输出 · IpcResult"]
-  Result --> Bridge
-  Error --> Bridge
-  Host --> Events["合并并校验轮次事件"]
-  Host --> AgentEvents["子代理事件与授权变更"] --> Bridge
-  Events --> Bridge
-  Host --> Data["SQLite 会话、日志与子代理状态"]
-```
+[![哪个窗口可以启动或停止回复？](../diagrams/mico-architecture.zh-CN.svg)](../diagrams/mico-architecture.zh-CN.html)
 
 ### 有序启动
 

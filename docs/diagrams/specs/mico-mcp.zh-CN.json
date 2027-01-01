@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · MCP 调用",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-mcp.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "snapshot",
+      "type": "database",
+      "icon": "bookmark",
+      "label": "已启用工具",
+      "sublabel": "本回合快照",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 250,
+          "end_line": 268
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 152,
+          "end_line": 162
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.zh-CN.html",
+          "label": "上下文预算",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "catalog",
+      "type": "database",
+      "icon": "search",
+      "label": "SearchMcpTools",
+      "sublabel": "本地查找工具结构",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 35,
+          "end_line": 49
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
+          "line": 476,
+          "end_line": 489
+        }
+      ]
+    },
+    {
+      "id": "call",
+      "type": "backend",
+      "icon": "tool",
+      "label": "CallMcpTool",
+      "sublabel": "服务端 · 工具 · 参数",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "deny",
+      "type": "security",
+      "icon": "stop",
+      "label": "阻止调用",
+      "sublabel": "不发送工具请求",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 208,
+          "end_line": 232
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 466,
+          "end_line": 475
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "icon": "lock",
+      "label": "授权",
+      "sublabel": "目标与结构摘要",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 449,
+          "end_line": 475
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 73,
+          "end_line": 80
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "工具授权",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "input",
+      "type": "backend",
+      "icon": "filter",
+      "label": "调用前检查",
+      "sublabel": "校验参数",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 149,
+          "end_line": 168
+        }
+      ]
+    },
+    {
+      "id": "recheck",
+      "type": "security",
+      "icon": "key",
+      "label": "重新校验",
+      "sublabel": "访问权限与目录漂移",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 263,
+          "end_line": 294
+        }
+      ]
+    },
+    {
+      "id": "server",
+      "type": "external",
+      "icon": "server",
+      "label": "MCP 服务端",
+      "sublabel": "调用指定工具",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 286,
+          "end_line": 296
+        }
+      ]
+    },
+    {
+      "id": "result",
+      "type": "backend",
+      "icon": "doc",
+      "label": "工具结果",
+      "sublabel": "展示与按需外存",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 81,
+          "end_line": 99
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.zh-CN.html",
+          "label": "恢复判定",
+          "diagram_type": "architecture"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "发现与选择",
+      "wraps": ["snapshot", "catalog", "call"]
+    },
+    {
+      "kind": "region",
+      "label": "实际调用",
+      "wraps": ["recheck", "server", "result"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "snapshot-catalog",
+      "from": "snapshot",
+      "to": "catalog",
+      "label": "建立索引",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 250,
+          "end_line": 268
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 35,
+          "end_line": 49
+        }
+      ]
+    },
+    {
+      "id": "catalog-call",
+      "from": "catalog",
+      "to": "call",
+      "label": "按需调用",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 35,
+          "end_line": 49
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "call-input",
+      "from": "call",
+      "to": "input",
+      "label": "解析目标",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 80
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "input-policy",
+      "from": "input",
+      "to": "policy",
+      "label": "校验通过",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        }
+      ]
+    },
+    {
+      "id": "input-deny",
+      "from": "input",
+      "to": "deny",
+      "label": "参数无效",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "policy-deny",
+      "from": "policy",
+      "to": "deny",
+      "label": "拒绝",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "policy-recheck",
+      "from": "policy",
+      "to": "recheck",
+      "label": "已授权",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        }
+      ]
+    },
+    {
+      "id": "recheck-deny",
+      "from": "recheck",
+      "to": "deny",
+      "label": "发生变化",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "recheck-server",
+      "from": "recheck",
+      "to": "server",
+      "label": "仍然有效",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 286,
+          "end_line": 296
+        }
+      ]
+    },
+    {
+      "id": "server-result",
+      "from": "server",
+      "to": "result",
+      "label": "返回结果",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 286,
+          "end_line": 296
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 81,
+          "end_line": 99
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "授权有范围",
+      "items": ["审批期间权限可能变化。即使已获批准，目录失效仍会阻止调用。"]
+    }
+  ]
+}

@@ -2,7 +2,9 @@
 
 [English](context-and-memory.md) · [架构总览](README.zh-CN.md) · [会话运行时](session-runtime.zh-CN.md) · [存储与持久化](storage-and-durability.zh-CN.md) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md) · [形式化验证](evaluation-and-verification.zh-CN.md#形式化验证tla) · [ADR-005](../adr/005-prefix-immutable-context.zh-CN.md) · [ADR-008](../adr/008-hybrid-retrieval-and-context-folding.zh-CN.md)
 
-[上下文组装图](../diagrams/mico-context-assembly.zh-CN.html)展示一次请求的路径。排查上下文缺失时，先区分宿主捕获了哪些输入，以及哪些内容实际进入模型请求。
+**哪次预算检查阻止了请求？** [回合准入](../../packages/coding-agent/src/runtime/turn/admission.ts)可能在新尝试创建前就拒绝输入。进入执行后，[步骤预算检查](../../packages/coding-agent/src/runtime/step/budget-gate.ts)在每次发送前复核投影。若大型工具结果使后续步骤超限，重复操作前先查[执行日志](storage-and-durability.zh-CN.md)。先前的调用可能已经改动了文件。
+
+[![请求为什么在发送给模型前停止？](../diagrams/mico-context-assembly.zh-CN.svg)](../diagrams/mico-context-assembly.zh-CN.html)
 
 | 问题 | 检查位置 |
 | --- | --- |

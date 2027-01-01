@@ -1,507 +1,351 @@
 {
-  "schema_version": 2,
-  "diagram_type": "workflow",
+  "schema_version": 1,
+  "diagram_type": "architecture",
   "meta": {
-    "title": "Mico · 上下文组装与 MCP 审批",
+    "title": "Mico · 上下文预算",
     "locale": "zh-CN",
     "output": "docs/diagrams/mico-context-assembly.zh-CN.html",
     "quality_profile": "showcase",
-    "parentHref": "mico-architecture.zh-CN.html",
+    "parentHref": "mico-domains.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
-    },
-    "legend": {
-      "mode": "hidden"
-    },
-    "views": [
-      {
-        "id": "limits",
-        "label": "输入预算",
-        "focus": ["snapshot", "memory", "budget", "compact", "project", "oversize"],
-        "note": "准入检查发生在新回合启动前。每次模型请求都会单独核对输入预算。"
-      },
-      {
-        "id": "consent",
-        "label": "远程操作",
-        "focus": ["model", "lookup", "precheck", "approve", "send", "denied"],
-        "note": "本地检索不授予权限。调用必须通过授权且服务器修订匹配。"
-      }
-    ]
-  },
-  "lanes": [
-    {
-      "id": "turn",
-      "label": "新回合"
-    },
-    {
-      "id": "step",
-      "label": "模型输入"
-    },
-    {
-      "id": "call",
-      "label": "MCP 调用"
-    },
-    {
-      "id": "stop",
-      "label": "拦截",
-      "variant": "exception"
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
     }
-  ],
-  "mainPath": [
-    "snapshot",
-    "memory",
-    "budget",
-    "project",
-    "model",
-    "lookup",
-    "precheck",
-    "approve",
-    "send"
-  ],
-  "nodes": [
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
     {
-      "id": "snapshot",
-      "lane": "turn",
-      "type": "backend",
-      "label": "捕获本轮输入",
-      "sublabel": "工作区与 MCP",
-      "explanation": "@mico/coding-agent 按配置加载工作区指引和技能。已关联项目和工作区且工具访问未受限时，还会从桌面目录获取已启用的 MCP 工具快照。这一步不会启动 MCP 服务器。",
+      "id": "workspace",
+      "type": "external",
+      "icon": "briefcase",
+      "label": "工作区",
+      "sublabel": "技能与指导文件",
+      "row": 0,
+      "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 126,
-          "end_line": 135
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 160,
-          "end_line": 170
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 250,
-          "end_line": 268
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 123,
+          "end_line": 143
         }
       ]
     },
     {
-      "id": "memory",
-      "lane": "turn",
-      "type": "database",
-      "label": "召回记忆",
-      "sublabel": "每次尝试固定引用",
-      "explanation": "运行时按可用的项目、工作区和会话限定召回范围。@mico/coding-agent 在准入时预览记忆引用，首次选定历史后将引用固定到本次尝试结束。空引用也会固定。",
+      "id": "capture",
+      "type": "backend",
+      "icon": "bookmark",
+      "label": "回合快照",
+      "sublabel": "绑定记忆与工具",
+      "row": 0,
+      "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 147,
-          "end_line": 159
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         },
         {
-          "path": "packages/coding-agent/src/knowledge/memory/reference.ts",
-          "line": 71,
-          "end_line": 108
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-          "line": 378,
-          "end_line": 385
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 247,
+          "end_line": 250
         }
       ],
-      "icon": "brain"
+      "drilldowns": [
+        {
+          "href": "mico-mcp.zh-CN.html",
+          "label": "MCP 调用",
+          "diagram_type": "architecture"
+        }
+      ]
     },
     {
-      "id": "budget",
-      "lane": "turn",
-      "type": "security",
-      "label": "检查输入预算",
-      "sublabel": "预留输出空间",
-      "explanation": "模型窗口已知时，运行时按 maxTokens 预留输出。未设置时，@mico/protocol 预留窗口的四分之一，向上取整且不超过 16,384 token。宿主设定的上限可以进一步收紧输入预算。",
+      "id": "facts",
+      "type": "database",
+      "icon": "brain",
+      "label": "记忆",
+      "sublabel": "限定作用域的引用",
+      "row": 0,
+      "col": 2,
       "sources": [
         {
-          "path": "packages/protocol/src/context-budget.ts",
-          "line": 1,
-          "end_line": 21
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 243,
+          "end_line": 250
         },
         {
-          "path": "packages/coding-agent/src/runtime/session/model-profile.ts",
-          "line": 118,
-          "end_line": 122
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 168,
-          "end_line": 175
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 365,
+          "end_line": 375
         }
-      ],
-      "icon": "chart"
+      ]
     },
     {
       "id": "compact",
-      "lane": "turn",
-      "type": "backend",
-      "label": "尝试一次压缩",
-      "sublabel": "可压缩的历史",
-      "explanation": "接收新回合前，运行时最多压缩一次符合条件的已完成历史。预计收益足够时可以提前压缩。接受摘要后重新估算，仍超过硬性上限时拒绝准入。",
+      "type": "database",
+      "icon": "doc",
+      "label": "历史压缩",
+      "sublabel": "仅压缩符合条件的历史",
+      "row": 1,
+      "col": 0,
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 162,
-          "end_line": 195
+          "line": 140,
+          "end_line": 174
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 208,
-          "end_line": 216
-        },
+          "line": 264,
+          "end_line": 301
+        }
+      ],
+      "drilldowns": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 312
+          "href": "mico-history.zh-CN.html",
+          "label": "会话历史",
+          "diagram_type": "architecture"
         }
       ]
     },
     {
-      "id": "project",
-      "lane": "step",
+      "id": "estimate",
       "type": "backend",
-      "label": "组装模型输入",
-      "sublabel": "prepareTurnInput",
-      "explanation": "@mico/coding-agent 将历史、工具结果和工具定义组装成模型请求，提供固定的记忆引用，并在每次尝试中按剩余预算筛选一次可选引用。",
+      "icon": "chart",
+      "label": "准入预算",
+      "sublabel": "开启尝试前",
+      "row": 1,
+      "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-          "line": 378,
-          "end_line": 420
-        },
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
+        }
+      ]
+    },
+    {
+      "id": "reject",
+      "type": "security",
+      "icon": "stop",
+      "label": "拒绝输入",
+      "sublabel": "未开启新尝试",
+      "row": 1,
+      "col": 2,
+      "sources": [
         {
-          "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 82,
-          "end_line": 124
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 315,
-          "end_line": 331
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 278,
+          "end_line": 302
         }
       ]
     },
     {
       "id": "model",
-      "lane": "step",
-      "type": "external",
-      "label": "模型步骤",
-      "sublabel": "服务商流式响应",
-      "explanation": "只有预算足够时，运行时才会加入临时用量提示。发送前再次核对最终估算。@mico/agent-core 读取服务商的流式响应，先记录已完成的模型步骤，再派发工具。",
+      "type": "cloud",
+      "icon": "cloud",
+      "label": "模型请求",
+      "sublabel": "投影后的消息",
+      "row": 2,
+      "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/context/assembly/optional-input.ts",
-          "line": 306,
-          "end_line": 319
-        },
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 470,
+          "end_line": 502
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.zh-CN.html",
+          "label": "模型路由",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "project",
+      "type": "backend",
+      "icon": "filter",
+      "label": "步骤预算",
+      "sublabel": "复核实际输入",
+      "row": 2,
+      "col": 1,
+      "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 426,
-          "end_line": 440
+          "line": 398,
+          "end_line": 425
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 462,
-          "end_line": 482
-        }
-      ],
-      "icon": "ai"
-    },
-    {
-      "id": "lookup",
-      "lane": "step",
-      "type": "backend",
-      "label": "检索 MCP",
-      "sublabel": "本地参数结构",
-      "explanation": "@mico/coding-agent 中的 SearchMcpTools 在本地目录中分页检索。广泛检索可能推迟返回参数结构。查看准确的参数结构或 TypeScript 声明后，再用服务器 ID 和工具名发起 CallMcpTool 请求。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
-          "line": 448,
-          "end_line": 472
+          "line": 466,
+          "end_line": 479
         },
         {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 35,
-          "end_line": 49
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
-          "line": 411,
-          "end_line": 445
-        }
-      ],
-      "icon": "search"
-    },
-    {
-      "id": "precheck",
-      "lane": "call",
-      "type": "security",
-      "label": "校验调用",
-      "sublabel": "CallMcpTool",
-      "explanation": "@mico/coding-agent 按服务器 ID 和名称定位唯一的工具。发起审批前，Electron 宿主在本地核对已保存的修订，并按输入结构校验参数副本。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
-          "line": 467,
-          "end_line": 486
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 62,
-          "end_line": 80
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 149,
-          "end_line": 168
-        }
-      ]
-    },
-    {
-      "id": "approve",
-      "lane": "call",
-      "type": "frontend",
-      "label": "判断调用权限",
-      "sublabel": "目标与参数",
-      "explanation": "@mico/coding-agent 在复用会话规则或持久授权前检查是否必须逐次审批。需要交互确认时，只有发起请求的窗口可以答复。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 264,
-          "end_line": 305
-        },
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 407,
-          "end_line": 439
-        },
-        {
-          "path": "src/main/ai/session/approvals.ts",
-          "line": 344,
-          "end_line": 354
-        }
-      ]
-    },
-    {
-      "id": "send",
-      "lane": "call",
-      "type": "external",
-      "label": "发送 MCP 请求",
-      "sublabel": "先复验",
-      "explanation": "Electron 宿主再次校验参数和修订。破坏性工具必须重新读取目录。其他调用只有在连接有效、目录未变且服务器身份、目录和工具都匹配时，才能复用近期校验。",
-      "sources": [
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 194,
-          "end_line": 231
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 270,
-          "end_line": 297
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 81,
-          "end_line": 106
-        }
-      ],
-      "icon": "server"
-    },
-    {
-      "id": "oversize",
-      "lane": "stop",
-      "type": "security",
-      "label": "停止模型请求",
-      "sublabel": "不发送该步",
-      "explanation": "准入时仍超限会阻止新回合启动。回合进行中，StepBudgetExceeded 会在下一次模型请求离开宿主前将其拦下。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 282,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 33,
+          "path": "packages/coding-agent/src/runtime/step/budget-gate.ts",
+          "line": 25,
           "end_line": 36
-        },
+        }
+      ]
+    },
+    {
+      "id": "stop",
+      "type": "security",
+      "icon": "stop",
+      "label": "停止当前步骤",
+      "sublabel": "不再发送请求",
+      "row": 2,
+      "col": 2,
+      "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 80,
+          "path": "packages/coding-agent/src/runtime/step/budget-gate.ts",
+          "line": 71,
           "end_line": 85
         }
       ]
-    },
-    {
-      "id": "denied",
-      "lane": "stop",
-      "type": "security",
-      "label": "阻止远程调用",
-      "sublabel": "返回失败结果",
-      "explanation": "校验失败、审批被拒或目录不匹配都会阻止远程工具调用。宿主可能已为核对目录而联系服务器。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 62,
-          "end_line": 72
-        },
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 473,
-          "end_line": 495
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 212,
-          "end_line": 231
-        }
-      ],
-      "icon": "stop"
     }
   ],
-  "edges": [
+  "boundaries": [
     {
-      "id": "snapshot-memory",
-      "from": "snapshot",
-      "to": "memory",
-      "label": "限定范围",
-      "variant": "emphasis",
+      "kind": "region",
+      "label": "回合输入",
+      "wraps": ["workspace", "capture", "facts"]
+    },
+    {
+      "kind": "region",
+      "label": "每次模型调用前",
+      "wraps": ["model", "project", "stop"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "workspace-capture",
+      "from": "workspace",
+      "to": "capture",
+      "label": "加载",
       "citations": [
         {
-          "path": "packages/coding-agent/src/workspace/sources.ts",
-          "line": 44,
-          "end_line": 69
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 123,
+          "end_line": 143
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 147,
-          "end_line": 159
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 244,
-          "end_line": 247
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         }
       ]
     },
     {
-      "id": "memory-budget",
-      "from": "memory",
-      "to": "budget",
-      "label": "估算",
-      "variant": "emphasis",
+      "id": "facts-capture",
+      "from": "facts",
+      "to": "capture",
+      "label": "召回",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 315,
-          "end_line": 331
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 243,
+          "end_line": 250
         },
         {
-          "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 61,
-          "end_line": 73
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 148
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         }
       ]
     },
     {
-      "id": "budget-project",
-      "from": "budget",
-      "to": "project",
-      "label": "可容纳",
+      "id": "capture-estimate",
+      "from": "capture",
+      "to": "estimate",
+      "label": "预估",
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 240,
-          "end_line": 272
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 430,
-          "end_line": 445
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 457,
-          "end_line": 459
+          "line": 385,
+          "end_line": 433
         }
       ]
     },
     {
-      "id": "budget-compact",
-      "from": "budget",
+      "id": "estimate-compact",
+      "from": "estimate",
       "to": "compact",
-      "label": "触发压缩",
-      "role": "branch",
-      "variant": "dashed",
+      "label": "满足条件",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 153,
-          "end_line": 165
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 232,
-          "end_line": 243
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 281
+          "line": 140,
+          "end_line": 174
         }
       ]
     },
     {
-      "id": "compact-budget",
+      "id": "compact-estimate",
       "from": "compact",
-      "to": "budget",
-      "label": "重测",
-      "role": "return",
-      "variant": "dashed",
+      "to": "estimate",
+      "label": "重新估算",
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 140,
-          "end_line": 142
+          "end_line": 174
         },
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 301,
-          "end_line": 312
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
         }
       ]
     },
     {
-      "id": "budget-oversize",
-      "from": "budget",
-      "to": "oversize",
-      "label": "仍超限",
-      "role": "error",
+      "id": "estimate-reject",
+      "from": "estimate",
+      "to": "reject",
+      "label": "超出上限",
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 186,
-          "end_line": 195
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 290,
-          "end_line": 311
+          "line": 278,
+          "end_line": 302
+        }
+      ]
+    },
+    {
+      "id": "estimate-project",
+      "from": "estimate",
+      "to": "project",
+      "label": "准入通过",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
         }
       ]
     },
@@ -509,202 +353,51 @@
       "id": "project-model",
       "from": "project",
       "to": "model",
-      "label": "步骤未超限",
+      "label": "预算内",
       "variant": "emphasis",
       "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/optional-references.ts",
-          "line": 212,
-          "end_line": 248
-        },
-        {
-          "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 126,
-          "end_line": 153
-        },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 426,
-          "end_line": 440
-        }
-      ]
-    },
-    {
-      "id": "project-oversize",
-      "from": "project",
-      "to": "oversize",
-      "label": "步骤超限",
-      "role": "error",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 25,
-          "end_line": 36
+          "line": 398,
+          "end_line": 425
         },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 80,
-          "end_line": 85
-        }
-      ]
-    },
-    {
-      "id": "model-lookup",
-      "from": "model",
-      "to": "lookup",
-      "label": "查找工具",
-      "variant": "emphasis",
-      "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 462,
-          "end_line": 494
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 35,
-          "end_line": 49
+          "line": 470,
+          "end_line": 502
         }
       ]
     },
     {
-      "id": "lookup-precheck",
-      "from": "lookup",
-      "to": "precheck",
-      "label": "后续提议",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 35,
-          "end_line": 49
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 62,
-          "end_line": 72
-        }
-      ]
-    },
-    {
-      "id": "precheck-approve",
-      "from": "precheck",
-      "to": "approve",
-      "label": "有效",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/core/contract.ts",
-          "line": 296,
-          "end_line": 317
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 401,
-          "end_line": 431
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 73,
-          "end_line": 80
-        }
-      ]
-    },
-    {
-      "id": "precheck-denied",
-      "from": "precheck",
-      "to": "denied",
-      "label": "无效",
-      "role": "error",
+      "id": "project-stop",
+      "from": "project",
+      "to": "stop",
+      "label": "超出上限",
       "variant": "security",
       "citations": [
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 356,
-          "end_line": 365
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
         },
         {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 149,
-          "end_line": 168
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 219,
-          "end_line": 241
-        }
-      ]
-    },
-    {
-      "id": "approve-send",
-      "from": "approve",
-      "to": "send",
-      "label": "批准并复验",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 41,
-          "end_line": 50
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 81,
-          "end_line": 96
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 270,
-          "end_line": 297
-        }
-      ]
-    },
-    {
-      "id": "approve-denied",
-      "from": "approve",
-      "to": "denied",
-      "label": "拒绝或变更",
-      "role": "error",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 473,
-          "end_line": 495
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 207,
-          "end_line": 231
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 291,
-          "end_line": 295
+          "path": "packages/coding-agent/src/runtime/step/budget-gate.ts",
+          "line": 71,
+          "end_line": 85
         }
       ]
     }
   ],
   "cards": [
     {
-      "dot": "cyan",
-      "title": "本地检索",
-      "items": [
-        "桌面端读取已保存的 MCP 工具时无需建立连接。",
-        "获批的工具执行前，宿主可能会先联系服务器核对目录。"
-      ]
+      "dot": "violet",
+      "title": "两次检查",
+      "items": ["回合准入时可能符合预算，加入工具结果后仍可能超限。"]
     },
     {
-      "dot": "amber",
-      "title": "模型收到的内容",
-      "items": [
-        "显式调用技能会带入技能正文。重试复用已接受的内容。",
-        "SearchMcpTools 可以返回精简的参数声明，供后续调用使用。"
-      ]
+      "dot": "cyan",
+      "title": "投影",
+      "items": ["缩短模型输入会保留底层工具结果。"]
     }
-  ],
-  "layout": {
-    "mode": "auto"
-  }
+  ]
 }

@@ -1,0 +1,456 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · RunCode 与子代理",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-nested.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "parent",
+      "type": "backend",
+      "icon": "briefcase",
+      "label": "工作区工具",
+      "sublabel": "父代理范围",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 512,
+          "end_line": 535
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 585,
+          "end_line": 601
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.zh-CN.html",
+          "label": "宿主装配",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "child",
+      "type": "backend",
+      "icon": "bot",
+      "label": "子代理分发器",
+      "sublabel": "缩小工具范围",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/runner.ts",
+          "line": 511,
+          "end_line": 519
+        }
+      ]
+    },
+    {
+      "id": "omit",
+      "type": "security",
+      "icon": "stop",
+      "label": "移除 RunCode",
+      "sublabel": "禁止回退到父代理",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 363,
+          "end_line": 369
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "type": "backend",
+      "icon": "tool",
+      "label": "父代理绑定",
+      "sublabel": "内部工具注册表",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 521,
+          "end_line": 537
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 15,
+          "end_line": 42
+        }
+      ]
+    },
+    {
+      "id": "scoped",
+      "type": "security",
+      "icon": "lock",
+      "label": "子代理绑定",
+      "sublabel": "仅用子代理注册表",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 92,
+          "end_line": 113
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "icon": "key",
+      "label": "嵌套调用",
+      "sublabel": "预检与审批",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 15,
+          "end_line": 42
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
+          "line": 432,
+          "end_line": 449
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "工具授权",
+          "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-mcp.zh-CN.html",
+          "label": "MCP 调用",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "sandbox",
+      "type": "backend",
+      "icon": "terminal",
+      "label": "QuickJS 工作线程",
+      "sublabel": "隔离脚本",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 624,
+          "end_line": 644
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "type": "database",
+      "icon": "sync",
+      "label": "重放日志",
+      "sublabel": "匹配历史调用",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 443,
+          "end_line": 458
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 661,
+          "end_line": 677
+        }
+      ]
+    },
+    {
+      "id": "dispatch",
+      "type": "backend",
+      "icon": "server",
+      "label": "宿主操作",
+      "sublabel": "在授权范围内执行",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
+          "line": 508,
+          "end_line": 531
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 353,
+          "end_line": 386
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "任务委派",
+      "wraps": ["parent", "child", "omit"]
+    },
+    {
+      "kind": "region",
+      "label": "代码模式",
+      "wraps": ["sandbox", "replay", "dispatch"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "parent-child",
+      "from": "parent",
+      "to": "child",
+      "label": "委派任务",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 585,
+          "end_line": 601
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 334,
+          "end_line": 368
+        }
+      ]
+    },
+    {
+      "id": "child-omit",
+      "from": "child",
+      "to": "omit",
+      "label": "绑定失败",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 363,
+          "end_line": 369
+        }
+      ]
+    },
+    {
+      "id": "child-scoped",
+      "from": "child",
+      "to": "scoped",
+      "label": "绑定成功",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 92,
+          "end_line": 113
+        }
+      ]
+    },
+    {
+      "id": "parent-local",
+      "from": "parent",
+      "to": "local",
+      "label": "启用时",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 512,
+          "end_line": 535
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 521,
+          "end_line": 537
+        }
+      ]
+    },
+    {
+      "id": "local-sandbox",
+      "from": "local",
+      "to": "sandbox",
+      "label": "执行脚本",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 521,
+          "end_line": 537
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        }
+      ]
+    },
+    {
+      "id": "scoped-sandbox",
+      "from": "scoped",
+      "to": "sandbox",
+      "label": "执行脚本",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 92,
+          "end_line": 113
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        }
+      ]
+    },
+    {
+      "id": "sandbox-replay",
+      "from": "sandbox",
+      "to": "replay",
+      "label": "嵌套请求",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 443,
+          "end_line": 458
+        }
+      ]
+    },
+    {
+      "id": "replay-policy",
+      "from": "replay",
+      "to": "policy",
+      "label": "新调用",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 469,
+          "end_line": 510
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 19,
+          "end_line": 41
+        }
+      ]
+    },
+    {
+      "id": "policy-dispatch",
+      "from": "policy",
+      "to": "dispatch",
+      "label": "获准执行",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 15,
+          "end_line": 42
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
+          "line": 508,
+          "end_line": 531
+        }
+      ]
+    },
+    {
+      "id": "dispatch-replay",
+      "from": "dispatch",
+      "to": "replay",
+      "label": "记录结果",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 580,
+          "end_line": 622
+        }
+      ]
+    },
+    {
+      "id": "replay-sandbox",
+      "from": "replay",
+      "to": "sandbox",
+      "label": "复用结果",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 443,
+          "end_line": 458
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 545,
+          "end_line": 560
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "权限跟随调用者",
+      "items": ["子代理无法建立绑定时会移除 RunCode，不能借用父代理注册表。"]
+    },
+    {
+      "dot": "violet",
+      "title": "等待审批",
+      "items": ["重放复用已记录的结果。请求不匹配时，重放停止。"]
+    }
+  ]
+}

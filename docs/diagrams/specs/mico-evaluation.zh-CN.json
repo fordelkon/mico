@@ -1,0 +1,369 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · 评测",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-evaluation.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "scenario",
+      "type": "external",
+      "icon": "doc",
+      "label": "场景",
+      "sublabel": "初始文件与测试",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "type": "database",
+      "icon": "briefcase",
+      "label": "试验工作区",
+      "sublabel": "独立副本",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        }
+      ]
+    },
+    {
+      "id": "trial",
+      "type": "backend",
+      "icon": "bot",
+      "label": "试验会话",
+      "sublabel": "提示与超时",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.zh-CN.html",
+          "label": "宿主装配",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "tests",
+      "type": "backend",
+      "icon": "filter",
+      "label": "测试套件",
+      "sublabel": "可见与隐藏测试",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 318,
+          "end_line": 329
+        }
+      ]
+    },
+    {
+      "id": "grader",
+      "type": "backend",
+      "icon": "search",
+      "label": "工作区评分器",
+      "sublabel": "独立评分目录",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 215,
+          "end_line": 239
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 539,
+          "end_line": 549
+        }
+      ]
+    },
+    {
+      "id": "evidence",
+      "type": "database",
+      "icon": "doc",
+      "label": "试验证据",
+      "sublabel": "文件变化与运行轨迹",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 186,
+          "end_line": 203
+        },
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 486,
+          "end_line": 496
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 636,
+          "end_line": 649
+        }
+      ]
+    },
+    {
+      "id": "integrity",
+      "type": "security",
+      "icon": "lock",
+      "label": "完整性",
+      "sublabel": "测试篡改与文件检查",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 327,
+          "end_line": 336
+        }
+      ]
+    },
+    {
+      "id": "score",
+      "type": "backend",
+      "icon": "chart",
+      "label": "判定",
+      "sublabel": "PASS · FAIL",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 338
+        }
+      ]
+    },
+    {
+      "id": "unknown",
+      "type": "security",
+      "icon": "waiting",
+      "label": "无法度量",
+      "sublabel": "UNMEASURABLE",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 109,
+          "end_line": 124
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 337
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "试验执行",
+      "wraps": ["scenario", "workspace", "trial"]
+    },
+    {
+      "kind": "region",
+      "label": "独立评分",
+      "wraps": ["tests", "grader", "evidence"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "scenario-workspace",
+      "from": "scenario",
+      "to": "workspace",
+      "label": "初始化",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        }
+      ]
+    },
+    {
+      "id": "workspace-trial",
+      "from": "workspace",
+      "to": "trial",
+      "label": "运行",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        },
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        }
+      ]
+    },
+    {
+      "id": "trial-evidence",
+      "from": "trial",
+      "to": "evidence",
+      "label": "收集",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        },
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 186,
+          "end_line": 203
+        }
+      ]
+    },
+    {
+      "id": "evidence-grader",
+      "from": "evidence",
+      "to": "grader",
+      "label": "评分",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 636,
+          "end_line": 648
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 539,
+          "end_line": 548
+        }
+      ]
+    },
+    {
+      "id": "grader-tests",
+      "from": "grader",
+      "to": "tests",
+      "label": "执行",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 215,
+          "end_line": 239
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 318,
+          "end_line": 329
+        }
+      ]
+    },
+    {
+      "id": "tests-integrity",
+      "from": "tests",
+      "to": "integrity",
+      "label": "检查",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 318,
+          "end_line": 329
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 327,
+          "end_line": 336
+        }
+      ]
+    },
+    {
+      "id": "integrity-score",
+      "from": "integrity",
+      "to": "score",
+      "label": "合并判定",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 327,
+          "end_line": 336
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 338
+        }
+      ]
+    },
+    {
+      "id": "score-unknown",
+      "from": "score",
+      "to": "unknown",
+      "label": "缺少有效度量",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 338
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 109,
+          "end_line": 124
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "独立检查",
+      "items": ["试验期间不会把检查点评分反馈给智能体。评分器另行加入隐藏测试。"]
+    },
+    {
+      "dot": "rose",
+      "title": "证据不足",
+      "items": ["测试无法度量时，结果不能记为通过。"]
+    }
+  ]
+}

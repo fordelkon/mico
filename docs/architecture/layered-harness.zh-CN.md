@@ -1,12 +1,25 @@
-# 编程代理分层与宿主集成
+# 宿主装配与领域职责
 
-[English](layered-harness.md) · [架构总览](README.zh-CN.md) · [会话执行](session-runtime.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html) · [ADR-003](../adr/003-layered-agent-host.zh-CN.md) · [ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)
+[English](layered-harness.md) · [架构总览](README.zh-CN.md) · [会话执行](session-runtime.zh-CN.md) · [交互图](../diagrams/mico-coding-agent.zh-CN.html) · [ADR-003](../adr/003-layered-agent-host.zh-CN.md) · [ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)
 
 桌面端的 [SessionHost](../../src/main/ai/session/session-host.ts) 使用 SQLite 持久化并按窗口审批。无头工厂 [createAgentSession](../../packages/coding-agent/src/create-agent-session.ts) 使用内存存储，可选 JSONL 历史。两者都创建 `@mico/coding-agent` 的 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts)，共用[回合执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)。
 
 ![桌面和无头调用方共用 CodingAgent 与模型循环](../diagrams/mico-coding-agent.zh-CN.svg)
 
 按照 [ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)，`@mico/coding-agent` 将工作区工具、治理、上下文组装、知识、子代理编排、扩展与回合运行时统一收敛在同一包内，并由[导入检查](../../scripts/lint/architecture.mjs)强制包内单向分层。它构建于独立的 [`@mico/code-mode`](../../packages/code-mode/README.zh-CN.md) QuickJS-WASM 沙箱底座之上，并对外暴露纯叶子子入口——[`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 与 [`@mico/coding-agent/sandbox`](../../packages/coding-agent/src/sandbox.ts)——使非会话桌面适配器（`memory`、`workspace`、`mcp`、设置与 IPC 处理器）复用契约和工具链发现，而无需引入运行时编排。
+
+## 从领域到实现
+
+以“用户修改了待审批的写入路径”为例。每一层只回答自己能决定的问题。
+
+| 职责 | 判断与交接 | 代码入口 |
+| --- | --- | --- |
+| 宿主接入 | 响应是否来自发起请求的窗口？确认归属后传递修改后的参数。 | [窗口审批](../../src/main/ai/session/approvals.ts) |
+| 工具与授权 | 新参数能否通过钩子和操作校验？重新准备操作，失败时停止。 | [调用准备](../../packages/coding-agent/src/tools/execution/preparation.ts) |
+| 执行与持久化 | 是否真的开始了写入？记录开始与结果，保留调用 ID。 | [批次与日志](../../packages/agent-core/src/loop/tool-batch.ts) |
+| 上下文与重放 | 结果属于哪条请求？按模型提出调用的次序排列，再决定下一步保留多少内容。 | [重放](../../packages/coding-agent/src/session/tool-replay.ts) · [步骤准备](../../packages/coding-agent/src/runtime/step/preparer.ts) |
+
+同一领域可以跨多个包。下方源码表按行为组织。L0–L5 表示调用方选择的接入能力，其中 L2 与 L3 共用一个工厂，L5 只在测试或评测时参与。
 
 ## 按行为定位源码
 
@@ -30,8 +43,6 @@
 
 L0–L5 表示调用方需要的能力。L2 与 L3 使用同一个工厂的不同配置。L4 直接向共享运行时提供桌面服务。L5 在可控工作区中运行它。实际包边界由[导入规则](../design.zh-CN.md)独立约束。
 
-![使用或验证代理运行时的六个层级](../diagrams/harness/01-architecture-spectrum.zh-CN.svg)
-
 | 层级 | 公开入口 | 调用方负责 |
 | --- | --- | --- |
 | L0 · 协议 | `@mico/ai-providers` 的 `createChatProvider` | 消息、流消费、工具校验和执行。 |
@@ -43,7 +54,7 @@ L0–L5 表示调用方需要的能力。L2 与 L3 使用同一个工厂的不�
 
 ## 两类宿主共用的回合
 
-![回合准入、授权、执行与结算](../diagrams/harness/02-execution-workflow.zh-CN.svg)
+[![回复何时可见、提交或取消？](../diagrams/mico-runtime-workflow.zh-CN.svg)](../diagrams/mico-runtime-workflow.zh-CN.html)
 
 1. **准入。** [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 跟踪活跃会话。准入阶段选取模型和策略，预览新输入或解析重试配置，然后准备上下文。存储通过 `beginTurn` 接受本次执行。[TurnRunHandle](../../packages/coding-agent/src/ports/thread-store.ts) 将后续日志写入和结束状态绑定到这次尝试。
 2. **组装。** [步骤准备器](../../packages/coding-agent/src/runtime/step/preparer.ts)生成符合预算的历史视图。[工具装配](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts)组合工具配置、扩展工具和可用服务。某项工具禁用执行后，稳定的声明仍可保留在缓存前缀里。
@@ -58,7 +69,7 @@ Provider 传输重试在首个分片之前复用准备好的请求。桌面中�
 
 仅需一次流式请求时，参见 [provider 快速开始](../../packages/ai-providers/README.zh-CN.md#快速开始)。[工厂](../../packages/ai-providers/src/create-provider.ts)按目标协议规整历史。流中可包含文本、推理、工具输入与终止标记 `provider-finish`。调用方处理不完整的流并在执行前校验完整的工具输入。
 
-![上下文投影与跨协议重放](../diagrams/harness/03-replay-dataflow.zh-CN.svg)
+[![谁按目标协议规整历史？](../diagrams/mico-ai-providers.zh-CN.svg)](../diagrams/mico-ai-providers.zh-CN.html)
 
 ### Level 1 · 模型循环
 
@@ -120,7 +131,7 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
 
 调用方管理返回的会话。等待 `prompt()` 完成，检查 `result.aborted`，并在 `finally` 中调用 `dispose()`。扩展可以在内置工具筛选之后注册自定义工具，因此需确保扩展可信。[`defineExtension`](../../packages/coding-agent/src/extensions/types.ts) 定义钩子契约，[执行器](../../packages/coding-agent/src/extensions/runner.ts)处理超时和错误。
 
-![分支、重放与检查点覆盖范围](../diagrams/harness/04-session-tree-compaction.zh-CN.svg)
+[![切换分支会恢复文件吗？](../diagrams/mico-history.zh-CN.svg)](../diagrams/mico-history.zh-CN.html)
 
 三个操作影响不同状态。[`history.branch()`](../../packages/coding-agent/src/session/session-tree.ts) 切换重放路径。`history.compact()` 将已完成的历史摘要用于后续请求。`workspace.rewind()` 可以通过[快照](../../packages/coding-agent/src/workspace/snapshot.ts)恢复文件并把树移回已保存的叶子。会话在内存中最多保留 16 个这样的检查点。单独的 JSONL 树无法恢复这些文件。
 
@@ -160,11 +171,9 @@ try {
 
 [评测试验](../../packages/eval/src/trial-execution.ts)也调用 `createAgentSession`。使用真实 provider 可能产生费用。离线套件与证据要求见[评测与验证](evaluation-and-verification.zh-CN.md)。
 
-## 架构演进（阶段 A → 阶段 B → 阶段 C）
+## 迁移宿主接入
 
 已有集成可按下表选择协议层、模型循环、统一编程代理或测试入口。
-
-![宿主集成与迁移](../diagrams/harness/05-mini-harness-roadmap.zh-CN.svg)
 
 | 原职责 | 当前归属 | 迁移时检查 |
 | --- | --- | --- |
@@ -174,32 +183,3 @@ try {
 | 非会话桌面叶子契约 | `@mico/coding-agent/knowledge` 与 `@mico/coding-agent/sandbox` | 通过叶子子入口导入，使 `memory`、`workspace`、`mcp` 与设置模块独立于运行时编排。 |
 | 编程代理共享契约 | `@mico/protocol` 与 `@mico/protocol/schemas` | 预加载和渲染进程不得直接导入运行时校验模块。 |
 | 测试宿主和仿真响应 | `@mico/coding-agent/testing` 与 `@mico/ai-providers/testing` | 脚本和固定测试数据保留在测试侧。 |
-
-## 架构视图评估
-
-系统上下文图用于查看信任边界，桌面与代理模块图用于定位职责，上下文与恢复流程图用于跟踪请求。[架构决策索引](../adr/README.zh-CN.md)保留设计依据。
-
-### 系统图与工作流
-
-请将 HTML 文件放在同一目录以供离线跳转。选择节点可查看对应源码范围。对于会打开子图的节点，按住 Alt 再点击即可查看详情。GitHub 源码链接需要联网。
-
-每张图都链接到对应 Git 提交中的源码文件和行号范围。
-
-| 图源 | 覆盖范围 | 输出 |
-| --- | --- | --- |
-| [桌面架构](../diagrams/specs/mico-architecture.zh-CN.json) | Electron 进程、IPC 校验、原生资源和存储归属 | [交互图](../diagrams/mico-architecture.zh-CN.html) · [SVG](../diagrams/mico-architecture.zh-CN.svg) |
-| [系统上下文](../diagrams/specs/mico-system-context.zh-CN.json) | 用户、工作区、服务商、MCP 和 Electron 信任边界 | [交互图](../diagrams/mico-system-context.zh-CN.html) · [SVG](../diagrams/mico-system-context.zh-CN.svg) |
-| [编程代理](../diagrams/specs/mico-coding-agent.zh-CN.json) | 统一编程代理分层、Code Mode 沙箱、宿主组装、会话存储和共享模型循环 | [交互图](../diagrams/mico-coding-agent.zh-CN.html) · [SVG](../diagrams/mico-coding-agent.zh-CN.svg) |
-| [上下文组装](../diagrams/specs/mico-context-assembly.zh-CN.json) | 模型预算、动态上下文和检查点 | [交互图](../diagrams/mico-context-assembly.zh-CN.html) · [SVG](../diagrams/mico-context-assembly.zh-CN.svg) |
-| [模型服务](../diagrams/specs/mico-ai-providers.zh-CN.json) | 模型发现、重放、协议选择和流结束检查 | [交互图](../diagrams/mico-ai-providers.zh-CN.html) · [SVG](../diagrams/mico-ai-providers.zh-CN.svg) |
-| [桌面回合](../diagrams/specs/mico-runtime-workflow.zh-CN.json) | 准入、事件投递、结算和取消 | [交互图](../diagrams/mico-runtime-workflow.zh-CN.html) · [SVG](../diagrams/mico-runtime-workflow.zh-CN.svg) |
-| [持久化与恢复](../diagrams/specs/mico-durability-recovery.zh-CN.json) | 压缩、日志顺序、未知结果、重启恢复和退出收尾 | [交互图](../diagrams/mico-durability-recovery.zh-CN.html) · [SVG](../diagrams/mico-durability-recovery.zh-CN.svg) |
-| [工具执行](../diagrams/specs/mico-tool-execution.zh-CN.json) | 批次调度、权限、中断操作和重放顺序 | [交互图](../diagrams/mico-tool-execution.zh-CN.html) · [SVG](../diagrams/mico-tool-execution.zh-CN.svg) |
-| [Chat Completions 响应流](../diagrams/specs/mico-provider-stream.zh-CN.json) | SSE 解析、工具参数和完成检查 | [交互图](../diagrams/mico-provider-stream.zh-CN.html) · [SVG](../diagrams/mico-provider-stream.zh-CN.svg) |
-
-[交互式架构浏览器](../diagrams/harness-explorer.html)和五张双语专题图使用[独立图源](../diagrams/harness/specs/)。从仓库根目录运行下列只读检查。去掉 `--check` 可重新生成文件。
-
-```sh
-node scripts/docs/render-harness-diagrams.mjs --check
-node scripts/docs/build-harness-explorer.mjs --check
-```

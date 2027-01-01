@@ -1,0 +1,360 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · 会话历史",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-history.zh-CN.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.zh-CN.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "file",
+      "type": "database",
+      "icon": "doc",
+      "label": "JSONL 历史",
+      "sublabel": "可选会话文件",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/jsonl-session-store.ts",
+          "line": 48,
+          "end_line": 64
+        }
+      ]
+    },
+    {
+      "id": "tree",
+      "type": "database",
+      "icon": "database",
+      "label": "会话树",
+      "sublabel": "条目与当前叶节点",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "branch",
+      "type": "backend",
+      "icon": "sync",
+      "label": "切换分支",
+      "sublabel": "选择新叶节点",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 513,
+          "end_line": 525
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 235,
+          "end_line": 260
+        }
+      ]
+    },
+    {
+      "id": "summary",
+      "type": "backend",
+      "icon": "bookmark",
+      "label": "历史压缩",
+      "sublabel": "摘要与保留尾部",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 104,
+          "end_line": 126
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 374,
+          "end_line": 396
+        }
+      ]
+    },
+    {
+      "id": "path",
+      "type": "backend",
+      "icon": "filter",
+      "label": "当前路径",
+      "sublabel": "沿父节点回溯",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 311,
+          "end_line": 326
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "type": "backend",
+      "icon": "bot",
+      "label": "重放消息",
+      "sublabel": "有序模型历史",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 358,
+          "end_line": 405
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.zh-CN.html",
+          "label": "上下文预算",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-ai-providers.zh-CN.html",
+          "label": "模型路由",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "checkpoint",
+      "type": "database",
+      "icon": "cache",
+      "label": "工作区检查点",
+      "sublabel": "叶节点与可选快照",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 537,
+          "end_line": 557
+        }
+      ]
+    },
+    {
+      "id": "rewind",
+      "type": "backend",
+      "icon": "sync",
+      "label": "回退",
+      "sublabel": "仅限空闲会话",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "type": "external",
+      "icon": "briefcase",
+      "label": "工作区文件",
+      "sublabel": "需要文件快照",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 567,
+          "end_line": 574
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "对话历史",
+      "wraps": ["file", "tree", "branch"]
+    },
+    {
+      "kind": "region",
+      "label": "恢复工作区",
+      "wraps": ["checkpoint", "rewind", "files"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "file-tree",
+      "from": "file",
+      "to": "tree",
+      "label": "重新打开",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/jsonl-session-store.ts",
+          "line": 48,
+          "end_line": 64
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "branch-tree",
+      "from": "branch",
+      "to": "tree",
+      "label": "更改叶节点",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 513,
+          "end_line": 525
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "tree-path",
+      "from": "tree",
+      "to": "path",
+      "label": "选取",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        }
+      ]
+    },
+    {
+      "id": "summary-path",
+      "from": "summary",
+      "to": "path",
+      "label": "有压缩条目时",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 104,
+          "end_line": 126
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        }
+      ]
+    },
+    {
+      "id": "path-replay",
+      "from": "path",
+      "to": "replay",
+      "label": "投影",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 358,
+          "end_line": 405
+        }
+      ]
+    },
+    {
+      "id": "checkpoint-rewind",
+      "from": "checkpoint",
+      "to": "rewind",
+      "label": "检查点 ID",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 537,
+          "end_line": 557
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        }
+      ]
+    },
+    {
+      "id": "rewind-path",
+      "from": "rewind",
+      "to": "path",
+      "label": "移动叶节点",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        }
+      ]
+    },
+    {
+      "id": "rewind-files",
+      "from": "rewind",
+      "to": "files",
+      "label": "存在快照时",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 567,
+          "end_line": 574
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "两类历史",
+      "items": ["切换分支会改变模型历史。回退时只有保存过的工作区快照才能恢复文件。"]
+    }
+  ]
+}

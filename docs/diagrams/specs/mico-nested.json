@@ -1,0 +1,458 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · RunCode and subagents",
+    "locale": "en",
+    "output": "docs/diagrams/mico-nested.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "parent",
+      "type": "backend",
+      "icon": "briefcase",
+      "label": "Workspace tools",
+      "sublabel": "Parent scope",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 512,
+          "end_line": 535
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 585,
+          "end_line": 601
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.html",
+          "label": "Host composition",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "child",
+      "type": "backend",
+      "icon": "bot",
+      "label": "Child dispatcher",
+      "sublabel": "Narrowed tool set",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/runner.ts",
+          "line": 511,
+          "end_line": 519
+        }
+      ]
+    },
+    {
+      "id": "omit",
+      "type": "security",
+      "icon": "stop",
+      "label": "Omit RunCode",
+      "sublabel": "No parent fallback",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 363,
+          "end_line": 369
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "type": "backend",
+      "icon": "tool",
+      "label": "Parent binding",
+      "sublabel": "Inner registry",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 521,
+          "end_line": 537
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 15,
+          "end_line": 42
+        }
+      ]
+    },
+    {
+      "id": "scoped",
+      "type": "security",
+      "icon": "lock",
+      "label": "Child binding",
+      "sublabel": "Child registry only",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 92,
+          "end_line": 113
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "icon": "key",
+      "label": "Nested call",
+      "sublabel": "Preflight · approval",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 15,
+          "end_line": 42
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
+          "line": 432,
+          "end_line": 449
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Tool authorization",
+          "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-mcp.html",
+          "label": "MCP dispatch",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "sandbox",
+      "type": "backend",
+      "icon": "terminal",
+      "label": "QuickJS worker",
+      "sublabel": "Isolated script",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 624,
+          "end_line": 644
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "type": "database",
+      "icon": "sync",
+      "label": "Replay log",
+      "sublabel": "Match prior calls",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 443,
+          "end_line": 458
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 661,
+          "end_line": 677
+        }
+      ]
+    },
+    {
+      "id": "dispatch",
+      "type": "backend",
+      "icon": "server",
+      "label": "Host operation",
+      "sublabel": "Scoped execution",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
+          "line": 508,
+          "end_line": 531
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 353,
+          "end_line": 386
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Delegation",
+      "wraps": ["parent", "child", "omit"]
+    },
+    {
+      "kind": "region",
+      "label": "Code Mode",
+      "wraps": ["sandbox", "replay", "dispatch"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "parent-child",
+      "from": "parent",
+      "to": "child",
+      "label": "Delegate",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 585,
+          "end_line": 601
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 334,
+          "end_line": 368
+        }
+      ]
+    },
+    {
+      "id": "child-omit",
+      "from": "child",
+      "to": "omit",
+      "label": "Cannot bind",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 363,
+          "end_line": 369
+        }
+      ]
+    },
+    {
+      "id": "child-scoped",
+      "from": "child",
+      "to": "scoped",
+      "label": "If bound",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 398,
+          "end_line": 430
+        },
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 92,
+          "end_line": 113
+        }
+      ]
+    },
+    {
+      "id": "parent-local",
+      "from": "parent",
+      "to": "local",
+      "label": "If enabled",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 512,
+          "end_line": 535
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 521,
+          "end_line": 537
+        }
+      ]
+    },
+    {
+      "id": "local-sandbox",
+      "from": "local",
+      "to": "sandbox",
+      "label": "Run",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
+          "line": 521,
+          "end_line": 537
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        }
+      ]
+    },
+    {
+      "id": "scoped-sandbox",
+      "from": "scoped",
+      "to": "sandbox",
+      "label": "Run",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
+          "line": 92,
+          "end_line": 113
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        }
+      ]
+    },
+    {
+      "id": "sandbox-replay",
+      "from": "sandbox",
+      "to": "replay",
+      "label": "RPC",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
+          "line": 415,
+          "end_line": 451
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 443,
+          "end_line": 458
+        }
+      ]
+    },
+    {
+      "id": "replay-policy",
+      "from": "replay",
+      "to": "policy",
+      "label": "New call",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 469,
+          "end_line": 510
+        },
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 19,
+          "end_line": 41
+        }
+      ]
+    },
+    {
+      "id": "policy-dispatch",
+      "from": "policy",
+      "to": "dispatch",
+      "label": "Allowed",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
+          "line": 15,
+          "end_line": 42
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
+          "line": 508,
+          "end_line": 531
+        }
+      ]
+    },
+    {
+      "id": "dispatch-replay",
+      "from": "dispatch",
+      "to": "replay",
+      "label": "Record",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 580,
+          "end_line": 622
+        }
+      ]
+    },
+    {
+      "id": "replay-sandbox",
+      "from": "replay",
+      "to": "sandbox",
+      "label": "Reuse result",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 443,
+          "end_line": 458
+        },
+        {
+          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
+          "line": 545,
+          "end_line": 560
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Scope follows the caller",
+      "items": [
+        "An unavailable child binding removes RunCode from the child. The parent registry stays private."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Approval pause",
+      "items": ["Replay reuses recorded results. A mismatched request stops the replay."]
+    }
+  ]
+}

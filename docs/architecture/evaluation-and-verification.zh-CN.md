@@ -1,8 +1,10 @@
 # 评测、形式化验证与基准数据
 
-[English](evaluation-and-verification.md) · [架构总览](README.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html) · [会话运行时](session-runtime.zh-CN.md) · [测试原则](../testing.zh-CN.md)
+[English](evaluation-and-verification.md) · [架构总览](README.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互图](../diagrams/mico-evaluation.zh-CN.html) · [会话运行时](session-runtime.zh-CN.md) · [测试原则](../testing.zh-CN.md)
 
 优先运行形式化状态模型验证和离线上下文检查。需要观察模型如何选择工具时，再运行在线探针；要衡量改动对完整编程任务的影响，请使用配对编程评测。[命令行入口](../../scripts/eval/run.mjs)省略 `--suite` 时默认在两种协议上运行**会消耗 API 额度**的 `baseline-diagnostic`。
+
+**一次通过能证明什么？** 状态模型检查模型中定义的状态转换，脚本化会话验证给定服务商响应下的行为。[配对试验](../diagrams/mico-evaluation.zh-CN.html)中，[运行器](../../packages/eval/src/runner.ts)创建工作区，[评分器](../../packages/eval/src/grader.ts)在独立目录验证产出的文件。即使回复成功结束，隐藏测试仍可能失败。
 
 ## 形式化验证（TLA+）
 
@@ -217,6 +219,8 @@ pnpm test:e2e --project=electron
 各包覆盖率统计范围、报告重叠关系及当前 Vitest 门槛，详见权威[覆盖率门禁](../testing.zh-CN.md#覆盖率门禁)。
 
 ## 配对 A/B Harness 评测
+
+[![评分器如何验证文件变化？](../diagrams/mico-evaluation.zh-CN.svg)](../diagrams/mico-evaluation.zh-CN.html)
 
 这些在线套件会在临时工作区执行模型发起的编辑和终端命令。[执行器](../../packages/eval/src/runner.ts)默认自动批准。请使用不含无关凭据的隔离环境，或传入 `--sandbox-policy fail-closed --deny-network` 强制启用 OS 隔离。`security-injection` 套件特意为对照组启用自动批准且不使用系统沙箱，而候选组附加加固审批策略并请求 `auto` 沙箱（[不支持时可能降级为 `none`](../../packages/coding-agent/src/tools/operations/types.ts)，除非显式指定 `--sandbox-policy fail-closed`）。
 

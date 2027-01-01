@@ -1,0 +1,362 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · Session history",
+    "locale": "en",
+    "output": "docs/diagrams/mico-history.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "file",
+      "type": "database",
+      "icon": "doc",
+      "label": "JSONL history",
+      "sublabel": "Optional session file",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/jsonl-session-store.ts",
+          "line": 48,
+          "end_line": 64
+        }
+      ]
+    },
+    {
+      "id": "tree",
+      "type": "database",
+      "icon": "database",
+      "label": "Session tree",
+      "sublabel": "Entries · current leaf",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "branch",
+      "type": "backend",
+      "icon": "sync",
+      "label": "Branch",
+      "sublabel": "Select another leaf",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 513,
+          "end_line": 525
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 235,
+          "end_line": 260
+        }
+      ]
+    },
+    {
+      "id": "summary",
+      "type": "backend",
+      "icon": "bookmark",
+      "label": "Compaction",
+      "sublabel": "Summary · retained tail",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 104,
+          "end_line": 126
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 374,
+          "end_line": 396
+        }
+      ]
+    },
+    {
+      "id": "path",
+      "type": "backend",
+      "icon": "filter",
+      "label": "Active path",
+      "sublabel": "Walk parent entries",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 311,
+          "end_line": 326
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "type": "backend",
+      "icon": "bot",
+      "label": "Replay",
+      "sublabel": "Ordered model history",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 358,
+          "end_line": 405
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.html",
+          "label": "Context budget",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-ai-providers.html",
+          "label": "Model routing",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "checkpoint",
+      "type": "database",
+      "icon": "cache",
+      "label": "Checkpoint",
+      "sublabel": "Leaf · optional snapshot",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 537,
+          "end_line": 557
+        }
+      ]
+    },
+    {
+      "id": "rewind",
+      "type": "backend",
+      "icon": "sync",
+      "label": "Rewind",
+      "sublabel": "Idle session only",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        }
+      ]
+    },
+    {
+      "id": "files",
+      "type": "external",
+      "icon": "briefcase",
+      "label": "Workspace files",
+      "sublabel": "Snapshot required",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 567,
+          "end_line": 574
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Conversation",
+      "wraps": ["file", "tree", "branch"]
+    },
+    {
+      "kind": "region",
+      "label": "Workspace restoration",
+      "wraps": ["checkpoint", "rewind", "files"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "file-tree",
+      "from": "file",
+      "to": "tree",
+      "label": "Reopen",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/jsonl-session-store.ts",
+          "line": 48,
+          "end_line": 64
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "branch-tree",
+      "from": "branch",
+      "to": "tree",
+      "label": "Set leaf",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 513,
+          "end_line": 525
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "tree-path",
+      "from": "tree",
+      "to": "path",
+      "label": "Select",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 76,
+          "end_line": 112
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        }
+      ]
+    },
+    {
+      "id": "summary-path",
+      "from": "summary",
+      "to": "path",
+      "label": "If present",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 104,
+          "end_line": 126
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        }
+      ]
+    },
+    {
+      "id": "path-replay",
+      "from": "path",
+      "to": "replay",
+      "label": "Project",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 358,
+          "end_line": 405
+        }
+      ]
+    },
+    {
+      "id": "checkpoint-rewind",
+      "from": "checkpoint",
+      "to": "rewind",
+      "label": "Saved ID",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 537,
+          "end_line": 557
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        }
+      ]
+    },
+    {
+      "id": "rewind-path",
+      "from": "rewind",
+      "to": "path",
+      "label": "Move leaf",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        },
+        {
+          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "line": 266,
+          "end_line": 289
+        }
+      ]
+    },
+    {
+      "id": "rewind-files",
+      "from": "rewind",
+      "to": "files",
+      "label": "If captured",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 559,
+          "end_line": 575
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/agent-session.ts",
+          "line": 567,
+          "end_line": 574
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "violet",
+      "title": "Two kinds of history",
+      "items": [
+        "Branching changes model history. Only a saved workspace snapshot can restore files on rewind."
+      ]
+    }
+  ]
+}

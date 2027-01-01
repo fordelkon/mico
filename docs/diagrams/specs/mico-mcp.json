@@ -1,0 +1,436 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · MCP dispatch",
+    "locale": "en",
+    "output": "docs/diagrams/mico-mcp.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "snapshot",
+      "type": "database",
+      "icon": "bookmark",
+      "label": "Enabled tools",
+      "sublabel": "Snapshot for this turn",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 250,
+          "end_line": 268
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 152,
+          "end_line": 162
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.html",
+          "label": "Context budget",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "catalog",
+      "type": "database",
+      "icon": "search",
+      "label": "SearchMcpTools",
+      "sublabel": "Local schema lookup",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 35,
+          "end_line": 49
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
+          "line": 476,
+          "end_line": 489
+        }
+      ]
+    },
+    {
+      "id": "call",
+      "type": "backend",
+      "icon": "tool",
+      "label": "CallMcpTool",
+      "sublabel": "Server · tool · arguments",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "deny",
+      "type": "security",
+      "icon": "stop",
+      "label": "Blocked",
+      "sublabel": "No tool dispatch",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 208,
+          "end_line": 232
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 466,
+          "end_line": 475
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "icon": "lock",
+      "label": "Authorization",
+      "sublabel": "Target · schema digest",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 449,
+          "end_line": 475
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 73,
+          "end_line": 80
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Tool authorization",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "input",
+      "type": "backend",
+      "icon": "filter",
+      "label": "Preflight",
+      "sublabel": "Validate arguments",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 149,
+          "end_line": 168
+        }
+      ]
+    },
+    {
+      "id": "recheck",
+      "type": "security",
+      "icon": "key",
+      "label": "Revalidation",
+      "sublabel": "Access · catalog drift",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 263,
+          "end_line": 294
+        }
+      ]
+    },
+    {
+      "id": "server",
+      "type": "external",
+      "icon": "server",
+      "label": "MCP server",
+      "sublabel": "Invoke selected tool",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 286,
+          "end_line": 296
+        }
+      ]
+    },
+    {
+      "id": "result",
+      "type": "backend",
+      "icon": "doc",
+      "label": "Tool result",
+      "sublabel": "Present · spill if needed",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 81,
+          "end_line": 99
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.html",
+          "label": "Recovery decisions",
+          "diagram_type": "architecture"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Discovery and selection",
+      "wraps": ["snapshot", "catalog", "call"]
+    },
+    {
+      "kind": "region",
+      "label": "Dispatch",
+      "wraps": ["recheck", "server", "result"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "snapshot-catalog",
+      "from": "snapshot",
+      "to": "catalog",
+      "label": "Index",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 250,
+          "end_line": 268
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 35,
+          "end_line": 49
+        }
+      ]
+    },
+    {
+      "id": "catalog-call",
+      "from": "catalog",
+      "to": "call",
+      "label": "If requested",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 35,
+          "end_line": 49
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "call-input",
+      "from": "call",
+      "to": "input",
+      "label": "Resolve",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 80
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "input-policy",
+      "from": "input",
+      "to": "policy",
+      "label": "Valid",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        }
+      ]
+    },
+    {
+      "id": "input-deny",
+      "from": "input",
+      "to": "deny",
+      "label": "Invalid",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "policy-deny",
+      "from": "policy",
+      "to": "deny",
+      "label": "Denied",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "policy-recheck",
+      "from": "policy",
+      "to": "recheck",
+      "label": "Authorized",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        }
+      ]
+    },
+    {
+      "id": "recheck-deny",
+      "from": "recheck",
+      "to": "deny",
+      "label": "Drift",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 62,
+          "end_line": 71
+        }
+      ]
+    },
+    {
+      "id": "recheck-server",
+      "from": "recheck",
+      "to": "server",
+      "label": "Still valid",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 215
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 286,
+          "end_line": 296
+        }
+      ]
+    },
+    {
+      "id": "server-result",
+      "from": "server",
+      "to": "result",
+      "label": "Response",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 286,
+          "end_line": 296
+        },
+        {
+          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+          "line": 81,
+          "end_line": 99
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Consent has a scope",
+      "items": [
+        "Access can change while a prompt is open. A dirty catalog blocks dispatch even after approval."
+      ]
+    }
+  ]
+}

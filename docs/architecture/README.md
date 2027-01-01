@@ -1,34 +1,50 @@
-# Mico architecture hub
+# Mico domain architecture
 
 [简体中文](README.zh-CN.md) · [Project README](../../README.md) · [Design and import rules](../design.md) · [Decision records](../adr/README.md)
 
-## Architecture layer map
+A single request can span several model steps and tool calls. To investigate a behavior, identify **who makes the decision, what state changes and where the evidence lives**. Arrows trace requests, data or results. The [design rules](../design.md) specify allowed imports.
 
-Start with the [system context](../diagrams/mico-system-context.html) for external actors or the [desktop overview](../diagrams/mico-architecture.svg) for process boundaries. React reaches the isolated bridge through `@renderer/api`. Main validates IPC and manages storage and approvals. The desktop host and headless `createAgentSession` both use `CodingAgent` from the unified `@mico/coding-agent` package, which sits above the standalone `@mico/code-mode` QuickJS-WASM sandbox substrate. Non-session desktop adapters import leaf contracts from `@mico/coding-agent/knowledge` and `@mico/coding-agent/sandbox` without pulling in the runtime.
+[![Host entry, decisions during an attempt and the resources they touch](../diagrams/mico-domains.svg)](../diagrams/mico-domains.html)
 
-## Canonical home lookup
+[Interactive overview](../diagrams/mico-domains.html) · [Source](../diagrams/specs/mico-domains.json) · [Domain glossary](../../CONTEXT.md)
 
-Pick the question closest to your task. Open HTML locally for interaction or use SVG previews in the repository.
+## Three layers of responsibility
 
-| Question | Coverage | Trace |
+1. **Host access and session ownership.** Desktop binds a request to a window. The headless host supplies session settings. Both use the same turn executor. Evaluation opens controlled sessions through the headless entry.
+2. **Decisions within an attempt.** The session admits work. The model loop decides whether to continue, context assembly determines what fits in each request, and the registry and policy decide which operations may start.
+3. **Resources and durable state.** Memory supplies scoped facts, protocol adapters contact models, and workspaces and MCP servers carry out operations. The desktop journal retains evidence for replay and recovery.
+
+## Find a decision
+
+Open HTML locally and select a component for related diagrams or source ranges. Keep sibling HTML files together for offline navigation. GitHub links require a connection and point to the revision in each specification.
+
+| Domain guide | Question | Preview · interactive · source |
 | --- | --- | --- |
-| [Which code owns a behavior?](layered-harness.md) | Unified coding-agent layers, Code Mode sandbox, desktop host and test fixtures | [HTML](../diagrams/mico-coding-agent.html) · [SVG](../diagrams/mico-coding-agent.svg) |
-| [How does one turn run?](session-runtime.md) | Steering, queued requests, tool approvals, retries and run inspection | [HTML](../diagrams/mico-runtime-workflow.html) · [SVG](../diagrams/mico-runtime-workflow.svg) |
-| [Where is IPC validated?](desktop-host.md) | Lifecycle, provider settings, renderer stores, chat transport and event delivery | [HTML](../diagrams/mico-architecture.html) · [SVG](../diagrams/mico-architecture.svg) |
-| [Can this turn be retried?](storage-and-durability.md) | WAL, leases, CAS handles, checkpoints and interrupted tools | [HTML](../diagrams/mico-durability-recovery.html) · [SVG](../diagrams/mico-durability-recovery.svg) |
-| [What reaches the next model step?](context-and-memory.md) | Budget, retrieval, observation recovery, folds, compaction and memory | [HTML](../diagrams/mico-context-assembly.html) · [SVG](../diagrams/mico-context-assembly.svg) |
-| [What may run?](tools-skills-mcp.md) | Workspace policy, workers, skill trust, sandbox and MCP revalidation | [HTML](../diagrams/mico-tool-execution.html) · [SVG](../diagrams/mico-tool-execution.svg) |
-| [How do protocols converge?](provider-protocols.md) | Discovery, negotiation, SSE, NDJSON, tool arguments and replay | [HTML](../diagrams/mico-ai-providers.html) · [SVG](../diagrams/mico-ai-providers.svg) |
-| [What proves the behavior?](evaluation-and-verification.md) | Formal models, offline checks, paid probes and paired trials | [CI](../ci.md) · [Tests](../testing.md) |
+| [Desktop access](desktop-host.md) | Which window can start or stop a reply? | [SVG](../diagrams/mico-architecture.svg) · [HTML](../diagrams/mico-architecture.html) · [JSON](../diagrams/specs/mico-architecture.json) |
+| [Host composition](layered-harness.md) | Which services must a host supply? | [SVG](../diagrams/mico-coding-agent.svg) · [HTML](../diagrams/mico-coding-agent.html) · [JSON](../diagrams/specs/mico-coding-agent.json) |
+| [Turn lifecycle](session-runtime.md) | When is the answer visible, committed or cancelled? | [SVG](../diagrams/mico-runtime-workflow.svg) · [HTML](../diagrams/mico-runtime-workflow.html) · [JSON](../diagrams/specs/mico-runtime-workflow.json) |
+| [Context budget](context-and-memory.md) | Why did a request stop before reaching the model? | [SVG](../diagrams/mico-context-assembly.svg) · [HTML](../diagrams/mico-context-assembly.html) · [JSON](../diagrams/specs/mico-context-assembly.json) |
+| [Session history](layered-harness.md) | Does switching branches restore files? | [SVG](../diagrams/mico-history.svg) · [HTML](../diagrams/mico-history.html) · [JSON](../diagrams/specs/mico-history.json) |
+| [Model routing](provider-protocols.md) | Who normalizes history for the target protocol? | [SVG](../diagrams/mico-ai-providers.svg) · [HTML](../diagrams/mico-ai-providers.html) · [JSON](../diagrams/specs/mico-ai-providers.json) |
+| [Tool arguments](provider-protocols.md) | When are streamed arguments complete? | [SVG](../diagrams/mico-provider-stream.svg) · [HTML](../diagrams/mico-provider-stream.html) · [JSON](../diagrams/specs/mico-provider-stream.json) |
+| [Tool authorization](tools-skills-mcp.md) | Which calls can actually start? | [SVG](../diagrams/mico-tool-execution.svg) · [HTML](../diagrams/mico-tool-execution.html) · [JSON](../diagrams/specs/mico-tool-execution.json) |
+| [RunCode and subagents](tools-skills-mcp.md#runcode) | Can a worker use the parent's tool permissions? | [SVG](../diagrams/mico-nested.svg) · [HTML](../diagrams/mico-nested.html) · [JSON](../diagrams/specs/mico-nested.json) |
+| [MCP dispatch](tools-skills-mcp.md#mcp-catalog-and-revalidation) | Can an approved operation still be blocked? | [SVG](../diagrams/mico-mcp.svg) · [HTML](../diagrams/mico-mcp.html) · [JSON](../diagrams/specs/mico-mcp.json) |
+| [Data ownership](storage-and-durability.md) | Which desktop database owns a record? | [SVG](../diagrams/mico-system-context.svg) · [HTML](../diagrams/mico-system-context.html) · [JSON](../diagrams/specs/mico-system-context.json) |
+| [Recovery decisions](storage-and-durability.md) | What blocks retry after interruption? | [SVG](../diagrams/mico-durability-recovery.svg) · [HTML](../diagrams/mico-durability-recovery.html) · [JSON](../diagrams/specs/mico-durability-recovery.json) |
+| [Evaluation](evaluation-and-verification.md) | How does the grader verify file changes? | [SVG](../diagrams/mico-evaluation.svg) · [HTML](../diagrams/mico-evaluation.html) · [JSON](../diagrams/specs/mico-evaluation.json) |
 
-## Architecture decision records
+## Trace a file write
 
-The [decision records](../adr/README.md) cover IPC, journaling, host composition, protocols, context, authorization, storage, retrieval and formal verification. [ADR-011](../adr/011-unified-coding-agent-and-code-mode.md) explains the 7-package convergence into `@mico/coding-agent` (with `./knowledge` and `./sandbox` leaf exports) over `@mico/code-mode`. Check the [import rules](../../scripts/lint/architecture.mjs) when changing dependencies.
+The model has streamed write arguments and chat shows a tool card. Check three records to determine whether a file changed.
 
-## Diagrams and package guides
+1. **Proposal.** Arguments can be truncated. A preview alone cannot establish that a call ran.
+2. **Execution.** The registry checks the target and permission. A denied call can have an error result without a start. An authorized operation records its start before touching the workspace.
+3. **Recovery.** A process can exit after changing a file and before recording a result. Inspect the file and reconcile outstanding calls before determining retry eligibility. Restoring model history and restoring files are separate operations.
 
-- The [five-view explorer](../diagrams/harness-explorer.html) supports both languages and path tracing. Browse the [nine architecture maps](layered-harness.md#architecture-view-assessment) or follow [streamed tool arguments](../diagrams/mico-provider-stream.html).
-- [Desktop AI host](../../src/main/ai/README.md) explains how main connects to the workspace packages. Find each package guide by responsibility below.
+## Implementation entry points
+
+The [desktop AI host](../../src/main/ai/README.md) connects the domain services. Use the [source index](layered-harness.md#where-to-change-behavior) to find the code responsible for a specific behavior.
 
 | Responsibility | Workspace packages |
 | --- | --- |

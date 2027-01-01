@@ -2,14 +2,14 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Mico · One desktop turn",
+    "title": "Mico · Turn lifecycle",
     "locale": "en",
     "output": "docs/diagrams/mico-runtime-workflow.html",
     "quality_profile": "showcase",
-    "parentHref": "mico-architecture.html",
+    "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
     },
     "legend": {
       "mode": "hidden"
@@ -44,19 +44,19 @@
   "lanes": [
     {
       "id": "ui",
-      "label": "Renderer"
+      "label": "Conversation"
     },
     {
       "id": "ipc",
-      "label": "Electron IPC"
+      "label": "Host access"
     },
     {
       "id": "runtime",
-      "label": "Agent runtime"
+      "label": "Turn control"
     },
     {
       "id": "storage",
-      "label": "SQLite session store"
+      "label": "Run journal"
     }
   ],
   "phases": [
@@ -118,14 +118,13 @@
           "line": 22,
           "end_line": 33
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "verify",
       "lane": "ipc",
       "col": 0,
-      "type": "security",
+      "type": "backend",
       "icon": "gateway",
       "label": "Verify sender",
       "sublabel": "Frame, URL and input",
@@ -147,7 +146,13 @@
           "end_line": 45
         }
       ],
-      "width": 144
+      "drilldowns": [
+        {
+          "href": "mico-architecture.html",
+          "label": "Desktop access",
+          "diagram_type": "architecture"
+        }
+      ]
     },
     {
       "id": "prepare",
@@ -160,27 +165,26 @@
       "explanation": "SessionHost supplies desktop policy to @mico/coding-agent. For a new turn, the runtime captures context and checks the input budget. If history can be summarized, it may try once and measure again.",
       "sources": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 592,
-          "end_line": 610
-        },
-        {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 361,
-          "end_line": 392
+          "line": 386,
+          "end_line": 433
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 311
+          "line": 264,
+          "end_line": 301
+        },
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 592,
+          "end_line": 610
         }
       ],
-      "width": 144,
       "drilldowns": [
         {
           "href": "mico-context-assembly.html",
-          "label": "Trace context and MCP approval",
-          "diagram_type": "workflow"
+          "label": "Context budget",
+          "diagram_type": "architecture"
         }
       ]
     },
@@ -195,21 +199,22 @@
       "sources": [
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 304,
-          "end_line": 341
+          "line": 320,
+          "end_line": 352
         },
         {
           "path": "src/main/ai/session/runs.ts",
           "line": 206,
-          "end_line": 228
-        },
-        {
-          "path": "src/main/ai/session/journal/replay.ts",
-          "line": 55,
-          "end_line": 69
+          "end_line": 229
         }
       ],
-      "width": 144
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.html",
+          "label": "Recovery decisions",
+          "diagram_type": "architecture"
+        }
+      ]
     },
     {
       "id": "stream",
@@ -231,21 +236,20 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 426,
-          "end_line": 443
+          "line": 398,
+          "end_line": 425
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 437,
-          "end_line": 471
+          "line": 470,
+          "end_line": 502
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 147,
-          "end_line": 152
+          "line": 157,
+          "end_line": 173
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "record",
@@ -258,21 +262,15 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 471,
-          "end_line": 485
+          "line": 502,
+          "end_line": 521
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 418
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 174,
-          "end_line": 202
+          "line": 395,
+          "end_line": 403
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "tools",
@@ -306,8 +304,7 @@
           "line": 220,
           "end_line": 232
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "commit",
@@ -319,9 +316,9 @@
       "explanation": "ActiveTurn passes the completed reply to the run handle. SessionRuns commits the final output, tool trace summary, completion event and status together, then releases the lease in the same transaction.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/active-turn.ts",
           "line": 63,
-          "end_line": 69
+          "end_line": 75
         },
         {
           "path": "src/main/ai/session/runs.ts",
@@ -329,12 +326,11 @@
           "end_line": 402
         },
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 404,
-          "end_line": 433
+          "path": "src/main/ai/session/stores/turn-handle.ts",
+          "line": 457,
+          "end_line": 463
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "finish",
@@ -347,22 +343,16 @@
       "explanation": "After the reply is saved, ActiveTurn runs extension cleanup and emits completion metadata. The executor publishes finish. A late stop during cleanup cannot undo the committed reply.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/active-turn.ts",
           "line": 63,
-          "end_line": 76
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 112,
-          "end_line": 121
+          "end_line": 75
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 524,
-          "end_line": 529
+          "line": 508,
+          "end_line": 517
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "relay",
@@ -388,8 +378,7 @@
           "line": 90,
           "end_line": 118
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "receive",
@@ -415,8 +404,7 @@
           "line": 298,
           "end_line": 317
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "stop",
@@ -432,14 +420,13 @@
           "line": 318,
           "end_line": 345
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "match",
       "lane": "ipc",
       "col": 5,
-      "type": "security",
+      "type": "backend",
       "icon": "key",
       "label": "Match owner",
       "sublabel": "Window and request",
@@ -451,17 +438,11 @@
           "end_line": 94
         },
         {
-          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 409,
-          "end_line": 411
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-registry.ts",
+          "path": "packages/coding-agent/src/runtime/turn/registry.ts",
           "line": 100,
           "end_line": 115
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "abort",
@@ -474,7 +455,7 @@
       "explanation": "An active turn signals cancellation and emits cancelled immediately. On a local stop, the renderer has already detached. The executor settles the cancellation as execution unwinds.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/active-turn.ts",
           "line": 99,
           "end_line": 109
         },
@@ -483,8 +464,7 @@
           "line": 522,
           "end_line": 531
         }
-      ],
-      "width": 144
+      ]
     },
     {
       "id": "cancelled",
@@ -497,22 +477,21 @@
       "explanation": "If the admitted run can still persist, the handle saves any partial reply and records run_cancelled. A stop before admission has no run to update.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/active-turn.ts",
           "line": 105,
           "end_line": 109
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 477,
-          "end_line": 483
+          "line": 457,
+          "end_line": 464
         },
         {
           "path": "src/main/ai/session/runs.ts",
           "line": 404,
           "end_line": 433
         }
-      ],
-      "width": 144
+      ]
     }
   ],
   "edges": [
@@ -550,17 +529,12 @@
         {
           "path": "src/main/ipc/handlers/chat.ts",
           "line": 59,
-          "end_line": 66
+          "end_line": 75
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 393,
-          "end_line": 406
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 122,
-          "end_line": 140
+          "line": 377,
+          "end_line": 405
         }
       ]
     },
@@ -597,18 +571,13 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 439,
-          "end_line": 465
+          "line": 431,
+          "end_line": 453
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 245,
-          "end_line": 270
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 309,
-          "end_line": 340
+          "line": 504,
+          "end_line": 510
         }
       ]
     },
@@ -621,18 +590,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 462,
-          "end_line": 479
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 309,
-          "end_line": 318
+          "line": 494,
+          "end_line": 511
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 418
+          "line": 395,
+          "end_line": 403
         }
       ]
     },
@@ -645,18 +609,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 472,
-          "end_line": 494
+          "line": 502,
+          "end_line": 522
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
           "line": 185,
-          "end_line": 201
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 420,
-          "end_line": 432
+          "end_line": 204
         }
       ]
     },
@@ -671,17 +630,12 @@
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
           "line": 220,
-          "end_line": 232
+          "end_line": 234
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 509,
-          "end_line": 514
-        },
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 425,
-          "end_line": 440
+          "line": 524,
+          "end_line": 532
         }
       ]
     },
@@ -695,18 +649,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 147,
-          "end_line": 152
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 460,
-          "end_line": 468
+          "line": 157,
+          "end_line": 173
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
           "line": 62,
-          "end_line": 67
+          "end_line": 75
         }
       ]
     },
@@ -744,18 +693,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 554,
-          "end_line": 568
-        },
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 370,
-          "end_line": 384
+          "line": 585,
+          "end_line": 601
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 522,
-          "end_line": 528
+          "line": 507,
+          "end_line": 514
         }
       ]
     },
@@ -767,19 +711,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/active-turn.ts",
           "line": 63,
-          "end_line": 75
+          "end_line": 73
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 477,
-          "end_line": 483
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 404,
-          "end_line": 433
+          "line": 457,
+          "end_line": 463
         }
       ]
     },
@@ -792,18 +731,13 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 524,
-          "end_line": 528
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 112,
-          "end_line": 121
+          "line": 507,
+          "end_line": 514
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
           "line": 62,
-          "end_line": 72
+          "end_line": 75
         }
       ]
     },
@@ -888,14 +822,14 @@
           "end_line": 94
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-registry.ts",
+          "path": "packages/coding-agent/src/runtime/turn/registry.ts",
           "line": 100,
-          "end_line": 107
+          "end_line": 115
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/active-turn.ts",
           "line": 99,
-          "end_line": 103
+          "end_line": 104
         }
       ]
     },
@@ -912,14 +846,14 @@
           "end_line": 531
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
+          "path": "packages/coding-agent/src/runtime/turn/active-turn.ts",
           "line": 105,
           "end_line": 109
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 479,
-          "end_line": 483
+          "line": 457,
+          "end_line": 464
         }
       ]
     }

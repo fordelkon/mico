@@ -1,933 +1,414 @@
 {
-  "schema_version": 2,
-  "diagram_type": "workflow",
+  "schema_version": 1,
+  "diagram_type": "architecture",
   "meta": {
-    "title": "Mico · Durable turn and recovery",
+    "title": "Mico · Recovery decisions",
     "locale": "en",
     "output": "docs/diagrams/mico-durability-recovery.html",
     "quality_profile": "showcase",
-    "parentHref": "mico-architecture.html",
+    "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
-    },
-    "legend": {
-      "mode": "hidden"
-    },
-    "views": [
-      {
-        "id": "admission",
-        "label": "Admission and pinning",
-        "focus": ["subscribe", "gate", "admit", "budget", "compact", "pin"],
-        "note": "A new turn checks its budget before opening a run. A remaining hard overflow rejects admission."
-      },
-      {
-        "id": "settlement",
-        "label": "Intent to publication",
-        "focus": ["intent", "dispatch", "settle", "publish", "display"],
-        "note": "Model steps precede tool dispatch. Completed tool results precede publication. Streaming previews can appear earlier."
-      },
-      {
-        "id": "recovery",
-        "label": "Restart and uncertain work",
-        "focus": ["restart", "unknown", "block", "drain"],
-        "note": "Startup marks interrupted attempts. An unmatched tool start blocks retry of the affected turn until the outcome is reviewed and recorded."
-      }
-    ]
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
   },
-  "lanes": [
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
     {
-      "id": "ui",
-      "label": "Renderer"
-    },
-    {
-      "id": "ipc",
-      "label": "Electron host"
-    },
-    {
-      "id": "runtime",
-      "label": "Turn logic"
-    },
-    {
-      "id": "storage",
-      "label": "SQLite session store"
-    }
-  ],
-  "phases": [
-    {
-      "id": "admission_phase",
-      "label": "Admit and pin",
-      "fromCol": 0,
-      "toCol": 2
-    },
-    {
-      "id": "execution_phase",
-      "label": "Dispatch and settle",
-      "fromCol": 3,
-      "toCol": 4,
-      "variant": "emphasis"
-    },
-    {
-      "id": "recovery_phase",
-      "label": "Recover or drain",
-      "fromCol": 5,
-      "toCol": 5,
-      "variant": "dashed"
-    }
-  ],
-  "mainPath": [
-    "subscribe",
-    "gate",
-    "admit",
-    "budget",
-    "pin",
-    "intent",
-    "dispatch",
-    "settle",
-    "publish",
-    "display"
-  ],
-  "nodes": [
-    {
-      "id": "subscribe",
-      "lane": "ui",
-      "col": 0,
-      "type": "frontend",
-      "label": "Subscribe",
-      "sublabel": "events",
-      "width": 112,
-      "explanation": "The renderer subscribes before calling startTurn and filters incoming events by request ID.",
-      "sources": [
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 235,
-          "end_line": 247
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 344,
-          "end_line": 356
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 372,
-          "end_line": 378
-        }
-      ]
-    },
-    {
-      "id": "gate",
-      "lane": "ipc",
-      "col": 0,
-      "type": "security",
-      "icon": "gateway",
-      "label": "Verify sender",
-      "sublabel": "sender gate",
-      "width": 112,
-      "explanation": "Electron main checks the top frame, trusted URL and owning window, then validates the request. The chat handler uses the sender ID as the turn owner.",
-      "sources": [
-        {
-          "path": "src/main/ipc/register.ts",
-          "line": 70,
-          "end_line": 84
-        },
-        {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 64,
-          "end_line": 74
-        },
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 38
-        }
-      ]
-    },
-    {
-      "id": "admit",
-      "lane": "runtime",
-      "col": 1,
+      "id": "step",
       "type": "backend",
-      "label": "Capture inputs",
-      "sublabel": "Host policy",
-      "width": 112,
-      "explanation": "For a new turn, @mico/coding-agent selects the model and captures the pending context. SessionHost supplies the desktop policy, approvals and worker model routing.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 152,
-          "end_line": 167
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 361,
-          "end_line": 392
-        },
-        {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 592,
-          "end_line": 610
-        }
-      ]
-    },
-    {
-      "id": "budget",
-      "lane": "runtime",
-      "col": 2,
-      "type": "security",
-      "icon": "decision",
-      "label": "Budget decision",
-      "sublabel": "budget",
-      "width": 112,
-      "explanation": "With budgeting enabled, the runtime estimates the pending input after reserving output space in a known model window. A lower host limit still applies. Over-budget input must fit after a summary before the turn can start.",
-      "sources": [
-        {
-          "path": "packages/protocol/src/context-budget.ts",
-          "line": 9,
-          "end_line": 20
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 352,
-          "end_line": 365
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 165
-        }
-      ]
-    },
-    {
-      "id": "compact",
-      "lane": "runtime",
-      "col": 3,
-      "type": "backend",
-      "icon": "doc",
-      "label": "Compact once",
-      "sublabel": "safe summary",
-      "width": 112,
-      "explanation": "The runtime can summarize completed history once before opening a new run. Even when input fits, prior usage can trigger an early summary if the projected savings justify it. If a summary fails, an input that already fits can proceed.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 162,
-          "end_line": 194
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 208,
-          "end_line": 240
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 311
-        }
-      ]
-    },
-    {
-      "id": "reject",
-      "lane": "ipc",
-      "col": 1,
-      "type": "database",
-      "icon": "failure",
-      "label": "Reject input",
-      "sublabel": "No new run",
-      "width": 112,
-      "explanation": "If input still exceeds the limit, the runtime sends an error with admissionRejected. The renderer can report the error without a new run record.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 290,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 78,
-          "end_line": 96
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 298,
-          "end_line": 309
-        }
-      ]
-    },
-    {
-      "id": "pin",
-      "lane": "storage",
-      "col": 3,
-      "type": "database",
-      "icon": "lock",
-      "label": "Pin run",
-      "sublabel": "Lease + profile",
-      "width": 112,
-      "explanation": "The SQLite store pins the checkpoint for the turn, acquires the run lease and saves its epoch and execution profile in one transaction.",
-      "sources": [
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 334,
-          "end_line": 341
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 124,
-          "end_line": 157
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 240,
-          "end_line": 295
-        }
-      ]
-    },
-    {
-      "id": "intent",
-      "lane": "storage",
-      "col": 4,
-      "type": "database",
-      "label": "Journal intent",
-      "sublabel": "intent first",
-      "width": 112,
-      "explanation": "@mico/agent-core submits the model step to the journal before dispatch. SQLite records each proposed tool call as accepted, with its original position and arguments.",
+      "icon": "bot",
+      "label": "Accepted step",
+      "sublabel": "Assistant · calls",
+      "row": 0,
+      "col": 0,
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 471,
-          "end_line": 485
+          "line": 494,
+          "end_line": 520
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 418
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 209,
-          "end_line": 240
-        }
-      ]
-    },
-    {
-      "id": "dispatch",
-      "lane": "runtime",
-      "col": 4,
-      "type": "backend",
-      "icon": "tool",
-      "label": "Dispatch tools",
-      "sublabel": "Tool registry",
-      "emphasis": true,
-      "width": 112,
-      "explanation": "The registry in @mico/coding-agent prepares and authorizes the operation. Immediately before execution, it calls the start callback so the host can save the start record.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 401,
-          "end_line": 432
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 30,
-          "end_line": 50
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 148,
-          "end_line": 165
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 525,
+          "end_line": 530
         }
       ],
       "drilldowns": [
         {
-          "href": "mico-tool-execution.html",
-          "label": "Inspect tool gates",
+          "href": "mico-runtime-workflow.html",
+          "label": "Turn lifecycle",
           "diagram_type": "workflow"
         }
       ]
     },
     {
-      "id": "unknown",
-      "lane": "runtime",
-      "col": 5,
-      "type": "security",
-      "icon": "search",
-      "label": "Unknown outcome?",
-      "sublabel": "unknown start",
-      "width": 112,
-      "explanation": "When a run ends or is interrupted, SessionRuns marks only started calls without a recorded outcome as unknown_pending_reconcile. Accepted calls that never started do not trigger this retry guard.",
-      "sources": [
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 417,
-          "end_line": 428
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 448,
-          "end_line": 470
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 512,
-          "end_line": 533
-        }
-      ]
-    },
-    {
-      "id": "settle",
-      "lane": "storage",
-      "col": 5,
+      "id": "start",
       "type": "database",
-      "label": "Settle outcome",
-      "sublabel": "settlement",
-      "width": 112,
-      "explanation": "For a live run, SQLite saves the outcome before the loop publishes the final tool result. Text deltas, tool output previews and cancellation notices can arrive earlier.",
+      "icon": "bookmark",
+      "label": "Start record",
+      "sublabel": "Before side effects",
+      "row": 0,
+      "col": 1,
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 191
+          "line": 148,
+          "end_line": 158
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 427,
-          "end_line": 447
-        },
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 70
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.html",
+          "label": "Tool authorization",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "settled",
+      "type": "database",
+      "icon": "database",
+      "label": "Settlement",
+      "sublabel": "Match call ID",
+      "row": 0,
+      "col": 2,
+      "sources": [
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 422,
-          "end_line": 447
-        }
-      ]
-    },
-    {
-      "id": "block",
-      "lane": "ipc",
-      "col": 4,
-      "type": "security",
-      "icon": "stop",
-      "label": "Block retry",
-      "sublabel": "inspect first",
-      "width": 112,
-      "explanation": "Only the latest failed or interrupted attempt can qualify for chat retry. Resolve unknown outcomes after inspecting the workspace or external service. Restart a report through Goals to keep its read-only limits.",
-      "sources": [
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 523,
-          "end_line": 552
+          "line": 309,
+          "end_line": 327
         },
         {
-          "path": "src/main/ai/session/tool-recovery.ts",
-          "line": 34,
-          "end_line": 53
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal-reconcile.ts",
-          "line": 33,
-          "end_line": 51
-        }
-      ]
-    },
-    {
-      "id": "publish",
-      "lane": "ipc",
-      "col": 5,
-      "type": "messagebus",
-      "label": "Publish events",
-      "sublabel": "events",
-      "width": 112,
-      "explanation": "Electron main coalesces updates for the owning renderer. It aborts that sender’s turns if the frame disappears or sending throws. Invalid event payloads are dropped.",
-      "sources": [
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 75
-        },
-        {
-          "path": "src/main/ipc/renderer-sender-gate.ts",
-          "line": 40,
-          "end_line": 58
-        },
-        {
-          "path": "src/main/ipc/event-emitter.ts",
-          "line": 186,
-          "end_line": 203
-        }
-      ]
-    },
-    {
-      "id": "display",
-      "lane": "ui",
-      "col": 5,
-      "type": "frontend",
-      "label": "Flush reply",
-      "sublabel": "finish or error",
-      "width": 112,
-      "explanation": "The renderer filters events by request ID. On a terminal event, it flushes buffered text and detaches the listener before closing the stream or reporting an error.",
-      "sources": [
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 235,
-          "end_line": 246
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 298,
-          "end_line": 317
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 164,
+          "end_line": 180
         }
       ]
     },
     {
       "id": "restart",
-      "lane": "storage",
-      "col": 1,
-      "type": "database",
+      "type": "backend",
       "icon": "sync",
-      "label": "Recover restart",
-      "sublabel": "Mark interrupted",
-      "width": 112,
-      "explanation": "Before scheduling new tasks, Electron main asks the SQLite store to recover interrupted runs and workers. SessionRuns marks running attempts as interrupted, expires pending steering and releases their run leases.",
+      "label": "Startup recovery",
+      "sublabel": "Before IPC",
+      "row": 1,
+      "col": 0,
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 168,
-          "end_line": 175
-        },
-        {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 540,
-          "end_line": 543
+          "line": 173,
+          "end_line": 181
         },
         {
           "path": "src/main/ai/session/runs.ts",
           "line": 448,
-          "end_line": 470
+          "end_line": 466
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-architecture.html",
+          "label": "Desktop access",
+          "diagram_type": "architecture"
         }
       ]
     },
     {
-      "id": "drain",
-      "lane": "storage",
-      "col": 0,
-      "type": "backend",
-      "label": "Drain and close",
-      "sublabel": "shutdown",
-      "width": 112,
-      "explanation": "On quit, Electron main stops admission, starts MCP shutdown and drains pending work before disposing resources in reverse registration order.",
+      "id": "unknown",
+      "type": "security",
+      "icon": "waiting",
+      "label": "Unknown outcome",
+      "sublabel": "Start without result",
+      "row": 1,
+      "col": 1,
       "sources": [
-        {
-          "path": "src/main/main.ts",
-          "line": 363,
-          "end_line": 384
-        },
-        {
-          "path": "src/main/main.ts",
-          "line": 231,
-          "end_line": 240
-        }
-      ]
-    }
-  ],
-  "edges": [
-    {
-      "id": "invoke",
-      "from": "subscribe",
-      "to": "gate",
-      "label": "startTurn",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 372,
-          "end_line": 378
-        },
-        {
-          "path": "src/shared/IpcChannel.ts",
-          "line": 264,
-          "end_line": 265
-        },
-        {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 64,
-          "end_line": 74
-        }
-      ]
-    },
-    {
-      "id": "admission",
-      "from": "gate",
-      "to": "admit",
-      "label": "owner + request",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 66
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 393,
-          "end_line": 406
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 237,
-          "end_line": 259
-        }
-      ]
-    },
-    {
-      "id": "measure",
-      "from": "admit",
-      "to": "budget",
-      "label": "estimated input",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 390,
-          "end_line": 409
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 315,
-          "end_line": 331
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 152
-        }
-      ]
-    },
-    {
-      "id": "needs-compact",
-      "from": "budget",
-      "to": "compact",
-      "label": "summary needed",
-      "role": "branch",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 162,
-          "end_line": 165
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 232,
-          "end_line": 240
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 281
-        }
-      ]
-    },
-    {
-      "id": "compact-again",
-      "from": "compact",
-      "to": "budget",
-      "label": "re-measure",
-      "role": "return",
-      "variant": "dashed",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 301,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 142
-        }
-      ]
-    },
-    {
-      "id": "reject",
-      "from": "compact",
-      "to": "reject",
-      "label": "still oversized",
-      "role": "branch",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 282,
-          "end_line": 300
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 310,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 90,
-          "end_line": 96
-        }
-      ]
-    },
-    {
-      "id": "fits",
-      "from": "budget",
-      "to": "pin",
-      "label": "fits",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 430,
-          "end_line": 448
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 334,
-          "end_line": 341
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 124,
-          "end_line": 127
-        }
-      ]
-    },
-    {
-      "id": "pin-intent",
-      "from": "pin",
-      "to": "intent",
-      "label": "run handle",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 334,
-          "end_line": 341
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 309,
-          "end_line": 326
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 418
-        }
-      ]
-    },
-    {
-      "id": "intent-dispatch",
-      "from": "intent",
-      "to": "dispatch",
-      "label": "durable intent",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 472,
-          "end_line": 493
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 185,
-          "end_line": 201
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 420,
-          "end_line": 432
-        }
-      ]
-    },
-    {
-      "id": "dispatch-settle",
-      "from": "dispatch",
-      "to": "settle",
-      "label": "complete result",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 41,
-          "end_line": 65
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 179
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 427,
-          "end_line": 447
-        }
-      ]
-    },
-    {
-      "id": "check-unknown",
-      "from": "dispatch",
-      "to": "unknown",
-      "label": "recovery check",
-      "role": "branch",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 65,
-          "end_line": 72
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 419,
-          "end_line": 422
-        },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
           "line": 512,
-          "end_line": 521
+          "end_line": 532
         }
       ]
     },
     {
-      "id": "unknown-block",
-      "from": "unknown",
-      "to": "block",
-      "label": "unmatched start",
-      "variant": "security",
-      "citations": [
+      "id": "display",
+      "type": "frontend",
+      "icon": "eye",
+      "label": "Tool result",
+      "sublabel": "Publish after recording",
+      "row": 1,
+      "col": 2,
+      "sources": [
         {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 524,
-          "end_line": 533
-        },
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 168,
+          "end_line": 186
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "type": "frontend",
+      "icon": "person",
+      "label": "User review",
+      "sublabel": "Inspect actual effects",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ai/session/tool-recovery.ts",
+          "line": 15,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "gate",
+      "type": "security",
+      "icon": "lock",
+      "label": "Retry eligibility",
+      "sublabel": "Latest · idle · resolved",
+      "row": 2,
+      "col": 1,
+      "sources": [
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 523,
+          "line": 526,
           "end_line": 552
         }
       ]
     },
     {
-      "id": "known-settle",
-      "from": "unknown",
-      "to": "settle",
-      "label": "reviewed",
-      "role": "return",
-      "variant": "dashed",
+      "id": "retry",
+      "type": "backend",
+      "icon": "active",
+      "label": "New attempt",
+      "sublabel": "Original profile",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 206,
+          "end_line": 229
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 427,
+          "end_line": 446
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.html",
+          "label": "Turn lifecycle",
+          "diagram_type": "workflow"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Tool journal",
+      "wraps": ["step", "start", "settled"]
+    },
+    {
+      "kind": "region",
+      "label": "Retry after interruption",
+      "wraps": ["review", "gate", "retry"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "step-start",
+      "from": "step",
+      "to": "start",
+      "label": "Authorized",
+      "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/session/tool-recovery.ts",
-          "line": 34,
-          "end_line": 53
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 520
         },
         {
-          "path": "src/main/ai/session/journal/tool-journal-reconcile.ts",
-          "line": 46,
-          "end_line": 51
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal-reconcile.ts",
-          "line": 90,
-          "end_line": 124
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 148,
+          "end_line": 158
         }
       ]
     },
     {
-      "id": "settle-publish",
-      "from": "settle",
-      "to": "publish",
-      "label": "durable settlement",
+      "id": "start-settled",
+      "from": "start",
+      "to": "settled",
+      "label": "Result known",
       "variant": "emphasis",
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 179
+          "line": 148,
+          "end_line": 158
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 453,
-          "end_line": 468
-        },
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 62,
-          "end_line": 71
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 309,
+          "end_line": 327
         }
       ]
     },
     {
-      "id": "publish-display",
-      "from": "publish",
+      "id": "settled-display",
+      "from": "settled",
       "to": "display",
-      "label": "validated event",
+      "label": "Publish",
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ipc/event-emitter.ts",
-          "line": 186,
-          "end_line": 203
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 309,
+          "end_line": 327
         },
         {
-          "path": "src/preload/desktop-api.ts",
-          "line": 101,
-          "end_line": 118
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 235,
-          "end_line": 246
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 168,
+          "end_line": 186
         }
       ]
     },
     {
-      "id": "drain-restart",
-      "from": "drain",
-      "to": "restart",
-      "label": "next launch",
-      "role": "branch",
-      "variant": "dashed",
+      "id": "start-unknown",
+      "from": "start",
+      "to": "unknown",
+      "label": "Interrupted",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 415,
+          "end_line": 425
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 512,
+          "end_line": 522
+        }
+      ]
+    },
+    {
+      "id": "restart-unknown",
+      "from": "restart",
+      "to": "unknown",
+      "label": "Unmatched",
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 370,
-          "end_line": 384
+          "line": 173,
+          "end_line": 181
         },
         {
-          "path": "src/main/main.ts",
-          "line": 168,
-          "end_line": 175
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 512,
+          "end_line": 532
+        }
+      ]
+    },
+    {
+      "id": "unknown-gate",
+      "from": "unknown",
+      "to": "gate",
+      "label": "Block retry",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 512,
+          "end_line": 532
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        }
+      ]
+    },
+    {
+      "id": "gate-review",
+      "from": "gate",
+      "to": "review",
+      "label": "Unresolved",
+      "citations": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        },
+        {
+          "path": "src/main/ai/session/tool-recovery.ts",
+          "line": 15,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "review-gate",
+      "from": "review",
+      "to": "gate",
+      "label": "Recheck",
+      "citations": [
+        {
+          "path": "src/main/ai/session/tool-recovery.ts",
+          "line": 32,
+          "end_line": 54
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        }
+      ]
+    },
+    {
+      "id": "gate-retry",
+      "from": "gate",
+      "to": "retry",
+      "label": "Eligible only",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 206,
+          "end_line": 229
         }
       ]
     }
   ],
   "cards": [
     {
-      "dot": "cyan",
-      "title": "Why settlement comes first",
-      "items": [
-        "The accepted step records intent. The start record marks the point just before execution.",
-        "Complete tool outcomes are journaled before display publication, so replay can preserve order without guessing."
-      ]
-    },
-    {
       "dot": "rose",
-      "title": "The recovery guard",
+      "title": "Uncertain effects",
       "items": [
-        "Check and record the outcome of interrupted operations. Reconciliation does not run the tool again.",
-        "Chat retries reuse the original checkpoint and profile. Restart read-only reports through Goals."
+        "A missing result cannot establish whether the operation changed a file. Review every unresolved call."
       ]
     },
     {
-      "dot": "violet",
-      "title": "Before admission",
+      "dot": "cyan",
+      "title": "Retry scope",
       "items": [
-        "Compaction can be attempted once before beginTurn.",
-        "An optional summary can fail while input still fits. A remaining hard overflow blocks the new run."
+        "The retry also checks the original provider and model. Goal runs use their own recovery path."
       ]
     }
   ]

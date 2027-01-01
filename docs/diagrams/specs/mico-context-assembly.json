@@ -1,507 +1,351 @@
 {
-  "schema_version": 2,
-  "diagram_type": "workflow",
+  "schema_version": 1,
+  "diagram_type": "architecture",
   "meta": {
-    "title": "Mico · Context and MCP approval",
+    "title": "Mico · Context budget",
     "locale": "en",
     "output": "docs/diagrams/mico-context-assembly.html",
     "quality_profile": "showcase",
-    "parentHref": "mico-architecture.html",
+    "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
-    },
-    "legend": {
-      "mode": "hidden"
-    },
-    "views": [
-      {
-        "id": "limits",
-        "label": "Input budget",
-        "focus": ["snapshot", "memory", "budget", "compact", "project", "oversize"],
-        "note": "Admission checks a new turn before it starts. Each model step has a separate input budget check."
-      },
-      {
-        "id": "consent",
-        "label": "Remote action",
-        "focus": ["model", "lookup", "precheck", "approve", "send", "denied"],
-        "note": "Local discovery grants no permission. A call needs authorization and a matching server revision."
-      }
-    ]
-  },
-  "lanes": [
-    {
-      "id": "turn",
-      "label": "New turn"
-    },
-    {
-      "id": "step",
-      "label": "Model input"
-    },
-    {
-      "id": "call",
-      "label": "MCP call"
-    },
-    {
-      "id": "stop",
-      "label": "Blocked",
-      "variant": "exception"
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
     }
-  ],
-  "mainPath": [
-    "snapshot",
-    "memory",
-    "budget",
-    "project",
-    "model",
-    "lookup",
-    "precheck",
-    "approve",
-    "send"
-  ],
-  "nodes": [
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
     {
-      "id": "snapshot",
-      "lane": "turn",
-      "type": "backend",
-      "label": "Capture turn",
-      "sublabel": "Workspace + MCP",
-      "explanation": "@mico/coding-agent loads the configured workspace guidance and skills. With a project, workspace and unrestricted tool access, it also snapshots the enabled MCP tools from the desktop catalog. This step starts no MCP server.",
+      "id": "workspace",
+      "type": "external",
+      "icon": "briefcase",
+      "label": "Workspace",
+      "sublabel": "Skills · guidance",
+      "row": 0,
+      "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 126,
-          "end_line": 135
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 160,
-          "end_line": 170
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 250,
-          "end_line": 268
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 123,
+          "end_line": 143
         }
       ]
     },
     {
-      "id": "memory",
-      "lane": "turn",
-      "type": "database",
-      "label": "Recall facts",
-      "sublabel": "Pinned per attempt",
-      "explanation": "The runtime scopes recall to the project, workspace and session when available. @mico/coding-agent previews a memory reference during admission. The first selected history pins it for the attempt, even if the reference is empty.",
+      "id": "capture",
+      "type": "backend",
+      "icon": "bookmark",
+      "label": "Turn snapshot",
+      "sublabel": "Bind memory & tools",
+      "row": 0,
+      "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 147,
-          "end_line": 159
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         },
         {
-          "path": "packages/coding-agent/src/knowledge/memory/reference.ts",
-          "line": 71,
-          "end_line": 108
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-          "line": 378,
-          "end_line": 385
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 247,
+          "end_line": 250
         }
       ],
-      "icon": "brain"
+      "drilldowns": [
+        {
+          "href": "mico-mcp.html",
+          "label": "MCP dispatch",
+          "diagram_type": "architecture"
+        }
+      ]
     },
     {
-      "id": "budget",
-      "lane": "turn",
-      "type": "security",
-      "label": "Check budget",
-      "sublabel": "Output reserved",
-      "explanation": "For a known model window, the runtime reserves maxTokens for output. If unset, @mico/protocol reserves one quarter of the window, rounded up and capped at 16,384 tokens. An explicit host limit can lower the input budget.",
+      "id": "facts",
+      "type": "database",
+      "icon": "brain",
+      "label": "Memory",
+      "sublabel": "Scoped reference",
+      "row": 0,
+      "col": 2,
       "sources": [
         {
-          "path": "packages/protocol/src/context-budget.ts",
-          "line": 1,
-          "end_line": 21
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 243,
+          "end_line": 250
         },
         {
-          "path": "packages/coding-agent/src/runtime/session/model-profile.ts",
-          "line": 118,
-          "end_line": 122
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 168,
-          "end_line": 175
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 365,
+          "end_line": 375
         }
-      ],
-      "icon": "chart"
+      ]
     },
     {
       "id": "compact",
-      "lane": "turn",
-      "type": "backend",
-      "label": "Compact once",
-      "sublabel": "Eligible history",
-      "explanation": "Before accepting a new turn, the runtime can summarize eligible completed history once. It may do so early if the estimated savings justify it. After accepting a summary it measures again. A remaining hard overflow stops admission.",
+      "type": "database",
+      "icon": "doc",
+      "label": "Compaction",
+      "sublabel": "Eligible history only",
+      "row": 1,
+      "col": 0,
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 162,
-          "end_line": 195
+          "line": 140,
+          "end_line": 174
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 208,
-          "end_line": 216
-        },
+          "line": 264,
+          "end_line": 301
+        }
+      ],
+      "drilldowns": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 312
+          "href": "mico-history.html",
+          "label": "Session history",
+          "diagram_type": "architecture"
         }
       ]
     },
     {
-      "id": "project",
-      "lane": "step",
+      "id": "estimate",
       "type": "backend",
-      "label": "Assemble input",
-      "sublabel": "prepareTurnInput",
-      "explanation": "@mico/coding-agent projects history, tool results and definitions into a provider request, supplies the pinned memory and considers optional references once per attempt, subject to the remaining budget.",
+      "icon": "chart",
+      "label": "Admission budget",
+      "sublabel": "Before beginTurn",
+      "row": 1,
+      "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-          "line": 378,
-          "end_line": 420
-        },
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
+        }
+      ]
+    },
+    {
+      "id": "reject",
+      "type": "security",
+      "icon": "stop",
+      "label": "Reject input",
+      "sublabel": "No new attempt",
+      "row": 1,
+      "col": 2,
+      "sources": [
         {
-          "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 82,
-          "end_line": 124
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 315,
-          "end_line": 331
+          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
+          "line": 278,
+          "end_line": 302
         }
       ]
     },
     {
       "id": "model",
-      "lane": "step",
-      "type": "external",
-      "label": "Model step",
-      "sublabel": "Provider stream",
-      "explanation": "The runtime adds a temporary usage notice only if it fits. It checks the final estimate before sending. @mico/agent-core reads the provider stream and records the completed model step before tool dispatch.",
+      "type": "cloud",
+      "icon": "cloud",
+      "label": "Model request",
+      "sublabel": "Projected messages",
+      "row": 2,
+      "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/context/assembly/optional-input.ts",
-          "line": 306,
-          "end_line": 319
-        },
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 470,
+          "end_line": 502
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.html",
+          "label": "Model routing",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "project",
+      "type": "backend",
+      "icon": "filter",
+      "label": "Step budget",
+      "sublabel": "Check prepared input",
+      "row": 2,
+      "col": 1,
+      "sources": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 426,
-          "end_line": 440
+          "line": 398,
+          "end_line": 425
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 462,
-          "end_line": 482
-        }
-      ],
-      "icon": "ai"
-    },
-    {
-      "id": "lookup",
-      "lane": "step",
-      "type": "backend",
-      "label": "Search MCP",
-      "sublabel": "Local schemas",
-      "explanation": "SearchMcpTools in @mico/coding-agent pages through the local catalog. A broad search can defer schemas. Inspect the exact schema or TypeScript stub before proposing CallMcpTool with the server ID and tool name.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
-          "line": 448,
-          "end_line": 472
+          "line": 466,
+          "end_line": 479
         },
         {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 35,
-          "end_line": 49
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
-          "line": 411,
-          "end_line": 445
-        }
-      ],
-      "icon": "search"
-    },
-    {
-      "id": "precheck",
-      "lane": "call",
-      "type": "security",
-      "label": "Validate call",
-      "sublabel": "CallMcpTool",
-      "explanation": "@mico/coding-agent resolves exactly one tool by server ID and name. Before prompting, the Electron host checks the saved revision and validates a copy of the arguments against the input schema.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
-          "line": 467,
-          "end_line": 486
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 62,
-          "end_line": 80
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 149,
-          "end_line": 168
-        }
-      ]
-    },
-    {
-      "id": "approve",
-      "lane": "call",
-      "type": "frontend",
-      "label": "Authorize call",
-      "sublabel": "Target + arguments",
-      "explanation": "@mico/coding-agent checks for mandatory review before reusing a session rule or durable grant. If an interactive decision is needed, only the requesting window can respond.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 264,
-          "end_line": 305
-        },
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 407,
-          "end_line": 439
-        },
-        {
-          "path": "src/main/ai/session/approvals.ts",
-          "line": 344,
-          "end_line": 354
-        }
-      ]
-    },
-    {
-      "id": "send",
-      "lane": "call",
-      "type": "external",
-      "label": "Dispatch MCP",
-      "sublabel": "Recheck first",
-      "explanation": "The Electron host checks the arguments and revision again. A destructive tool requires a fresh catalog read. Other calls may reuse recent verification on a clean connection if the server identity, catalog and tool still match.",
-      "sources": [
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 194,
-          "end_line": 231
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 270,
-          "end_line": 297
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 81,
-          "end_line": 106
-        }
-      ],
-      "icon": "server"
-    },
-    {
-      "id": "oversize",
-      "lane": "stop",
-      "type": "security",
-      "label": "Stop request",
-      "sublabel": "No model step",
-      "explanation": "An unresolved admission overflow prevents a new turn from starting. During an active turn, StepBudgetExceeded stops the next provider request before it leaves the host.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 282,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 33,
+          "path": "packages/coding-agent/src/runtime/step/budget-gate.ts",
+          "line": 25,
           "end_line": 36
-        },
+        }
+      ]
+    },
+    {
+      "id": "stop",
+      "type": "security",
+      "icon": "stop",
+      "label": "Stop step",
+      "sublabel": "No further request",
+      "row": 2,
+      "col": 2,
+      "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 80,
+          "path": "packages/coding-agent/src/runtime/step/budget-gate.ts",
+          "line": 71,
           "end_line": 85
         }
       ]
-    },
-    {
-      "id": "denied",
-      "lane": "stop",
-      "type": "security",
-      "label": "Block dispatch",
-      "sublabel": "Return a failure",
-      "explanation": "A validation error, refusal or catalog mismatch stops the remote tool call. The host may have contacted the server to verify its catalog.",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 62,
-          "end_line": 72
-        },
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 473,
-          "end_line": 495
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 212,
-          "end_line": 231
-        }
-      ],
-      "icon": "stop"
     }
   ],
-  "edges": [
+  "boundaries": [
     {
-      "id": "snapshot-memory",
-      "from": "snapshot",
-      "to": "memory",
-      "label": "Scope",
-      "variant": "emphasis",
+      "kind": "region",
+      "label": "Turn inputs",
+      "wraps": ["workspace", "capture", "facts"]
+    },
+    {
+      "kind": "region",
+      "label": "Before each provider call",
+      "wraps": ["model", "project", "stop"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "workspace-capture",
+      "from": "workspace",
+      "to": "capture",
+      "label": "Load",
       "citations": [
         {
-          "path": "packages/coding-agent/src/workspace/sources.ts",
-          "line": 44,
-          "end_line": 69
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 123,
+          "end_line": 143
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 147,
-          "end_line": 159
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 244,
-          "end_line": 247
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         }
       ]
     },
     {
-      "id": "memory-budget",
-      "from": "memory",
-      "to": "budget",
-      "label": "Estimate",
-      "variant": "emphasis",
+      "id": "facts-capture",
+      "from": "facts",
+      "to": "capture",
+      "label": "Recall",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 315,
-          "end_line": 331
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 243,
+          "end_line": 250
         },
         {
-          "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 61,
-          "end_line": 73
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 148
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         }
       ]
     },
     {
-      "id": "budget-project",
-      "from": "budget",
-      "to": "project",
-      "label": "Fits",
+      "id": "capture-estimate",
+      "from": "capture",
+      "to": "estimate",
+      "label": "Preview",
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 240,
-          "end_line": 272
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 430,
-          "end_line": 445
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 457,
-          "end_line": 459
+          "line": 385,
+          "end_line": 433
         }
       ]
     },
     {
-      "id": "budget-compact",
-      "from": "budget",
+      "id": "estimate-compact",
+      "from": "estimate",
       "to": "compact",
-      "label": "Trigger reached",
-      "role": "branch",
-      "variant": "dashed",
+      "label": "If eligible",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 153,
-          "end_line": 165
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 232,
-          "end_line": 243
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 281
+          "line": 140,
+          "end_line": 174
         }
       ]
     },
     {
-      "id": "compact-budget",
+      "id": "compact-estimate",
       "from": "compact",
-      "to": "budget",
-      "label": "Remeasure",
-      "role": "return",
-      "variant": "dashed",
+      "to": "estimate",
+      "label": "Recount",
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
           "line": 140,
-          "end_line": 142
+          "end_line": 174
         },
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 301,
-          "end_line": 312
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
         }
       ]
     },
     {
-      "id": "budget-oversize",
-      "from": "budget",
-      "to": "oversize",
-      "label": "Still too large",
-      "role": "error",
+      "id": "estimate-reject",
+      "from": "estimate",
+      "to": "reject",
+      "label": "Over limit",
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 186,
-          "end_line": 195
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 290,
-          "end_line": 311
+          "line": 278,
+          "end_line": 302
+        }
+      ]
+    },
+    {
+      "id": "estimate-project",
+      "from": "estimate",
+      "to": "project",
+      "label": "Admitted",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 385,
+          "end_line": 433
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
         }
       ]
     },
@@ -509,202 +353,51 @@
       "id": "project-model",
       "from": "project",
       "to": "model",
-      "label": "Fits step",
+      "label": "Fits",
       "variant": "emphasis",
       "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/optional-references.ts",
-          "line": 212,
-          "end_line": 248
-        },
-        {
-          "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 126,
-          "end_line": 153
-        },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 426,
-          "end_line": 440
-        }
-      ]
-    },
-    {
-      "id": "project-oversize",
-      "from": "project",
-      "to": "oversize",
-      "label": "Step too large",
-      "role": "error",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 25,
-          "end_line": 36
+          "line": 398,
+          "end_line": 425
         },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-gate.ts",
-          "line": 80,
-          "end_line": 85
-        }
-      ]
-    },
-    {
-      "id": "model-lookup",
-      "from": "model",
-      "to": "lookup",
-      "label": "Find tool",
-      "variant": "emphasis",
-      "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 462,
-          "end_line": 494
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 35,
-          "end_line": 49
+          "line": 470,
+          "end_line": 502
         }
       ]
     },
     {
-      "id": "lookup-precheck",
-      "from": "lookup",
-      "to": "precheck",
-      "label": "Later proposal",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 35,
-          "end_line": 49
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 62,
-          "end_line": 72
-        }
-      ]
-    },
-    {
-      "id": "precheck-approve",
-      "from": "precheck",
-      "to": "approve",
-      "label": "Valid",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/core/contract.ts",
-          "line": 296,
-          "end_line": 317
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 401,
-          "end_line": 431
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 73,
-          "end_line": 80
-        }
-      ]
-    },
-    {
-      "id": "precheck-denied",
-      "from": "precheck",
-      "to": "denied",
-      "label": "Invalid",
-      "role": "error",
+      "id": "project-stop",
+      "from": "project",
+      "to": "stop",
+      "label": "Over limit",
       "variant": "security",
       "citations": [
         {
-          "path": "src/main/ai/mcp/servers.ts",
-          "line": 356,
-          "end_line": 365
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
         },
         {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 149,
-          "end_line": 168
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 219,
-          "end_line": 241
-        }
-      ]
-    },
-    {
-      "id": "approve-send",
-      "from": "approve",
-      "to": "send",
-      "label": "Allow + verify",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 41,
-          "end_line": 50
-        },
-        {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 81,
-          "end_line": 96
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 270,
-          "end_line": 297
-        }
-      ]
-    },
-    {
-      "id": "approve-denied",
-      "from": "approve",
-      "to": "denied",
-      "label": "Deny or drift",
-      "role": "error",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 473,
-          "end_line": 495
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 207,
-          "end_line": 231
-        },
-        {
-          "path": "src/main/ai/mcp/revalidation.ts",
-          "line": 291,
-          "end_line": 295
+          "path": "packages/coding-agent/src/runtime/step/budget-gate.ts",
+          "line": 71,
+          "end_line": 85
         }
       ]
     }
   ],
   "cards": [
     {
-      "dot": "cyan",
-      "title": "Local discovery",
-      "items": [
-        "The desktop reads saved MCP tools without opening a connection.",
-        "Catalog verification may contact the server before an approved tool runs."
-      ]
+      "dot": "violet",
+      "title": "Two checks",
+      "items": ["A turn can fit at admission and exceed the budget later when tool results arrive."]
     },
     {
-      "dot": "amber",
-      "title": "What reaches the model",
-      "items": [
-        "An explicit skill invocation includes the skill body. A retry reuses the accepted text.",
-        "SearchMcpTools can return compact signatures for a later call."
-      ]
+      "dot": "cyan",
+      "title": "Projection",
+      "items": ["A shorter model input does not erase the underlying tool result."]
     }
-  ],
-  "layout": {
-    "mode": "auto"
-  }
+  ]
 }

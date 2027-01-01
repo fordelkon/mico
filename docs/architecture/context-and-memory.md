@@ -2,7 +2,9 @@
 
 [简体中文](context-and-memory.zh-CN.md) · [Architecture hub](README.md) · [Session runtime](session-runtime.md) · [Storage and durability](storage-and-durability.md) · [Tools, skills, and MCP](tools-skills-mcp.md) · [Formal verification](evaluation-and-verification.md#formal-verification-tla) · [ADR-005](../adr/005-prefix-immutable-context.md) · [ADR-008](../adr/008-hybrid-retrieval-and-context-folding.md)
 
-Follow the [context assembly map](../diagrams/mico-context-assembly.html) for one request. To debug missing context, separate what the host captured from what the model actually received.
+**Which budget stopped the request?** [Admission](../../packages/coding-agent/src/runtime/turn/admission.ts) can reject pending input before a new run exists. Later, the [step budget gate](../../packages/coding-agent/src/runtime/step/budget-gate.ts) checks the projected input before sending it. If a large tool result pushes a later step over budget, inspect the [run journal](storage-and-durability.md) before repeating the operation. The earlier call may already have changed files.
+
+[![Why did a request stop before reaching the model?](../diagrams/mico-context-assembly.svg)](../diagrams/mico-context-assembly.html)
 
 | Question | Inspect |
 | --- | --- |

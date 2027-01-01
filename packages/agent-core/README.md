@@ -1,6 +1,6 @@
 # @mico/agent-core
 
-[简体中文](README.zh-CN.md) · [Code walkthrough](../../docs/architecture/layered-harness.md#code-walkthroughs) · [Interactive explorer](../../docs/diagrams/harness-explorer.html)
+[简体中文](README.zh-CN.md) · [Code walkthrough](../../docs/architecture/layered-harness.md#code-walkthroughs) · [Turn lifecycle](../../docs/diagrams/mico-runtime-workflow.html)
 
 The model loop and bounded text generation share [execution contracts](src/execution/contracts.ts), retries and telemetry. Both work with a [ChatProvider](../ai-providers/README.md) and run without Node built-ins. The [coding-agent harness](../coding-agent/README.md) supplies its own tool registry, session runtime, and journals.
 

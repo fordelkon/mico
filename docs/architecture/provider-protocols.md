@@ -1,10 +1,10 @@
 # Provider Protocols, Normalization, and Testing
 
-[简体中文](provider-protocols.zh-CN.md) · [Architecture hub](README.md) · [Provider package](../../packages/ai-providers/README.md) · [ADR-004](../adr/004-provider-normalization.md) · [Layered harness](layered-harness.md) · [Interactive explorer](../diagrams/harness-explorer.html)
+[简体中文](provider-protocols.zh-CN.md) · [Architecture hub](README.md) · [Provider package](../../packages/ai-providers/README.md) · [ADR-004](../adr/004-provider-normalization.md) · [Layered harness](layered-harness.md) · [Interactive map](../diagrams/mico-ai-providers.html)
 
 `@mico/ai-providers` is the transport layer of the [coding agent](layered-harness.md). It translates HTTP/SSE/NDJSON into [`ProviderStreamPart`](../../packages/ai-providers/src/provider/contracts.ts), a union of UI chunks and a `provider-finish` record. The finish carries the reason, optional continuation and optional usage. The model loop owns tool dispatch and policy remains with the host.
 
-Open the [provider map](../diagrams/mico-ai-providers.html) to compare model discovery and chat requests. Follow the [Chat Completions stream](../diagrams/mico-provider-stream.html) ([SVG](../diagrams/mico-provider-stream.svg)) to see how fragmented arguments become a tool call.
+**Why did a visible tool call never run?** Follow the [argument stream](../diagrams/mico-provider-stream.html) from preview to a complete input. The [stream reader](../../packages/agent-core/src/loop/assistant-stream.ts) must accept the response before the [loop](../../packages/agent-core/src/loop/model-loop.ts) records the step. The [tool registry](tools-skills-mcp.md) then evaluates eligible operations. A missing finish marker and a denied operation belong to different stages.
 
 ![Model discovery and chat share a registry. Each request uses one adapter and returns normalized stream parts to agent core.](../diagrams/mico-ai-providers.svg)
 
@@ -26,8 +26,6 @@ The application owns message history. Provider-specific replay data is carried i
 - **OpenAI-compatible** adapters preserve same-provider `reasoning_content` across tool-calling turns and deduplicate mirrored gateway reasoning aliases (`reasoning_content`, `reasoning`, `reasoning_text`) by selecting the first non-empty alias per delta chunk so reasoning is neither dropped nor emitted twice.
 
 ## Cross-provider replay and prompt caching
-
-![Replay normalization, budgeting, and prompt caching data flow](../diagrams/harness/03-replay-dataflow.svg)
 
 `createChatProvider` applies [`transformMessages`](../../packages/ai-providers/src/replay/transform-messages.ts) once per stream, using the [descriptor](../../packages/ai-providers/src/provider-registry.ts) for the target protocol's call ID rules. Adapters receive normalized history and leave caller inputs unchanged.
 
@@ -96,6 +94,8 @@ Provide `apiKey` for endpoints that require authentication. Discovery uses the p
 | `anthropic-compatible` | `/v1/models` | `anthropic-version` and optional `x-api-key`. With a key, retry once with bearer authentication after 401. |
 
 ## Tool transport
+
+[![When are streamed arguments complete?](../diagrams/mico-provider-stream.svg)](../diagrams/mico-provider-stream.html)
 
 Callers define arbitrary tools with a name, description, and JSON input schema, then pass them to `provider.stream()`. Supported adapters translate tool definitions, completed calls, and call-result history to their native protocol while emitting AI SDK `tool-input-*` chunks.
 

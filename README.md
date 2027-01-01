@@ -27,61 +27,18 @@ Mico is an early-stage, open-source project built with Electron, React, and Type
 
 ## Architecture maps
 
-The desktop host and the headless `createAgentSession` factory share [CodingAgent](packages/coding-agent/src/runtime/coding-agent.ts) from [`@mico/coding-agent`](packages/coding-agent/README.md). It checks the input budget, calls the [model loop](packages/agent-core/src/loop/model-loop.ts), and executes nested scripts on the standalone [`@mico/code-mode`](packages/code-mode/README.md) QuickJS sandbox. The [tool registry](packages/coding-agent/src/tools/core/registry.ts) checks permissions and dispatches calls, while desktop non-session adapters consume leaf helpers through `@mico/coding-agent/knowledge` and `@mico/coding-agent/sandbox`.
+Start with **sessions**. The host accepts a request, the loop prepares context for each step, and authorized tools act on the workspace. The desktop journal keeps execution evidence for recovery and retry.
 
-| Entry point | Path to the runtime | History and consent |
-| --- | --- | --- |
-| Desktop | React → [renderer API](src/renderer/api/) → isolated preload → [main IPC](src/main/ipc/handlers/chat.ts) → [SessionHost](src/main/ai/session/session-host.ts) | Separate SQLite databases hold sessions, memory, catalogs and provider settings. The owning window handles interactive approval. An unknown tool outcome blocks retry of that turn. |
-| Headless | [createAgentSession](packages/coding-agent/README.md#entry-points) → [AgentSession](packages/coding-agent/src/runtime/agent-session.ts) | An in-memory tree supports optional JSONL persistence. The default session uses minimal tools and denies requests for approval. |
-| Tests | [createTestHarness](packages/coding-agent/src/testing.ts) → same session factory. The [eval package](packages/eval/README.md) re-exports this helper. | A temporary workspace and scripted provider isolate the test. This helper defaults to automatic approval. |
+[![Host entry, decisions during an attempt and the resources they touch](docs/diagrams/mico-domains.svg)](docs/diagrams/mico-domains.html)
 
-**Trace a request.** The transport subscribes before sending. Main checks the sender and input. Text can appear while the model step is in progress. The host records final tool results before publishing them. MCP lookup reads a local catalog. Calling the server requires authorization and catalog checks.
-
-![How the renderer, preload, main process and agent packages connect on desktop.](docs/diagrams/mico-architecture.svg)
-
-[Interactive desktop map](docs/diagrams/mico-architecture.html) · [Context and approval](docs/diagrams/mico-context-assembly.html) · [Architecture hub](docs/architecture/README.md) · [Find the code](docs/architecture/layered-harness.md#where-to-change-behavior) · [Decision records](docs/adr/README.md)
-
-Start with the SVG previews on GitHub. For interactive diagrams, open the HTML files from a local checkout and keep them together in [docs/diagrams](docs/diagrams/) so the links between maps work offline. All nine maps are available in English and Simplified Chinese. Links between maps stay in the selected language.
-
-| Question | Diagram | Source entry |
-| --- | --- | --- |
-| What is outside Mico and where are the trust boundaries? | [System context](docs/diagrams/mico-system-context.html) · [SVG](docs/diagrams/mico-system-context.svg) | [System context source](docs/diagrams/specs/mico-system-context.json) |
-| What is durable before display and how does recovery stop unsafe retries? | [Durable turn and recovery](docs/diagrams/mico-durability-recovery.html) · [SVG](docs/diagrams/mico-durability-recovery.svg) | [Durability source](docs/diagrams/specs/mico-durability-recovery.json) |
-| How does a chat action reach the desktop host? | [Desktop architecture](docs/diagrams/mico-architecture.html) · [SVG](docs/diagrams/mico-architecture.svg) | [Chat workspace](src/renderer/hooks/chat/use-chat-workspace.ts) → [Preload bridge](src/preload/desktop-api.ts) → [IPC registration](src/main/ipc/register.ts) |
-| How do the coding agent, Code Mode sandbox and desktop host fit together? | [Coding agent](docs/diagrams/mico-coding-agent.html) · [SVG](docs/diagrams/mico-coding-agent.svg) | [Session host](src/main/ai/session/session-host.ts) · [Tool assembly](packages/coding-agent/src/runtime/tools/workspace-tools.ts) |
-| How do skills, memory and MCP reach a model step? | [Context and approval](docs/diagrams/mico-context-assembly.html) · [SVG](docs/diagrams/mico-context-assembly.svg) | [Context assembly](packages/coding-agent/src/runtime/context/turn-capture.ts) · [MCP host](src/main/ai/mcp/servers.ts) |
-| How do four protocols produce the same stream? | [AI providers](docs/diagrams/mico-ai-providers.html) · [SVG](docs/diagrams/mico-ai-providers.svg) | [Protocol registry](packages/ai-providers/src/provider-registry.ts) · [Provider factory](packages/ai-providers/src/create-provider.ts) |
-| When does a reply become visible and when is it saved? | [Desktop turn](docs/diagrams/mico-runtime-workflow.html) · [SVG](docs/diagrams/mico-runtime-workflow.svg) | [Chat transport](src/renderer/services/ai-transport/electron-chat-transport.ts) · [Turn settlement](packages/coding-agent/src/runtime/turn/active-turn.ts) |
-| Which tool calls can run or be retried? | [Tool execution and recovery](docs/diagrams/mico-tool-execution.html) · [SVG](docs/diagrams/mico-tool-execution.svg) | [Tool registry](packages/coding-agent/src/tools/core/registry.ts) · [Run recovery](src/main/ai/session/runs.ts) |
-| When do streamed arguments form a tool call? | [Chat Completions stream](docs/diagrams/mico-provider-stream.html) · [SVG](docs/diagrams/mico-provider-stream.svg) | [SSE adapter](packages/ai-providers/src/adapters/openai-compatible.ts) · [Tool call assembler](packages/ai-providers/src/streaming/tool-calls.ts) |
+[Open the interactive map](docs/diagrams/mico-domains.html) · [Browse diagrams by domain](docs/architecture/README.md) · [Glossary](CONTEXT.md) · [Design decisions](docs/adr/README.md)
 
 ## How the coding agent works
 
-Follow a CI investigation from the first message through tool approval, context compaction and recovery. The guide explains when a correction reaches the model and how the agent can inspect an earlier tool result without rerunning the command.
-
-[View the six layers from protocol adapters to evaluation](docs/diagrams/harness/01-architecture-spectrum.svg) · [What each map covers](docs/architecture/layered-harness.md#architecture-view-assessment)
-
-| Guide | English | 简体中文 |
-| --- | --- | --- |
-| Interactive harness explorer | [Harness explorer (5 views, EN/中文, path trace)](docs/diagrams/harness-explorer.html) | [交互式 Harness 浏览器（5 视图、中英切换、路径追踪）](docs/diagrams/harness-explorer.html) |
-| Architecture hub | [Architecture hub](docs/architecture/README.md) | [架构总览](docs/architecture/README.zh-CN.md) |
-| Progressive architecture (L0–L5) | [Layered harness](docs/architecture/layered-harness.md) | [渐进式 Harness 架构设计](docs/architecture/layered-harness.zh-CN.md) |
-| Session runtime & recovery | [Session runtime](docs/architecture/session-runtime.md) | [会话执行与中断恢复](docs/architecture/session-runtime.zh-CN.md) |
-| Storage & durability (4 SQLite DBs) | [Storage and durability](docs/architecture/storage-and-durability.md) | [存储与持久化架构](docs/architecture/storage-and-durability.zh-CN.md) |
-| Context, compaction & memory | [Context and memory](docs/architecture/context-and-memory.md) | [上下文、压缩与双时态记忆](docs/architecture/context-and-memory.zh-CN.md) |
-| Tools, skills & MCP | [Tools, skills, and MCP](docs/architecture/tools-skills-mcp.md) | [工作区工具、技能与 MCP](docs/architecture/tools-skills-mcp.zh-CN.md) |
-| Desktop host & IPC | [Desktop host](docs/architecture/desktop-host.md) | [桌面宿主与 IPC](docs/architecture/desktop-host.zh-CN.md) |
-| Provider protocols & replay | [Provider protocols](docs/architecture/provider-protocols.md) | [Provider 协议与重放规整](docs/architecture/provider-protocols.zh-CN.md) |
-| Evaluation & TLA+ verification | [Evaluation and verification](docs/architecture/evaluation-and-verification.md) | [评测、形式化验证与基准](docs/architecture/evaluation-and-verification.zh-CN.md) |
-| MCP connections and approval | [MCP guide](docs/architecture/session-runtime.md#mcp) | [MCP 接入与审批](docs/architecture/session-runtime.zh-CN.md#mcp) |
-| Context and approval diagram | [Context assembly](docs/diagrams/mico-context-assembly.html) | [上下文组装与 MCP 审批](docs/diagrams/mico-context-assembly.zh-CN.html) |
-| Coding agent harness | [Coding agent](packages/coding-agent/README.md) | [编程智能体套件](packages/coding-agent/README.zh-CN.md) |
-| QuickJS Code Mode sandbox | [Code Mode](packages/code-mode/README.md) | [Code Mode 沙箱](packages/code-mode/README.zh-CN.md) |
-| Agent core loop | [Agent core loop](packages/agent-core/README.md) | [Agent Core 核心循环](packages/agent-core/README.zh-CN.md) |
-| AI providers | [AI providers](packages/ai-providers/README.md) | [AI Providers 协议基底](packages/ai-providers/README.zh-CN.md) |
-| Protocol contracts | [Protocol](packages/protocol/README.md) | [共享协议](packages/protocol/README.zh-CN.md) |
-| Evaluation and fixtures | [Evaluation package](packages/eval/README.md) | [评测包](packages/eval/README.zh-CN.md) |
-| Shared components | [UI package](packages/ui/README.md) | [共享 UI](packages/ui/README.zh-CN.md) |
+- [Trace a turn](docs/architecture/session-runtime.md) to see when corrections and queued messages take effect.
+- [Check tool authorization](docs/architecture/tools-skills-mcp.md) to distinguish a proposal, consent and execution.
+- [Assess retry eligibility](docs/architecture/storage-and-durability.md) by checking for writes interrupted before settlement.
+- [Choose an entry point](docs/architecture/layered-harness.md) by comparing storage and approval policies for desktop, headless and test sessions.
 
 ## Get started
 

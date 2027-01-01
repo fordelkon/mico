@@ -4,27 +4,11 @@
 
 To trace a chat request, start at the [renderer transport](../../src/renderer/services/ai-transport/electron-chat-transport.ts). To change a native operation, start at the [IPC manifest](../../src/shared/IpcChannel.ts). To change what a turn does after admission, see [Session Runtime](session-runtime.md).
 
+**Who owns a request?** The [chat handler](../../src/main/ipc/handlers/chat.ts) binds the request to the sending window. The [turn registry](../../packages/coding-agent/src/runtime/turn/registry.ts) looks up active work by owner and request ID. When a stop appears ineffective, check those two identifiers before inspecting [turn settlement](session-runtime.md). Closing a stream in the renderer can precede cancellation in the host.
+
 ## Process Lifecycle and IPC
 
-```mermaid
-flowchart LR
-  UI["Chat hooks and settings"] --> API["@renderer/api"]
-  UI --> Stores["Renderer stores"] --> API
-  Workers["Agents and approval grants"] --> Stores
-  API --> Bridge["Sandboxed preload · window.api"]
-  Bridge --> Gate{"Trusted frame and valid input?"}
-  Gate -->|No| Error["IpcResult error"]
-  Gate -->|Yes| Handler["Main domain handler"]
-  Handler --> Host["SessionHost / CodingAgent"]
-  Handler --> Controls["Grant and worktree controls"] --> Host
-  Handler --> Result["Validate output · IpcResult"]
-  Result --> Bridge
-  Error --> Bridge
-  Host --> Events["Coalesce and validate turn events"]
-  Host --> AgentEvents["Subagent events and grant changes"] --> Bridge
-  Events --> Bridge
-  Host --> Data["SQLite sessions, journal and worker state"]
-```
+[![Which window can start or stop a reply?](../diagrams/mico-architecture.svg)](../diagrams/mico-architecture.html)
 
 ### Ordered Startup
 

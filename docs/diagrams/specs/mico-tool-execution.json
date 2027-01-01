@@ -2,14 +2,14 @@
   "schema_version": 2,
   "diagram_type": "workflow",
   "meta": {
-    "title": "Mico · Tool execution and recovery",
+    "title": "Mico · Tool authorization",
     "locale": "en",
     "output": "docs/diagrams/mico-tool-execution.html",
     "quality_profile": "showcase",
-    "parentHref": "mico-coding-agent.html",
+    "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
     },
     "views": [
       {
@@ -35,15 +35,15 @@
   "lanes": [
     {
       "id": "loop",
-      "label": "Model loop and journal"
+      "label": "Model history"
     },
     {
       "id": "registry",
-      "label": "Tool dispatch"
+      "label": "Workspace tools"
     },
     {
       "id": "host",
-      "label": "Approval and recovery",
+      "label": "Host decisions",
       "variant": "exception"
     }
   ],
@@ -82,18 +82,18 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 471,
-          "end_line": 494
+          "line": 502,
+          "end_line": 520
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 45,
+          "line": 47,
           "end_line": 78
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 418
+          "line": 395,
+          "end_line": 403
         }
       ],
       "icon": "filter"
@@ -136,13 +136,13 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 179
+          "line": 169,
+          "end_line": 181
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 427,
-          "end_line": 447
+          "line": 412,
+          "end_line": 432
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -176,7 +176,14 @@
           "end_line": 28
         }
       ],
-      "icon": "sync"
+      "icon": "sync",
+      "drilldowns": [
+        {
+          "href": "mico-history.html",
+          "label": "Session history",
+          "diagram_type": "architecture"
+        }
+      ]
     },
     {
       "id": "batch",
@@ -189,8 +196,8 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 649,
-          "end_line": 668
+          "line": 627,
+          "end_line": 649
         },
         {
           "path": "packages/coding-agent/src/tools/execution/batch.ts",
@@ -209,7 +216,7 @@
       "id": "review",
       "lane": "registry",
       "col": 1,
-      "type": "security",
+      "type": "backend",
       "label": "Review inputs",
       "sublabel": "beforeToolCall",
       "explanation": "A hook can block, request approval or change arguments. A timeout or hook failure blocks the call. In a parallel group the scheduler reviews each input in order and rechecks concurrency after a rewrite.",
@@ -235,7 +242,7 @@
       "id": "policy",
       "lane": "registry",
       "col": 2,
-      "type": "security",
+      "type": "backend",
       "label": "Check permission",
       "sublabel": "authorizeTool",
       "explanation": "@mico/coding-agent checks the prepared operation against policy. A hard block ends the call. When per-call review is optional, a matching session rule or durable grant can authorize it. Dispatch rechecks that the grant is still active.",
@@ -274,12 +281,12 @@
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
           "line": 148,
-          "end_line": 149
+          "end_line": 153
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 419,
-          "end_line": 422
+          "line": 404,
+          "end_line": 411
         }
       ]
     },
@@ -293,19 +300,19 @@
       "explanation": "The registry runs the prepared operation. For RunCode, @mico/coding-agent binds nested preflight and execution to the same registry over the @mico/code-mode QuickJS worker. If a worker lacks either capability, child dispatch removes RunCode from its tools.",
       "sources": [
         {
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 69
+        },
+        {
           "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
           "line": 15,
           "end_line": 53
         },
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 1,
-          "end_line": 45
-        },
-        {
           "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
-          "line": 412,
-          "end_line": 426
+          "line": 398,
+          "end_line": 429
         }
       ],
       "icon": "tool"
@@ -314,7 +321,7 @@
       "id": "approval",
       "lane": "host",
       "col": 2,
-      "type": "security",
+      "type": "backend",
       "label": "Request approval",
       "sublabel": "Recheck approved file paths",
       "explanation": "Only the requesting window can respond. The policy rechecks the file target after approval. If the user edits the input, the registry reruns the hook and validates the new operation.",
@@ -333,6 +340,13 @@
           "path": "packages/coding-agent/src/tools/execution/preparation.ts",
           "line": 433,
           "end_line": 457
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-mcp.html",
+          "label": "MCP dispatch",
+          "diagram_type": "architecture"
         }
       ]
     },
@@ -360,6 +374,13 @@
           "line": 12,
           "end_line": 25
         }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.html",
+          "label": "Recovery decisions",
+          "diagram_type": "architecture"
+        }
       ]
     },
     {
@@ -377,7 +398,7 @@
           "end_line": 551
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts",
+          "path": "packages/coding-agent/src/runtime/compaction/mid-turn.ts",
           "line": 63,
           "end_line": 72
         },
@@ -401,17 +422,12 @@
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
           "line": 193,
-          "end_line": 201
+          "end_line": 202
         },
         {
           "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 649,
-          "end_line": 668
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/batch.ts",
-          "line": 92,
-          "end_line": 102
+          "line": 627,
+          "end_line": 649
         }
       ]
     },
@@ -443,20 +459,16 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/tools/execution/batch.ts",
-          "line": 104,
-          "end_line": 117
+          "line": 99,
+          "end_line": 119
         },
         {
           "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 649,
-          "end_line": 654
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
-          "line": 120,
-          "end_line": 134
+          "line": 635,
+          "end_line": 649
         }
-      ]
+      ],
+      "label": "Review"
     },
     {
       "id": "blocked",
@@ -499,7 +511,8 @@
           "line": 401,
           "end_line": 431
         }
-      ]
+      ],
+      "label": "Resolve"
     },
     {
       "id": "reject",
@@ -560,13 +573,8 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 424,
-          "end_line": 439
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 333,
-          "end_line": 348
+          "line": 407,
+          "end_line": 441
         },
         {
           "path": "src/main/ai/session/approvals.ts",
@@ -609,18 +617,18 @@
       "citations": [
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 419,
-          "end_line": 422
+          "line": 404,
+          "end_line": 411
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
           "line": 284,
-          "end_line": 306
+          "end_line": 305
         },
         {
           "path": "packages/coding-agent/src/tools/execution/settlement.ts",
           "line": 45,
-          "end_line": 50
+          "end_line": 52
         }
       ]
     },
@@ -683,12 +691,12 @@
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
           "line": 220,
-          "end_line": 233
+          "end_line": 234
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 509,
-          "end_line": 514
+          "line": 525,
+          "end_line": 532
         }
       ]
     },

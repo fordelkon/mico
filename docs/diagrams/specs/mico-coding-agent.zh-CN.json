@@ -2,337 +2,166 @@
   "schema_version": 1,
   "diagram_type": "architecture",
   "meta": {
-    "title": "Mico · 智能体入口与执行路径",
+    "title": "Mico · 宿主装配",
+    "locale": "zh-CN",
     "output": "docs/diagrams/mico-coding-agent.zh-CN.html",
     "quality_profile": "showcase",
-    "locale": "zh-CN",
-    "parentHref": "mico-architecture.zh-CN.html",
-    "views": [
-      {
-        "id": "headless",
-        "label": "无头运行",
-        "focus": ["test_harness", "minimal", "workspace", "harness", "runtime", "tree", "loop"],
-        "note": "两种配置都使用 createAgentSession。生产会话默认拒绝审批请求，隔离测试助手默认自动批准。"
-      },
-      {
-        "id": "durable",
-        "label": "持久化回合",
-        "focus": ["desktop", "runtime", "store", "sqlite_journal", "memory", "context", "loop"],
-        "note": "SessionHost 提供 SQLite 存储。CodingAgent 直接调用模型循环，通过存储接口记录工具结果。"
-      },
-      {
-        "id": "step",
-        "label": "模型步骤",
-        "focus": ["loop", "provider", "tools", "code_mode", "subagents"],
-        "note": "循环收集响应流并检查调用是否完整。注册表负责授权并执行符合条件的调用。"
-      },
-      {
-        "id": "leaf_exports",
-        "label": "叶子入口与沙箱",
-        "focus": ["desktop", "leaf_exports", "code_mode", "tools"],
-        "note": "@mico/coding-agent/knowledge 与 /sandbox 供桌面非会话适配器按需使用，不加载完整运行时。@mico/code-mode 将 QuickJS 沙箱独立在 @mico/coding-agent 之下。"
-      }
-    ],
+    "parentHref": "mico-domains.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
-    },
-    "legend": {
-      "entries": {
-        "external": {
-          "label": "桌面或模型服务"
-        },
-        "database": {
-          "label": "会话状态"
-        },
-        "security": {
-          "label": "工具策略"
-        },
-        "backend": {
-          "label": "执行"
-        }
-      }
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
     }
   },
   "layout": {
-    "mode": "auto"
+    "mode": "grid"
   },
   "components": [
     {
       "id": "desktop",
-      "type": "external",
-      "label": "L4 · 桌面宿主",
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "桌面端",
       "sublabel": "SessionHost",
-      "tag": "src/main/ai/session",
-      "explanation": "SessionHost 为 CodingAgent 注入 SQLite 存储和窗口级审批。对话处理器启动回合。",
+      "row": 0,
+      "col": 0,
       "sources": [
-        {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 385,
-          "end_line": 402
-        },
         {
           "path": "src/main/ai/session/session-host.ts",
           "line": 489,
-          "end_line": 505
+          "end_line": 498
         },
         {
           "path": "src/main/ai/session/session-host.ts",
-          "line": 611,
+          "line": 592,
           "end_line": 625
         }
       ],
-      "icon": "frontend"
-    },
-    {
-      "id": "test_harness",
-      "type": "backend",
-      "label": "L5 · 隔离测试",
-      "sublabel": "createTestHarness",
-      "tag": "coding-agent/testing",
-      "explanation": "createTestHarness 打开临时工作区并注入脚本化模型。隔离测试默认传入 auto-approve。",
-      "sources": [
+      "drilldowns": [
         {
-          "path": "packages/coding-agent/src/testing.ts",
-          "line": 40,
-          "end_line": 70
-        },
-        {
-          "path": "packages/eval/src/index.ts",
-          "line": 243,
-          "end_line": 251
+          "href": "mico-architecture.zh-CN.html",
+          "label": "桌面接入",
+          "diagram_type": "architecture"
         }
-      ],
-      "icon": "terminal"
-    },
-    {
-      "id": "minimal",
-      "type": "backend",
-      "label": "L2 · 最小配置",
-      "sublabel": "minimal · deny-all",
-      "tag": "createAgentSession",
-      "explanation": "createAgentSession 默认使用最小工具与提示配置，除非调用方另设策略，否则拒绝审批请求。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 212,
-          "end_line": 229
-        },
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 121,
-          "end_line": 127
-        }
-      ],
-      "icon": "doc"
-    },
-    {
-      "id": "workspace",
-      "type": "backend",
-      "label": "L3 · 工作区",
-      "sublabel": "full · sessionFile",
-      "tag": "createAgentSession",
-      "explanation": "可选择完整工具集，分别启用项目指引或技能发现。指定 sessionFile 可将树持久化为 JSONL。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 212,
-          "end_line": 229
-        },
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 286,
-          "end_line": 307
-        }
-      ],
-      "icon": "briefcase"
+      ]
     },
     {
       "id": "runtime",
       "type": "backend",
+      "icon": "bot",
       "label": "CodingAgent",
-      "sublabel": "TurnExecutor",
-      "tag": "@mico/coding-agent",
-      "explanation": "runtime/turn/admission.ts 接收新回合前检查预算。executor.ts 将 ExecutionJournal 传给 runModelLoop。settlement.ts 协调终止事件和运行句柄。取消通知可在工具结算前送达界面。",
-      "drilldowns": [
-        {
-          "href": "mico-runtime-workflow.zh-CN.html",
-          "label": "追踪桌面回合",
-          "diagram_type": "workflow"
-        }
-      ],
+      "sublabel": "共享回合执行器",
+      "row": 0,
+      "col": 1,
       "sources": [
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 374,
-          "end_line": 403
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 431,
-          "end_line": 459
+          "line": 377,
+          "end_line": 409
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 522,
-          "end_line": 541
+          "line": 503,
+          "end_line": 529
         }
       ],
-      "icon": "bot"
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "回合生命周期",
+          "diagram_type": "workflow"
+        }
+      ]
     },
     {
-      "id": "harness",
+      "id": "factory",
       "type": "backend",
-      "label": "无界面会话",
+      "icon": "terminal",
+      "label": "无界面宿主",
       "sublabel": "createAgentSession",
-      "tag": "@mico/coding-agent",
-      "explanation": "工厂使用内存存储创建 CodingAgent。每次提示启动一个回合，会话还可以将历史树写入 JSONL 文件。",
+      "row": 0,
+      "col": 2,
       "sources": [
         {
           "path": "packages/coding-agent/src/create-agent-session.ts",
           "line": 286,
-          "end_line": 307
+          "end_line": 306
         },
         {
           "path": "packages/coding-agent/src/create-agent-session.ts",
           "line": 319,
           "end_line": 331
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/agent-session.ts",
-          "line": 270,
-          "end_line": 286
-        }
-      ],
-      "icon": "terminal"
-    },
-    {
-      "id": "store",
-      "type": "database",
-      "label": "会话存储契约",
-      "sublabel": "SessionStore",
-      "tag": "TurnRunHandle",
-      "explanation": "SessionStore.beginTurn 返回 TurnRunHandle。执行器通过它记录模型步骤、工具启动和结算。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/ports/session-store.ts",
-          "line": 28,
-          "end_line": 37
-        },
-        {
-          "path": "packages/coding-agent/src/ports/thread-store.ts",
-          "line": 81,
-          "end_line": 90
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 309,
-          "end_line": 331
-        }
-      ],
-      "icon": "doc"
-    },
-    {
-      "id": "sqlite_journal",
-      "type": "database",
-      "label": "桌面持久化",
-      "sublabel": "SqliteSessionStore",
-      "tag": "SessionRuns",
-      "explanation": "runs.ts 处理开始、重试、结束和恢复。journal/ 记录事件、核验检查点来源并重建重放历史。src/main/data/sessions/ 负责数据库和表结构迁移。",
-      "sources": [
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 435
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 448,
-          "end_line": 470
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 526,
-          "end_line": 538
-        }
-      ]
-    },
-    {
-      "id": "memory",
-      "type": "database",
-      "label": "按范围召回",
-      "sublabel": "captureMemoryReference",
-      "tag": "@mico/coding-agent",
-      "explanation": "桌面提供 MemoryContext。@mico/coding-agent 获取指定范围的记忆引用，并在这次尝试中按所选历史固定内容。",
-      "sources": [
-        {
-          "path": "src/main/ai/memory/memories.ts",
-          "line": 163,
-          "end_line": 174
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 244,
-          "end_line": 247
-        },
-        {
-          "path": "packages/coding-agent/src/knowledge/memory/reference.ts",
-          "line": 71,
-          "end_line": 108
-        }
-      ],
-      "icon": "search"
-    },
-    {
-      "id": "context",
-      "type": "backend",
-      "label": "请求准备",
-      "sublabel": "上下文组装与预算",
-      "tag": "@mico/coding-agent",
-      "explanation": "运行时根据历史、可用工具和固定的记忆准备每一步，在发起流式请求前执行预算检查。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 93,
-          "end_line": 140
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 412,
-          "end_line": 440
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",
-          "line": 378,
-          "end_line": 400
         }
       ],
       "drilldowns": [
         {
-          "href": "mico-context-assembly.zh-CN.html",
-          "label": "查看上下文与 MCP 审批",
-          "diagram_type": "workflow"
+          "href": "mico-history.zh-CN.html",
+          "label": "会话历史",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "sqlite",
+      "type": "database",
+      "icon": "database",
+      "label": "桌面存储",
+      "sublabel": "SqliteSessionStore",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 385,
+          "end_line": 400
+        },
+        {
+          "path": "src/main/ai/session/sqlite-session-store.ts",
+          "line": 522,
+          "end_line": 535
         }
       ],
-      "icon": "filter"
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.zh-CN.html",
+          "label": "恢复判定",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "store",
+      "type": "backend",
+      "icon": "gateway",
+      "label": "SessionStore",
+      "sublabel": "beginTurn · 执行句柄",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 453
+        },
+        {
+          "path": "packages/coding-agent/src/ports/session-store.ts",
+          "line": 25,
+          "end_line": 37
+        }
+      ]
     },
     {
       "id": "tree",
       "type": "database",
-      "label": "分支历史",
-      "sublabel": "InMemorySessionStore",
-      "tag": "@mico/coding-agent",
-      "explanation": "内存存储维护 SessionTree，所选叶节点决定当前分支。",
+      "icon": "doc",
+      "label": "内存存储",
+      "sublabel": "SessionTree · JSONL",
+      "row": 1,
+      "col": 2,
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/memory-session-store.ts",
-          "line": 441,
-          "end_line": 454
-        },
-        {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 235,
-          "end_line": 244
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 295
         },
         {
           "path": "packages/coding-agent/src/session/session-tree.ts",
@@ -340,173 +169,97 @@
           "end_line": 284
         }
       ],
-      "icon": "bookmark"
+      "drilldowns": [
+        {
+          "href": "mico-history.zh-CN.html",
+          "label": "会话历史",
+          "diagram_type": "architecture"
+        }
+      ]
     },
     {
-      "id": "loop",
-      "type": "backend",
-      "label": "L1 · 模型循环",
-      "sublabel": "runAgent · runModelLoop",
-      "tag": "@mico/agent-core",
-      "explanation": "桌面与无头宿主共用同一条模型循环。调用方提供工具注册表和日志。禁用、无效或截断的调用直接结算，不会执行。",
+      "id": "window",
+      "type": "security",
+      "icon": "person",
+      "label": "窗口审批",
+      "sublabel": "无人值守时拒绝询问",
+      "row": 2,
+      "col": 0,
       "sources": [
         {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 462,
-          "end_line": 485
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 46,
-          "end_line": 75
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 201
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 615,
+          "end_line": 625
         }
-      ],
-      "emphasis": true,
-      "icon": "sync"
+      ]
     },
     {
-      "id": "tools",
+      "id": "policy",
       "type": "security",
-      "label": "运行时工具策略",
-      "sublabel": "ToolRegistry",
-      "tag": "@mico/coding-agent",
-      "explanation": "工具注册表根据策略检查已准备的操作。代码模式和子智能体委派取决于所启用的配置与宿主设置。",
+      "icon": "lock",
+      "label": "工具策略",
+      "sublabel": "操作 · 作用域",
+      "row": 2,
+      "col": 1,
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 409,
-          "end_line": 432
+          "line": 420,
+          "end_line": 434
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 45,
-          "end_line": 64
-        },
-        {
-          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
-          "line": 342,
-          "end_line": 371
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 449,
+          "end_line": 475
         }
       ],
       "drilldowns": [
         {
           "href": "mico-tool-execution.zh-CN.html",
-          "label": "追踪审批与恢复",
+          "label": "工具授权",
           "diagram_type": "workflow"
         }
-      ],
-      "icon": "lock"
+      ]
     },
     {
-      "id": "provider",
-      "type": "external",
-      "label": "L0 · 模型服务",
-      "sublabel": "createChatProvider",
-      "tag": "ai-providers",
-      "explanation": "工厂统一规整重放历史，随后由适配器选择续接方式或协商功能。ChatProvider 输出统一格式的事件，响应流提前结束且缺少完成标记时会报错。",
+      "id": "deny",
+      "type": "security",
+      "icon": "stop",
+      "label": "审批处理器",
+      "sublabel": "默认 deny-all",
+      "row": 2,
+      "col": 2,
       "sources": [
         {
-          "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 58
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 121,
+          "end_line": 127
         },
         {
-          "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 94,
-          "end_line": 112
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 295
         }
       ],
       "drilldowns": [
         {
-          "href": "mico-ai-providers.zh-CN.html",
-          "label": "对比服务适配器",
+          "href": "mico-evaluation.zh-CN.html",
+          "label": "评测",
           "diagram_type": "architecture"
         }
-      ],
-      "icon": "cloud"
-    },
-    {
-      "id": "code_mode",
-      "label": "RunCode",
-      "sublabel": "QuickJS 工作线程 · 重放",
-      "type": "backend",
-      "explanation": "createCodeModeBinding 分别将父代理与子代理注册表绑定到 RunCode。@mico/code-mode 隔离 QuickJS 执行，可暂停等待审批并重放程序。子代理绑定失败时不能借用父代理的执行器。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
-          "line": 15,
-          "end_line": 53
-        },
-        {
-          "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
-          "line": 416,
-          "end_line": 451
-        },
-        {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 1,
-          "end_line": 45
-        }
-      ],
-      "icon": "terminal",
-      "tag": "@mico/code-mode"
-    },
-    {
-      "id": "subagents",
-      "label": "子智能体",
-      "sublabel": "SpawnAgent · WaitAgents",
-      "type": "backend",
-      "explanation": "委派需要完整工具配置、工作区、允许的深度及协调器或模型。角色收窄权限，父会话可发送输入、等待或停止任务。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 431,
-          "end_line": 448
-        },
-        {
-          "path": "packages/coding-agent/src/agents/orchestration/tools.ts",
-          "line": 208,
-          "end_line": 235
-        },
-        {
-          "path": "packages/coding-agent/src/agents/orchestration/coordinator.ts",
-          "line": 1400,
-          "end_line": 1407
-        }
-      ],
-      "icon": "bot",
-      "tag": "@mico/coding-agent"
-    },
-    {
-      "id": "leaf_exports",
-      "label": "纯叶子子入口",
-      "sublabel": "/knowledge · /sandbox",
-      "type": "backend",
-      "icon": "doc",
-      "tag": "@mico/coding-agent",
-      "explanation": "纯叶子入口提供混合 BM25 检索、技能校验与可信度、记忆 Schema、符号大纲、操作系统沙箱态势及工具链发现，不加载会话与运行时编排。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/knowledge.ts",
-          "line": 1,
-          "end_line": 95
-        },
-        {
-          "path": "packages/coding-agent/src/sandbox.ts",
-          "line": 1,
-          "end_line": 10
-        },
-        {
-          "path": "packages/code-mode/src/index.ts",
-          "line": 1,
-          "end_line": 5
-        }
       ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "桌面宿主",
+      "wraps": ["desktop", "sqlite", "window"]
+    },
+    {
+      "kind": "region",
+      "label": "无界面宿主",
+      "wraps": ["factory", "tree", "deny"]
     }
   ],
   "connections": [
@@ -514,117 +267,37 @@
       "id": "desktop-runtime",
       "from": "desktop",
       "to": "runtime",
-      "label": "agent.startTurn",
+      "label": "注入服务",
       "variant": "emphasis",
       "citations": [
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 60,
-          "end_line": 75
-        },
         {
           "path": "src/main/ai/session/session-host.ts",
           "line": 489,
-          "end_line": 495
+          "end_line": 498
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 374,
-          "end_line": 403
+          "line": 377,
+          "end_line": 409
         }
       ]
     },
     {
-      "id": "test-session",
-      "from": "test_harness",
-      "to": "harness",
-      "label": "隔离运行",
-      "variant": "dashed",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/testing.ts",
-          "line": 40,
-          "end_line": 70
-        },
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 286,
-          "end_line": 307
-        }
-      ]
-    },
-    {
-      "id": "desktop-sqlite",
-      "from": "desktop",
-      "to": "sqlite_journal",
-      "label": "创建",
-      "citations": [
-        {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 385,
-          "end_line": 393
-        },
-        {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 611,
-          "end_line": 625
-        }
-      ]
-    },
-    {
-      "id": "store-sqlite",
-      "from": "store",
-      "to": "sqlite_journal",
-      "label": "桌面实现",
-      "variant": "dashed",
-      "citations": [
-        {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 109,
-          "end_line": 126
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 435
-        }
-      ]
-    },
-    {
-      "id": "minimal-harness",
-      "from": "minimal",
-      "to": "harness",
-      "label": "组装",
+      "id": "factory-runtime",
+      "from": "factory",
+      "to": "runtime",
+      "label": "构建实例",
       "variant": "emphasis",
       "citations": [
         {
           "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 212,
-          "end_line": 229
+          "line": 286,
+          "end_line": 306
         },
         {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 286,
-          "end_line": 307
-        }
-      ]
-    },
-    {
-      "id": "workspace-harness",
-      "from": "workspace",
-      "to": "harness",
-      "label": "组装",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 212,
-          "end_line": 229
-        },
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 286,
-          "end_line": 307
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
+          "line": 377,
+          "end_line": 409
         }
       ]
     },
@@ -632,244 +305,156 @@
       "id": "runtime-store",
       "from": "runtime",
       "to": "store",
-      "label": "持久化",
+      "label": "准入",
+      "variant": "emphasis",
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 439,
+          "line": 376,
+          "end_line": 399
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 453
+        }
+      ]
+    },
+    {
+      "id": "store-sqlite",
+      "from": "store",
+      "to": "sqlite",
+      "label": "桌面端",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
           "end_line": 453
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 435
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 385,
+          "end_line": 400
         }
       ]
     },
     {
-      "id": "runtime-memory",
-      "from": "runtime",
-      "to": "memory",
-      "label": "按配置",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 147,
-          "end_line": 159
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 244,
-          "end_line": 247
-        }
-      ]
-    },
-    {
-      "id": "runtime-context",
-      "from": "runtime",
-      "to": "context",
-      "label": "准备",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 372,
-          "end_line": 393
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 412,
-          "end_line": 439
-        }
-      ]
-    },
-    {
-      "id": "runtime-loop",
-      "from": "runtime",
-      "to": "loop",
-      "label": "runModelLoop",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 309,
-          "end_line": 331
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 522,
-          "end_line": 528
-        },
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 606,
-          "end_line": 608
-        }
-      ]
-    },
-    {
-      "id": "loop-provider",
-      "from": "loop",
-      "to": "provider",
-      "label": "响应流",
-      "citations": [
-        {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 102,
-          "end_line": 112
-        },
-        {
-          "path": "packages/agent-core/src/execution/model-step-retry.ts",
-          "line": 99,
-          "end_line": 107
-        }
-      ]
-    },
-    {
-      "id": "loop-tools",
-      "from": "loop",
-      "to": "tools",
-      "label": "运行时批次",
-      "citations": [
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 186,
-          "end_line": 201
-        },
-        {
-          "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 635,
-          "end_line": 654
-        }
-      ]
-    },
-    {
-      "id": "session-turn",
-      "from": "harness",
-      "to": "runtime",
-      "label": "startTurn",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/create-agent-session.ts",
-          "line": 286,
-          "end_line": 300
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/agent-session.ts",
-          "line": 270,
-          "end_line": 286
-        }
-      ]
-    },
-    {
-      "id": "store-memory",
+      "id": "store-tree",
       "from": "store",
       "to": "tree",
-      "label": "无界面适配器",
-      "variant": "dashed",
+      "label": "无界面",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 453
+        },
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 295
+        }
+      ]
+    },
+    {
+      "id": "desktop-sqlite",
+      "from": "desktop",
+      "to": "sqlite",
+      "label": "持有",
+      "citations": [
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 489,
+          "end_line": 498
+        },
+        {
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 385,
+          "end_line": 400
+        }
+      ]
+    },
+    {
+      "id": "factory-tree",
+      "from": "factory",
+      "to": "tree",
+      "label": "创建",
       "citations": [
         {
           "path": "packages/coding-agent/src/create-agent-session.ts",
           "line": 286,
-          "end_line": 307
+          "end_line": 306
         },
         {
-          "path": "packages/coding-agent/src/session/memory-session-store.ts",
-          "line": 441,
-          "end_line": 454
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 295
         }
       ]
     },
     {
-      "id": "registry-code",
-      "from": "tools",
-      "to": "code_mode",
-      "label": "按配置启用",
+      "id": "policy-window",
+      "from": "policy",
+      "to": "window",
+      "label": "请求审批",
+      "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 512,
-          "end_line": 541
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
         },
         {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 574,
-          "end_line": 590
-        },
-        {
-          "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
-          "line": 15,
-          "end_line": 53
+          "path": "src/main/ai/session/session-host.ts",
+          "line": 615,
+          "end_line": 625
         }
       ]
     },
     {
-      "id": "registry-agents",
-      "from": "tools",
-      "to": "subagents",
-      "label": "符合条件时",
+      "id": "policy-deny",
+      "from": "policy",
+      "to": "deny",
+      "label": "请求审批",
+      "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/workspace-tools.ts",
-          "line": 431,
-          "end_line": 448
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
         },
         {
-          "path": "packages/coding-agent/src/agents/orchestration/tools.ts",
-          "line": 208,
-          "end_line": 235
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 121,
+          "end_line": 127
         }
       ]
     },
     {
-      "id": "desktop-leaf-exports",
-      "from": "desktop",
-      "to": "leaf_exports",
-      "label": "/knowledge · /sandbox",
-      "variant": "dashed",
+      "id": "runtime-policy",
+      "from": "runtime",
+      "to": "policy",
+      "label": "校验调用",
+      "variant": "security",
       "citations": [
         {
-          "path": "src/main/desktop/system-settings.ts",
-          "line": 8,
-          "end_line": 8
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 510,
+          "end_line": 522
         },
         {
-          "path": "src/main/ai/memory/memories.ts",
-          "line": 1,
-          "end_line": 17
-        },
-        {
-          "path": "packages/coding-agent/src/knowledge.ts",
-          "line": 1,
-          "end_line": 12
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 430
         }
       ]
     }
   ],
   "cards": [
     {
-      "dot": "cyan",
-      "title": "持久化执行",
-      "items": [
-        "桌面存储在分发工具前记录调用意图，在展示完整结果前逐项保存。",
-        "重放时按模型请求工具的顺序还原结果。"
-      ]
-    },
-    {
-      "dot": "emerald",
-      "title": "选择入口",
-      "items": [
-        "桌面非会话适配器仅导入 @mico/coding-agent/knowledge 或 /sandbox，不加载完整会话运行时。",
-        "createAgentSession 和 SessionHost 共用 @mico/coding-agent 中的 CodingAgent，构建在 @mico/code-mode 与 @mico/agent-core 之上。"
-      ]
-    },
-    {
-      "dot": "violet",
-      "title": "工具权限",
-      "items": [
-        "ToolRegistry 在执行前按权限策略检查实际输入。",
-        "RunCode 通过 createCodeModeBinding 使用当前注册表。子代理绑定失败时，不能回退到父代理执行器。"
-      ]
+      "dot": "rose",
+      "title": "审批默认值",
+      "items": ["无界面会话默认拒绝需要询问的操作。受信测试助手默认自动批准。"]
     }
   ]
 }

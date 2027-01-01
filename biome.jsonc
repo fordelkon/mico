@@ -8,12 +8,7 @@
   "files": {
     "ignoreUnknown": false,
     // Keep generated HTML and SVG diagrams out of formatting and linting.
-    "includes": [
-      "**",
-      "!docs/diagrams/*.html",
-      "!docs/diagrams/*.svg",
-      "!docs/diagrams/harness/*.svg"
-    ]
+    "includes": ["**", "!docs/diagrams/*.html", "!docs/diagrams/*.svg"]
   },
   "formatter": {
     "enabled": true,

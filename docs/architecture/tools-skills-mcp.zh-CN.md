@@ -4,6 +4,10 @@
 
 [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)展示从提议到结算的一次调用。[桌面策略](../../src/main/ai/session/agent-policy.ts)决定本次尝试可用的能力。[回合组装](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts)结合活跃工具、会话状态、钩子及工作区服务。[ADR-006](../adr/006-side-effect-governance.zh-CN.md)说明执行授权归属。
 
+**审批覆盖哪些操作？** 从具体操作查起。[嵌套调用](#runcode)使用调用者绑定的注册表。[MCP 请求](#mcp-目录与调用前重验)在派发时还会复核访问权限和目录有效性。核实副作用时，查找该调用的[开始记录与结算记录](storage-and-durability.zh-CN.md)。
+
+[![哪些调用可以真正开始执行？](../diagrams/mico-tool-execution.zh-CN.svg)](../diagrams/mico-tool-execution.zh-CN.html)
+
 快速跳转：[工作区工具与沙箱](#工作区工具与沙箱) · [技能发现、静态检查与信任分级](#技能发现静态检查与信任分级) · [MCP 目录与调用前重验](#mcp-目录与调用前重验) · [Lethal Trifecta 安全护栏](#lethal-trifecta-安全护栏)
 
 ## 工作区工具与沙箱
@@ -136,6 +140,8 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 | UTF-16 分页与字面查找 | `handle` + `offset`/`limit`/`find` | 代理对安全（`splitsPair`）分页，每页上限 `MAX_PAGE_CHARS = 4,096` 字符，返回 `{ offset, text, nextOffset }`。 |
 
 ### RunCode
+
+[![父代理和子代理分别绑定工具注册表，嵌套调用受各自权限限制](../diagrams/mico-nested.zh-CN.svg)](../diagrams/mico-nested.zh-CN.html)
 
 [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在基于[工作线程宿主](../../packages/code-mode/src/sandbox/worker-host.ts)和[缓存 SDK 目录](../../packages/code-mode/src/sandbox/sdk-catalog-cache.ts)的[预热 QuickJS-WASM 工作线程池](../../packages/code-mode/src/sandbox/worker-pool.ts)中执行 JavaScript 或可擦除类型的 TypeScript。每次运行分配全新隔离的 QuickJS 运行时与上下文，同时在正常结束和审批暂停重放间复用已编译的 WASM 模块。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
 
@@ -283,6 +289,8 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 - [`SaveSkill`](../../packages/coding-agent/src/tools/knowledge/save-skill.ts) 需要启用建议且存在[已验证的工作区改动](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts)。审批前检查知识安全、信任等级、静态错误与冲突。获批后以独占创建方式写入 `.agents/skills/learned-<name>/SKILL.md` 并设置 `disable-model-invocation: true`。
 
 ## MCP 目录与调用前重验
+
+[![为什么已批准的操作仍会被阻止？](../diagrams/mico-mcp.zh-CN.svg)](../diagrams/mico-mcp.zh-CN.html)
 
 [`McpServers`](../../src/main/ai/mcp/servers.ts) 管理已审核的服务器设置。[提供给模型的工具](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts)分开处理本地目录搜索与外部调用。参见 [MCP 配置](session-runtime.zh-CN.md#mcp)。
 

@@ -1,10 +1,10 @@
 # Provider 协议、归一化与测试
 
-[English](provider-protocols.md) · [架构总览](README.zh-CN.md) · [Provider 包文档](../../packages/ai-providers/README.zh-CN.md) · [ADR-004](../adr/004-provider-normalization.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html)
+[English](provider-protocols.md) · [架构总览](README.zh-CN.md) · [Provider 包文档](../../packages/ai-providers/README.zh-CN.md) · [ADR-004](../adr/004-provider-normalization.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互图](../diagrams/mico-ai-providers.zh-CN.html)
 
 `@mico/ai-providers` 是[编程代理](layered-harness.zh-CN.md)的传输层。它把 HTTP/SSE/NDJSON 转为 [`ProviderStreamPart`](../../packages/ai-providers/src/provider/contracts.ts)，即界面分片与 `provider-finish` 记录的联合类型。结束记录包含结束原因、可选的续接信息与用量。模型循环负责工具派发，宿主负责策略。
 
-打开 [Provider 架构图](../diagrams/mico-ai-providers.zh-CN.html)可对比模型发现与对话请求流程；查看 [Chat Completions 流图](../diagrams/mico-provider-stream.zh-CN.html)（[SVG](../diagrams/mico-provider-stream.zh-CN.svg)）可了解分片参数如何逐步组装为完整工具调用。
+**为什么界面出现了工具调用，却没有执行？** 沿[参数流](../diagrams/mico-provider-stream.zh-CN.html)从预览追到完整输入。[流读取器](../../packages/agent-core/src/loop/assistant-stream.ts)接收完整回复后，[模型循环](../../packages/agent-core/src/loop/model-loop.ts)才记录步骤。随后[工具注册表](tools-skills-mcp.zh-CN.md)检查符合条件的操作。缺少结束标记与授权拒绝发生在不同阶段。
 
 ![模型发现与对话共用注册表。每次请求使用单一适配器，并向 agent-core 返回归一化流分片。](../diagrams/mico-ai-providers.zh-CN.svg)
 
@@ -26,8 +26,6 @@
 - **OpenAI-compatible** 适配器在跨工具调用回合中保留同 Provider 的 `reasoning_content`，并通过在每个增量分片中选取首个非空别名，对网关镜像的推理别名字段（`reasoning_content`、`reasoning`、`reasoning_text`）去重，确保推理内容既不会丢失也不会重复发射。
 
 ## 跨 Provider 重放与 Prompt Caching
-
-![跨 Provider 重放规整、预算控制与 Prompt Caching 数据流](../diagrams/harness/03-replay-dataflow.zh-CN.svg)
 
 `createChatProvider` 在每次流请求时依据目标协议的调用 ID 规则（定义于 [Provider 注册表描述符](../../packages/ai-providers/src/provider-registry.ts)）运行一次 [`transformMessages`](../../packages/ai-providers/src/replay/transform-messages.ts)。适配器接收规整后的历史记录，且不修改调用方传入的原始输入。
 
@@ -96,6 +94,8 @@ for (const model of models) console.log(model.modelId, model.displayName)
 | `anthropic-compatible` | `/v1/models` | `anthropic-version` 与可选的 `x-api-key`。提供密钥且收到 401 时用 Bearer 认证重试一次。 |
 
 ## 工具传输
+
+[![流式参数何时才算完整？](../diagrams/mico-provider-stream.zh-CN.svg)](../diagrams/mico-provider-stream.zh-CN.html)
 
 调用方使用名称、描述与 JSON 输入 Schema 定义任意工具，再传入 `provider.stream()`。受支持的适配器会将工具定义、已完成调用与调用结果历史转换为各自原生协议格式，同时向上输出 AI SDK `tool-input-*` 流分片。
 

@@ -1,934 +1,411 @@
 {
-  "schema_version": 2,
-  "diagram_type": "workflow",
+  "schema_version": 1,
+  "diagram_type": "architecture",
   "meta": {
-    "title": "Mico · 回合持久化与恢复",
+    "title": "Mico · 恢复判定",
     "locale": "zh-CN",
     "output": "docs/diagrams/mico-durability-recovery.zh-CN.html",
     "quality_profile": "showcase",
-    "parentHref": "mico-architecture.zh-CN.html",
+    "parentHref": "mico-domains.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "2d6a2dd183605fa1778431e0c56f0c5f5b932f50"
-    },
-    "legend": {
-      "mode": "hidden"
-    },
-    "views": [
-      {
-        "id": "admission",
-        "label": "准入与固定",
-        "focus": ["subscribe", "gate", "admit", "budget", "compact", "pin"],
-        "note": "新回合在建立运行记录前检查预算，仍超过硬上限就拒绝准入。"
-      },
-      {
-        "id": "settlement",
-        "label": "从意图到发布",
-        "focus": ["intent", "dispatch", "settle", "publish", "display"],
-        "note": "先记录模型步骤，再分发工具。完整工具结果先保存再发布。流式预览可以先出现。"
-      },
-      {
-        "id": "recovery",
-        "label": "重启与未知结果",
-        "focus": ["restart", "unknown", "block", "drain"],
-        "note": "启动时标记中断的运行。工具启动后若没有对应结果，必须先检查并确认结果，才能重试该回合。"
-      }
-    ]
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
   },
-  "lanes": [
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
     {
-      "id": "ui",
-      "label": "渲染进程"
-    },
-    {
-      "id": "ipc",
-      "label": "Electron 宿主"
-    },
-    {
-      "id": "runtime",
-      "label": "回合逻辑"
-    },
-    {
-      "id": "storage",
-      "label": "SQLite 会话存储"
-    }
-  ],
-  "phases": [
-    {
-      "id": "admission_phase",
-      "label": "准入与固定",
-      "fromCol": 0,
-      "toCol": 2
-    },
-    {
-      "id": "execution_phase",
-      "label": "分发与结算",
-      "fromCol": 3,
-      "toCol": 4,
-      "variant": "emphasis"
-    },
-    {
-      "id": "recovery_phase",
-      "label": "恢复或关闭",
-      "fromCol": 5,
-      "toCol": 5,
-      "variant": "dashed"
-    }
-  ],
-  "mainPath": [
-    "subscribe",
-    "gate",
-    "admit",
-    "budget",
-    "pin",
-    "intent",
-    "dispatch",
-    "settle",
-    "publish",
-    "display"
-  ],
-  "nodes": [
-    {
-      "id": "subscribe",
-      "lane": "ui",
-      "col": 0,
-      "type": "frontend",
-      "label": "订阅事件",
-      "sublabel": "监听回合",
-      "width": 112,
-      "explanation": "渲染进程先订阅回合事件，再调用 startTurn，并按请求 ID 筛选收到的事件。",
-      "sources": [
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 235,
-          "end_line": 247
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 344,
-          "end_line": 356
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 372,
-          "end_line": 378
-        }
-      ]
-    },
-    {
-      "id": "gate",
-      "lane": "ipc",
-      "col": 0,
-      "type": "security",
-      "icon": "gateway",
-      "label": "校验来源",
-      "sublabel": "核实窗口",
-      "width": 112,
-      "explanation": "Electron 主进程检查主框架、可信网址和所属窗口，再校验请求。对话处理器用发送方 ID 标识回合归属。",
-      "sources": [
-        {
-          "path": "src/main/ipc/register.ts",
-          "line": 70,
-          "end_line": 84
-        },
-        {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 64,
-          "end_line": 74
-        },
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 38
-        }
-      ]
-    },
-    {
-      "id": "admit",
-      "lane": "runtime",
-      "col": 1,
+      "id": "step",
       "type": "backend",
-      "label": "收集输入",
-      "sublabel": "桌面策略",
-      "width": 112,
-      "explanation": "新回合开始时，@mico/coding-agent 选择模型并收集待发送的上下文。SessionHost 提供桌面策略、审批和子代理模型路由。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 152,
-          "end_line": 167
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 361,
-          "end_line": 392
-        },
-        {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 592,
-          "end_line": 610
-        }
-      ]
-    },
-    {
-      "id": "budget",
-      "lane": "runtime",
-      "col": 2,
-      "type": "security",
-      "icon": "decision",
-      "label": "检查预算",
-      "sublabel": "输入额度",
-      "width": 112,
-      "explanation": "启用预算检查时，运行时会在已知的模型窗口内预留输出空间，再估算待发送的输入。宿主设置的更低上限仍然有效。超限输入必须在压缩后符合预算才能启动回合。",
-      "sources": [
-        {
-          "path": "packages/protocol/src/context-budget.ts",
-          "line": 9,
-          "end_line": 20
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 352,
-          "end_line": 365
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 165
-        }
-      ]
-    },
-    {
-      "id": "compact",
-      "lane": "runtime",
-      "col": 3,
-      "type": "backend",
-      "icon": "doc",
-      "label": "压缩一次",
-      "sublabel": "安全摘要",
-      "width": 112,
-      "explanation": "创建运行记录前，运行时最多压缩一次已完成的历史。即使当前输入未超限，历史用量也可能在预期收益足够时触发提前压缩。若生成摘要失败，符合预算的输入仍可继续。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 162,
-          "end_line": 194
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 208,
-          "end_line": 240
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 311
-        }
-      ]
-    },
-    {
-      "id": "reject",
-      "lane": "ipc",
-      "col": 1,
-      "type": "database",
-      "icon": "failure",
-      "label": "拒绝输入",
-      "sublabel": "不创建运行记录",
-      "width": 112,
-      "explanation": "若输入仍超出上限，运行时会发出带 admissionRejected 标记的错误事件。渲染进程可直接报告错误，此时还没有新运行记录。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 290,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 78,
-          "end_line": 96
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 298,
-          "end_line": 309
-        }
-      ]
-    },
-    {
-      "id": "pin",
-      "lane": "storage",
-      "col": 3,
-      "type": "database",
-      "icon": "lock",
-      "label": "固定回合",
-      "sublabel": "租约与配置",
-      "width": 112,
-      "explanation": "SQLite 存储在同一事务中为回合固定检查点，获取运行租约，并保存租约代次和执行配置。",
-      "sources": [
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 334,
-          "end_line": 341
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 124,
-          "end_line": 157
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 240,
-          "end_line": 295
-        }
-      ]
-    },
-    {
-      "id": "intent",
-      "lane": "storage",
-      "col": 4,
-      "type": "database",
-      "label": "记录意图",
-      "sublabel": "先写日志",
-      "width": 112,
-      "explanation": "@mico/agent-core 在分发前把模型步骤交给日志。SQLite 以 accepted 状态记录每个待执行的工具调用及其原始顺序和参数。",
+      "icon": "bot",
+      "label": "已接收步骤",
+      "sublabel": "回复与调用声明",
+      "row": 0,
+      "col": 0,
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 471,
-          "end_line": 485
+          "line": 494,
+          "end_line": 520
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 418
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 209,
-          "end_line": 240
-        }
-      ]
-    },
-    {
-      "id": "dispatch",
-      "lane": "runtime",
-      "col": 4,
-      "type": "backend",
-      "icon": "tool",
-      "label": "分发工具",
-      "sublabel": "校验与授权",
-      "emphasis": true,
-      "width": 112,
-      "explanation": "@mico/coding-agent 的工具注册表准备操作并检查授权。真正执行前，注册表调用启动回调，让宿主写入启动记录。",
-      "sources": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 401,
-          "end_line": 432
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 30,
-          "end_line": 50
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 148,
-          "end_line": 165
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 525,
+          "end_line": 530
         }
       ],
       "drilldowns": [
         {
-          "href": "mico-tool-execution.zh-CN.html",
-          "label": "查看工具检查",
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "回合生命周期",
           "diagram_type": "workflow"
         }
       ]
     },
     {
-      "id": "unknown",
-      "lane": "runtime",
-      "col": 5,
-      "type": "security",
-      "icon": "search",
-      "label": "结果未知？",
-      "sublabel": "核对启动记录",
-      "width": 112,
-      "explanation": "运行结束或因重启中断时，SessionRuns 只将已启动但没有结果的调用标为 unknown_pending_reconcile。已接受但未启动的调用不会触发这项重试限制。",
-      "sources": [
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 417,
-          "end_line": 428
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 448,
-          "end_line": 470
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 512,
-          "end_line": 533
-        }
-      ]
-    },
-    {
-      "id": "settle",
-      "lane": "storage",
-      "col": 5,
+      "id": "start",
       "type": "database",
-      "label": "结算结果",
-      "sublabel": "保存记录",
-      "width": 112,
-      "explanation": "运行期间，SQLite 先保存工具结果，模型循环再发布最终结果。文本增量、工具输出预览和取消通知可以更早到达。",
+      "icon": "bookmark",
+      "label": "开始记录",
+      "sublabel": "写在副作用之前",
+      "row": 0,
+      "col": 1,
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 191
+          "line": 148,
+          "end_line": 158
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 427,
-          "end_line": 447
-        },
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 70
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "工具授权",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "settled",
+      "type": "database",
+      "icon": "database",
+      "label": "结果落库",
+      "sublabel": "匹配调用 ID",
+      "row": 0,
+      "col": 2,
+      "sources": [
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 422,
-          "end_line": 447
-        }
-      ]
-    },
-    {
-      "id": "block",
-      "lane": "ipc",
-      "col": 4,
-      "type": "security",
-      "icon": "stop",
-      "label": "阻止重试",
-      "sublabel": "先行检查",
-      "width": 112,
-      "explanation": "只有最近一次失败或中断的运行才可能在对话中重试。请先检查工作区或外部服务，再确认未知结果。报告应从“目标”中重新运行，以保留只读限制。",
-      "sources": [
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 523,
-          "end_line": 552
+          "line": 309,
+          "end_line": 327
         },
         {
-          "path": "src/main/ai/session/tool-recovery.ts",
-          "line": 34,
-          "end_line": 53
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal-reconcile.ts",
-          "line": 33,
-          "end_line": 51
-        }
-      ]
-    },
-    {
-      "id": "publish",
-      "lane": "ipc",
-      "col": 5,
-      "type": "messagebus",
-      "label": "发布事件",
-      "sublabel": "按窗口发送",
-      "width": 112,
-      "explanation": "Electron 主进程合并发给所属渲染进程的更新。若框架失效或发送时抛出异常，主进程会中止该发送方的回合。校验失败的事件会被丢弃。",
-      "sources": [
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 75
-        },
-        {
-          "path": "src/main/ipc/renderer-sender-gate.ts",
-          "line": 40,
-          "end_line": 58
-        },
-        {
-          "path": "src/main/ipc/event-emitter.ts",
-          "line": 186,
-          "end_line": 203
-        }
-      ]
-    },
-    {
-      "id": "display",
-      "lane": "ui",
-      "col": 5,
-      "type": "frontend",
-      "label": "显示回复",
-      "sublabel": "完成或报错",
-      "width": 112,
-      "explanation": "渲染进程按请求 ID 筛选事件。收到终止事件后，先输出缓冲文本并移除监听器，再关闭流或报告错误。",
-      "sources": [
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 235,
-          "end_line": 246
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 298,
-          "end_line": 317
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 164,
+          "end_line": 180
         }
       ]
     },
     {
       "id": "restart",
-      "lane": "storage",
-      "col": 1,
-      "type": "database",
+      "type": "backend",
       "icon": "sync",
-      "label": "重启恢复",
-      "sublabel": "标记中断",
-      "width": 112,
-      "explanation": "安排新任务前，Electron 主进程让 SQLite 存储恢复中断的运行和子代理。SessionRuns 将未完成的运行标为中断，使待处理的纠正指令过期，并释放运行租约。",
+      "label": "启动恢复",
+      "sublabel": "开放 IPC 前",
+      "row": 1,
+      "col": 0,
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 168,
-          "end_line": 175
-        },
-        {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 540,
-          "end_line": 543
+          "line": 173,
+          "end_line": 181
         },
         {
           "path": "src/main/ai/session/runs.ts",
           "line": 448,
-          "end_line": 470
+          "end_line": 466
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-architecture.zh-CN.html",
+          "label": "桌面接入",
+          "diagram_type": "architecture"
         }
       ]
     },
     {
-      "id": "drain",
-      "lane": "storage",
-      "col": 0,
-      "type": "backend",
-      "label": "收尾关闭",
-      "sublabel": "退出应用",
-      "width": 112,
-      "explanation": "退出时，Electron 主进程停止接收新回合，启动 MCP 关停并等待在途工作结束，再按注册顺序的逆序释放资源。",
+      "id": "unknown",
+      "type": "security",
+      "icon": "waiting",
+      "label": "结果未知",
+      "sublabel": "有开始记录，无结果",
+      "row": 1,
+      "col": 1,
       "sources": [
-        {
-          "path": "src/main/main.ts",
-          "line": 363,
-          "end_line": 384
-        },
-        {
-          "path": "src/main/main.ts",
-          "line": 231,
-          "end_line": 240
-        }
-      ]
-    }
-  ],
-  "edges": [
-    {
-      "id": "invoke",
-      "from": "subscribe",
-      "to": "gate",
-      "label": "startTurn",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 372,
-          "end_line": 378
-        },
-        {
-          "path": "src/shared/IpcChannel.ts",
-          "line": 264,
-          "end_line": 265
-        },
-        {
-          "path": "src/main/ipc/define-channel.ts",
-          "line": 64,
-          "end_line": 74
-        }
-      ]
-    },
-    {
-      "id": "admission",
-      "from": "gate",
-      "to": "admit",
-      "label": "窗口与请求",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 66
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
-          "line": 393,
-          "end_line": 406
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 237,
-          "end_line": 259
-        }
-      ]
-    },
-    {
-      "id": "measure",
-      "from": "admit",
-      "to": "budget",
-      "label": "估算输入",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 390,
-          "end_line": 409
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 315,
-          "end_line": 331
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 152
-        }
-      ]
-    },
-    {
-      "id": "needs-compact",
-      "from": "budget",
-      "to": "compact",
-      "label": "触发压缩",
-      "role": "branch",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 162,
-          "end_line": 165
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 232,
-          "end_line": 240
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 276,
-          "end_line": 281
-        }
-      ]
-    },
-    {
-      "id": "compact-again",
-      "from": "compact",
-      "to": "budget",
-      "label": "重新估算",
-      "role": "return",
-      "variant": "dashed",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 301,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 140,
-          "end_line": 142
-        }
-      ]
-    },
-    {
-      "id": "reject",
-      "from": "compact",
-      "to": "reject",
-      "label": "仍超限",
-      "role": "branch",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 282,
-          "end_line": 300
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
-          "line": 310,
-          "end_line": 311
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/settlement.ts",
-          "line": 90,
-          "end_line": 96
-        }
-      ]
-    },
-    {
-      "id": "fits",
-      "from": "budget",
-      "to": "pin",
-      "label": "符合预算",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
-          "line": 430,
-          "end_line": 448
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 334,
-          "end_line": 341
-        },
-        {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 124,
-          "end_line": 127
-        }
-      ]
-    },
-    {
-      "id": "pin-intent",
-      "from": "pin",
-      "to": "intent",
-      "label": "运行句柄",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 334,
-          "end_line": 341
-        },
-        {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 309,
-          "end_line": 326
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 410,
-          "end_line": 418
-        }
-      ]
-    },
-    {
-      "id": "intent-dispatch",
-      "from": "intent",
-      "to": "dispatch",
-      "label": "意图已记录",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 472,
-          "end_line": 493
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 185,
-          "end_line": 201
-        },
-        {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
-          "line": 420,
-          "end_line": 432
-        }
-      ]
-    },
-    {
-      "id": "dispatch-settle",
-      "from": "dispatch",
-      "to": "settle",
-      "label": "完整结果",
-      "variant": "emphasis",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 41,
-          "end_line": 65
-        },
-        {
-          "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 179
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 427,
-          "end_line": 447
-        }
-      ]
-    },
-    {
-      "id": "check-unknown",
-      "from": "dispatch",
-      "to": "unknown",
-      "label": "恢复检查",
-      "role": "branch",
-      "variant": "security",
-      "citations": [
-        {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
-          "line": 65,
-          "end_line": 72
-        },
-        {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 419,
-          "end_line": 422
-        },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
           "line": 512,
-          "end_line": 521
+          "end_line": 532
         }
       ]
     },
     {
-      "id": "unknown-block",
-      "from": "unknown",
-      "to": "block",
-      "label": "缺少结果",
-      "variant": "security",
-      "citations": [
+      "id": "display",
+      "type": "frontend",
+      "icon": "eye",
+      "label": "工具结果",
+      "sublabel": "记录后发布",
+      "row": 1,
+      "col": 2,
+      "sources": [
         {
-          "path": "src/main/ai/session/journal/tool-journal.ts",
-          "line": 524,
-          "end_line": 533
-        },
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 168,
+          "end_line": 186
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "type": "frontend",
+      "icon": "person",
+      "label": "人工核实",
+      "sublabel": "检查实际影响",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ai/session/tool-recovery.ts",
+          "line": 15,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "gate",
+      "type": "security",
+      "icon": "lock",
+      "label": "重试资格",
+      "sublabel": "最新尝试 · 空闲 · 已核实",
+      "row": 2,
+      "col": 1,
+      "sources": [
         {
           "path": "src/main/ai/session/runs.ts",
-          "line": 523,
+          "line": 526,
           "end_line": 552
         }
       ]
     },
     {
-      "id": "known-settle",
-      "from": "unknown",
-      "to": "settle",
-      "label": "已确认",
-      "role": "return",
-      "variant": "dashed",
+      "id": "retry",
+      "type": "backend",
+      "icon": "active",
+      "label": "新尝试",
+      "sublabel": "沿用原配置",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 206,
+          "end_line": 229
+        },
+        {
+          "path": "src/main/ai/models/models.ts",
+          "line": 427,
+          "end_line": 446
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "回合生命周期",
+          "diagram_type": "workflow"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "工具日志",
+      "wraps": ["step", "start", "settled"]
+    },
+    {
+      "kind": "region",
+      "label": "中断后的重试",
+      "wraps": ["review", "gate", "retry"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "step-start",
+      "from": "step",
+      "to": "start",
+      "label": "获准执行",
+      "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/session/tool-recovery.ts",
-          "line": 34,
-          "end_line": 53
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 520
         },
         {
-          "path": "src/main/ai/session/journal/tool-journal-reconcile.ts",
-          "line": 46,
-          "end_line": 51
-        },
-        {
-          "path": "src/main/ai/session/journal/tool-journal-reconcile.ts",
-          "line": 90,
-          "end_line": 124
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 148,
+          "end_line": 158
         }
       ]
     },
     {
-      "id": "settle-publish",
-      "from": "settle",
-      "to": "publish",
-      "label": "结算已记录",
+      "id": "start-settled",
+      "from": "start",
+      "to": "settled",
+      "label": "结果已知",
       "variant": "emphasis",
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 179
+          "line": 148,
+          "end_line": 158
         },
         {
-          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 453,
-          "end_line": 468
-        },
-        {
-          "path": "src/main/ipc/handlers/chat.ts",
-          "line": 62,
-          "end_line": 71
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 309,
+          "end_line": 327
         }
       ]
     },
     {
-      "id": "publish-display",
-      "from": "publish",
+      "id": "settled-display",
+      "from": "settled",
       "to": "display",
-      "label": "事件已校验",
+      "label": "发布",
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ipc/event-emitter.ts",
-          "line": 186,
-          "end_line": 203
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 309,
+          "end_line": 327
         },
         {
-          "path": "src/preload/desktop-api.ts",
-          "line": 101,
-          "end_line": 118
-        },
-        {
-          "path": "src/renderer/services/ai-transport/electron-chat-transport.ts",
-          "line": 235,
-          "end_line": 246
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 168,
+          "end_line": 186
         }
       ]
     },
     {
-      "id": "drain-restart",
-      "from": "drain",
-      "to": "restart",
-      "label": "下次启动",
-      "role": "branch",
-      "variant": "dashed",
+      "id": "start-unknown",
+      "from": "start",
+      "to": "unknown",
+      "label": "执行中断",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 415,
+          "end_line": 425
+        },
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 512,
+          "end_line": 522
+        }
+      ]
+    },
+    {
+      "id": "restart-unknown",
+      "from": "restart",
+      "to": "unknown",
+      "label": "未结算",
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 370,
-          "end_line": 384
+          "line": 173,
+          "end_line": 181
         },
         {
-          "path": "src/main/main.ts",
-          "line": 168,
-          "end_line": 175
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 512,
+          "end_line": 532
+        }
+      ]
+    },
+    {
+      "id": "unknown-gate",
+      "from": "unknown",
+      "to": "gate",
+      "label": "阻止重试",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "src/main/ai/session/journal/tool-journal.ts",
+          "line": 512,
+          "end_line": 532
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        }
+      ]
+    },
+    {
+      "id": "gate-review",
+      "from": "gate",
+      "to": "review",
+      "label": "有待核实项",
+      "citations": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        },
+        {
+          "path": "src/main/ai/session/tool-recovery.ts",
+          "line": 15,
+          "end_line": 54
+        }
+      ]
+    },
+    {
+      "id": "review-gate",
+      "from": "review",
+      "to": "gate",
+      "label": "重新检查",
+      "citations": [
+        {
+          "path": "src/main/ai/session/tool-recovery.ts",
+          "line": 32,
+          "end_line": 54
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        }
+      ]
+    },
+    {
+      "id": "gate-retry",
+      "from": "gate",
+      "to": "retry",
+      "label": "符合条件时",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 552
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 206,
+          "end_line": 229
         }
       ]
     }
   ],
   "cards": [
     {
-      "dot": "cyan",
-      "title": "为何先结算",
-      "items": [
-        "模型步骤写入工具意图，启动记录标记即将执行的时点。",
-        "完整工具结果先写入日志再展示，重放可据此恢复顺序。"
-      ]
-    },
-    {
       "dot": "rose",
-      "title": "恢复限制",
-      "items": [
-        "先确认已启动但结果未知的操作。恢复流程只记录核查结果，不会重新执行工具。",
-        "对话重试沿用原检查点与配置。只读报告须从“目标”重新运行。"
-      ]
+      "title": "副作用不确定",
+      "items": ["缺少结果时，无法判断文件是否已被修改。逐项核实所有未决调用。"]
     },
     {
-      "dot": "violet",
-      "title": "准入前检查",
-      "items": [
-        "调用 beginTurn 前最多尝试一次压缩。",
-        "可选摘要失败时，预算内的输入仍能继续。超过硬上限则无法开启新回合。"
-      ]
+      "dot": "cyan",
+      "title": "重试范围",
+      "items": ["重试还会核对原服务商和模型。目标任务使用独立恢复路径。"]
     }
   ]
 }

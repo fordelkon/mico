@@ -1,0 +1,667 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · 领域全景",
+    "locale": "zh-CN",
+    "output": "docs/diagrams/mico-domains.zh-CN.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    },
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "桌面接入"
+        },
+        "backend": {
+          "label": "会话服务"
+        },
+        "security": {
+          "label": "授权"
+        },
+        "database": {
+          "label": "存储状态"
+        },
+        "cloud": {
+          "label": "模型接入"
+        },
+        "external": {
+          "label": "外部角色"
+        }
+      }
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "desktop",
+      "type": "frontend",
+      "icon": "frontend",
+      "label": "桌面工作区",
+      "sublabel": "窗口 · IPC · 审批",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 32,
+          "end_line": 46
+        },
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 75
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-architecture.zh-CN.html",
+          "label": "桌面接入",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-system-context.zh-CN.html",
+          "label": "桌面数据归属",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "session",
+      "type": "backend",
+      "icon": "server",
+      "label": "会话管理",
+      "sublabel": "回合准入 · 执行尝试",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 376,
+          "end_line": 399
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 453
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "回合生命周期",
+          "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-coding-agent.zh-CN.html",
+          "label": "宿主装配",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "headless",
+      "type": "backend",
+      "icon": "terminal",
+      "label": "无界面会话",
+      "sublabel": "createAgentSession",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 306
+        },
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 319,
+          "end_line": 331
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.zh-CN.html",
+          "label": "宿主装配",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-history.zh-CN.html",
+          "label": "会话历史",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "test",
+      "type": "external",
+      "icon": "chart",
+      "label": "评测",
+      "sublabel": "受控工作区",
+      "row": 0,
+      "col": 3,
+      "sources": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        },
+        {
+          "path": "packages/coding-agent/src/testing.ts",
+          "line": 53,
+          "end_line": 66
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-evaluation.zh-CN.html",
+          "label": "评测",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "context",
+      "type": "backend",
+      "icon": "brain",
+      "label": "上下文",
+      "sublabel": "历史投影 · 输入预算",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 466,
+          "end_line": 479
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.zh-CN.html",
+          "label": "上下文预算",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-history.zh-CN.html",
+          "label": "会话历史",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "loop",
+      "type": "backend",
+      "icon": "bot",
+      "label": "模型循环",
+      "sublabel": "逐步生成与续跑",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 520
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 525,
+          "end_line": 530
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-runtime-workflow.zh-CN.html",
+          "label": "回合生命周期",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "tools",
+      "type": "backend",
+      "icon": "tool",
+      "label": "工具执行",
+      "sublabel": "批次调度 · 调用顺序",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 180,
+          "end_line": 205
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "工具授权",
+          "diagram_type": "workflow"
+        },
+        {
+          "href": "mico-mcp.zh-CN.html",
+          "label": "MCP 调用",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-nested.zh-CN.html",
+          "label": "RunCode 与子代理",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "policy",
+      "type": "security",
+      "icon": "lock",
+      "label": "授权决策",
+      "sublabel": "允许 · 询问 · 拒绝",
+      "row": 1,
+      "col": 3,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 449,
+          "end_line": 475
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-tool-execution.zh-CN.html",
+          "label": "工具授权",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "knowledge",
+      "type": "database",
+      "icon": "bookmark",
+      "label": "知识与记忆",
+      "sublabel": "范围内召回 · 技能",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 247,
+          "end_line": 250
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 123,
+          "end_line": 136
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-context-assembly.zh-CN.html",
+          "label": "上下文预算",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "model",
+      "type": "cloud",
+      "icon": "cloud",
+      "label": "模型接入",
+      "sublabel": "协议适配 · 流式响应",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 27,
+          "end_line": 58
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 99,
+          "end_line": 112
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-ai-providers.zh-CN.html",
+          "label": "模型路由",
+          "diagram_type": "architecture"
+        },
+        {
+          "href": "mico-provider-stream.zh-CN.html",
+          "label": "工具参数流",
+          "diagram_type": "workflow"
+        }
+      ]
+    },
+    {
+      "id": "journal",
+      "type": "database",
+      "icon": "database",
+      "label": "执行日志",
+      "sublabel": "桌面端 · sessions.db",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 148,
+          "end_line": 176
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 538
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-durability-recovery.zh-CN.html",
+          "label": "恢复判定",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "type": "external",
+      "icon": "briefcase",
+      "label": "工作区与 MCP",
+      "sublabel": "已授权的实际操作",
+      "row": 2,
+      "col": 3,
+      "sources": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 70
+        },
+        {
+          "path": "src/main/ai/mcp/revalidation.ts",
+          "line": 194,
+          "end_line": 221
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-mcp.zh-CN.html",
+          "label": "MCP 调用",
+          "diagram_type": "architecture"
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "01   宿主接入与会话归属",
+      "wraps": ["desktop", "session", "headless", "test"]
+    },
+    {
+      "kind": "region",
+      "label": "02   一次尝试中的决策",
+      "wraps": ["context", "loop", "tools", "policy"]
+    },
+    {
+      "kind": "region",
+      "label": "03   资源与持久状态",
+      "wraps": ["knowledge", "model", "journal", "workspace"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "desktop-session",
+      "from": "desktop",
+      "to": "session",
+      "label": "发送请求",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "src/main/ipc/handlers/chat.ts",
+          "line": 59,
+          "end_line": 74
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/coding-agent.ts",
+          "line": 377,
+          "end_line": 405
+        }
+      ]
+    },
+    {
+      "id": "headless-session",
+      "from": "headless",
+      "to": "session",
+      "label": "提交请求",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 306
+        },
+        {
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 319,
+          "end_line": 331
+        }
+      ]
+    },
+    {
+      "id": "test-headless",
+      "from": "test",
+      "to": "headless",
+      "label": "创建会话",
+      "citations": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        },
+        {
+          "path": "packages/coding-agent/src/testing.ts",
+          "line": 53,
+          "end_line": 66
+        }
+      ]
+    },
+    {
+      "id": "session-loop",
+      "from": "session",
+      "to": "loop",
+      "label": "开始执行",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/admission.ts",
+          "line": 431,
+          "end_line": 446
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 504,
+          "end_line": 513
+        }
+      ]
+    },
+    {
+      "id": "loop-context",
+      "from": "loop",
+      "to": "context",
+      "label": "准备输入",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/turn/executor.ts",
+          "line": 398,
+          "end_line": 425
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 466,
+          "end_line": 479
+        }
+      ]
+    },
+    {
+      "id": "knowledge-context",
+      "from": "knowledge",
+      "to": "context",
+      "label": "召回",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 143,
+          "end_line": 158
+        },
+        {
+          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "line": 247,
+          "end_line": 250
+        }
+      ]
+    },
+    {
+      "id": "loop-model",
+      "from": "loop",
+      "to": "model",
+      "label": "请求生成",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 505
+        },
+        {
+          "path": "packages/ai-providers/src/create-provider.ts",
+          "line": 52,
+          "end_line": 68
+        }
+      ]
+    },
+    {
+      "id": "loop-tools",
+      "from": "loop",
+      "to": "tools",
+      "label": "工具请求",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 494,
+          "end_line": 520
+        },
+        {
+          "path": "packages/agent-core/src/loop/model-loop.ts",
+          "line": 525,
+          "end_line": 530
+        }
+      ]
+    },
+    {
+      "id": "tools-policy",
+      "from": "tools",
+      "to": "policy",
+      "label": "逐项检查",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 434
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 449,
+          "end_line": 475
+        }
+      ]
+    },
+    {
+      "id": "policy-workspace",
+      "from": "policy",
+      "to": "workspace",
+      "label": "允许后执行",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 460,
+          "end_line": 475
+        },
+        {
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 70
+        }
+      ]
+    },
+    {
+      "id": "tools-journal",
+      "from": "tools",
+      "to": "journal",
+      "label": "开始与结果",
+      "citations": [
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 148,
+          "end_line": 176
+        },
+        {
+          "path": "src/main/ai/session/runs.ts",
+          "line": 526,
+          "end_line": 538
+        }
+      ]
+    },
+    {
+      "id": "workspace-journal",
+      "from": "workspace",
+      "to": "journal",
+      "label": "结果已知时",
+      "variant": "dashed",
+      "citations": [
+        {
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 112,
+          "end_line": 121
+        },
+        {
+          "path": "packages/agent-core/src/loop/tool-batch.ts",
+          "line": 155,
+          "end_line": 176
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "一个回合，多个步骤",
+      "items": ["重试会开启新尝试。每个模型步骤都重新投影历史。"]
+    },
+    {
+      "dot": "rose",
+      "title": "重试前核实",
+      "items": ["工具已开始但结果未知时，桌面端阻止重试。先检查工作区。"]
+    }
+  ]
+}

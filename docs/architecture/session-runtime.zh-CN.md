@@ -1,6 +1,6 @@
 # Mico 如何执行一次编程会话
 
-[English](session-runtime.md) · [架构总览](README.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html) · [评测与验证](evaluation-and-verification.zh-CN.md) · [宿主接入指南](../../packages/coding-agent/README.zh-CN.md)
+[English](session-runtime.md) · [架构总览](README.zh-CN.md) · [分层架构](layered-harness.zh-CN.md) · [交互图](../diagrams/mico-runtime-workflow.zh-CN.html) · [评测与验证](evaluation-and-verification.zh-CN.md) · [宿主接入指南](../../packages/coding-agent/README.zh-CN.md)
 
 你让 Mico「查一下 CI 为什么失败，先别改文件」。它读日志时，你得知 Linux 已经修好。要让它接下来只查 Windows，选 **Steer**。要等调查结束后再让它补回归测试，选 **Queue**。如果已有一笔写入正在等你审批，还要单独点 **Deny** 拒绝。
 
@@ -12,9 +12,9 @@
 
 一个会话包含多个用户回合。重试会让同一回合产生新的执行尝试。每次尝试可分成多个模型步骤，步骤之间可以执行工具。本文跟随桌面请求。[无头工厂 `createAgentSession`](../../packages/coding-agent/README.zh-CN.md)共用同一回合执行器，使用内存存储与可选的 JSONL 历史。桌面租约、恢复界面和按窗口审批由 Electron 宿主负责。
 
-![Turn 生命周期、失败关闭安全闸门与工具批处理](../diagrams/harness/02-execution-workflow.zh-CN.svg)
+[![回复何时可见、提交或取消？](../diagrams/mico-runtime-workflow.zh-CN.svg)](../diagrams/mico-runtime-workflow.zh-CN.html)
 
-*图中展示请求从准入、[授权](#5-授权与外部工具)、执行到结算的过程。[交互式架构浏览器](../diagrams/harness-explorer.html)提供各阶段的源码链接。*
+*图中展示请求从准入、[授权](#5-授权与外部工具)、执行到结算的过程。[交互图](../diagrams/mico-runtime-workflow.zh-CN.html)提供各阶段的源码链接。*
 
 1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[桌面客户端](../../src/renderer/api/desktop-client.ts)和[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
 2. [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 协调活动请求与摘要任务。[TurnExecutor](../../packages/coding-agent/src/runtime/turn/executor.ts) 管理回复生命周期，委托[回合准入](../../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查输入预算。同一会话同时只能有一条活动回复，其他会话可独立运行。
@@ -38,7 +38,7 @@
 
 ## 3. 模型究竟能看到什么
 
-[回合上下文构建器](../../packages/coding-agent/src/runtime/context/turn-capture.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文组装与 MCP 审批图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
+[回合上下文构建器](../../packages/coding-agent/src/runtime/context/turn-capture.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文预算图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
 
 | 位置 | 具体内容 |
 | --- | --- |
@@ -131,7 +131,7 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器。默认策略会在外部调用前请求审批。会话规则可以授权特定服务器上的特定工具。仅发现或本地检索工具不会授予权限。
 
-[上下文组装交互图](../diagrams/mico-context-assembly.zh-CN.html) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md) · [接入编程代理](../../packages/coding-agent/README.zh-CN.md#接入-mcp-工具)
+[MCP 调用交互图](../diagrams/mico-mcp.zh-CN.html) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md) · [接入编程代理](../../packages/coding-agent/README.zh-CN.md#接入-mcp-工具)
 
 #### 设置与发现
 
@@ -186,7 +186,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 会话空闲时使用 `/compact`。桌面与[无头会话](../../packages/coding-agent/src/runtime/agent-session.ts)共用[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts)、[摘要生成器](../../packages/coding-agent/src/context/compaction/summarizer.ts)和已配置的 `onBeforeCompact` / `onAfterCompact` 钩子。
 
-![只追加 SessionTree、JsonlSessionStore 与安全切点压缩](../diagrams/harness/04-session-tree-compaction.zh-CN.svg)
+[![切换分支会恢复文件吗？](../diagrams/mico-history.zh-CN.svg)](../diagrams/mico-history.zh-CN.html)
 
 *无头会话使用会话树。桌面端根据 SQLite 历史记录检查点。两者均确保切点两侧的工具调用和结果成对。*
 

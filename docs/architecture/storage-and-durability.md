@@ -4,6 +4,8 @@
 
 The desktop stores its own data under Electron's `userData` directory. [Startup](../../src/main/main.ts) resolves a [path registry](../../src/main/desktop/paths.ts) and opens services before registering IPC. Set `MICO_USER_DATA_DIR` to a separate directory for an isolated run. If a database contains an unknown migration, preserve the directory and open it with a compatible build.
 
+**Which record answers the question?** Locate the turn first. A retry keeps its turn ID and creates another run ID. To check one effect, match the run, step index and tool call ID in the [tool journal](../../src/main/ai/session/journal/tool-journal.ts). To decide whether the turn can be retried, [recovery](../../src/main/ai/session/runs.ts) checks unresolved starts across the turn. A chat preview cannot answer either question.
+
 ## Shared SQLite Engine
 
 [`SqliteDatabase`](../../src/main/data/sqlite-database.ts) opens all four stores with `better-sqlite3`. Each accepts `:memory:` for isolated tests. For on-disk databases the wrapper applies owner-only POSIX permissions (`0600`) to the database and any existing WAL and shared-memory sidecars. Windows skips this chmod step.
@@ -13,6 +15,8 @@ The desktop stores its own data under Electron's `userData` directory. [Startup]
 - Each store keeps a separate migration ledger. Startup checks every recorded ID against the available list. It applies each missing migration's SQL, optional backfill and ledger entry in one transaction. An unknown ID or a migration error closes the handle and aborts initialization.
 
 ## Four SQLite Databases
+
+[![Which desktop database owns a record?](../diagrams/mico-system-context.svg)](../diagrams/mico-system-context.html)
 
 | File under `userData` | Owner and schema | What belongs here |
 | --- | --- | --- |
@@ -73,6 +77,8 @@ The [worker loop](../../packages/coding-agent/src/agents/orchestration/execution
 For a top-level call with a durable approval, [settlement](../../src/main/ai/session/stores/turn-handle.ts) records the known result and trace even if the approval expires before settlement. The approval becomes `expired`. Both authorization witnesses remain empty on replay. A storage error rolls back the transaction, so recovery still requires review of an unsettled start.
 
 ### 7-State Tool Ledger and Explicit Crash Reconciliation
+
+[![What blocks retry after interruption?](../diagrams/mico-durability-recovery.svg)](../diagrams/mico-durability-recovery.html)
 
 [`SessionToolJournal`](../../src/main/ai/session/journal/tool-journal.ts) tracks every tool call in `tool_ledger` (`PRIMARY KEY (run_id, step_index, tool_call_id)`) across **7 explicit states**:
 

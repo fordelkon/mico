@@ -1,6 +1,6 @@
 # How Mico runs a coding session
 
-[简体中文](session-runtime.zh-CN.md) · [Architecture hub](README.md) · [Layered harness](layered-harness.md) · [Interactive explorer](../diagrams/harness-explorer.html) · [Evaluation](evaluation-and-verification.md) · [Host integration](../../packages/coding-agent/README.md)
+[简体中文](session-runtime.zh-CN.md) · [Architecture hub](README.md) · [Layered harness](layered-harness.md) · [Interactive map](../diagrams/mico-runtime-workflow.html) · [Evaluation](evaluation-and-verification.md) · [Host integration](../../packages/coding-agent/README.md)
 
 You ask Mico to diagnose a CI failure and leave the files alone. While it reads the logs, you learn that Linux is fixed. Choose **Steer** to narrow the current investigation to Windows. Choose **Queue** to ask for a regression test in a separate turn. If a write is already waiting for approval, **Deny** it separately.
 
@@ -12,9 +12,9 @@ Jump to [steering and queuing](#2-change-direction-during-a-reply) · [skills](#
 
 A session contains user turns. Retrying a turn starts a new execution attempt. Each attempt can make several model requests, with tool work between them. This walkthrough follows the desktop. [Headless `createAgentSession` calls](../../packages/coding-agent/README.md) use the same turn executor with an in-memory store and optional JSONL history. Desktop leases, recovery screens and window-scoped approvals belong to the Electron host.
 
-![Turn Lifecycle, Fail-Closed Security Gates & Tool Batching](../diagrams/harness/02-execution-workflow.svg)
+[![When is the answer visible, committed or cancelled?](../diagrams/mico-runtime-workflow.svg)](../diagrams/mico-runtime-workflow.html)
 
-*Follow the request through admission, [authorization](#5-authorization-and-external-tools), execution, and settlement. The [interactive explorer](../diagrams/harness-explorer.html) links each stage to its source.*
+*Follow the request through admission, [authorization](#5-authorization-and-external-tools), execution, and settlement. The [Interactive map](../diagrams/mico-runtime-workflow.html) links each stage to its source.*
 
 1. The [composer](../../src/renderer/components/chat/composer/draft/composer-drafts.ts) expands long pastes. The [transport](../../src/renderer/services/ai-transport/electron-chat-transport.ts) subscribes before sending the current message and selections through the [desktop client](../../src/renderer/api/desktop-client.ts) and [preload](../../src/preload/desktop-api.ts) and filters replies by request ID. [Main IPC](../../src/main/ipc/register.ts) verifies the caller and [validates the request](../../src/main/ipc/define-channel.ts) before passing it to [SessionHost](../../src/main/ai/session/session-host.ts), which rebuilds history from durable storage. See [Desktop host architecture](desktop-host.md).
 2. [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) coordinates active requests and summaries. [TurnExecutor](../../packages/coding-agent/src/runtime/turn/executor.ts) manages the reply lifecycle and delegates setup to [turn admission](../../packages/coding-agent/src/runtime/turn/admission.ts), which resolves model capabilities and thinking effort, captures workspace context, and checks pending input budget. One session can have one active reply; other sessions continue independently.
@@ -38,7 +38,7 @@ Queued messages stay out of model history until accepted. The live session dispa
 
 ## 3. What the model sees
 
-The [turn context builder](../../packages/coding-agent/src/runtime/context/turn-capture.ts) prepares requests in cache-oriented rings so providers reuse a byte-stable prefix whenever inputs remain unchanged. Follow the [context and MCP approval map](../diagrams/mico-context-assembly.html) and [Context and memory](context-and-memory.md) for the complete prefix layout.
+The [turn context builder](../../packages/coding-agent/src/runtime/context/turn-capture.ts) prepares requests in cache-oriented rings so providers reuse a byte-stable prefix whenever inputs remain unchanged. Follow the [context budget map](../diagrams/mico-context-assembly.html) and [Context and memory](context-and-memory.md) for the complete prefix layout.
 
 | Position | What goes there |
 | --- | --- |
@@ -131,7 +131,7 @@ The [authorization evaluator](../../packages/coding-agent/src/governance/authori
 
 Mico exposes selected MCP tools in project conversations. Review the server before enabling it. The default policy asks for approval before an external call. A session rule can authorize a specific server and tool. Discovery and local search alone grant no permission.
 
-[Interactive context diagram](../diagrams/mico-context-assembly.html) · [Tools, skills, and MCP](tools-skills-mcp.md) · [Agent integration](../../packages/coding-agent/README.md#connect-mcp-tools)
+[MCP dispatch](../diagrams/mico-mcp.html) · [Tools, skills, and MCP](tools-skills-mcp.md) · [Agent integration](../../packages/coding-agent/README.md#connect-mcp-tools)
 
 #### Setup and discovery
 
@@ -186,7 +186,7 @@ After compaction, up to 16 referenced handles are pinned in `artifact_handles` (
 
 Use `/compact` when the session is idle. Desktop and [headless sessions](../../packages/coding-agent/src/runtime/agent-session.ts) share the [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts), [summarizer](../../packages/coding-agent/src/context/compaction/summarizer.ts) and configured `onBeforeCompact` / `onAfterCompact` hooks.
 
-![Append-Only SessionTree, JsonlSessionStore & Cut-Point Compaction](../diagrams/harness/04-session-tree-compaction.svg)
+[![Does switching branches restore files?](../diagrams/mico-history.svg)](../diagrams/mico-history.html)
 
 *Headless sessions use a session tree. Desktop stores checkpoints against SQLite history. Both preserve tool-call and result pairs across the cut point.*
 

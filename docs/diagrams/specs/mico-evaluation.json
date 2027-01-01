@@ -1,0 +1,371 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Mico · Evaluation",
+    "locale": "en",
+    "output": "docs/diagrams/mico-evaluation.html",
+    "quality_profile": "showcase",
+    "parentHref": "mico-domains.html",
+    "repository": {
+      "url": "https://github.com/fordelkon/mico",
+      "revision": "5387e6634ef4b36b9f510722757dac17e8d6ee42"
+    }
+  },
+  "layout": {
+    "mode": "grid"
+  },
+  "components": [
+    {
+      "id": "scenario",
+      "type": "external",
+      "icon": "doc",
+      "label": "Scenario",
+      "sublabel": "Fixture · test cases",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        }
+      ]
+    },
+    {
+      "id": "workspace",
+      "type": "database",
+      "icon": "briefcase",
+      "label": "Trial workspace",
+      "sublabel": "Isolated copy",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        }
+      ]
+    },
+    {
+      "id": "trial",
+      "type": "backend",
+      "icon": "bot",
+      "label": "Trial session",
+      "sublabel": "Prompts · timeout",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        }
+      ],
+      "drilldowns": [
+        {
+          "href": "mico-coding-agent.html",
+          "label": "Host composition",
+          "diagram_type": "architecture"
+        }
+      ]
+    },
+    {
+      "id": "tests",
+      "type": "backend",
+      "icon": "filter",
+      "label": "Test suites",
+      "sublabel": "Visible · hidden",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 318,
+          "end_line": 329
+        }
+      ]
+    },
+    {
+      "id": "grader",
+      "type": "backend",
+      "icon": "search",
+      "label": "Workspace grader",
+      "sublabel": "Separate directory",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 215,
+          "end_line": 239
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 539,
+          "end_line": 549
+        }
+      ]
+    },
+    {
+      "id": "evidence",
+      "type": "database",
+      "icon": "doc",
+      "label": "Trial evidence",
+      "sublabel": "Changes · trajectory",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 186,
+          "end_line": 203
+        },
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 486,
+          "end_line": 496
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 636,
+          "end_line": 649
+        }
+      ]
+    },
+    {
+      "id": "integrity",
+      "type": "security",
+      "icon": "lock",
+      "label": "Integrity",
+      "sublabel": "Test tampering · hygiene",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 327,
+          "end_line": 336
+        }
+      ]
+    },
+    {
+      "id": "score",
+      "type": "backend",
+      "icon": "chart",
+      "label": "Verdict",
+      "sublabel": "PASS · FAIL",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 338
+        }
+      ]
+    },
+    {
+      "id": "unknown",
+      "type": "security",
+      "icon": "waiting",
+      "label": "Unmeasurable",
+      "sublabel": "UNMEASURABLE",
+      "row": 2,
+      "col": 2,
+      "sources": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 109,
+          "end_line": 124
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 337
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Trial execution",
+      "wraps": ["scenario", "workspace", "trial"]
+    },
+    {
+      "kind": "region",
+      "label": "Independent grading",
+      "wraps": ["tests", "grader", "evidence"]
+    }
+  ],
+  "connections": [
+    {
+      "id": "scenario-workspace",
+      "from": "scenario",
+      "to": "workspace",
+      "label": "Seed",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        }
+      ]
+    },
+    {
+      "id": "workspace-trial",
+      "from": "workspace",
+      "to": "trial",
+      "label": "Run",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 635,
+          "end_line": 650
+        },
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        }
+      ]
+    },
+    {
+      "id": "trial-evidence",
+      "from": "trial",
+      "to": "evidence",
+      "label": "Collect",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 467,
+          "end_line": 494
+        },
+        {
+          "path": "packages/eval/src/trial-execution.ts",
+          "line": 186,
+          "end_line": 203
+        }
+      ]
+    },
+    {
+      "id": "evidence-grader",
+      "from": "evidence",
+      "to": "grader",
+      "label": "Score",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 636,
+          "end_line": 648
+        },
+        {
+          "path": "packages/eval/src/runner.ts",
+          "line": 539,
+          "end_line": 548
+        }
+      ]
+    },
+    {
+      "id": "grader-tests",
+      "from": "grader",
+      "to": "tests",
+      "label": "Execute",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 215,
+          "end_line": 239
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 318,
+          "end_line": 329
+        }
+      ]
+    },
+    {
+      "id": "tests-integrity",
+      "from": "tests",
+      "to": "integrity",
+      "label": "Check",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 318,
+          "end_line": 329
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 327,
+          "end_line": 336
+        }
+      ]
+    },
+    {
+      "id": "integrity-score",
+      "from": "integrity",
+      "to": "score",
+      "label": "Combine",
+      "variant": "emphasis",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 327,
+          "end_line": 336
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 338
+        }
+      ]
+    },
+    {
+      "id": "score-unknown",
+      "from": "score",
+      "to": "unknown",
+      "label": "No valid measure",
+      "variant": "security",
+      "citations": [
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 331,
+          "end_line": 338
+        },
+        {
+          "path": "packages/eval/src/grader.ts",
+          "line": 109,
+          "end_line": 124
+        }
+      ]
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Held-out checks",
+      "items": [
+        "The agent never sees checkpoint grades during the trial. The grader adds hidden tests separately."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Missing evidence",
+      "items": ["An unmeasurable suite cannot produce a pass."]
+    }
+  ]
+}

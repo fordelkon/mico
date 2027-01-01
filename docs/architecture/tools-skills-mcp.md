@@ -4,6 +4,10 @@
 
 Use the [tool execution map](../diagrams/mico-tool-execution.html) to trace one call from proposal to settlement. The [desktop policy](../../src/main/ai/session/agent-policy.ts) determines what is available for an attempt. [Turn wiring](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts) combines the active tools, session state, hooks and workspace services. [ADR-006](../adr/006-side-effect-governance.md) explains who can authorize an action.
 
+**What does approval cover?** Trace the concrete operation. A [nested call](#runcode) uses the registry bound to its caller. An [MCP request](#mcp-catalog-and-revalidation) also checks access and catalog freshness at dispatch. For evidence of a side effect, follow the [start and settlement records](storage-and-durability.md) for that call.
+
+[![Which calls can actually start?](../diagrams/mico-tool-execution.svg)](../diagrams/mico-tool-execution.html)
+
 Jump to [Workspace Tools and Sandbox](#workspace-tools-and-sandbox) · [Skills Discovery, Lint, and Trust](#skills-discovery-lint-and-trust) · [MCP Catalog and Revalidation](#mcp-catalog-and-revalidation) · [Lethal Trifecta Guardrail](#lethal-trifecta-guardrail)
 
 ## Workspace Tools and Sandbox
@@ -136,6 +140,8 @@ OS sandboxes block `.git` writes by default. MXC also blocks reads unless a Git 
 | UTF-16 paging & literal find | `handle` + `offset`/`limit`/`find` | Surrogate-pair-safe (`splitsPair`) slicing up to `MAX_PAGE_CHARS = 4,096` chars/page, returning `{ offset, text, nextOffset }`. |
 
 ### RunCode
+
+[![Parent and child registries keep nested calls within the caller's permissions](../diagrams/mico-nested.svg)](../diagrams/mico-nested.html)
 
 [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) runs JavaScript or erasable TypeScript in a [warm QuickJS-WASM worker pool](../../packages/code-mode/src/sandbox/worker-pool.ts) backed by the [worker host](../../packages/code-mode/src/sandbox/worker-host.ts) and a [cached SDK catalog](../../packages/code-mode/src/sandbox/sdk-catalog-cache.ts). Each run allocates a fresh isolated QuickJS runtime and context while reusing the compiled WASM module across clean settlements and approval-pause replays. [Loadouts](../../packages/protocol/src/types/code-mode.ts) affect which tools the model sees. The built-in runner requires a workspace, the full profile and permission to register `RunCode`.
 
@@ -283,6 +289,8 @@ The [stat cache](../../packages/coding-agent/src/knowledge/skills/cache.ts) reus
 - [`SaveSkill`](../../packages/coding-agent/src/tools/knowledge/save-skill.ts) requires enabled suggestions and a [verified workspace change](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts). Knowledge safety, trust, lint errors and collisions are checked before approval. An approved proposal exclusively creates `.agents/skills/learned-<name>/SKILL.md` with `disable-model-invocation: true`.
 
 ## MCP Catalog and Revalidation
+
+[![Can an approved operation still be blocked?](../diagrams/mico-mcp.svg)](../diagrams/mico-mcp.html)
 
 [`McpServers`](../../src/main/ai/mcp/servers.ts) owns reviewed server settings. The [model-facing tools](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts) separate local catalog search from external calls. See [MCP setup](session-runtime.md#mcp).
 

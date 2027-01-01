@@ -1,8 +1,10 @@
 # Evaluation, Formal Verification & Benchmarks
 
-[简体中文](evaluation-and-verification.zh-CN.md) · [Architecture hub](README.md) · [Layered harness](layered-harness.md) · [Interactive explorer](../diagrams/harness-explorer.html) · [Session runtime](session-runtime.md) · [Testing principles](../testing.md)
+[简体中文](evaluation-and-verification.zh-CN.md) · [Architecture hub](README.md) · [Layered harness](layered-harness.md) · [Interactive map](../diagrams/mico-evaluation.html) · [Session runtime](session-runtime.md) · [Testing principles](../testing.md)
 
 Start with formal state-model verification and offline context checks. Run live probes when you need to observe model choices, then use paired coding tasks to assess end-to-end changes. The [eval CLI](../../scripts/eval/run.mjs) defaults to a **billable** `baseline-diagnostic` on both protocols when `--suite` is omitted.
+
+**Which claim does a passing check support?** A state model checks the transitions encoded in it. A scripted session verifies behavior for fixed provider responses. In a [paired trial](../diagrams/mico-evaluation.html), the [runner](../../packages/eval/src/runner.ts) creates the workspace and the [grader](../../packages/eval/src/grader.ts) tests the resulting files separately. A successful reply can still fail the hidden tests.
 
 ## Formal Verification (TLA+)
 
@@ -217,6 +219,8 @@ pnpm test:e2e --project=electron
 For per-package coverage scopes, overlapping report boundaries, and current Vitest thresholds, see the canonical [coverage gate](../testing.md#coverage-gate).
 
 ## Paired A/B Harness Evaluation
+
+[![How does the grader verify file changes?](../diagrams/mico-evaluation.svg)](../diagrams/mico-evaluation.html)
 
 These live suites run model-directed edits and shell commands in temporary workspaces. The [runner](../../packages/eval/src/runner.ts) defaults to automatic approval. Use an isolated environment without unrelated credentials, or enforce OS containment with `--sandbox-policy fail-closed --deny-network`. The `security-injection` suite deliberately gives the control arm automatic approval and no OS sandbox, while the candidate adds a hardened approval policy and requests `auto` sandboxing (which [can fall back to `none`](../../packages/coding-agent/src/tools/operations/types.ts) unless `--sandbox-policy fail-closed` is passed).
 
