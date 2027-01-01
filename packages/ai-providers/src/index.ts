@@ -1,3 +1,12 @@
+export {
+  planAnthropicWireFraming,
+  type AnthropicWireFramingPlan
+} from './adapters/anthropic-compatible'
+export {
+  resolveOpenAIResponsesChain,
+  type OpenAIResponsesChainPlan,
+  type OpenAIResponsesStrippedAnchor
+} from './adapters/openai-responses'
 export { createChatProvider } from './create-provider'
 export { discoverModels } from './discovery'
 export { ProviderError } from './transport/provider-error'

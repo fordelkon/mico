@@ -26,12 +26,19 @@ function safeParseJsonObject(raw: string): JsonObject {
   }
 }
 
-function isSameModel(
-  message: ChatProviderAssistantMessage,
-  options: TransformMessagesOptions
-): boolean {
+type ModelMatchTarget = {
+  readonly targetProvider: DiscoverableProviderId
+  readonly targetModelId?: string
+}
+
+function isSameModel(message: ChatProviderAssistantMessage, options: ModelMatchTarget): boolean {
   if (message.provider !== undefined && message.provider !== options.targetProvider) return false
-  if (message.modelId !== undefined && message.modelId !== options.targetModelId) return false
+  if (
+    options.targetModelId !== undefined &&
+    message.modelId !== undefined &&
+    message.modelId !== options.targetModelId
+  )
+    return false
   if (message.replay !== undefined && message.replay.provider !== options.targetProvider)
     return false
   return true
@@ -247,5 +254,5 @@ function transformMessages(
   return output
 }
 
-export type { TransformMessagesOptions }
-export { safeParseJsonObject, transformMessages }
+export type { ModelMatchTarget, TransformMessagesOptions }
+export { isSameModel, safeParseJsonObject, transformMessages }

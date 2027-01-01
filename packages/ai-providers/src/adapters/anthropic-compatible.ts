@@ -223,21 +223,51 @@ function toNonToolMessage(
     : null
 }
 
-function toMessages(messages: readonly ChatProviderMessage[]): AnthropicMessage[] {
-  const result: AnthropicMessage[] = []
+interface AnthropicWireTurn {
+  readonly message: AnthropicMessage
+  readonly sourceIndices: number[]
+  readonly blockSourceIndices: number[]
+}
+
+interface AnthropicWireFramingPlan {
+  readonly hasSystem: boolean
+  readonly hasTools: boolean
+  readonly cacheBreakpointSourceIndices?: readonly number[]
+  readonly mergedUserSourceRuns: ReadonlyArray<readonly number[]>
+}
+
+function extractAnthropicSystemText(messages: readonly ChatProviderMessage[]): string {
+  return messages
+    .filter((message) => message.role === 'system')
+    .flatMap((message) =>
+      message.parts.filter((part) => part.type === 'text').map((part) => part.text)
+    )
+    .join('\n')
+}
+
+function buildAnthropicWireTurns(messages: readonly ChatProviderMessage[]): AnthropicWireTurn[] {
+  const result: AnthropicWireTurn[] = []
   // Merge consecutive user-role Anthropic messages (including tool_result turns
   // followed by steering/reminder user text) so strict Bedrock/Vertex gateways
   // never reject adjacent user turns and rolling cache breakpoints anchor distinct turns.
-  const pushMessage = (next: AnthropicMessage): void => {
+  const pushTurn = (next: AnthropicMessage, sourceIndex: number): void => {
+    const blockIndices = next.content.map(() => sourceIndex)
     const previous = result.at(-1)
-    if (next.role === 'user' && previous?.role === 'user') {
-      previous.content.push(...next.content)
+    if (next.role === 'user' && previous?.message.role === 'user') {
+      previous.message.content.push(...next.content)
+      previous.sourceIndices.push(sourceIndex)
+      previous.blockSourceIndices.push(...blockIndices)
       return
     }
-    result.push(next)
+    result.push({
+      message: next,
+      sourceIndices: [sourceIndex],
+      blockSourceIndices: blockIndices
+    })
   }
 
-  for (const message of messages) {
+  for (let index = 0; index < messages.length; index += 1) {
+    const message = messages[index]
     if (message.role === 'system') continue
     if (message.role === 'tool') {
       const content: AnthropicContentBlock[] = []
@@ -251,13 +281,17 @@ function toMessages(messages: readonly ChatProviderMessage[]): AnthropicMessage[
           })
         }
       }
-      if (content.length > 0) pushMessage({ role: 'user', content })
+      if (content.length > 0) pushTurn({ role: 'user', content }, index)
       continue
     }
     const converted = toNonToolMessage(message)
-    if (converted) pushMessage(converted)
+    if (converted) pushTurn(converted, index)
   }
   return result
+}
+
+function toMessages(messages: readonly ChatProviderMessage[]): AnthropicMessage[] {
+  return buildAnthropicWireTurns(messages).map((turn) => turn.message)
 }
 
 function applyCacheControlToTools(
@@ -277,10 +311,7 @@ function findLastCacheableBlockIndex(content: readonly AnthropicContentBlock[]):
   return -1
 }
 
-function applyCacheControlToMessages(
-  messages: readonly AnthropicMessage[],
-  cacheControl: AnthropicCacheControl
-): AnthropicMessage[] {
+function selectCacheControlTargets(messages: readonly AnthropicMessage[]): Map<number, number> {
   // Mark up to two eligible user turns (latest and previous) so total request
   // breakpoints stay <= 4 (tools[last] + system + <= 2 user messages) while
   // pinning the previous step's prefix explicitly across multi-tool batches.
@@ -295,6 +326,14 @@ function applyCacheControlToMessages(
     const blockIndex = findLastCacheableBlockIndex(message.content)
     if (blockIndex !== -1) targetBlocksByMessageIndex.set(index, blockIndex)
   }
+  return targetBlocksByMessageIndex
+}
+
+function applyCacheControlToMessages(
+  messages: readonly AnthropicMessage[],
+  cacheControl: AnthropicCacheControl
+): AnthropicMessage[] {
+  const targetBlocksByMessageIndex = selectCacheControlTargets(messages)
   if (targetBlocksByMessageIndex.size === 0) return [...messages]
 
   return messages.map((message, messageIndex) => {
@@ -310,6 +349,46 @@ function applyCacheControlToMessages(
       })
     }
   })
+}
+
+/**
+ * Plans the exact Anthropic Messages wire framing — system/tool presence, merged
+ * user/tool source runs, and cache-control breakpoint source message indices — using
+ * the same turn-grouping and cacheability logic as the live wire serializer.
+ */
+function planAnthropicWireFraming(
+  messages: readonly ChatProviderMessage[],
+  tools: readonly ChatProviderTool[] | undefined,
+  cacheRetention: CacheRetention | undefined
+): AnthropicWireFramingPlan {
+  const hasSystem = extractAnthropicSystemText(messages).length > 0
+  const hasTools = Boolean(tools?.length)
+  const wireTurns = buildAnthropicWireTurns(messages)
+  const mergedUserSourceRuns = wireTurns
+    .filter((turn) => turn.message.role === 'user' && turn.sourceIndices.length >= 2)
+    .map((turn) => turn.sourceIndices)
+
+  if (cacheRetention === undefined || cacheRetention === 'none') {
+    return { hasSystem, hasTools, mergedUserSourceRuns }
+  }
+
+  const targets = selectCacheControlTargets(wireTurns.map((turn) => turn.message))
+  const cacheBreakpointSourceIndices: number[] = []
+  for (let turnIndex = 0; turnIndex < wireTurns.length; turnIndex += 1) {
+    const blockIndex = targets.get(turnIndex)
+    if (blockIndex === undefined) continue
+    const turn = wireTurns[turnIndex]
+    const sourceIndex =
+      turn.blockSourceIndices[blockIndex] ?? turn.sourceIndices[turn.sourceIndices.length - 1]
+    if (sourceIndex !== undefined) cacheBreakpointSourceIndices.push(sourceIndex)
+  }
+
+  return {
+    hasSystem,
+    hasTools,
+    cacheBreakpointSourceIndices,
+    mergedUserSourceRuns
+  }
 }
 
 function mapStopReason(stopReason: string | undefined): ProviderFinishReason {
@@ -382,12 +461,7 @@ function createAnthropicCompatibleProvider(
       const hasExplicitMaxTokens =
         inputMaxTokens !== undefined || configuration.maxTokens !== undefined
       const effectiveMaxTokens = inputMaxTokens ?? configuredMaxTokens
-      const system = messages
-        .filter((message) => message.role === 'system')
-        .flatMap((message) =>
-          message.parts.filter((part) => part.type === 'text').map((part) => part.text)
-        )
-        .join('\n')
+      const system = extractAnthropicSystemText(messages)
       const requestMessages = toMessages(messages)
       const baseTools: AnthropicTool[] | undefined = tools?.length
         ? tools.map((tool: ChatProviderTool) => ({
@@ -733,4 +807,5 @@ function createAnthropicCompatibleProvider(
   }
 }
 
-export { createAnthropicCompatibleProvider }
+export { createAnthropicCompatibleProvider, planAnthropicWireFraming }
+export type { AnthropicWireFramingPlan }

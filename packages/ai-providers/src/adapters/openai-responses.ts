@@ -14,6 +14,7 @@ import type {
 } from '../provider/contracts'
 import { providerFinish } from '../provider/contracts'
 import { clampPromptCacheKey } from '../replay/identifiers'
+import { isSameModel } from '../replay/transform-messages'
 import { parseEvent } from '../streaming/event-parse'
 import { createReasoningChunkEmitter, type ReasoningChunkEmitter } from '../streaming/parts'
 import { parseSse } from '../streaming/sse'
@@ -227,15 +228,91 @@ function toOpenAIInput(
   return input
 }
 
-function getPreviousResponse(
-  messages: readonly ChatProviderMessage[]
-): { historyStart: number; responseId: string } | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (message?.role === 'assistant' && message.replay?.provider === 'openai-responses')
-      return { historyStart: index + 1, responseId: message.replay.responseId }
+interface OpenAIResponsesStrippedAnchor {
+  readonly index: number
+  readonly responseId: string
+  readonly provider?: string
+  readonly modelId?: string
+}
+
+interface OpenAIResponsesChainPlan {
+  readonly previousResponseId: string | null
+  readonly anchorIndex?: number
+  readonly deltaStartIndex?: number
+  readonly strippedAnchors: readonly OpenAIResponsesStrippedAnchor[]
+}
+
+function getOpenAIResponsesAnchorId(message: ChatProviderMessage | undefined): string | undefined {
+  if (
+    message?.role === 'assistant' &&
+    message.replay?.provider === 'openai-responses' &&
+    message.replay.responseId
+  ) {
+    return message.replay.responseId
   }
   return undefined
+}
+
+function createStrippedAnchor(
+  index: number,
+  responseId: string,
+  provider: string | undefined,
+  modelId: string | undefined
+): OpenAIResponsesStrippedAnchor {
+  if (provider !== undefined && modelId !== undefined) {
+    return { index, responseId, provider, modelId }
+  }
+  if (provider !== undefined) return { index, responseId, provider }
+  if (modelId !== undefined) return { index, responseId, modelId }
+  return { index, responseId }
+}
+
+/**
+ * Resolves the effective OpenAI Responses `previous_response_id` continuation chain using
+ * the exact `isSameModel` compatibility predicate enforced by `transformMessages`.
+ * Incompatible anchors from other providers/models are recorded in `strippedAnchors` while
+ * scanning continues backward to find the latest compatible anchor.
+ */
+function resolveOpenAIResponsesChain(
+  messages: readonly ChatProviderMessage[],
+  targetModelId?: string
+): OpenAIResponsesChainPlan {
+  const strippedAnchors: OpenAIResponsesStrippedAnchor[] = []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    const responseId = getOpenAIResponsesAnchorId(message)
+    if (responseId === undefined || message?.role !== 'assistant') continue
+    if (!isSameModel(message, { targetProvider: 'openai-responses', targetModelId })) {
+      strippedAnchors.push(
+        createStrippedAnchor(index, responseId, message.provider, message.modelId)
+      )
+      continue
+    }
+    return {
+      previousResponseId: responseId,
+      anchorIndex: index,
+      deltaStartIndex: index + 1,
+      strippedAnchors
+    }
+  }
+  return {
+    previousResponseId: null,
+    strippedAnchors
+  }
+}
+
+function getPreviousResponse(
+  messages: readonly ChatProviderMessage[],
+  targetModelId?: string
+): { historyStart: number; responseId: string } | undefined {
+  const plan = resolveOpenAIResponsesChain(messages, targetModelId)
+  if (plan.previousResponseId === null || plan.deltaStartIndex === undefined) {
+    return undefined
+  }
+  return {
+    historyStart: plan.deltaStartIndex,
+    responseId: plan.previousResponseId
+  }
 }
 
 function toTools(tools: readonly ChatProviderTool[]) {
@@ -280,7 +357,7 @@ function createOpenAIResponsesProvider(
       signal = new AbortController().signal,
       onPerformanceMetrics
     }) => {
-      const previousResponse = getPreviousResponse(messages)
+      const previousResponse = getPreviousResponse(messages, configuration.modelId)
       // Responses does not inherit instructions through previous_response_id.
       // Read the current system text before trimming provider-owned history.
       const instructions = messages
@@ -537,4 +614,5 @@ function toUsage(
   return Object.keys(result).length > 0 ? result : undefined
 }
 
-export { createOpenAIResponsesProvider }
+export { createOpenAIResponsesProvider, resolveOpenAIResponsesChain }
+export type { OpenAIResponsesChainPlan, OpenAIResponsesStrippedAnchor }
