@@ -3,41 +3,23 @@ import type { TurnStreamChunk } from '@mico/protocol'
 
 /** Projects protocol-neutral Layer 1 `AgentEvent` updates into UI wire `TurnStreamChunk` frames. */
 function projectAgentEventToTurnChunk(event: AgentEvent): TurnStreamChunk | null {
+  const metadata =
+    'providerMetadata' in event && event.providerMetadata !== undefined
+      ? { providerMetadata: event.providerMetadata }
+      : undefined
   switch (event.type) {
     case 'text_start':
-      return event.providerMetadata !== undefined
-        ? { type: 'text-start', id: event.id, providerMetadata: event.providerMetadata }
-        : { type: 'text-start', id: event.id }
+      return { type: 'text-start', id: event.id, ...metadata }
     case 'text_delta':
-      return event.providerMetadata !== undefined
-        ? {
-            type: 'text-delta',
-            id: event.id,
-            delta: event.delta,
-            providerMetadata: event.providerMetadata
-          }
-        : { type: 'text-delta', id: event.id, delta: event.delta }
+      return { type: 'text-delta', id: event.id, delta: event.delta, ...metadata }
     case 'text_end':
-      return event.providerMetadata !== undefined
-        ? { type: 'text-end', id: event.id, providerMetadata: event.providerMetadata }
-        : { type: 'text-end', id: event.id }
+      return { type: 'text-end', id: event.id, ...metadata }
     case 'thinking_start':
-      return event.providerMetadata !== undefined
-        ? { type: 'reasoning-start', id: event.id, providerMetadata: event.providerMetadata }
-        : { type: 'reasoning-start', id: event.id }
+      return { type: 'reasoning-start', id: event.id, ...metadata }
     case 'thinking_delta':
-      return event.providerMetadata !== undefined
-        ? {
-            type: 'reasoning-delta',
-            id: event.id,
-            delta: event.delta,
-            providerMetadata: event.providerMetadata
-          }
-        : { type: 'reasoning-delta', id: event.id, delta: event.delta }
+      return { type: 'reasoning-delta', id: event.id, delta: event.delta, ...metadata }
     case 'thinking_end':
-      return event.providerMetadata !== undefined
-        ? { type: 'reasoning-end', id: event.id, providerMetadata: event.providerMetadata }
-        : { type: 'reasoning-end', id: event.id }
+      return { type: 'reasoning-end', id: event.id, ...metadata }
     case 'tool_input_start':
       return {
         type: 'tool-input-start',

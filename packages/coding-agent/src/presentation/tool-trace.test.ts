@@ -1,11 +1,7 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 
-import {
-  parseToolTracePayload,
-  toStoredToolTrace,
-  toToolTracePart
-} from './tool-trace-presentation'
+import { parseToolTracePayload, toStoredToolTrace, toToolTracePart } from './tool-trace'
 
 describe('persisted tool previews', () => {
   it('user revisits a wait when live updates fill the preview, then each message keeps its sender', () => {

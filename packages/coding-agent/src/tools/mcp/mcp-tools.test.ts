@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
-import {
-  parseToolTracePayload,
-  toStoredToolTrace
-} from '../../presentation/tool-trace-presentation'
+import { parseToolTracePayload, toStoredToolTrace } from '../../presentation/tool-trace'
 import { McpCallResultSchema, McpSearchResultsSchema } from '@mico/protocol/schemas'
 import { SessionApprovalRules } from '../../governance/authorization/grants/session-rules'
 import type {

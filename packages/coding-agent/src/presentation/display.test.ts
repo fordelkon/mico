@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { TurnDisplayAssembler } from './display'
+import { restoreInterruptedReply, TurnDisplayAssembler } from './display'
+import { toStoredToolTrace } from './tool-trace'
 
 const trace = (output: string) => ({
   toolCallId: 'same',
@@ -63,6 +64,32 @@ describe('TurnDisplayAssembler', () => {
       { output: 'first' },
       { output: 'second' }
     ])
+  })
+  it('user restores an interrupted reply when parallel calls settle in reverse, then both displays keep call order', () => {
+    const assembler = new TurnDisplayAssembler(1000)
+    const first = { ...trace('first'), toolCallId: 'a' }
+    const second = { ...trace('second'), toolCallId: 'b' }
+    for (const { toolCallId, toolName, input } of [first, second]) {
+      assembler.observeChunk({ type: 'tool-input-available', toolCallId, toolName, input })
+    }
+    assembler.recordTrace(second)
+    assembler.recordTrace(first)
+    const stopped = assembler.buildMessage('stopped')
+    expect(stopped?.parts).toMatchObject([{ output: 'first' }, { output: 'second' }])
+    const restored = restoreInterruptedReply([
+      {
+        role: 'assistant',
+        parts: [first, second].map(({ toolCallId, toolName }) => ({
+          type: 'tool-call' as const,
+          toolCallId,
+          toolName,
+          argumentsJson: '{}'
+        }))
+      },
+      toStoredToolTrace(second),
+      toStoredToolTrace(first)
+    ])
+    expect(restored).toEqual(stopped)
   })
   it('user receives invalid arguments when a tool call finishes, then its failure appears in the saved transcript', () => {
     const assembler = new TurnDisplayAssembler(1000)

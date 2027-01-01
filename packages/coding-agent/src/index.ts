@@ -129,7 +129,7 @@ export {
   type StoredToolTrace,
   toStoredToolTrace,
   toToolTracePart
-} from './presentation/tool-trace-presentation'
+} from './presentation/tool-trace'
 export {
   type AgentSessionApprovalPolicy,
   type AgentSessionAutoCompactionOptions,

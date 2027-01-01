@@ -385,31 +385,17 @@ function toolTraceSummary(
   }
 }
 function toToolTracePart(trace: StoredToolTrace): ChatToolTracePart {
-  if (trace.status === 'failed') {
-    return {
-      type: 'tool-trace',
-      toolCallId: trace.toolCallId,
-      toolName: trace.toolName,
-      input: trace.input,
-      presentation: trace.presentation,
-      state: 'output-error',
-      errorText: trace.summary
-    }
-  }
   return {
     type: 'tool-trace',
     toolCallId: trace.toolCallId,
     toolName: trace.toolName,
     input: trace.input,
     presentation: trace.presentation,
-    state: 'output-available',
-    output: trace.summary
+    ...(trace.status === 'failed'
+      ? { state: 'output-error', errorText: trace.summary }
+      : { state: 'output-available', output: trace.summary })
   }
 }
-/** The persisted-display form of a finished tool execution, identical to replayed traces. */
-function toDisplayToolTrace(trace: ToolExecutionTrace): ChatToolTracePart {
-  return toToolTracePart(toStoredToolTrace(trace))
-}
 
-export { toDisplayToolTrace, toStoredToolTrace, toToolTracePart, parseToolTracePayload }
+export { toStoredToolTrace, toToolTracePart, parseToolTracePayload }
 export type { StoredToolTrace }
