@@ -1,5 +1,5 @@
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
-import { summarizeAbandonedBranch, type AbandonedBranchSummary } from './branch-summary'
+import { summarizeAbandonedBranch } from './branch-summary'
 import type { ChatMessage } from '@mico/protocol'
 import { toProviderCheckpointContext } from '../context/assembly/provider-messages'
 import {
@@ -462,8 +462,9 @@ class SessionTree {
     return tree
   }
 
-  [ROLLBACK_ENTRY](entryId: string, previousLeafId: string | null): void {
-    if (!this.entriesById.has(entryId)) return
+  [ROLLBACK_ENTRY](entryId: string): void {
+    const failed = this.entriesById.get(entryId)
+    if (!failed) return
 
     const removedIds = new Set<string>([entryId])
     for (const candidate of this.orderedEntries) {
@@ -505,8 +506,7 @@ class SessionTree {
     this.orderedEntries.length = writeIndex
 
     if (this.currentLeafId !== null && removedIds.has(this.currentLeafId)) {
-      this.currentLeafId =
-        previousLeafId !== null && this.entriesById.has(previousLeafId) ? previousLeafId : null
+      this.currentLeafId = failed.parentId
     }
   }
 
@@ -527,10 +527,5 @@ class SessionTree {
   }
 }
 
-export type {
-  AbandonedBranchCollection,
-  AbandonedBranchSummary,
-  BranchOptions,
-  SessionReplayBinding
-}
-export { ROLLBACK_ENTRY, SessionTree, summarizeAbandonedBranch }
+export type { BranchOptions }
+export { ROLLBACK_ENTRY, SessionTree }

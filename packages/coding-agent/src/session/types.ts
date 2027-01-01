@@ -243,18 +243,7 @@ export type {
   MessageTreeEntry,
   MetadataTreeEntry,
   SessionTreeEntry,
-  SessionTreeEntryBase,
   SessionTreeHeader,
   SessionTreeOptions
 }
-export {
-  BranchSummaryTreeEntrySchema,
-  ChatProviderMessageSchema,
-  CompactionTreeEntrySchema,
-  ContextEditTreeEntrySchema,
-  LabelTreeEntrySchema,
-  MessageTreeEntrySchema,
-  MetadataTreeEntrySchema,
-  SessionTreeEntrySchema,
-  SessionTreeHeaderSchema
-}
+export { SessionTreeEntrySchema, SessionTreeHeaderSchema }

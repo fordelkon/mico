@@ -496,10 +496,6 @@ class InMemorySessionStore implements SessionStore {
       .map((session) => cloneSummary(session.summary))
   }
 
-  branch(sessionId: string, entryId: string | null, options?: BranchOptions): void {
-    this.branchSession(sessionId, entryId, options)
-  }
-
   branchSession(sessionId: string, entryId: string | null, options?: BranchOptions): void {
     const session = this.requireSession(sessionId)
     if (session.activeRunId !== null) {
@@ -510,11 +506,8 @@ class InMemorySessionStore implements SessionStore {
     }
     session.observationStore.clear()
     if (session.jsonlStore) {
-      if (options?.lesson?.trim() || options?.summarizeAbandonedBranch) {
-        this.trackWrite(session, session.jsonlStore.branchWithSummary(entryId, options))
-      } else {
-        session.jsonlStore.branch(entryId)
-      }
+      const write = session.jsonlStore.branch(entryId, options)
+      if (write) this.trackWrite(session, write)
     } else {
       session.tree.branch(entryId, options)
     }
@@ -560,7 +553,7 @@ class InMemorySessionStore implements SessionStore {
     const timestamp = this.now()
 
     if (session.jsonlStore) {
-      session.jsonlStore.branch(null)
+      session.tree.branch(null)
     } else {
       session.tree = new SessionTree({
         id: nextId,
@@ -1498,11 +1491,7 @@ class InMemorySessionStore implements SessionStore {
     displayAssistant?: ChatMessage
   ): void {
     if (session.tree.leafId !== turn.baseLeafId) {
-      if (session.jsonlStore) {
-        session.jsonlStore.branch(turn.baseLeafId)
-      } else {
-        session.tree.branch(turn.baseLeafId)
-      }
+      session.tree.branch(turn.baseLeafId)
     }
 
     this.appendTreeMessage(session, toProviderReplayContext(turn.userMessage), {
@@ -1763,10 +1752,4 @@ class InMemorySessionStore implements SessionStore {
   }
 }
 
-export type {
-  CompactionNoticeRecord,
-  CreateSessionInput,
-  InMemorySessionStoreOptions,
-  StoredAuthorizationAuditEntry
-}
-export { InMemoryObservationBackingStore, InMemorySessionStore }
+export { InMemorySessionStore }

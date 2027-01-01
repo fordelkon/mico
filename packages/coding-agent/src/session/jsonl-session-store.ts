@@ -3,13 +3,7 @@ import { dirname } from 'node:path'
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import type { ChatMessage } from '@mico/protocol'
-import {
-  type AbandonedBranchCollection,
-  type BranchOptions,
-  ROLLBACK_ENTRY,
-  SessionTree,
-  summarizeAbandonedBranch
-} from './session-tree'
+import { type BranchOptions, ROLLBACK_ENTRY, SessionTree } from './session-tree'
 import type {
   BranchSummaryTreeEntry,
   CompactionTreeEntry,
@@ -90,89 +84,43 @@ class JsonlSessionStore {
     message: ChatProviderMessage,
     extra?: { displayMessage?: ChatMessage; requestId?: string }
   ): Promise<MessageTreeEntry> {
-    const previousLeafId = this._tree.leafId
-    const entry = this._tree.appendMessage(message, extra)
-    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, true))
+    return this.enqueueEntry(this._tree.appendMessage(message, extra))
   }
 
   async appendCompaction(
     input: Omit<CompactionTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'>
   ): Promise<CompactionTreeEntry> {
-    const previousLeafId = this._tree.leafId
-    const entry = this._tree.appendCompaction(input)
-    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
+    return this.enqueueEntry(this._tree.appendCompaction(input))
   }
 
   async appendBranchSummary(
     input: Omit<BranchSummaryTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'>
   ): Promise<BranchSummaryTreeEntry> {
-    const previousLeafId = this._tree.leafId
-    const entry = this._tree.appendBranchSummary(input)
-    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
+    return this.enqueueEntry(this._tree.appendBranchSummary(input))
   }
 
   async appendContextEdit(
     targetId: string,
     replacement: ChatProviderMessage | null
   ): Promise<ContextEditTreeEntry> {
-    const previousLeafId = this._tree.leafId
-    const entry = this._tree.appendContextEdit(targetId, replacement)
-    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
+    return this.enqueueEntry(this._tree.appendContextEdit(targetId, replacement))
   }
 
   async appendLabel(targetId: string, label: string): Promise<LabelTreeEntry> {
-    const previousLeafId = this._tree.leafId
-    const entry = this._tree.appendLabel(targetId, label)
-    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
+    return this.enqueueEntry(this._tree.appendLabel(targetId, label))
   }
 
   async appendMetadata(key: string, value: JsonValue): Promise<MetadataTreeEntry> {
-    const previousLeafId = this._tree.leafId
-    const entry = this._tree.appendMetadata(key, value)
-    return this.enqueue(() => this.persistAppendedEntry(previousLeafId, entry, false))
+    return this.enqueueEntry(this._tree.appendMetadata(key, value))
   }
 
-  branch(entryId: string | null): void {
-    this._tree.branch(entryId)
-  }
-
-  collectAbandonedBranch(targetEntryId: string | null): AbandonedBranchCollection {
-    return this._tree.collectAbandonedBranch(this._tree.leafId, targetEntryId)
-  }
-
-  /**
-   * Switches the active leaf to `entryId` synchronously and, when `lesson` or
-   * `summarizeAbandonedBranch` is requested, appends and persists a `branch_summary`
-   * entry capturing dead-end observations from the abandoned LCA subtree.
-   */
-  branchWithSummary(
+  /** Switch the leaf synchronously. Only a new summary requires a queued write. */
+  branch(
     entryId: string | null,
     options?: BranchOptions
-  ): Promise<BranchSummaryTreeEntry | undefined> {
-    if (entryId !== null && this._tree.getEntry(entryId) === undefined) {
-      throw new Error(`Session tree entry does not exist: ${entryId}`)
-    }
-    const previousLeafId = this._tree.leafId
-    const wantsSummary = Boolean(options?.lesson?.trim() || options?.summarizeAbandonedBranch)
-    const abandoned = wantsSummary
-      ? this._tree.collectAbandonedBranch(previousLeafId, entryId)
-      : undefined
-    this._tree.branch(entryId)
-
-    if (!wantsSummary || !abandoned) return Promise.resolve(undefined)
-    const built = summarizeAbandonedBranch(abandoned.entries, {
-      lesson: options?.lesson,
-      includeDetails: options?.summarizeAbandonedBranch === true
-    })
-    if (!built) return Promise.resolve(undefined)
-
-    const summaryInput: Omit<BranchSummaryTreeEntry, 'type' | 'id' | 'parentId' | 'timestamp'> = {
-      fromId: previousLeafId ?? entryId ?? 'root',
-      summary: built.summary
-    }
-    if (built.readFiles.length > 0) summaryInput.readFiles = built.readFiles
-    if (built.modifiedFiles.length > 0) summaryInput.modifiedFiles = built.modifiedFiles
-    return this.appendBranchSummary(summaryInput)
+  ): Promise<BranchSummaryTreeEntry> | undefined {
+    const summary = this._tree.branch(entryId, options)
+    return summary && this.enqueueEntry(summary)
   }
 
   buildReplayMessages(leafId?: string | null): ChatProviderMessage[] {
@@ -205,17 +153,17 @@ class JsonlSessionStore {
     this.needsLeadingNewline = false
   }
 
-  private async persistAppendedEntry<T extends SessionTreeEntry>(
-    previousLeafId: string | null,
-    entry: T,
-    createFileIfUnpersisted: boolean
-  ): Promise<T> {
+  private enqueueEntry<T extends SessionTreeEntry>(entry: T): Promise<T> {
+    return this.enqueue(() => this.persistAppendedEntry(entry))
+  }
+
+  private async persistAppendedEntry<T extends SessionTreeEntry>(entry: T): Promise<T> {
     if (this._tree.getEntry(entry.id) === undefined) {
       throw new Error(`Session entry was rolled back before persistence: ${entry.id}`)
     }
     try {
       if (!this.persisted) {
-        if (!createFileIfUnpersisted) {
+        if (entry.type !== 'message') {
           this.deferredEntries.push(entry)
           return entry
         }
@@ -227,11 +175,10 @@ class JsonlSessionStore {
       this.needsLeadingNewline = false
       return entry
     } catch (error) {
-      this._tree[ROLLBACK_ENTRY](entry.id, previousLeafId)
+      this._tree[ROLLBACK_ENTRY](entry.id)
       throw error
     }
   }
 }
 
-export type { JsonlSessionStoreOptions }
 export { JsonlSessionStore }

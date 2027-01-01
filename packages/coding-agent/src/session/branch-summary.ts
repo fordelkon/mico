@@ -137,4 +137,3 @@ function summarizeAbandonedBranch(
 }
 
 export { summarizeAbandonedBranch }
-export type { AbandonedBranchSummary }

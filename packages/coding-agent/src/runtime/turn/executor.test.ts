@@ -10,7 +10,7 @@ import { createReasoningSandwichExtension } from '../../extensions/builtin/reaso
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
 import { defineAgentTool, registerTool } from '../../tools/core/contract'
-import { InMemorySessionStore } from '../../session'
+import { InMemorySessionStore } from '../../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { CodingAgent } from '../coding-agent'
 import { SessionRuntime } from '../session/runtime'

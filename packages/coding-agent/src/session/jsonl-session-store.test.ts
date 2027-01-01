@@ -92,7 +92,7 @@ describe('JsonlSessionStore', () => {
     })
     const m4 = await store.appendMessage(assistantMsg('reply 2'))
 
-    store.branch(m2.id)
+    await store.branch(m2.id)
     await store.appendBranchSummary({
       fromId: m4.id,
       summary: 'Explored branch A first'
@@ -200,7 +200,7 @@ describe('JsonlSessionStore', () => {
 
     const root = await store.appendMessage(userMsg('root'))
     const p1 = store.appendMessage(assistantMsg('branch A'))
-    store.branch(root.id)
+    expect(store.branch(root.id)).toBeUndefined()
     const p2 = store.appendMessage(assistantMsg('branch B'))
 
     const [branchA, branchB] = await Promise.all([p1, p2])
@@ -245,14 +245,14 @@ describe('JsonlSessionStore', () => {
 
     const root = await store.appendMessage(userMsg('root'))
     const branchA = await store.appendMessage(assistantMsg('branch A'))
-    store.branch(root.id)
+    await store.branch(root.id)
     const branchB = await store.appendMessage(assistantMsg('branch B'))
     expect(store.tree.leafId).toBe(branchB.id)
 
     await chmod(filePath, 0o444)
     try {
       const failedAppend = store.appendMessage(userMsg('should fail on branch B'))
-      store.branch(branchA.id)
+      expect(store.branch(branchA.id)).toBeUndefined()
 
       await expect(failedAppend).rejects.toMatchObject({
         code: expect.stringMatching(/^(EACCES|EPERM)$/),
@@ -278,6 +278,32 @@ describe('JsonlSessionStore', () => {
     ])
   })
 
+  it('user switches branches when a summary write fails, then the next message continues from the chosen target', async () => {
+    const filePath = join(await createTempDir(), 'branch-rollback.jsonl')
+    const store = await JsonlSessionStore.open(filePath)
+    const anchor = await store.appendMessage(userMsg('root'))
+    const abandoned = await store.appendMessage(assistantMsg('dead end'))
+
+    await chmod(filePath, 0o444)
+    try {
+      await expect(
+        store.branch(anchor.id, { lesson: 'Try another approach.' })
+      ).rejects.toMatchObject({
+        code: expect.stringMatching(/^(EACCES|EPERM)$/),
+        path: filePath
+      })
+    } finally {
+      await chmod(filePath, 0o644)
+    }
+
+    expect(store.tree.leafId).toBe(anchor.id)
+    expect(store.tree.getChildren(anchor.id)).toEqual([abandoned])
+    const next = await store.appendMessage(assistantMsg('new approach'))
+    expect(next.parentId).toBe(anchor.id)
+    const reloaded = await JsonlSessionStore.open(filePath)
+    expect(reloaded.buildReplayMessages()).toEqual([userMsg('root'), assistantMsg('new approach')])
+  })
+
   it('user switches branches with summary options on a JSONL store when abandoning a dead end, then branch summary persists across reload', async () => {
     const dir = await createTempDir()
     const filePath = join(dir, 'branch-lesson.jsonl')
@@ -298,7 +324,7 @@ describe('JsonlSessionStore', () => {
       ]
     })
 
-    const summaryEntry = await store.branchWithSummary(anchor.id, {
+    const summaryEntry = await store.branch(anchor.id, {
       lesson: 'Polling loop starved event loop.',
       summarizeAbandonedBranch: true
     })
