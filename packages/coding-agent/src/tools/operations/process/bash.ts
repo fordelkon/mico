@@ -3,7 +3,7 @@ import {
   type EgressProxy,
   type EgressProxyLease,
   type TcpEgressProxy
-} from '../../../governance/sandbox/egress-proxy'
+} from '../sandbox/egress-proxy'
 import {
   DEFAULT_DEV_ALLOWLIST_DOMAINS,
   workspaceBashBlockReason,

@@ -402,7 +402,7 @@
       "sources": [
         "packages/coding-agent/src/workspace/fs/path-policy.ts",
         "packages/coding-agent/src/tools/shell/bash-tool.ts",
-        "packages/coding-agent/src/governance/policy/evaluator.ts",
+        "packages/coding-agent/src/governance/authorization/evaluator.ts",
         "packages/coding-agent/src/runtime/context/turn-capture.ts",
         "packages/coding-agent/src/runtime/session/runtime.ts",
         "src/main/ai/session/approvals.ts",
@@ -414,7 +414,7 @@
         "src/main/ai/mcp/servers.ts",
         "src/main/ai/mcp/models/McpCallRevalidation.tla",
         "packages/coding-agent/src/governance/shell/analyzed-command.ts",
-        "packages/coding-agent/src/governance/policy/taint-gate.ts",
+        "packages/coding-agent/src/governance/information-flow/taint-gate.ts",
         "packages/coding-agent/src/runtime/guards/taint-trifecta.ts",
         "packages/coding-agent/src/tools/code-mode/binding.ts",
         "packages/coding-agent/src/agents/orchestration/child-dispatch.ts",

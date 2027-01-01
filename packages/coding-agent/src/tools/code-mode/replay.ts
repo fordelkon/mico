@@ -17,11 +17,12 @@ import {
 } from '@mico/code-mode'
 import type { CodeModeNamespace } from '@mico/protocol'
 import * as z from 'zod'
+import type { ToolApprovalRequest } from '../../governance/authorization/types'
 import {
+  type ClassifyIfcSinkInput,
   evaluateIfcSinkPolicy,
   observeIfcTaintUpdate
-} from '../../governance/policy/ifc-sink-policy'
-import type { ToolApprovalRequest } from '../../governance/policy/types'
+} from '../../governance/information-flow/ifc-sink-policy'
 import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
 import type { ToolExecutionContext } from '../core/contract'
 import type {
@@ -49,11 +50,6 @@ type RpcNamespaceAndMethod = {
   readonly namespace: CodeModeNamespace
   readonly method: string
   readonly toolName: string
-}
-
-type MutableReplayTaintUpdate = {
-  privateRead?: boolean
-  untrustedIngested?: boolean
 }
 
 function createStepApprovalBridge(host: CodeModeApprovalPromptHost): StepApprovalHandler {
@@ -188,12 +184,16 @@ function resolveToolDescriptorForCall(
 
 type ToolRequest = Extract<CodeModeUnifiedRpcRequest, { kind: 'tool' }>
 
-function toolFacts(request: ToolRequest, descriptor?: CodeModeToolDescriptor) {
+function toolFacts(
+  request: ToolRequest,
+  descriptor?: CodeModeToolDescriptor
+): ClassifyIfcSinkInput {
   return {
     toolName: request.toolName,
     isOpenWorldMcp: descriptor?.mcp !== undefined ? descriptor.openWorld !== false : undefined,
     isReadOnlyMcp: descriptor?.mcp !== undefined ? descriptor.readOnly === true : undefined,
-    command: NonEmptyStringSchema.safeParse(request.args.command).data
+    command: NonEmptyStringSchema.safeParse(request.args.command).data,
+    memoryEnforcement: NonEmptyStringSchema.safeParse(request.args.enforcement).data
   }
 }
 
@@ -241,7 +241,6 @@ function createReplayPolicy(
         privateDataRead: replayCtx.taint.privateRead,
         untrustedExternalIngested: replayCtx.taint.untrustedIngested
       },
-      memoryEnforcement: NonEmptyStringSchema.safeParse(request.args.enforcement).data,
       sandboxPosture: options.sandboxPosture
     })
     if (ifcDecision.decision === 'block') {
@@ -274,10 +273,10 @@ function createReplayPolicy(
   const classifyTaint: NonNullable<ReplayBridge['classifyTaint']> = (request) => {
     if (request.kind !== 'tool') return undefined
     const observation = observeIfcTaintUpdate(toolFacts(request, descriptorFor(request)))
-    const out: MutableReplayTaintUpdate = {}
-    if (observation.privateDataRead) out.privateRead = true
-    if (observation.untrustedExternalIngested) out.untrustedIngested = true
-    return out
+    return {
+      ...(observation.privateDataRead && { privateRead: true }),
+      ...(observation.untrustedExternalIngested && { untrustedIngested: true })
+    }
   }
 
   function invokeTool(

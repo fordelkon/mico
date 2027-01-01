@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createTestHarness } from '../../testing'
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
-import type { ToolApprovalRequest } from '../../governance/policy/types'
+import type { ToolApprovalRequest } from '../../governance/authorization/types'
 import type {
   ApprovalGrantStorePort,
   StoredApprovalGrant

@@ -1066,7 +1066,7 @@
         "packages/coding-agent/src/tools/operations/process/bash.ts",
         "packages/coding-agent/src/tools/operations/sandbox/paths.ts",
         "packages/coding-agent/src/tools/operations/process/child.ts",
-        "packages/coding-agent/src/governance/policy/evaluator.ts",
+        "packages/coding-agent/src/governance/authorization/evaluator.ts",
         "packages/coding-agent/src/tools/operations/types.ts",
         "packages/coding-agent/src/runtime/tools/workspace-tools.ts"
       ],

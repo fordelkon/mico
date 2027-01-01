@@ -6,7 +6,7 @@ import {
   maxSensitivityTier,
   observeTaintAfterTool,
   type ScopedTaintState
-} from '../../governance/policy/taint-gate'
+} from '../../governance/information-flow/taint-gate'
 import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
 import { analyzeShellCommand } from '../../governance/shell/analyzed-command'
 import { REDACTED_SECRET_PLACEHOLDER } from '../../security/secret-redactor'
@@ -16,7 +16,6 @@ import type {
   StoredSessionTaint,
   StoredSessionTaintUpdate
 } from '../../ports'
-import type { ToolOperation } from '../../ports/tool-contract'
 import { isSensitiveCredentialPath } from '../../workspace/fs/path-policy'
 import type {
   AfterToolCallContext,
@@ -32,11 +31,9 @@ const FilePathInputSchema = z.object({
   path: z.string().optional()
 })
 
-type SessionTaintSyncMeta = {
-  readonly sensitivityTier?: SessionSensitivityTier
-  readonly taintedTurnId?: string
-  readonly untrustedOrigin?: string
-}
+type SessionTaintSyncMeta = Partial<
+  Pick<ScopedTaintState, 'sensitivityTier' | 'taintedTurnId' | 'untrustedOrigin'>
+>
 
 type SessionTaintSync = (
   nextPrivate: boolean,
@@ -53,40 +50,23 @@ function lookupMcpTarget(
   return index.get(`${parsed.data.serverId}:${parsed.data.tool}`)
 }
 
-type MutableScopedTaintState = {
-  sensitivityTier: SessionSensitivityTier
-  untrustedExternalIngested: boolean
-  taintedTurnId?: string
-  untrustedOrigin?: string
-  declassifiedAtTx?: number
-}
-
-type MutableSessionTaintUpdate = {
-  privateDataRead: boolean
-  untrustedExternalIngested: boolean
-  sensitivityTier: SessionSensitivityTier
-  taintedTurnId?: string
-}
-
 function toScopedTaintState(sessionState: SessionRuntimeState): ScopedTaintState {
-  const effectiveTier: SessionSensitivityTier =
-    sessionState.sensitivityTier !== 'none'
-      ? sessionState.sensitivityTier
-      : sessionState.privateDataRead
-        ? 'workspace_source'
-        : 'none'
-  const state: MutableScopedTaintState = {
-    sensitivityTier: effectiveTier,
-    untrustedExternalIngested: sessionState.untrustedExternalIngested
+  const {
+    sensitivityTier,
+    privateDataRead,
+    untrustedExternalIngested,
+    taintedTurnId,
+    untrustedOrigin,
+    declassifiedAtTx
+  } = sessionState
+  return {
+    sensitivityTier:
+      sensitivityTier === 'none' && privateDataRead ? 'workspace_source' : sensitivityTier,
+    untrustedExternalIngested,
+    taintedTurnId,
+    untrustedOrigin,
+    declassifiedAtTx
   }
-  if (sessionState.taintedTurnId !== undefined) state.taintedTurnId = sessionState.taintedTurnId
-  if (sessionState.untrustedOrigin !== undefined) {
-    state.untrustedOrigin = sessionState.untrustedOrigin
-  }
-  if (sessionState.declassifiedAtTx !== undefined) {
-    state.declassifiedAtTx = sessionState.declassifiedAtTx
-  }
-  return state
 }
 
 function applyScopedTaintState(sessionState: SessionRuntimeState, next: ScopedTaintState): void {
@@ -112,17 +92,11 @@ function hydrateSessionTaint(
       if (persistedTaint.untrustedExternalIngested) {
         sessionState.untrustedExternalIngested = true
       }
-      if (persistedTaint.sensitivityTier !== undefined) {
-        sessionState.sensitivityTier = maxSensitivityTier(
-          sessionState.sensitivityTier,
-          persistedTaint.sensitivityTier
-        )
-      } else if (persistedTaint.privateDataRead) {
-        sessionState.sensitivityTier = maxSensitivityTier(
-          sessionState.sensitivityTier,
-          'workspace_source'
-        )
-      }
+      sessionState.sensitivityTier = maxSensitivityTier(
+        sessionState.sensitivityTier,
+        persistedTaint.sensitivityTier ??
+          (persistedTaint.privateDataRead ? 'workspace_source' : 'none')
+      )
       if (persistedTaint.taintedTurnId) {
         sessionState.taintedTurnId = persistedTaint.taintedTurnId
       }
@@ -188,15 +162,14 @@ function createSessionTaintSync(
 
     if (recordSessionTaint && escalated) {
       try {
-        const update: MutableSessionTaintUpdate = {
-          privateDataRead: sessionState.privateDataRead,
-          untrustedExternalIngested: sessionState.untrustedExternalIngested,
-          sensitivityTier: sessionState.sensitivityTier
-        }
-        if (sessionState.taintedTurnId !== undefined) {
-          update.taintedTurnId = sessionState.taintedTurnId
-        }
-        recordSessionTaint(update)
+        const { privateDataRead, untrustedExternalIngested, sensitivityTier, taintedTurnId } =
+          sessionState
+        recordSessionTaint({
+          privateDataRead,
+          untrustedExternalIngested,
+          sensitivityTier,
+          ...(taintedTurnId !== undefined && { taintedTurnId })
+        })
       } catch {
         // Best-effort durable taint persistence never disrupts completed tool reads.
       }
@@ -215,62 +188,30 @@ function evaluateTaintBeforeToolCall(
   context: BeforeToolCallContext,
   { sessionState, mcpToolIndex, sandboxPosture, currentTurnId }: TaintBeforeToolCallInput
 ): BeforeToolCallDecision | undefined {
-  const taint = toScopedTaintState(sessionState)
-
-  if (context.toolName === 'RememberMemory') {
-    const parsed = RememberMemoryEnforcementSchema.safeParse(context.input)
-    return evaluateTaintSinkGate({
-      taint,
-      toolName: context.toolName,
-      operation: { kind: 'memory-write', scope: 'project' },
-      sandboxPosture,
-      memoryEnforcement: parsed.success ? parsed.data.enforcement : undefined,
-      currentTurnId
-    })
+  const { toolName, input } = context
+  const facts = { taint: toScopedTaintState(sessionState), toolName, sandboxPosture, currentTurnId }
+  switch (toolName) {
+    case 'RememberMemory':
+      return evaluateTaintSinkGate({
+        ...facts,
+        memoryEnforcement: RememberMemoryEnforcementSchema.safeParse(input).data?.enforcement
+      })
+    case 'CallMcpTool': {
+      const annotations = lookupMcpTarget(mcpToolIndex, input)?.annotations
+      return evaluateTaintSinkGate({
+        ...facts,
+        isOpenWorldMcp: annotations?.openWorldHint !== false,
+        isReadOnlyMcp: annotations?.readOnlyHint === true
+      })
+    }
+    case 'Bash': {
+      const parsed = BashCommandInputSchema.safeParse(input)
+      if (!parsed.success) return undefined
+      return evaluateTaintSinkGate({ ...facts, command: parsed.data.command })
+    }
+    default:
+      return undefined
   }
-
-  if (context.toolName === 'CallMcpTool') {
-    const targetTool = lookupMcpTarget(mcpToolIndex, context.input)
-    const isReadOnlyMcp = targetTool?.annotations?.readOnlyHint === true
-    const isOpenWorldMcp = targetTool?.annotations?.openWorldHint !== false
-    const operation: ToolOperation = targetTool
-      ? {
-          kind: 'mcp',
-          server: {
-            serverId: targetTool.serverId,
-            serverName: targetTool.serverName,
-            target: targetTool.target
-          }
-        }
-      : { kind: 'unknown' }
-    return evaluateTaintSinkGate({
-      taint,
-      toolName: context.toolName,
-      operation,
-      sandboxPosture,
-      isOpenWorldMcp,
-      isReadOnlyMcp,
-      currentTurnId
-    })
-  }
-
-  if (context.toolName === 'Bash') {
-    const parsed = BashCommandInputSchema.safeParse(context.input)
-    if (!parsed.success) return undefined
-    const analyzed = analyzeShellCommand(parsed.data.command)
-    const isOutboundBash =
-      analyzed.networkDirection === 'outbound' || analyzed.networkDirection === 'both'
-    return evaluateTaintSinkGate({
-      taint,
-      toolName: context.toolName,
-      operation: { kind: 'command', analyzed },
-      sandboxPosture,
-      isOutboundBash,
-      currentTurnId
-    })
-  }
-
-  return undefined
 }
 
 interface TaintAfterToolCallInput {
@@ -311,33 +252,17 @@ function observeTaintAfterToolCall(
     }
   }
 
-  let isInboundUntrustedBash = false
-  let isLocalReadBash = false
-  if (toolName === 'Bash') {
-    const parsed = BashCommandInputSchema.safeParse(input)
-    if (parsed.success) {
-      const analyzed = analyzeShellCommand(parsed.data.command)
-      isInboundUntrustedBash =
-        analyzed.networkDirection === 'inbound' || analyzed.networkDirection === 'both'
-      // Conservatively latch local read sensitivity on every successful Bash command
-      // unless provably free of local filesystem/environment reads.
-      isLocalReadBash = !analyzed.isZeroLocalRead
-      if (isInboundUntrustedBash) {
-        untrustedOrigin = 'bash:inbound'
-      }
-    } else {
-      isLocalReadBash = true
-    }
-  }
-
+  const bash = toolName === 'Bash' ? BashCommandInputSchema.safeParse(input).data : undefined
+  const analyzed = bash && analyzeShellCommand(bash.command)
   const next = observeTaintAfterTool({
     taint: currentTaint,
     toolName,
     isSensitiveCredentialRead,
     secretRedacted,
     isOpenWorldMcp,
-    isInboundUntrustedBash,
-    isLocalReadBash,
+    bashNetworkDirection: analyzed?.networkDirection,
+    // A successful Bash call is sensitive unless it provably reads no local data.
+    isLocalReadBash: toolName === 'Bash' && !analyzed?.isZeroLocalRead,
     untrustedOrigin,
     turnId
   })

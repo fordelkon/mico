@@ -14,7 +14,7 @@
 
 宿主提供策略、审批及执行服务。交互式决定绑定发起请求的窗口，并记录决策来源。审批后重新核对文件目标，派发前重新验证 MCP 定义。压缩时保留会话污点，记忆写入由宿主标记来源。
 
-沙箱访问范围和审批策略独立设置。自动模式直接批准普通命令前检查实际操作系统隔离。RunCode 的嵌套调用也受治理，子注册表受父级权限限制。
+沙箱访问范围和审批策略独立设置。Turbo 模式直接批准普通命令前检查实际操作系统隔离。RunCode 的嵌套调用也受治理，子注册表受父级权限限制。
 
 ## 影响
 
@@ -26,4 +26,4 @@
 
 ## 实现依据
 
-[`authorizeTool`](../../packages/coding-agent/src/governance/policy/evaluator.ts) · [`taint-trifecta.ts`](../../packages/coding-agent/src/runtime/guards/taint-trifecta.ts) · [`ToolApprovals`](../../src/main/ai/session/approvals.ts) · [`AuthorizationLedger`](../../src/main/ai/session/authorization-ledger.ts) · [`revalidation.ts`](../../src/main/ai/mcp/revalidation.ts) · [`governance.ts`](../../packages/coding-agent/src/memory/governance.ts) · [`McpCallRevalidation.tla`](../../src/main/ai/mcp/models/McpCallRevalidation.tla) · [`MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) · [`canAutoApprove`](../../packages/coding-agent/src/governance/policy/permission-policy.ts)
+[`authorizeTool`](../../packages/coding-agent/src/governance/authorization/evaluator.ts) · [`taint-trifecta.ts`](../../packages/coding-agent/src/runtime/guards/taint-trifecta.ts) · [`ToolApprovals`](../../src/main/ai/session/approvals.ts) · [`AuthorizationLedger`](../../src/main/ai/session/authorization-ledger.ts) · [`revalidation.ts`](../../src/main/ai/mcp/revalidation.ts) · [`governance.ts`](../../packages/coding-agent/src/memory/governance.ts) · [`McpCallRevalidation.tla`](../../src/main/ai/mcp/models/McpCallRevalidation.tla) · [`MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) · [`canAutoApprove`](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)

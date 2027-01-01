@@ -388,9 +388,9 @@
           "end_line": 64
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 506,
-          "end_line": 535
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 342,
+          "end_line": 371
         }
       ],
       "drilldowns": [

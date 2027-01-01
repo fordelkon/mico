@@ -119,13 +119,13 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 | 操作 | 执行前应核查的内容 |
 | --- | --- |
-| 本地文件 | [路径策略](../../packages/coding-agent/src/workspace/fs/path-policy.ts)检查请求路径与规范路径。非只读模式下，`accept-edits` 可以放行普通写入。[受保护路径](../../packages/coding-agent/src/governance/policy/permission-policy.ts)适用更严格的规则。分类器不能放行硬锁定目标和敏感凭据的写入。 |
-| 命令 | 安全读取与验证命令可能自动运行。在 Auto 下，普通 Shell 命令要满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)才符合自动放行策略。Plan 允许自动运行只读命令。危险命令可能被直接拦截。 |
+| 本地文件 | [路径策略](../../packages/coding-agent/src/workspace/fs/path-policy.ts)检查请求路径与规范路径。非只读模式下，`auto` 和 `turbo` 可以放行普通写入。[受保护路径](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)适用更严格的规则。分类器不能放行硬锁定目标和敏感凭据的写入。 |
+| 命令 | 安全读取与验证命令可能自动运行。普通 Shell 命令需要 Turbo 模式、工作区写权限和[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)才符合自动放行策略。Plan 允许自动运行只读命令。危险命令可能被直接拦截。 |
 | 持久修改 | `RememberMemory`、`ForgetMemory` 与 `SaveSkill` 需要授权。测试通过、已存偏好与本轮纠正都不授予写入权限。 |
-| 拒绝 | [权限层](../../packages/coding-agent/src/governance/policy/evaluator.ts)在同一尝试内抑制相同工具和参数的重复弹窗（含嵌套读取）。请求变更后按[策略](../../packages/coding-agent/src/governance/policy/permission-policy.ts)重新评估。 |
-| [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/policy/taint-gate.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 或 `pinned` 记忆。 |
+| 拒绝 | [权限层](../../packages/coding-agent/src/governance/authorization/evaluator.ts)在同一尝试内抑制相同工具和参数的重复弹窗（含嵌套读取）。请求变更后按[策略](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)重新评估。 |
+| [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/information-flow/taint-gate.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 或 `pinned` 记忆。 |
 
-[授权检查](../../packages/coding-agent/src/governance/policy/evaluator.ts)在调用[可选分类器](../../packages/coding-agent/src/governance/policy/classifier-gate.ts)之前检查策略、[会话规则](../../packages/coding-agent/src/governance/policy/session-rules.ts)和适用的[授权记录](../../src/main/ai/session/stores/approval-grants-repo.ts)。钩子强制要求审批时不会自动放行。审批前请核实实际参数、来源与作用范围。修改参数后运行时会再次检查。
+[授权检查](../../packages/coding-agent/src/governance/authorization/evaluator.ts)在调用[可选分类器](../../packages/coding-agent/src/governance/authorization/classifier/gate.ts)之前检查策略、[会话规则](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)和适用的[授权记录](../../src/main/ai/session/stores/approval-grants-repo.ts)。钩子强制要求审批时不会自动放行。审批前请核实实际参数、来源与作用范围。修改参数后运行时会再次检查。
 
 ### MCP
 

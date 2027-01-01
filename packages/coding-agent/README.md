@@ -27,9 +27,18 @@ Import direction inside `packages/coding-agent/src/` is enforced as an acyclic D
 | Execution & orchestration | `tools/`, `extensions/`, `agents/` | Built-in workspace tools, [`ToolRegistry`](src/tools/core/registry.ts), [`RunCode`](src/tools/code-mode/run-code-tool.ts) wiring over [`@mico/code-mode`](../code-mode/README.md), [`ExtensionRunner`](src/extensions/runner.ts), [`SubagentCoordinator`](src/agents/orchestration/coordinator.ts), and [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts); independent of `runtime/` and `presets/`. |
 | Composition & entrypoints | `runtime/`, `presets/`, `testing.ts`, `index.ts`, `knowledge.ts`, `sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts), [`AgentSession`](src/runtime/agent-session.ts), [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts), [`createAgentSession`](src/presets/create-agent-session.ts), and narrow leaf barrels. |
 
+### Governance
+
+| Question | Start here |
+| --- | --- |
+| What does a command do? | [Shell syntax](src/governance/shell/syntax/) and [analysis](src/governance/shell/analysis/) feed one [command result](src/governance/shell/analyzed-command.ts). |
+| Who may approve it? | [Authorization](src/governance/authorization/evaluator.ts) checks policy, [reusable grants](src/governance/authorization/grants/), [model review](src/governance/authorization/classifier/) and host approval. [Ports](src/governance/ports/) describe stored records. |
+| What can leave the workspace? | The session and RunCode use a [shared information-flow policy](src/governance/information-flow/ifc-sink-policy.ts). [Sandbox posture](src/governance/sandbox/sandbox-posture.ts) describes isolation enforced by [process backends](src/tools/operations/sandbox/). |
+| What supports completion? | The [verification extension](src/extensions/builtin/verification-gate.ts) checks [evidence](src/governance/verification/) and detects [repeated failures](src/extensions/builtin/oscillation-detector.ts). The runtime estimates the [verification interval](src/runtime/step/verification-interval.ts). |
+
 ### Tool ownership
 
-[Turn wiring](src/runtime/tools/tool-wiring.ts) selects tools and binds session services. Follow one call through [registration](src/tools/core/contract.ts), [dispatch](src/tools/core/registry.ts), [scheduling and hooks](src/tools/execution/) and [permission checks](src/governance/policy/). The [workspace tool guide](../../docs/architecture/tools-skills-mcp.md) explains approval and sandbox behavior.
+[Turn wiring](src/runtime/tools/tool-wiring.ts) selects tools and binds session services. Follow one call through [registration](src/tools/core/contract.ts), [dispatch](src/tools/core/registry.ts), [scheduling and hooks](src/tools/execution/) and [permission checks](src/governance/authorization/). The [workspace tool guide](../../docs/architecture/tools-skills-mcp.md) explains approval and sandbox behavior.
 
 | Change | Start in |
 | --- | --- |

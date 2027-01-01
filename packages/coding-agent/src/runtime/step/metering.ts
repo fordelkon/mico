@@ -13,7 +13,7 @@ import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-
 import { settledWriteFilePath } from '../../context/pipeline/write-archival'
 import type { ContextBuilder } from '../../context/assembly/context-builder'
 import { buildRuntimeMeter, optionalReference } from '../../context/assembly/optional-input'
-import { computeYoungDalyOptimalInterval } from '../../governance/verification/young-daly'
+import { computeYoungDalyOptimalInterval } from './verification-interval'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import type { SessionRuntimeState } from '../session/runtime'

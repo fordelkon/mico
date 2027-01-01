@@ -1,9 +1,8 @@
+import { analyzeShellCommand } from '../shell/analyzed-command'
 import {
-  analyzeShellCommand,
   isAnalyzedVerificationSimpleCommand,
   isVerificationCandidateSimpleCommand
-} from '../shell/analyzed-command'
-import type { ShellSimpleCommand } from '../shell/types'
+} from '../shell/analysis/verification'
 import {
   buildVerdictReceipt,
   type RuntimeVerdictReceipt,
@@ -28,89 +27,64 @@ const SKIPPED_TEST_OUTPUT_PATTERNS: readonly RegExp[] = [
 
 function matchesCommandPattern(segment: string, pattern: RegExp | string): boolean {
   if (pattern instanceof RegExp) {
+    if (!pattern.global && !pattern.sticky) return pattern.test(segment)
     const stateless = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ''))
     return stateless.test(segment)
   }
   return segment.includes(pattern)
 }
 
-function formatSimpleCommandRaw(cmd: ShellSimpleCommand): string {
-  return cmd.words
-    .map((word) => word.raw)
-    .join(' ')
-    .trim()
-}
-
-function findMatchingExpectedChecksForCommand(
-  cmd: ShellSimpleCommand,
-  expectedChecks: readonly ExpectedVerificationCheck[],
-  seen?: Set<string>
-): ExpectedVerificationCheck[] {
-  if (expectedChecks.length === 0 || !isVerificationCandidateSimpleCommand(cmd)) return []
-  const normalizedText = cmd.words
-    .map((word) => word.value)
-    .join(' ')
-    .trim()
-  const rawText = formatSimpleCommandRaw(cmd)
-  const matched: ExpectedVerificationCheck[] = []
-  for (const check of expectedChecks) {
-    if (seen?.has(check.name)) continue
-    if (
-      matchesCommandPattern(normalizedText, check.commandPattern) ||
-      (rawText !== normalizedText && matchesCommandPattern(rawText, check.commandPattern))
-    ) {
-      seen?.add(check.name)
-      matched.push(check)
-    }
-  }
-  return matched
-}
-
-export function findMatchingExpectedChecks(
+/** A repeated required check still counts as verification in the last pipeline. */
+export function analyzeVerificationCommand(
   command: string,
   expectedChecks: readonly ExpectedVerificationCheck[]
-): ExpectedVerificationCheck[] {
-  if (expectedChecks.length === 0 || !command.trim()) return []
-  const { program } = analyzeShellCommand(command)
-  const matched: ExpectedVerificationCheck[] = []
-  const seen = new Set<string>()
-  for (const pipeline of program.pipelines) {
-    for (const cmd of pipeline.commands) {
-      matched.push(...findMatchingExpectedChecksForCommand(cmd, expectedChecks, seen))
+) {
+  const { program, isVerificationSuite, isReadOnly, hasMaskedExitCode } =
+    analyzeShellCommand(command)
+  const lastPipeline = program.pipelines.at(-1)
+  const matched = new Map<string, ExpectedVerificationCheck>()
+  let endsWithCheck = false
+  if (expectedChecks.length > 0) {
+    for (const pipeline of program.pipelines) {
+      for (const cmd of pipeline.commands) {
+        if (!isVerificationCandidateSimpleCommand(cmd)) continue
+        const normalized = cmd.words
+          .map((word) => word.value)
+          .join(' ')
+          .trim()
+        const raw = cmd.words
+          .map((word) => word.raw)
+          .join(' ')
+          .trim()
+        for (const check of expectedChecks) {
+          if (
+            matchesCommandPattern(normalized, check.commandPattern) ||
+            (raw !== normalized && matchesCommandPattern(raw, check.commandPattern))
+          ) {
+            if (!matched.has(check.name)) matched.set(check.name, check)
+            if (pipeline === lastPipeline) endsWithCheck = true
+          }
+        }
+      }
     }
   }
-  return matched
+  const isVerification = isVerificationSuite || matched.size > 0
+  return {
+    isReadOnly,
+    hasMaskedExitCode,
+    isVerification,
+    matchedExpected: [...matched.values()],
+    hasTrailingNonVerificationSegment:
+      isVerification &&
+      program.pipelines.length > 1 &&
+      !endsWithCheck &&
+      !lastPipeline?.commands.some(isAnalyzedVerificationSimpleCommand)
+  }
 }
 
 export function hasSkippedTestsInOutput(output: string): boolean {
   if (!output) return false
   return SKIPPED_TEST_OUTPUT_PATTERNS.some((pattern) => pattern.test(output))
-}
-
-export function hasTrailingNonVerificationSegment(
-  command: string,
-  expectedChecks: readonly ExpectedVerificationCheck[] = [],
-  isVerificationCommand?: (segment: string) => boolean
-): boolean {
-  const { program } = analyzeShellCommand(command)
-  if (program.pipelines.length <= 1) return false
-  let lastVerifyIndex = -1
-  for (let i = 0; i < program.pipelines.length; i += 1) {
-    const pipeline = program.pipelines[i]
-    const isVerifyPipeline = pipeline.commands.some((cmd) => {
-      if (isVerificationCommand !== undefined) {
-        const segment = formatSimpleCommandRaw(cmd)
-        if (segment.length > 0 && isVerificationCommand(segment)) return true
-      } else if (isAnalyzedVerificationSimpleCommand(cmd)) {
-        return true
-      }
-      return findMatchingExpectedChecksForCommand(cmd, expectedChecks).length > 0
-    })
-    if (isVerifyPipeline) {
-      lastVerifyIndex = i
-    }
-  }
-  return lastVerifyIndex !== -1 && lastVerifyIndex < program.pipelines.length - 1
 }
 
 export interface BuildPassedVerificationReceiptInput {

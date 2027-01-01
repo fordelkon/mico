@@ -1,4 +1,4 @@
-import type { ShellWord } from './types'
+import type { ShellWord } from './syntax/types'
 
 const BASH_SEARCH_SEGMENTS = new Set(['grep', 'rg'])
 const BASH_READ_SEGMENTS = new Set([

@@ -142,11 +142,11 @@ function isLexicallyTier0OrSensitive(displayPath: string): boolean {
 }
 
 export interface RefreshBetweenTurnBaselinesResult {
-  readonly freshSnapshot: WorkspaceSnapshotState
+  readonly freshSnapshot: WorkspaceSnapshotState | null
   readonly releasedVerifiedPaths: string[]
 }
 
-export function hashTextContent(content: string): string {
+function hashTextContent(content: string): string {
   return createHash('sha256').update(content, 'utf8').digest('hex')
 }
 
@@ -169,7 +169,7 @@ export async function computeFileSha256(fullPath: string): Promise<string | null
   }
 }
 
-export async function readBoundedTextFile(fullPath: string): Promise<string | null> {
+async function readBoundedTextFile(fullPath: string): Promise<string | null> {
   try {
     const info = await stat(fullPath)
     if (!info.isFile() || info.size > MAX_ANTI_CHEAT_FILE_BYTES) return null
@@ -466,13 +466,9 @@ export async function refreshBetweenTurnBaselines(
   input: RefreshBetweenTurnBaselinesInput
 ): Promise<RefreshBetweenTurnBaselinesResult> {
   const retainBaselineContent = input.retainBaselineContent ?? true
-  let freshSnapshot: WorkspaceSnapshotState
-
-  if (input.priorSnapshot === null) {
-    freshSnapshot = await captureWorkspaceSnapshot(input.cwd, input.resolvePath, {
-      retainBaselineContent
-    })
-  } else {
+  // Sessions with only explicit file edits never needed a full workspace scan.
+  let freshSnapshot: WorkspaceSnapshotState | null = null
+  if (input.priorSnapshot !== null) {
     const absCwd = resolve(input.cwd)
     const priorSnapshot = input.priorSnapshot
     const nowMs = Date.now()
@@ -531,7 +527,7 @@ export async function refreshBetweenTurnBaselines(
 
   const releasedVerifiedPaths: string[] = []
   for (const [displayPath, fullPath] of input.modifiedFilePaths.entries()) {
-    const freshEntry = freshSnapshot.entries.get(displayPath)
+    const freshEntry = freshSnapshot?.entries.get(displayPath)
     const currentText =
       freshEntry !== undefined && freshEntry.baselineContent !== null
         ? freshEntry.baselineContent
@@ -556,7 +552,7 @@ export async function refreshBetweenTurnBaselines(
       if (!input.dirtySinceLastVerify) {
         releasedVerifiedPaths.push(displayPath)
       }
-    } else if (freshEntry !== undefined && input.preEditBaselines.has(displayPath)) {
+    } else if (freshSnapshot && freshEntry && input.preEditBaselines.has(displayPath)) {
       freshSnapshot.entries.set(displayPath, {
         ...freshEntry,
         baselineContent: retainBaselineContent

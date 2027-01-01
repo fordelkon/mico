@@ -27,9 +27,18 @@
 | 执行与编排 | `tools/`、`extensions/`、`agents/` | 内置工作区工具、[`ToolRegistry`](src/tools/core/registry.ts)、基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts) 接入、[`ExtensionRunner`](src/extensions/runner.ts)、[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；独立于 `runtime/` 与 `presets/`。 |
 | 装配与公开入口 | `runtime/`、`presets/`、`testing.ts`、`index.ts`、`knowledge.ts`、`sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts)、[`AgentSession`](src/runtime/agent-session.ts)、[`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`createAgentSession`](src/presets/create-agent-session.ts) 及窄叶子导出入口。 |
 
+### 治理
+
+| 问题 | 入口 |
+| --- | --- |
+| 命令会执行什么操作？ | [Shell 语法解析](src/governance/shell/syntax/)与[语义分析](src/governance/shell/analysis/)生成统一的[命令分析结果](src/governance/shell/analyzed-command.ts)。 |
+| 谁能批准操作？ | [授权求值器](src/governance/authorization/evaluator.ts)依次检查策略、[可复用授权](src/governance/authorization/grants/)、[模型审核](src/governance/authorization/classifier/)和宿主审批。[端口](src/governance/ports/)定义存储记录的契约。 |
+| 哪些数据能离开工作区？ | 会话与 RunCode 共用[信息流策略](src/governance/information-flow/ifc-sink-policy.ts)。[沙箱状态](src/governance/sandbox/sandbox-posture.ts)描述由[进程后端](src/tools/operations/sandbox/)执行的隔离措施。 |
+| 哪些证据支持任务完成？ | [验证扩展](src/extensions/builtin/verification-gate.ts)检查[验证证据](src/governance/verification/)并检测[重复失败](src/extensions/builtin/oscillation-detector.ts)。运行时估算[验证间隔](src/runtime/step/verification-interval.ts)。 |
+
 ### 工具职责
 
-[回合装配](src/runtime/tools/tool-wiring.ts)选择工具并绑定会话服务。跟踪一次调用时，可以从[注册](src/tools/core/contract.ts)、[派发](src/tools/core/registry.ts)、[调度与钩子](src/tools/execution/)和[权限检查](src/governance/policy/)入手。[工作区工具指南](../../docs/architecture/tools-skills-mcp.zh-CN.md)说明审批与沙箱行为。
+[回合装配](src/runtime/tools/tool-wiring.ts)选择工具并绑定会话服务。跟踪一次调用时，可以从[注册](src/tools/core/contract.ts)、[派发](src/tools/core/registry.ts)、[调度与钩子](src/tools/execution/)和[权限检查](src/governance/authorization/)入手。[工作区工具指南](../../docs/architecture/tools-skills-mcp.zh-CN.md)说明审批与沙箱行为。
 
 | 改动范围 | 源码入口 |
 | --- | --- |

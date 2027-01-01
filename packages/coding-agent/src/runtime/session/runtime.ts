@@ -5,7 +5,7 @@ import {
   type UsageCalibrationState
 } from '../../context/budget/calibration'
 import type { TurnObservations } from '../../context/observations/projection-state'
-import { SessionApprovalRules } from '../../governance/policy/session-rules'
+import { SessionApprovalRules } from '../../governance/authorization/grants/session-rules'
 import type { SessionSensitivityTier } from '../../governance/ports/session-taint'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { ActiveContextFold } from '../../context/pipeline/folding'

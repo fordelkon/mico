@@ -1,9 +1,9 @@
 import { resolve } from 'node:path'
 import type { JsonObject } from '@mico/ai-providers'
-import { READ_ONLY_TOOLS } from '@mico/protocol'
+import { READ_ONLY_TOOLS, type SandboxMode } from '@mico/protocol'
 import * as z from 'zod'
 import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
-import { defineExtension, type Extension } from '../types'
+import { defineExtension, type Extension, type ToolResultHookEvent } from '../types'
 import {
   computeAntiCheatIssueSignature,
   formatAntiCheatContinuationPrompt,
@@ -15,9 +15,8 @@ import {
 import { findBrokenFileLineCitations } from '../../governance/verification/citation-check'
 import {
   buildPassedVerificationReceipt,
-  findMatchingExpectedChecks,
+  analyzeVerificationCommand,
   hasSkippedTestsInOutput,
-  hasTrailingNonVerificationSegment,
   listMissingExpectedCheckNames,
   recordExpectedChecksPass,
   type ExpectedVerificationCheck
@@ -40,7 +39,7 @@ import {
   resetReadDriftTracker,
   type BudgetUrgencyMode,
   type ReadDriftTrackerState
-} from '../../governance/verification/oscillation-detector'
+} from './oscillation-detector'
 import type {
   RuntimeVerdictReceipt,
   VerdictReceiptCheck
@@ -50,8 +49,6 @@ import {
   capturePreEditBaselineIfAbsent,
   captureWorkspaceSnapshot,
   hashModifiedFilesState,
-  hashTextContent,
-  readBoundedTextFile,
   reconcileWorkspaceSnapshot,
   refreshBetweenTurnBaselines,
   resolveVerificationTreeSha,
@@ -60,12 +57,7 @@ import {
 } from '../../governance/verification/workspace-hash'
 import { resolveSessionKey } from './session-key'
 import { FilePathInputSchema, formatDisplayPath } from './tracked-path'
-import {
-  BashCommandInputSchema,
-  hasMaskedExitCode,
-  isReadOnlyVerificationCommand,
-  isVerificationSuiteCommand
-} from './verification-command'
+import { BashCommandInputSchema, isReadOnlyVerificationCommand } from './verification-command'
 
 const MAX_PERSISTED_SESSIONS = 64
 
@@ -116,7 +108,7 @@ export interface VerificationGateOptions {
    * Optional OS sandbox containment mode for `Bash`. When `'read-only'` and a `Bash` command
    * is statically classified read-only, skips pre/post-command workspace snapshot scans.
    */
-  readonly sandboxMode?: 'read-only' | 'workspace-write' | 'full-access'
+  readonly sandboxMode?: SandboxMode
 }
 
 interface VerifyTurnState {
@@ -260,6 +252,102 @@ export function createVerificationGateExtension(options: VerificationGateOptions
     return parsed.success && isReadOnlyVerificationCommand(parsed.data.command)
   }
 
+  async function reconcile(state: VerifyTurnState, cwd: string): Promise<boolean> {
+    const { snapshot, changedPaths } = await reconcileWorkspaceSnapshot({
+      snapshot: state.workspaceSnapshot,
+      preEditBaselines: state.preEditBaselines,
+      modifiedFilePaths: state.modifiedFilePaths,
+      cwd,
+      resolvePath: resolveWorkspacePath,
+      retainBaselineContent
+    })
+    state.workspaceSnapshot = snapshot
+    return changedPaths.length > 0
+  }
+
+  async function observeBashResult(
+    state: VerifyTurnState,
+    event: ToolResultHookEvent,
+    notices: string[]
+  ): Promise<void> {
+    if (!event.isError) resetReadDriftTracker(state.readDrift)
+    const parsed = BashCommandInputSchema.safeParse(event.input)
+    const command = parsed.success ? parsed.data.command : ''
+    const analysis = analyzeVerificationCommand(command, expectedChecks)
+    // Failed shell commands can also leave edits behind.
+    const skipScan = sandboxMode === 'read-only' && parsed.success && analysis.isReadOnly
+    const changed = !skipScan && (await reconcile(state, event.cwd))
+    if (!analysis.isVerification) {
+      if (changed) invalidateVerificationProgress(state)
+      return
+    }
+
+    if (event.isError) {
+      state.verifiedTreeSha = null
+      if (changed) invalidateVerificationProgress(state)
+      const stall = recordVerificationFailureStall(
+        state.failureSignatureCounts,
+        event.output,
+        stallRepeatThreshold
+      )
+      if (stall) notices.push(stall)
+      if (detectOscillation && state.modifiedFilePaths.size > 0) {
+        const treeHash = await hashModifiedFilesState(state.modifiedFilePaths)
+        const oscillation = recordWorkingTreeOscillation(
+          state.failedTreeHashes,
+          treeHash,
+          state.oscillationWarned
+        )
+        state.oscillationWarned = oscillation.warned
+        if (oscillation.notice) notices.push(oscillation.notice)
+      }
+      return
+    }
+
+    if (analysis.hasMaskedExitCode) {
+      notices.push(
+        "[Verification warning: piped or masked command can hide test failures. Run the test command alone (no pipes, no trailing '; echo' or '&& echo', no '|| true') so its exit code is authoritative.]"
+      )
+      return
+    }
+    if (changed && analysis.hasTrailingNonVerificationSegment) {
+      invalidateVerificationProgress(state)
+      notices.push(
+        '[Verification warning: workspace files changed in a compound command after verification ran. Re-run the verification suite cleanly on the final tree.]'
+      )
+      return
+    }
+    const { matchedExpected } = analysis
+    if (hasExpectedChecks) {
+      if (changed) invalidateVerificationProgress(state)
+      if (matchedExpected.length === 0) return
+      if (hasSkippedTestsInOutput(event.output)) {
+        const checkNames = matchedExpected.map((check) => check.name).join(', ')
+        notices.push(
+          `[Verification warning: check ${checkNames} reported skipped tests; skipped tests cannot satisfy required verification checks.]`
+        )
+        return
+      }
+    }
+
+    const currentTreeSha = await resolveVerificationTreeSha(state.modifiedFilePaths)
+    const progress = recordExpectedChecksPass({
+      expectedChecks,
+      matchedExpected,
+      passedExpectedChecks: state.passedExpectedChecks,
+      priorTreeSha: state.passedExpectedChecksTreeSha,
+      currentTreeSha,
+      command
+    })
+    state.passedExpectedChecksTreeSha = progress.nextTreeSha
+    if (progress.allPassed) {
+      markVerificationPassed(state, currentTreeSha, command)
+    } else {
+      state.dirtySinceLastVerify = true
+      state.verifiedTreeSha = null
+    }
+  }
+
   const stateBySession = new Map<string, VerifyTurnState>()
 
   const touchSessionState = (key: string, state: VerifyTurnState): void => {
@@ -314,53 +402,20 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         touchSessionState(key, existing)
 
         if (!event.cwd) return
-        if (existing.workspaceSnapshot !== null) {
-          const { freshSnapshot, releasedVerifiedPaths } = await refreshBetweenTurnBaselines({
-            cwd: event.cwd,
-            priorSnapshot: existing.workspaceSnapshot,
-            preEditBaselines: existing.preEditBaselines,
-            modifiedFilePaths: existing.modifiedFilePaths,
-            lastTurnEndHashes: existing.lastTurnEndHashes,
-            dirtySinceLastVerify: existing.dirtySinceLastVerify,
-            resolvePath: resolveWorkspacePath,
-            retainBaselineContent
-          })
-          if (releasedVerifiedPaths.length > 0) {
-            for (const displayPath of releasedVerifiedPaths) {
-              existing.modifiedFilePaths.delete(displayPath)
-            }
-            existing.verifiedTreeSha =
-              existing.modifiedFilePaths.size > 0
-                ? await resolveVerificationTreeSha(existing.modifiedFilePaths)
-                : null
-          }
-          existing.workspaceSnapshot = freshSnapshot
-        } else if (existing.modifiedFilePaths.size > 0) {
-          const releasedVerifiedPaths: string[] = []
-          for (const [displayPath, fullPath] of existing.modifiedFilePaths.entries()) {
-            const currentText = await readBoundedTextFile(fullPath)
-            const currentHash = currentText !== null ? hashTextContent(currentText) : null
-            const priorHash = existing.lastTurnEndHashes.get(displayPath) ?? null
-            if (currentHash !== priorHash) {
-              if (currentText !== null) {
-                existing.preEditBaselines.set(displayPath, currentText)
-              } else {
-                existing.preEditBaselines.delete(displayPath)
-              }
-              if (!existing.dirtySinceLastVerify) {
-                releasedVerifiedPaths.push(displayPath)
-              }
-            }
-          }
-          if (releasedVerifiedPaths.length > 0) {
-            for (const displayPath of releasedVerifiedPaths) {
-              existing.modifiedFilePaths.delete(displayPath)
-            }
-            existing.verifiedTreeSha =
-              existing.modifiedFilePaths.size > 0
-                ? await resolveVerificationTreeSha(existing.modifiedFilePaths)
-                : null
-          }
+        const { freshSnapshot, releasedVerifiedPaths } = await refreshBetweenTurnBaselines({
+          cwd: event.cwd,
+          priorSnapshot: existing.workspaceSnapshot,
+          preEditBaselines: existing.preEditBaselines,
+          modifiedFilePaths: existing.modifiedFilePaths,
+          lastTurnEndHashes: existing.lastTurnEndHashes,
+          dirtySinceLastVerify: existing.dirtySinceLastVerify,
+          resolvePath: resolveWorkspacePath,
+          retainBaselineContent
+        })
+        existing.workspaceSnapshot = freshSnapshot
+        if (releasedVerifiedPaths.length > 0) {
+          for (const path of releasedVerifiedPaths) existing.modifiedFilePaths.delete(path)
+          existing.verifiedTreeSha = await resolveVerificationTreeSha(existing.modifiedFilePaths)
         }
         if (lockedTestPatterns.length > 0) {
           await refreshLockedTestBaselinesAfterIdle(
@@ -455,11 +510,28 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         const state = getState(event.sessionId)
         const notices: string[] = []
 
-        if (!event.isError && (event.toolName === 'Edit' || event.toolName === 'Write')) {
-          const parsed = FilePathInputSchema.safeParse(event.input)
-          if (parsed.success) {
-            const displayPath = formatDisplayPath(event.cwd, parsed.data.file_path)
-            const fullPath = resolve(event.cwd, parsed.data.file_path)
+        if (
+          !event.isError &&
+          (event.toolName === 'Edit' ||
+            event.toolName === 'Write' ||
+            event.toolName === 'ApplyEditPlan')
+        ) {
+          let paths: string[] = []
+          if (event.toolName === 'ApplyEditPlan') {
+            const parsed = ApplyEditPlanFilesDetailsSchema.safeParse(event.details)
+            if (parsed.success) paths = parsed.data.files.map((entry) => entry.filePath)
+            if (paths.length === 0 && state.workspaceSnapshot) await reconcile(state, event.cwd)
+          } else {
+            const parsed = FilePathInputSchema.safeParse(event.input)
+            if (parsed.success) paths = [parsed.data.file_path]
+          }
+          for (const path of paths) {
+            const displayPath = formatDisplayPath(event.cwd, path)
+            const fullPath = resolve(event.cwd, path)
+            if (event.toolName === 'ApplyEditPlan' && !state.preEditBaselines.has(displayPath)) {
+              const entry = state.workspaceSnapshot?.entries.get(displayPath)
+              state.preEditBaselines.set(displayPath, entry?.baselineContent ?? null)
+            }
             state.modifiedFilePaths.set(displayPath, fullPath)
             await syncWorkspaceSnapshotEntry(
               state.workspaceSnapshot,
@@ -472,131 +544,8 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           }
           invalidateVerificationProgress(state)
           resetReadDriftTracker(state.readDrift)
-        } else if (!event.isError && event.toolName === 'ApplyEditPlan') {
-          const parsedFiles = ApplyEditPlanFilesDetailsSchema.safeParse(event.details)
-          if (parsedFiles.success && parsedFiles.data.files.length > 0) {
-            for (const entry of parsedFiles.data.files) {
-              const displayPath = formatDisplayPath(event.cwd, entry.filePath)
-              const fullPath = resolve(event.cwd, entry.filePath)
-              if (!state.preEditBaselines.has(displayPath)) {
-                const snapEntry = state.workspaceSnapshot?.entries.get(displayPath)
-                state.preEditBaselines.set(displayPath, snapEntry?.baselineContent ?? null)
-              }
-              state.modifiedFilePaths.set(displayPath, fullPath)
-              await syncWorkspaceSnapshotEntry(
-                state.workspaceSnapshot,
-                state.preEditBaselines,
-                event.cwd,
-                displayPath,
-                fullPath,
-                resolveWorkspacePath
-              )
-            }
-          } else if (state.workspaceSnapshot !== null) {
-            const reconciled = await reconcileWorkspaceSnapshot({
-              snapshot: state.workspaceSnapshot,
-              preEditBaselines: state.preEditBaselines,
-              modifiedFilePaths: state.modifiedFilePaths,
-              cwd: event.cwd,
-              resolvePath: resolveWorkspacePath,
-              retainBaselineContent
-            })
-            state.workspaceSnapshot = reconciled.snapshot
-          }
-          invalidateVerificationProgress(state)
-          resetReadDriftTracker(state.readDrift)
         } else if (event.toolName === 'Bash') {
-          if (!event.isError) resetReadDriftTracker(state.readDrift)
-          const parsed = BashCommandInputSchema.safeParse(event.input)
-          const command = parsed.success ? parsed.data.command : ''
-          const matchedExpected = hasExpectedChecks
-            ? findMatchingExpectedChecks(command, expectedChecks)
-            : []
-          const isVerifyCmd =
-            (parsed.success && isVerificationSuiteCommand(command)) || matchedExpected.length > 0
-          const skipReadOnlyReconcile =
-            sandboxMode === 'read-only' && parsed.success && isReadOnlyVerificationCommand(command)
-          let bashChangedPaths: string[] = []
-          if (!skipReadOnlyReconcile) {
-            // Always rescan workspace after Bash (even on errors) to close shell file-edit bypasses.
-            const reconciled = await reconcileWorkspaceSnapshot({
-              snapshot: state.workspaceSnapshot,
-              preEditBaselines: state.preEditBaselines,
-              modifiedFilePaths: state.modifiedFilePaths,
-              cwd: event.cwd,
-              resolvePath: resolveWorkspacePath,
-              retainBaselineContent
-            })
-            state.workspaceSnapshot = reconciled.snapshot
-            bashChangedPaths = reconciled.changedPaths
-          }
-
-          if (!isVerifyCmd) {
-            if (bashChangedPaths.length > 0) invalidateVerificationProgress(state)
-          } else if (!event.isError) {
-            if (hasMaskedExitCode(command)) {
-              notices.push(
-                "[Verification warning: piped or masked command can hide test failures. Run the test command alone (no pipes, no trailing '; echo' or '&& echo', no '|| true') so its exit code is authoritative.]"
-              )
-            } else if (
-              bashChangedPaths.length > 0 &&
-              hasTrailingNonVerificationSegment(command, expectedChecks)
-            ) {
-              invalidateVerificationProgress(state)
-              notices.push(
-                '[Verification warning: workspace files changed in a compound command after verification ran. Re-run the verification suite cleanly on the final tree.]'
-              )
-            } else if (hasExpectedChecks) {
-              if (bashChangedPaths.length > 0) invalidateVerificationProgress(state)
-              if (matchedExpected.length > 0) {
-                if (hasSkippedTestsInOutput(event.output)) {
-                  const checkNames = matchedExpected.map((check) => check.name).join(', ')
-                  notices.push(
-                    `[Verification warning: check ${checkNames} reported skipped tests; skipped tests cannot satisfy required verification checks.]`
-                  )
-                } else {
-                  const currentTreeSha = await resolveVerificationTreeSha(state.modifiedFilePaths)
-                  const progress = recordExpectedChecksPass({
-                    expectedChecks,
-                    matchedExpected,
-                    passedExpectedChecks: state.passedExpectedChecks,
-                    priorTreeSha: state.passedExpectedChecksTreeSha,
-                    currentTreeSha,
-                    command
-                  })
-                  state.passedExpectedChecksTreeSha = progress.nextTreeSha
-                  if (progress.allPassed) {
-                    markVerificationPassed(state, currentTreeSha, command)
-                  } else {
-                    state.dirtySinceLastVerify = true
-                    state.verifiedTreeSha = null
-                  }
-                }
-              }
-            } else {
-              const verifiedTreeSha = await resolveVerificationTreeSha(state.modifiedFilePaths)
-              markVerificationPassed(state, verifiedTreeSha, command)
-            }
-          } else {
-            state.verifiedTreeSha = null
-            if (bashChangedPaths.length > 0) invalidateVerificationProgress(state)
-            const stallNotice = recordVerificationFailureStall(
-              state.failureSignatureCounts,
-              event.output,
-              stallRepeatThreshold
-            )
-            if (stallNotice !== null) notices.push(stallNotice)
-            if (detectOscillation && state.modifiedFilePaths.size > 0) {
-              const treeHash = await hashModifiedFilesState(state.modifiedFilePaths)
-              const oscillation = recordWorkingTreeOscillation(
-                state.failedTreeHashes,
-                treeHash,
-                state.oscillationWarned
-              )
-              state.oscillationWarned = oscillation.warned
-              if (oscillation.notice !== null) notices.push(oscillation.notice)
-            }
-          }
+          await observeBashResult(state, event, notices)
         } else if (READ_ONLY_TOOLS.has(event.toolName)) {
           const driftNotice = recordReadOnlyExploration(
             state.readDrift,
@@ -633,23 +582,11 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         const state = getState(event.sessionId)
         const effectiveCwd = event.cwd ?? state.cwd
 
-        if (effectiveCwd && state.workspaceSnapshot !== null) {
-          const reconciled = await reconcileWorkspaceSnapshot({
-            snapshot: state.workspaceSnapshot,
-            preEditBaselines: state.preEditBaselines,
-            modifiedFilePaths: state.modifiedFilePaths,
-            cwd: effectiveCwd,
-            resolvePath: resolveWorkspacePath,
-            retainBaselineContent
-          })
-          state.workspaceSnapshot = reconciled.snapshot
-          if (reconciled.changedPaths.length > 0) invalidateVerificationProgress(state)
+        if (effectiveCwd && state.workspaceSnapshot && (await reconcile(state, effectiveCwd))) {
+          invalidateVerificationProgress(state)
         }
 
-        const currentTreeSha =
-          state.modifiedFilePaths.size > 0
-            ? await resolveVerificationTreeSha(state.modifiedFilePaths)
-            : null
+        const currentTreeSha = await resolveVerificationTreeSha(state.modifiedFilePaths)
 
         if (
           state.modifiedFilePaths.size > 0 &&

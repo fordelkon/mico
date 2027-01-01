@@ -47,7 +47,7 @@ import {
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolPermissionOptions
-} from '../../governance/policy'
+} from '../../governance/authorization'
 import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
 
 type ToolPromptDescriptor = {

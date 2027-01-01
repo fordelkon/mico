@@ -22,8 +22,10 @@ interface SessionAuthorizationAuditRecord {
   readonly decision: SessionAuthorizationDecisionKind
   readonly reason: string
   readonly intent?: CommandIntent
+  /** Historical ledger key for the effective OS backend. Approval requests use sandboxMode for filesystem access. */
   readonly sandboxMode?: OsSandboxBackend
   readonly approvalMode?: ApprovalMode
+  /** Identifies the durable grant when a session_rule_approved decision reused stored consent. */
   readonly grantId?: string
   readonly ruleScope?: PermissionSessionRule
   readonly modifiedArgsSha256?: string

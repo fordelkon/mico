@@ -15,7 +15,7 @@ import {
 } from '@mico/protocol'
 import { createSubagentTools, SubagentCoordinator } from '../../agents/orchestration'
 import type { TurnObservations } from '../../context/observations/projection-state'
-import { rememberDenials } from '../../governance/policy'
+import { rememberDenials } from '../../governance/authorization'
 import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
 import { defaultShellAnalyzer } from '../../governance/shell'
 import type { ToolProfile } from '../../ports/execution-policy'

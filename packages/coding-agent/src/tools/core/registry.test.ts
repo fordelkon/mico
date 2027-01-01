@@ -13,7 +13,7 @@ import {
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolPermissionOptions
-} from '../../governance/policy'
+} from '../../governance/authorization'
 import type {
   ApprovalGrantStorePort,
   StoredApprovalGrant

@@ -13,7 +13,7 @@ import {
   ToolPermissionDeniedError,
   type ToolPermissionOptions,
   validateModifiedToolOperation
-} from '../../governance/policy'
+} from '../../governance/authorization'
 import type { ToolExecutionGrant, ToolInput, ToolOperation } from '../../ports/tool-contract'
 import type { WorkspacePath } from '../../workspace/fs/path-policy'
 import {

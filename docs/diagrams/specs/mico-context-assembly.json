@@ -273,14 +273,14 @@
       "explanation": "@mico/coding-agent checks for mandatory review before reusing a session rule or durable grant. If an interactive decision is needed, only the requesting window can respond.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 428,
-          "end_line": 469
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 264,
+          "end_line": 305
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 571,
-          "end_line": 603
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 407,
+          "end_line": 439
         },
         {
           "path": "src/main/ai/session/approvals.ts",
@@ -354,9 +354,9 @@
           "end_line": 72
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 637,
-          "end_line": 655
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 473,
+          "end_line": 495
         },
         {
           "path": "src/main/ai/mcp/revalidation.ts",
@@ -669,9 +669,9 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 637,
-          "end_line": 655
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 473,
+          "end_line": 495
         },
         {
           "path": "src/main/ai/mcp/revalidation.ts",

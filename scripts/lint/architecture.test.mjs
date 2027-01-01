@@ -355,7 +355,7 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../presets'"],
     [
-      'packages/coding-agent/src/governance/policy/evaluator.ts',
+      'packages/coding-agent/src/governance/authorization/evaluator.ts',
       "import '../../tools/core/registry'"
     ],
     [
@@ -368,7 +368,7 @@ describe('Process imports', () => {
       "import '../../tools/core/registry'"
     ],
     [
-      'packages/coding-agent/src/governance/verification/young-daly.ts',
+      'packages/coding-agent/src/governance/information-flow/taint-gate.ts',
       "import '../../runtime/coding-agent'"
     ],
     ['packages/coding-agent/src/models/model-profile.ts', "import '../runtime/turn/executor'"],
@@ -583,7 +583,7 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '@mico/protocol'"],
     ['packages/coding-agent/src/ports/index.ts', "import '../governance/ports/approval-grants'"],
     [
-      'packages/coding-agent/src/governance/policy/evaluator.ts',
+      'packages/coding-agent/src/governance/authorization/evaluator.ts',
       "import '../ports/approval-grants'"
     ],
     [

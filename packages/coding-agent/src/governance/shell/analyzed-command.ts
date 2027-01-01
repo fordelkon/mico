@@ -1,47 +1,39 @@
 import { basename } from 'node:path'
 
 import type {
+  BashCommandIntentResult,
+  BashNetworkDirection,
   CanonicalApprovalCommandKey,
   PrecomputedShellCommandFacts
 } from '../../ports/tool-contract'
-import {
-  NON_VERIFY_LEADING_CMDS,
-  NOOP_VERIFY_FLAGS,
-  VERIFY_SUITE_CMD_PATTERN
-} from '../../workspace/verification-patterns'
 import { INTERPRETER_PROGRAMS, normalizeProgramName, SHELL_C_INTERPRETERS } from './command-catalog'
-import { detectDangerousProgram } from './danger-analyzer'
+import { detectDangerousProgram } from './analysis/danger'
 import {
   analyzeGitProgram,
   EMPTY_GIT_ANALYSIS,
   preprocessSafeLiteralHeredocs,
   replaceSafeHeredocCatsInWord,
+  type GitCommandAnalysis,
   type HeredocPreprocessResult
-} from './git-analyzer'
-import { classifyVerification } from './intent-classifier'
-import { extractNetworkDirectionFromProgram } from './network-direction'
-import { parseShellProgram, unwrapSimpleCommand } from './parser'
-import { isReadOnlyProgram, isZeroLocalReadProgram } from './read-analyzer'
+} from './analysis/git'
 import {
-  isDestructiveBashProgram,
-  isHarmlessRedirection,
-  isSafeEnvAssignment
-} from './safe-constructs'
-import type {
-  BashCommandIntentResult,
-  BashNetworkDirection,
-  GitCommandAnalysis,
-  ShellProgram,
-  ShellSimpleCommand
-} from './types'
+  classifyVerification,
+  detectMaskedExitCodeFromProgram,
+  detectVerificationSuiteFromProgram
+} from './analysis/verification'
+import { extractNetworkDirectionFromProgram } from './analysis/network'
+import { parseShellProgram, unwrapSimpleCommand } from './syntax/parser'
+import { isReadOnlyProgram, isZeroLocalReadProgram } from './analysis/read'
+import {
+  hasLiteralWords,
+  hasSafeModifiers,
+  isDestructiveBashProgram
+} from './analysis/safe-constructs'
+import type { ShellProgram, ShellSimpleCommand } from './syntax/types'
 
 const MAX_ANALYZED_SHELL_CACHE_ENTRIES = 512
 const MAX_CACHEABLE_COMMAND_CHARS = 16_384
 const LITERAL_HEREDOC_TOKEN_PLACEHOLDER = '__mico_literal_heredoc__'
-
-const NODE_INLINE_EVAL_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-c', '--check'])
-const NODE_ALLOWED_FLAG_RE = /^(?:--[a-z0-9-]+(?:=\S+)?|-[a-df-oq-z]+)$/i
-const NODE_TEST_FILE_RE = /^[^\s"']+\.(?:test|spec)\.[cm]?[jt]sx?$/i
 
 type AnalyzedShellCommand = PrecomputedShellCommandFacts & {
   readonly program: ShellProgram
@@ -113,10 +105,8 @@ function hasInterpreterStage(program: ShellProgram): boolean {
   return false
 }
 
-function extractStrictSimpleTokensFromProgram(
-  program: ShellProgram,
-  isDestructive: boolean
-): readonly string[] | null {
+/** Only a single foreground command with harmless modifiers can produce grant tokens. */
+function getGrantCommand(program: ShellProgram, isDestructive: boolean): ShellSimpleCommand | null {
   if (
     isDestructive ||
     program.hasControlFlowOrUnparsed ||
@@ -132,53 +122,23 @@ function extractStrictSimpleTokensFromProgram(
     return null
   }
   const cmd = pipeline.commands[0]
-  if (!cmd || cmd.words.length === 0 || cmd.substitutions.length > 0) {
-    return null
-  }
-  if (cmd.assignments.some((assignment) => !isSafeEnvAssignment(assignment))) {
-    return null
-  }
-  if (cmd.redirections.some((redir) => !isHarmlessRedirection(redir))) {
-    return null
-  }
-  if (cmd.words.some((word) => word.hasExpansion || word.substitutions.length > 0)) {
-    return null
-  }
-  return cmd.words.map((word) => word.value)
+  return cmd && cmd.words.length > 0 && hasSafeModifiers(cmd) ? cmd : null
 }
 
-function extractGitHeredocSimpleTokensFromProgram(
-  program: ShellProgram,
-  gitAccess: GitCommandAnalysis,
-  isDestructive: boolean
+function extractStrictSimpleTokens(cmd: ShellSimpleCommand): readonly string[] | null {
+  return hasLiteralWords(cmd) ? cmd.words.map((word) => word.value) : null
+}
+
+function extractGitHeredocTokens(
+  cmd: ShellSimpleCommand,
+  gitAccess: GitCommandAnalysis
 ): readonly string[] | null {
   if (
-    isDestructive ||
+    cmd.words.length < 2 ||
     !gitAccess.isPureGitCommand ||
     gitAccess.writeScope !== 'metadata' ||
     gitAccess.isRemote
   ) {
-    return null
-  }
-  if (
-    program.hasControlFlowOrUnparsed ||
-    program.hasBackground ||
-    program.hasTrailingOperator ||
-    program.listOperators.length > 0 ||
-    program.pipelines.length !== 1
-  ) {
-    return null
-  }
-  const pipeline = program.pipelines[0]
-  if (!pipeline || pipeline.negated || pipeline.background || pipeline.commands.length !== 1) {
-    return null
-  }
-  const cmd = pipeline.commands[0]
-  if (!cmd || cmd.words.length < 2) return null
-  if (cmd.assignments.some((assignment) => !isSafeEnvAssignment(assignment))) {
-    return null
-  }
-  if (cmd.redirections.some((redir) => !isHarmlessRedirection(redir))) {
     return null
   }
   const head = cmd.words[0]
@@ -270,118 +230,6 @@ function deriveCanonicalApprovalKey(
   }
 }
 
-function detectMaskedExitCodeFromProgram(program: ShellProgram): boolean {
-  let hasPipefail = false
-  let hasUnmaskedPipe = false
-
-  for (let pIndex = 0; pIndex < program.pipelines.length; pIndex += 1) {
-    const pipeline = program.pipelines[pIndex]
-    if (!pipeline) continue
-
-    for (const cmd of pipeline.commands) {
-      const head = cmd.words[0]
-      if (head && !head.hasQuotes && head.value === 'set') {
-        const args = cmd.words.slice(1)
-        for (let i = 0; i < args.length; i += 1) {
-          const val = args[i].value
-          if (val === '+e' || /^\+[A-Za-z]*e/.test(val)) return true
-          if (val === '+o' && args[i + 1]?.value === 'errexit') return true
-          if ((val === '-o' || /^-[A-Za-z]*o$/.test(val)) && args[i + 1]?.value === 'pipefail') {
-            hasPipefail = true
-          }
-        }
-      }
-    }
-
-    if (pipeline.commands.length > 1 && !hasPipefail) {
-      hasUnmaskedPipe = true
-    }
-
-    if (pIndex > 0) {
-      const op = program.listOperators[pIndex - 1]
-      if (op === '||' || op === ';' || op === '\n') {
-        const firstCmd = pipeline.commands[0]
-        const head = firstCmd?.words[0]
-        if (head && !head.hasQuotes) {
-          const v = head.value
-          if (v === 'true' || v === ':' || v === 'echo' || v === 'printf') return true
-          if (
-            v === 'exit' &&
-            (firstCmd.words.length === 1 ||
-              (firstCmd.words.length === 2 &&
-                !firstCmd.words[1].hasQuotes &&
-                firstCmd.words[1].value === '0'))
-          ) {
-            return true
-          }
-        }
-      }
-    }
-  }
-
-  return hasUnmaskedPipe
-}
-
-function isDirectNodeTestCommand(
-  words: readonly ShellProgram['pipelines'][number]['commands'][number]['words'][number][]
-): boolean {
-  if (words.length < 2) return false
-  for (let i = 1; i < words.length; i += 1) {
-    const word = words[i]
-    if (!word.hasQuotes) {
-      const val = word.value
-      const eqIdx = val.indexOf('=')
-      const flagName = eqIdx >= 0 ? val.slice(0, eqIdx) : val
-      if (NODE_INLINE_EVAL_FLAGS.has(flagName)) return false
-      if (val.startsWith('-') && !val.startsWith('--') && /[epc]/i.test(val.slice(1))) {
-        return false
-      }
-    }
-  }
-  for (let i = 1; i < words.length - 1; i += 1) {
-    const word = words[i]
-    if (word.hasQuotes || !NODE_ALLOWED_FLAG_RE.test(word.value)) return false
-  }
-  const target = words[words.length - 1]
-  return Boolean(target && NODE_TEST_FILE_RE.test(target.value))
-}
-
-function isVerificationCandidateSimpleCommand(cmd: ShellSimpleCommand): boolean {
-  if (cmd.words.length === 0) return false
-  const head = cmd.words[0]
-  if (head.hasQuotes) return false
-  const leadLower = head.value.toLowerCase()
-  if (!leadLower || leadLower.startsWith('#') || NON_VERIFY_LEADING_CMDS.has(leadLower)) {
-    return false
-  }
-  if (cmd.words.some((w) => !w.hasQuotes && NOOP_VERIFY_FLAGS.has(w.value))) {
-    return false
-  }
-  return true
-}
-
-function isAnalyzedVerificationSimpleCommand(cmd: ShellSimpleCommand): boolean {
-  if (!isVerificationCandidateSimpleCommand(cmd)) return false
-  const unquotedSegment = cmd.words
-    .map((w) => (w.hasQuotes ? ' ' : w.value))
-    .join(' ')
-    .trim()
-  if (VERIFY_SUITE_CMD_PATTERN.test(unquotedSegment)) {
-    return true
-  }
-  const leadLower = cmd.words[0].value.toLowerCase()
-  return leadLower === 'node' && isDirectNodeTestCommand(cmd.words)
-}
-
-function detectVerificationSuiteFromProgram(program: ShellProgram): boolean {
-  for (const pipeline of program.pipelines) {
-    for (const cmd of pipeline.commands) {
-      if (isAnalyzedVerificationSimpleCommand(cmd)) return true
-    }
-  }
-  return false
-}
-
 function buildEmptyAnalysis(raw: string): AnalyzedShellCommand {
   return {
     raw,
@@ -398,10 +246,7 @@ function buildEmptyAnalysis(raw: string): AnalyzedShellCommand {
     simpleTokens: null,
     strictSimpleTokens: null,
     normalizedGrantPrefix: null,
-    canonicalApprovalKey: { kind: 'script', shellMode: '', script: '' },
-    gitSubcommands: EMPTY_GIT_ANALYSIS.subcommands,
-    isPureGitCommand: false,
-    gitHasPathOverride: false
+    canonicalApprovalKey: { kind: 'script', shellMode: '', script: '' }
   }
 }
 
@@ -456,10 +301,10 @@ function analyzeShellCommandInternal(command: string, wrapperDepth: number): Ana
   const networkDirection = extractNetworkDirectionFromProgram(program, parseNestedProgram)
   const isZeroLocalRead = isZeroLocalReadProgram(program)
   const isDestructive = isDestructiveBashProgram(program)
-  const strictSimpleTokens = extractStrictSimpleTokensFromProgram(program, isDestructive)
+  const grantCommand = getGrantCommand(program, isDestructive)
+  const strictSimpleTokens = grantCommand && extractStrictSimpleTokens(grantCommand)
   const simpleTokens =
-    strictSimpleTokens ??
-    extractGitHeredocSimpleTokensFromProgram(program, gitAccess, isDestructive)
+    strictSimpleTokens ?? (grantCommand && extractGitHeredocTokens(grantCommand, gitAccess))
   const normalizedGrantPrefix =
     simpleTokens && simpleTokens.length > 0
       ? simpleTokens.map(formatBashGrantToken).join(' ')
@@ -488,10 +333,7 @@ function analyzeShellCommandInternal(command: string, wrapperDepth: number): Ana
     simpleTokens,
     strictSimpleTokens,
     normalizedGrantPrefix,
-    canonicalApprovalKey,
-    gitSubcommands: gitAccess.subcommands,
-    isPureGitCommand: gitAccess.isPureGitCommand,
-    gitHasPathOverride: gitAccess.hasPathOverride
+    canonicalApprovalKey
   }
 
   if (cacheable) {
@@ -562,9 +404,7 @@ export {
   extractBashNetworkDirection,
   formatBashGrantToken,
   getShellAnalysisCacheStats,
-  isAnalyzedVerificationSimpleCommand,
   isReadOnlyBashCommand,
-  isVerificationCandidateSimpleCommand,
   isZeroLocalReadBashCommand,
   MAX_ANALYZED_SHELL_CACHE_ENTRIES,
   MAX_CACHEABLE_COMMAND_CHARS,

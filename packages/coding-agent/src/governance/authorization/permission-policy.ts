@@ -1,0 +1,258 @@
+import { type ApprovalMode, usesAutomaticReview } from '@mico/protocol'
+
+import type { ActiveBashSandbox, ToolOperation } from '../../ports/tool-contract'
+import { isTier0ProtectedRelativePath, type WorkspacePath } from '../../workspace/fs/path-policy'
+import { isKernelContainedForWorkspaceBash, type SandboxPosture } from '../sandbox/sandbox-posture'
+
+import type { ToolPermissionOptions } from './types'
+
+type PermissionPolicyOptions = Pick<
+  ToolPermissionOptions,
+  | 'approvalMode'
+  | 'sandboxPosture'
+  | 'autoAllowSafeCommands'
+  | 'protectSensitiveReads'
+  | 'activeSandbox'
+  | 'deniedReadPaths'
+>
+
+function resolveApprovalMode(options: PermissionPolicyOptions): ApprovalMode {
+  return options.approvalMode ?? 'ask'
+}
+
+/** Full access bypasses the shell sandbox even if the host retained a backend. */
+function resolveEffectiveBashSandbox(
+  options?: Pick<PermissionPolicyOptions, 'activeSandbox' | 'sandboxPosture'>
+): ActiveBashSandbox | undefined {
+  if (options?.sandboxPosture?.mode === 'full-access') return 'none'
+  return options?.activeSandbox ?? options?.sandboxPosture?.engine
+}
+
+function hasTier0OwnedPath(ownedPaths: readonly string[]): boolean {
+  return ownedPaths.some((ownedPath) => isTier0ProtectedRelativePath(ownedPath))
+}
+
+// A narrower mode or a mandatory hook takes precedence over every source of
+// automatic approval, including grants issued before the mode changed.
+function requiresPerCallApproval(
+  operation: ToolOperation,
+  options: PermissionPolicyOptions,
+  hookAskReason?: string
+): boolean {
+  if (hookAskReason !== undefined || operation.kind === 'unknown') return true
+  if (operation.kind === 'command' && operation.gitWriteScope === 'config') return true
+  if (options.approvalMode === 'plan') {
+    return (
+      operation.kind !== 'read-only' &&
+      operation.kind !== 'file-read' &&
+      !(operation.kind === 'command' && operation.intent === 'read_only')
+    )
+  }
+  return (
+    options.sandboxPosture?.mode === 'read-only' &&
+    (operation.kind === 'file-write' || operation.kind === 'delegate-writable')
+  )
+}
+
+function hasWorkspaceContainment(options: PermissionPolicyOptions): boolean {
+  return (
+    (options.activeSandbox === undefined ||
+      options.activeSandbox === options.sandboxPosture?.engine) &&
+    isKernelContainedForWorkspaceBash(options.sandboxPosture)
+  )
+}
+
+// Test and build commands execute project code. Preserve the legacy opt-in for
+// headless hosts that supply their own executor without reporting a posture.
+function canReviewVerification(
+  mode: ApprovalMode,
+  options: PermissionPolicyOptions,
+  requiresSandbox?: boolean
+): boolean {
+  return (
+    hasWorkspaceContainment(options) ||
+    (!requiresSandbox &&
+      !usesAutomaticReview(mode) &&
+      options.sandboxPosture === undefined &&
+      options.activeSandbox === undefined)
+  )
+}
+
+type CommandOperation = Extract<ToolOperation, { kind: 'command' }>
+
+function isRestrictedCommand(operation: CommandOperation): boolean {
+  return (
+    operation.intent === 'dangerous' ||
+    operation.gitWriteScope === 'config' ||
+    operation.gitRemote === true
+  )
+}
+
+// Both deterministic approval and model review must respect the same minimum restrictions.
+function permitsAutomaticDecision(
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  options: PermissionPolicyOptions,
+  hookAskReason?: string
+): boolean {
+  if (requiresPerCallApproval(operation, options, hookAskReason) || target?.isDeniedRead)
+    return false
+  switch (operation.kind) {
+    case 'command':
+      return !isRestrictedCommand(operation)
+    case 'file-read':
+      return !(options.protectSensitiveReads && target?.isSensitiveCredential)
+    case 'file-write':
+      return !target?.isHardLocked && !target?.isSensitiveCredential
+    case 'delegate-writable':
+      return !hasTier0OwnedPath(operation.ownedPaths)
+    default:
+      return true
+  }
+}
+
+function canAutoApprove(
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  options: PermissionPolicyOptions,
+  hookAskReason?: string
+): boolean {
+  if (!permitsAutomaticDecision(operation, target, options, hookAskReason)) return false
+  if (operation.kind === 'read-only' || operation.kind === 'file-read') return true
+
+  const mode = resolveApprovalMode(options)
+  const automatic = usesAutomaticReview(mode)
+  if (operation.kind === 'file-write') return automatic && !target?.isProtected
+  if (operation.kind === 'command') {
+    // Metadata writes may reach the classifier, but never the automatic shortcut.
+    if (operation.gitWriteScope !== undefined && operation.gitWriteScope !== 'none') return false
+    const allowSafe = automatic || options.autoAllowSafeCommands === true
+    if (operation.intent === 'read_only') return mode === 'plan' || allowSafe
+    if (operation.intent === 'workspace_verify') {
+      return (
+        allowSafe && canReviewVerification(mode, options, operation.requiresSandboxForAutoApproval)
+      )
+    }
+    if (operation.intent !== 'standard') return false
+  } else if (operation.kind !== 'delegate-writable') {
+    return false
+  }
+  return (
+    mode === 'turbo' &&
+    options.sandboxPosture?.mode === 'workspace-write' &&
+    hasWorkspaceContainment(options)
+  )
+}
+
+function canDelegateToClassifier(
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  options: PermissionPolicyOptions,
+  hookAskReason?: string
+): boolean {
+  if (!permitsAutomaticDecision(operation, target, options, hookAskReason)) return false
+  const mode = resolveApprovalMode(options)
+  // A headless host may inject a reviewer without selecting an explicit mode.
+  if (options.approvalMode !== undefined && !usesAutomaticReview(mode)) return false
+  if (operation.kind === 'command' && operation.intent === 'workspace_verify') {
+    return canReviewVerification(mode, options, operation.requiresSandboxForAutoApproval)
+  }
+  if (operation.kind === 'command' || operation.kind === 'delegate-writable') {
+    return !usesAutomaticReview(mode) || hasWorkspaceContainment(options)
+  }
+  return true
+}
+
+function formatCommandApprovalReason(
+  activeSandbox: ActiveBashSandbox | undefined,
+  operation: CommandOperation,
+  sandboxPosture?: SandboxPosture
+): string {
+  const sandbox =
+    activeSandbox === 'seatbelt'
+      ? 'macOS Seatbelt'
+      : activeSandbox === 'bwrap'
+        ? 'Linux bubblewrap'
+        : activeSandbox === 'mxc'
+          ? 'Windows MXC (offline)'
+          : undefined
+  let base: string
+  if (sandbox) {
+    if (operation.gitWriteScope === 'metadata' || operation.gitWriteScope === 'config') {
+      if (sandboxPosture?.mode === 'read-only') {
+        base = `Runs in the ${sandbox} sandbox in read-only mode; Git repository writes (.git) are blocked until access is switched to Workspace or Full access.`
+      } else if (operation.gitWriteScope === 'metadata') {
+        base = `Runs in the ${sandbox} sandbox with scoped write access to Git metadata (.git; hooks and config remain protected).`
+      } else {
+        base = `Runs in the ${sandbox} sandbox with scoped write access to Git metadata and config (.git; hooks remain protected).`
+      }
+    } else if (activeSandbox === 'mxc' && operation.gitInspection) {
+      base = `Runs in the ${sandbox} sandbox with read-only access to the workspace and its Git metadata for this command.`
+    } else {
+      base = `Runs in the ${sandbox} sandbox.`
+    }
+    if (operation.gitRemote === true) {
+      if (sandboxPosture?.networkPolicy === 'deny') {
+        base +=
+          ' Network access is set to Deny all, so remote Git operations will be blocked by the sandbox.'
+      } else if (sandboxPosture?.networkPolicy === 'allowlist-proxy') {
+        base +=
+          ' Remote Git access is limited to allowed HTTPS domains; SSH keys and host credentials remain isolated.'
+      } else {
+        base += ' Host credentials (~/.ssh, Keychain) remain isolated inside the sandbox.'
+      }
+    }
+  } else {
+    base = 'Runs without a sandbox and can access files outside this workspace.'
+  }
+  return operation.riskNotice ? `${base} ${operation.riskNotice}` : base
+}
+
+function buildApprovalReason(
+  operation: ToolOperation,
+  target: WorkspacePath | undefined,
+  hookAskReason?: string,
+  options?: Pick<PermissionPolicyOptions, 'activeSandbox' | 'sandboxPosture'>
+): string {
+  const hook = hookAskReason?.trim()
+  if (operation.kind === 'mcp') {
+    const base =
+      'Sends arguments to an MCP server that may read or change data outside this workspace.'
+    return hook ? `${base} ${hook}` : base
+  }
+  if (operation.kind === 'command') {
+    const base = formatCommandApprovalReason(
+      resolveEffectiveBashSandbox(options),
+      operation,
+      options?.sandboxPosture
+    )
+    return hook ? `${base} ${hook}` : base
+  }
+  if (hookAskReason !== undefined) return hook || 'A beforeToolCall hook requires your approval.'
+  switch (operation.kind) {
+    case 'file-read':
+      return 'Reads a sensitive credential file.'
+    case 'memory-write':
+      return `Updates persistent ${operation.scope} memory.`
+    case 'delegate-writable':
+      return `Lets the ${operation.role} agent edit ${operation.ownedPaths.join(', ') || 'workspace files'}.`
+    case 'file-write':
+      if (target?.isSensitiveCredential) return 'Changes a file that may contain credentials.'
+      return target?.isProtected ? 'Changes a protected project file.' : 'Changes workspace files.'
+    case 'read-only':
+      return 'Reads workspace data.'
+    case 'unknown':
+      return 'The effects of this tool are unknown.'
+  }
+}
+
+export type { PermissionPolicyOptions }
+export {
+  buildApprovalReason,
+  canAutoApprove,
+  canDelegateToClassifier,
+  isRestrictedCommand,
+  requiresPerCallApproval,
+  resolveApprovalMode,
+  resolveEffectiveBashSandbox
+}

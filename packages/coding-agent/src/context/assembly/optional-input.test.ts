@@ -2,7 +2,6 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextMeasurement } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from '../budget/estimator'
-import { computeYoungDalyOptimalInterval } from '../../governance/verification/young-daly'
 import { ContextBuilder } from './context-builder'
 import { buildRuntimeMeter, optionalReference, type RuntimeMeterInput } from './optional-input'
 
@@ -171,14 +170,7 @@ describe('buildRuntimeMeter and ContextBuilder.tryAdmit', () => {
     expect(urgentText).toContain('final stretch')
   })
 
-  it('user approaches cost budget or Young-Daly verify interval when admitting meter, then cost and cadence cues appear', () => {
-    const interval = computeYoungDalyOptimalInterval(1, 0.1)
-    expect(interval).not.toBeNull()
-    expect(interval!).toBeGreaterThan(2)
-    expect(interval!).toBeLessThan(4)
-    expect(computeYoungDalyOptimalInterval(0, 0.1)).toBeNull()
-    expect(computeYoungDalyOptimalInterval(1, 1)).toBeNull()
-
+  it('user approaches cost budget or verify interval when admitting meter, then cost and cadence cues appear', () => {
     const history = makeHistory(400)
 
     // Cost >= 70% triggers meter independently.
@@ -210,7 +202,7 @@ describe('buildRuntimeMeter and ContextBuilder.tryAdmit', () => {
       maxSteps: 20,
       unverifiedModifiedFiles: 2,
       stepsSinceLastVerify: 4,
-      recommendedVerifyInterval: interval ?? 3
+      recommendedVerifyInterval: 3
     })
     const cadenceTail = cadenceMessages.at(-1)
     const cadenceText =

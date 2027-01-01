@@ -31,24 +31,25 @@ export {
   type ShellAnalysisCacheStats
 } from './analyzed-command'
 export { defaultShellAnalyzer }
-export { isSafeLiteralHeredocCatSubstitution } from './git-analyzer'
-export { parseShellProgram } from './parser'
+export { isSafeLiteralHeredocCatSubstitution, type GitCommandAnalysis } from './analysis/git'
+export { parseShellProgram } from './syntax/parser'
 export {
   isDestructiveBashCommand,
   isDestructiveBashProgram,
   isHarmlessRedirection,
   isSafeEnvAssignment,
   SAFE_ENV_VAR_NAMES
-} from './safe-constructs'
+} from './analysis/safe-constructs'
 export type {
   BashCommandClassification,
   BashCommandIntent,
   BashCommandIntentResult,
   BashNetworkDirection,
-  GitCommandAnalysis,
-  GitWriteScope,
+  GitWriteScope
+} from '../../ports/tool-contract'
+export type {
   ShellAssignment,
   ShellListOperator,
   ShellProgram,
   ShellRedirection
-} from './types'
+} from './syntax/types'

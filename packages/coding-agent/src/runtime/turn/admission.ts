@@ -8,7 +8,7 @@ import {
   type TurnStartRequest
 } from '@mico/protocol'
 import type { ExtensionRunner } from '../../extensions/runner'
-import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/policy/types'
+import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/authorization/types'
 import type { StoredSessionTaintUpdate, TurnAdmissionStore } from '../../ports'
 import type { TurnLoopDefaults } from './loop-settings'
 import { resolveTurnPolicyConfig, type ResolvedTurnPolicy, type TurnPolicy } from './policy'

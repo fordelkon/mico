@@ -7,7 +7,7 @@ import { createGlobTool, createGrepTool } from '../filesystem/search-tool'
 import { createWriteTool } from '../filesystem/write-tool'
 import type { WorkspaceOperations } from '../operations/types'
 import { createLocalBashOperations } from '../operations'
-import { rememberDenials } from '../../governance/policy'
+import { rememberDenials } from '../../governance/authorization'
 import { defaultShellAnalyzer } from '../../governance/shell'
 import { ToolRegistry, type ToolRegistryOptions } from './registry'
 

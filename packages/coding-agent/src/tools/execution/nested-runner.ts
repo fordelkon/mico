@@ -19,7 +19,7 @@ import {
   normalizeLooseIdentifier
 } from '@mico/code-mode'
 import type { CodeModeNamespace } from '@mico/protocol'
-import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/policy/types'
+import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/authorization/types'
 import type { ToolInput } from '../../ports/tool-contract'
 import {
   createHybridBm25Index,

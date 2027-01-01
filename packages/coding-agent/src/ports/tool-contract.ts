@@ -1,10 +1,12 @@
 import type { ToolErrorKind } from '@mico/agent-core'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import type { OsSandboxBackend, ToolPermissionData } from '@mico/protocol'
+import type {
+  CommandIntent as BashCommandIntent,
+  OsSandboxBackend,
+  ToolPermissionData
+} from '@mico/protocol'
 
 type ActiveBashSandbox = OsSandboxBackend
-
-type BashCommandIntent = 'read_only' | 'workspace_verify' | 'standard' | 'dangerous'
 
 /**
  * Scoped Git repository write access required by an approved pure-Git command
@@ -32,8 +34,11 @@ type BashCommandIntentResult = BashCommandClassification & {
 type BashNetworkDirection = 'inbound' | 'outbound' | 'both' | 'none'
 
 type BashGitAccessSummary = {
+  /** Minimum scoped write access to Git metadata required in the workspace sandbox. */
   readonly writeScope: GitWriteScope
+  /** True if any part of the command contacts a remote repository. */
   readonly isRemote: boolean
+  /** Recognized subcommands in execution order, lowercased. */
   readonly subcommands: readonly string[]
 }
 
@@ -70,9 +75,6 @@ type PrecomputedShellCommandFacts = {
   readonly strictSimpleTokens: readonly string[] | null
   readonly normalizedGrantPrefix: string | null
   readonly canonicalApprovalKey: CanonicalApprovalCommandKey
-  readonly gitSubcommands: readonly string[]
-  readonly isPureGitCommand: boolean
-  readonly gitHasPathOverride: boolean
 }
 
 type ToolInput = JsonObject

@@ -18,8 +18,11 @@ import {
 } from '../../tools/filesystem/file-content-tracker'
 import { TurnObservations } from '../../context/observations/projection-state'
 import type { FoldContextOutcome, FoldContextRequest } from '../../tools/context/fold-context-tool'
-import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
-import type { ClassifyPermissionFn, ToolApprovalRequest } from '../../governance/policy/types'
+import type { IfcTaintFlags } from '../../governance/information-flow/ifc-sink-policy'
+import type {
+  ClassifyPermissionFn,
+  ToolApprovalRequest
+} from '../../governance/authorization/types'
 import { resolveSandboxPosture } from '../../tools/operations/process/bash'
 import type { McpTool } from '../../ports/mcp'
 import { createInMemoryTaskGraphStore } from '../../tools/tasks/task-graph-tool'

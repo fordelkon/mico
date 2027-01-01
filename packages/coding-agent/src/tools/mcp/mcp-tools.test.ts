@@ -6,8 +6,11 @@ import {
   toStoredToolTrace
 } from '../../presentation/tool-trace-presentation'
 import { McpCallResultSchema, McpSearchResultsSchema } from '@mico/protocol/schemas'
-import { SessionApprovalRules } from '../../governance/policy/session-rules'
-import type { ToolApprovalRequest, ToolPermissionOptions } from '../../governance/policy/types'
+import { SessionApprovalRules } from '../../governance/authorization/grants/session-rules'
+import type {
+  ToolApprovalRequest,
+  ToolPermissionOptions
+} from '../../governance/authorization/types'
 import type { McpTool } from '../../ports/mcp'
 import {
   buildL0McpServerMap,

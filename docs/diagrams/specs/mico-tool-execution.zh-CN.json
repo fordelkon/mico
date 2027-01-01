@@ -246,14 +246,14 @@
           "end_line": 431
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 436,
-          "end_line": 469
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 272,
+          "end_line": 305
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 521,
-          "end_line": 552
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 357,
+          "end_line": 388
         }
       ]
     },
@@ -325,9 +325,9 @@
           "end_line": 354
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 661,
-          "end_line": 685
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 497,
+          "end_line": 521
         },
         {
           "path": "packages/coding-agent/src/tools/execution/preparation.ts",
@@ -510,9 +510,9 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 637,
-          "end_line": 659
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 473,
+          "end_line": 495
         },
         {
           "path": "packages/coding-agent/src/tools/execution/preparation.ts",
@@ -559,9 +559,9 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 588,
-          "end_line": 603
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 424,
+          "end_line": 439
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",
@@ -589,9 +589,9 @@
           "end_line": 354
         },
         {
-          "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 634,
-          "end_line": 659
+          "path": "packages/coding-agent/src/governance/authorization/evaluator.ts",
+          "line": 470,
+          "end_line": 495
         },
         {
           "path": "packages/coding-agent/src/tools/execution/preparation.ts",

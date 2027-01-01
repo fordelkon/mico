@@ -44,7 +44,7 @@ export {
 } from './context/compaction/section-parsers'
 export { crushLogOrDiffObservation } from './context/pipeline/rendering/log-crusher'
 export { TurnObservations } from './context/observations/projection-state'
-export { computeYoungDalyOptimalInterval } from './governance/verification/young-daly'
+export { computeYoungDalyOptimalInterval } from './runtime/step/verification-interval'
 export {
   toProviderCheckpointContext,
   toProviderReplayContext
@@ -90,7 +90,7 @@ export {
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolPermissionOptions
-} from './governance/policy'
+} from './governance/authorization'
 export { analyzeGitCommandAccess, classifyBashCommandIntent } from './governance/shell'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
 export type {
