@@ -29,6 +29,34 @@ async function pathExists(target: string): Promise<boolean> {
 }
 
 describe('Five-stage atomic patch transaction', () => {
+  it('user merges a verified patch when the fallback backup is incomplete, then no edits reach the workspace', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-ptx-backup-main-')
+    const worktreePath = await createTemporaryWorkspace('mico-ptx-backup-worker-')
+    const largeFile = join(mainCwd, 'local.bin')
+    const bytes = Buffer.alloc(4 * 1024 * 1024 + 1, 42)
+    await writeFile(largeFile, bytes)
+    await writeFile(join(worktreePath, 'new.ts'), 'export const value = 1')
+
+    const result = await executePatchTransaction({
+      mainCwd,
+      worktreePath,
+      baseFileHashes: new Map(),
+      ownedPaths: ['new.ts'],
+      gitExecutable: join(mainCwd, 'missing-git'),
+      verifyCommand: 'pnpm test',
+      runVerifyCommand: async () => ({ exitCode: 0, stdout: 'verified', stderr: '' })
+    })
+
+    expect(result).toMatchObject({
+      committed: false,
+      stage: 'backup_snapshot',
+      rolledBack: false,
+      worktreePreserved: true
+    })
+    expect(await pathExists(join(mainCwd, 'new.ts'))).toBe(false)
+    expect((await readFile(largeFile)).equals(bytes)).toBe(true)
+  })
+
   it('user merges worktree edits when verification passes, then changes commit with a verified receipt', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-ps-ptx-ok-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-ps-ptx-ok-pool-')

@@ -5,7 +5,7 @@ import {
   type FileContentTracker,
   shortContentHash
 } from '../file-content-tracker'
-import { type WorkspaceSnapshotRecord, WorkspaceSnapshotStore } from '../../../workspace/snapshot'
+import { WorkspaceSnapshotStore } from '../../../workspace/snapshot'
 
 import {
   collectMissingParentDirs,
@@ -224,18 +224,6 @@ async function applyEditPlan(input: ApplyEditPlanInput): Promise<ApplyEditPlanRe
         preWriteBackups.set(entry.canonicalPath, Buffer.from(liveText, 'utf8'))
       }
 
-      // Phase 3: Optional shadow-git WorkspaceSnapshotStore backup alongside exact in-memory backup.
-      let snapshotStore: WorkspaceSnapshotStore | undefined
-      let snapshotRecord: WorkspaceSnapshotRecord | undefined
-      let backupUsedGitSnapshot = false
-      if (input.useGitSnapshotBackup === true) {
-        snapshotStore = new WorkspaceSnapshotStore(plan.cwd, {
-          gitExecutable: input.gitExecutable
-        })
-        snapshotRecord = await snapshotStore.capture()
-        backupUsedGitSnapshot = snapshotRecord.backend === 'shadow-git'
-      }
-
       let canonicalCwd = plan.cwd
       try {
         canonicalCwd = await realpath(plan.cwd)
@@ -246,7 +234,14 @@ async function applyEditPlan(input: ApplyEditPlanInput): Promise<ApplyEditPlanRe
       const touchedEntries: PlannedFileEntry[] = []
       const createdDirs = new Set<string>()
 
+      // Phase 3: Dispose the optional workspace backup even if capture fails before any writes.
+      const snapshotStore = input.useGitSnapshotBackup
+        ? new WorkspaceSnapshotStore(plan.cwd, { gitExecutable: input.gitExecutable })
+        : undefined
       try {
+        const snapshotRecord = await snapshotStore?.capture()
+        const backupUsedGitSnapshot = snapshotRecord?.backend === 'shadow-git'
+
         // Phase 4: Atomic write loop (O_NOFOLLOW + dev/ino safety via defaultWriteOperations).
         let failedEntry: PlannedFileEntry | undefined
         try {

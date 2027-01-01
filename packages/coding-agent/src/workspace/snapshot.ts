@@ -238,12 +238,7 @@ async function scanWorkspace(
   while (pendingDirs.length > 0) {
     const nextDirs: string[] = []
     await mapSnapshotConcurrent(pendingDirs, SNAPSHOT_IO_CONCURRENCY, async (currentDir) => {
-      let entries
-      try {
-        entries = await readdir(currentDir, { withFileTypes: true })
-      } catch {
-        return
-      }
+      const entries = await readdir(currentDir, { withFileTypes: true })
       for (const entry of entries) {
         if (CHECKPOINT_IGNORED_DIRS.has(entry.name)) continue
         const fullPath = join(currentDir, entry.name)
@@ -273,39 +268,34 @@ async function captureInMemorySnapshot(
   const loaded = await mapSnapshotConcurrent(
     files,
     SNAPSHOT_IO_CONCURRENCY,
-    async (relPath): Promise<readonly [string, MemorySnapshotEntry | null]> => {
+    async (relPath): Promise<readonly [string, MemorySnapshotEntry]> => {
       const fullPath = join(cwd, relPath)
-      try {
-        const info = await lstat(fullPath)
-        if (info.isSymbolicLink()) {
-          return [relPath, { kind: 'symlink', target: await readlink(fullPath) }]
-        }
-        if (info.isFile() && info.size <= MAX_MEMORY_SNAPSHOT_FILE_BYTES) {
-          return [
-            relPath,
-            {
-              kind: 'file',
-              content: await readFile(fullPath),
-              mode: info.mode & 0o777
-            }
-          ]
-        }
-      } catch {
-        // Ignore unreadable transient entries.
+      const info = await lstat(fullPath)
+      if (info.isSymbolicLink()) {
+        return [relPath, { kind: 'symlink', target: await readlink(fullPath) }]
       }
-      return [relPath, null]
+      // Restore deletes unlisted files, so an incomplete backup must never become a checkpoint.
+      if (!info.isFile()) {
+        throw new Error(`Cannot capture memory snapshot: ${relPath} changed file type.`)
+      }
+      if (info.size > MAX_MEMORY_SNAPSHOT_FILE_BYTES) {
+        throw new Error(
+          `Cannot capture memory snapshot: ${relPath} exceeds the 4 MiB file limit. Check Git availability and retry.`
+        )
+      }
+      const content = await readFile(fullPath)
+      if (content.length !== info.size) {
+        throw new Error(`Cannot capture memory snapshot: ${relPath} changed size while reading.`)
+      }
+      return [relPath, { kind: 'file', content, mode: info.mode & 0o777 }]
     }
   )
-  const entries = new Map<string, MemorySnapshotEntry>()
-  for (const [relPath, entry] of loaded) {
-    if (entry !== null) entries.set(relPath, entry)
-  }
   return {
     backend: 'memory',
-    entries,
-    files: new Set(entries.keys()),
+    entries: new Map(loaded),
+    files: new Set(files),
     dirs: new Set(dirs),
-    fileCount: entries.size
+    fileCount: files.length
   }
 }
 
