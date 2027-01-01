@@ -1,10 +1,10 @@
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { diffLineArrays } from '@mico/protocol'
 import { gradeScenarioWorkspace, materializeScenarioWorkspace } from './grader'
 import type { EvalScenario } from './types'
 
 const DEFAULT_MAX_HUNKS_TO_TEST = 20
-const MAX_MYERS_DISTANCE = 2_000
 
 export type PatchHunkKind = 'modify' | 'add-file' | 'delete-file'
 
@@ -49,11 +49,6 @@ export interface CodeNecessityResult {
   readonly hunks: readonly EvaluatedPatchHunk[]
 }
 
-type RawDiffOp = {
-  readonly kind: 'equal' | 'remove' | 'add'
-  readonly line: string
-}
-
 function splitRawLines(text: string): string[] {
   if (text.length === 0) return []
   const lines: string[] = []
@@ -74,93 +69,6 @@ function stripLineEnding(rawLine: string): string {
   if (rawLine.endsWith('\r\n')) return rawLine.slice(0, -2)
   if (rawLine.endsWith('\n')) return rawLine.slice(0, -1)
   return rawLine
-}
-
-function backtrackMyers(
-  trace: readonly Int32Array[],
-  before: readonly string[],
-  after: readonly string[],
-  finalDistance: number
-): RawDiffOp[] {
-  const reversed: RawDiffOp[] = []
-  let x = before.length
-  let y = after.length
-
-  for (let d = finalDistance; d > 0; d -= 1) {
-    const prevV = trace[d]
-    const k = x - y
-    const prevK = k === -d || (k !== d && prevV[k - 1 + d] < prevV[k + 1 + d]) ? k + 1 : k - 1
-    const prevX = prevV[prevK + d]
-    const prevY = prevX - prevK
-
-    while (x > prevX && y > prevY) {
-      reversed.push({ kind: 'equal', line: before[x - 1] })
-      x -= 1
-      y -= 1
-    }
-
-    if (x === prevX) {
-      reversed.push({ kind: 'add', line: after[y - 1] })
-      y -= 1
-    } else {
-      reversed.push({ kind: 'remove', line: before[x - 1] })
-      x -= 1
-    }
-  }
-
-  while (x > 0 && y > 0) {
-    reversed.push({ kind: 'equal', line: before[x - 1] })
-    x -= 1
-    y -= 1
-  }
-
-  reversed.reverse()
-  return reversed
-}
-
-function diffRawLines(before: readonly string[], after: readonly string[]): RawDiffOp[] {
-  const n = before.length
-  const m = after.length
-  if (n === 0) {
-    return after.map((line) => ({ kind: 'add', line }))
-  }
-  if (m === 0) {
-    return before.map((line) => ({ kind: 'remove', line }))
-  }
-
-  const maxD = Math.min(n + m, MAX_MYERS_DISTANCE)
-  const offset = maxD
-  const v = new Int32Array(2 * maxD + 1)
-  const trace: Int32Array[] = []
-
-  for (let d = 0; d <= maxD; d += 1) {
-    trace.push(v.slice(offset - d, offset + d + 1))
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
-          ? v[offset + k + 1]
-          : v[offset + k - 1] + 1
-      let y = x - k
-      while (x < n && y < m && before[x] === after[y]) {
-        x += 1
-        y += 1
-      }
-      v[offset + k] = x
-      if (x === n && y === m) {
-        return backtrackMyers(trace, before, after, d)
-      }
-    }
-  }
-
-  // Linear fallback when edit distance exceeds MAX_MYERS_DISTANCE.
-  const fallback: RawDiffOp[] = []
-  for (const line of before) {
-    fallback.push({ kind: 'remove', line })
-  }
-  for (const line of after) {
-    fallback.push({ kind: 'add', line })
-  }
-  return fallback
 }
 
 /**
@@ -214,28 +122,11 @@ export function extractFileHunks(
   const baseRaw = splitRawLines(baseContent ?? '')
   const curRaw = splitRawLines(currentContent ?? '')
 
-  let prefix = 0
-  const maxPrefix = Math.min(baseRaw.length, curRaw.length)
-  while (prefix < maxPrefix && baseRaw[prefix] === curRaw[prefix]) {
-    prefix += 1
-  }
-
-  let suffix = 0
-  const maxSuffix = Math.min(baseRaw.length - prefix, curRaw.length - prefix)
-  while (
-    suffix < maxSuffix &&
-    baseRaw[baseRaw.length - 1 - suffix] === curRaw[curRaw.length - 1 - suffix]
-  ) {
-    suffix += 1
-  }
-
-  const middleBase = baseRaw.slice(prefix, baseRaw.length - suffix)
-  const middleCur = curRaw.slice(prefix, curRaw.length - suffix)
-  const ops = diffRawLines(middleBase, middleCur)
+  const { prefixCount, ops } = diffLineArrays(baseRaw, curRaw)
 
   const hunks: PatchHunk[] = []
-  let oldCursor = prefix
-  let newCursor = prefix
+  let oldCursor = prefixCount
+  let newCursor = prefixCount
 
   let activeOldStart = -1
   let activeNewStart = -1

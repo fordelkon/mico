@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { isAbsolute, relative, resolve } from 'node:path'
+import { diffLineArrays, formatUnifiedHunk, type LineDiffOp } from '@mico/protocol'
 export {
   buildVerdictReceipt,
   computeFileMapTreeSha,
@@ -18,7 +19,6 @@ export type { PatchChurnMetrics }
 
 const DEFAULT_MAX_UNIFIED_DIFF_CHARS = 16_000
 const UNIFIED_DIFF_CONTEXT_LINES = 3
-const MAX_MYERS_DISTANCE = 2_000
 const DEFAULT_MAX_MUTATIONS = 5
 const HARD_MAX_MUTATIONS = 5
 
@@ -64,185 +64,11 @@ export interface RunMutationSanityCheckOptions {
   readonly maxMutations?: number
 }
 
-type DiffOp = {
-  readonly kind: 'equal' | 'remove' | 'add'
-  readonly line: string
-  readonly oldLine: number
-  readonly newLine: number
-}
-
 function splitTextLines(text: string): string[] {
   if (text.length === 0) return []
   const lf = text.replaceAll('\r\n', '\n')
   const body = lf.endsWith('\n') ? lf.slice(0, -1) : lf
   return body.length === 0 ? [''] : body.split('\n')
-}
-
-function backtrackMyers(
-  trace: readonly Int32Array[],
-  before: readonly string[],
-  after: readonly string[],
-  finalDistance: number,
-  baseOldLine: number,
-  baseNewLine: number
-): DiffOp[] {
-  const reversed: DiffOp[] = []
-  let x = before.length
-  let y = after.length
-
-  for (let d = finalDistance; d > 0; d -= 1) {
-    const prevV = trace[d]
-    const k = x - y
-    const prevK = k === -d || (k !== d && prevV[k - 1 + d] < prevV[k + 1 + d]) ? k + 1 : k - 1
-    const prevX = prevV[prevK + d]
-    const prevY = prevX - prevK
-
-    while (x > prevX && y > prevY) {
-      reversed.push({
-        kind: 'equal',
-        line: before[x - 1],
-        oldLine: baseOldLine + x,
-        newLine: baseNewLine + y
-      })
-      x -= 1
-      y -= 1
-    }
-
-    if (x === prevX) {
-      reversed.push({
-        kind: 'add',
-        line: after[y - 1],
-        oldLine: baseOldLine + x,
-        newLine: baseNewLine + y
-      })
-      y -= 1
-    } else {
-      reversed.push({
-        kind: 'remove',
-        line: before[x - 1],
-        oldLine: baseOldLine + x,
-        newLine: baseNewLine + y
-      })
-      x -= 1
-    }
-  }
-
-  while (x > 0 && y > 0) {
-    reversed.push({
-      kind: 'equal',
-      line: before[x - 1],
-      oldLine: baseOldLine + x,
-      newLine: baseNewLine + y
-    })
-    x -= 1
-    y -= 1
-  }
-
-  reversed.reverse()
-  return reversed
-}
-
-function diffLineSlice(
-  before: readonly string[],
-  after: readonly string[],
-  baseOldLine: number,
-  baseNewLine: number
-): DiffOp[] {
-  const n = before.length
-  const m = after.length
-  if (n === 0) {
-    return after.map((line, index) => ({
-      kind: 'add',
-      line,
-      oldLine: baseOldLine,
-      newLine: baseNewLine + index + 1
-    }))
-  }
-  if (m === 0) {
-    return before.map((line, index) => ({
-      kind: 'remove',
-      line,
-      oldLine: baseOldLine + index + 1,
-      newLine: baseNewLine
-    }))
-  }
-
-  const maxD = Math.min(n + m, MAX_MYERS_DISTANCE)
-  const offset = maxD
-  const v = new Int32Array(2 * maxD + 1)
-  const trace: Int32Array[] = []
-
-  for (let d = 0; d <= maxD; d += 1) {
-    trace.push(v.slice(offset - d, offset + d + 1))
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
-          ? v[offset + k + 1]
-          : v[offset + k - 1] + 1
-      let y = x - k
-      while (x < n && y < m && before[x] === after[y]) {
-        x += 1
-        y += 1
-      }
-      v[offset + k] = x
-      if (x === n && y === m) {
-        return backtrackMyers(trace, before, after, d, baseOldLine, baseNewLine)
-      }
-    }
-  }
-
-  // Linear fallback when edit distance exceeds MAX_MYERS_DISTANCE.
-  const fallback: DiffOp[] = []
-  for (let index = 0; index < n; index += 1) {
-    fallback.push({
-      kind: 'remove',
-      line: before[index],
-      oldLine: baseOldLine + index + 1,
-      newLine: baseNewLine
-    })
-  }
-  for (let index = 0; index < m; index += 1) {
-    fallback.push({
-      kind: 'add',
-      line: after[index],
-      oldLine: baseOldLine + n,
-      newLine: baseNewLine + index + 1
-    })
-  }
-  return fallback
-}
-
-function formatUnifiedHunk(ops: readonly DiffOp[]): string {
-  let oldStart = 0
-  let newStart = 0
-  let oldCount = 0
-  let newCount = 0
-
-  for (const op of ops) {
-    if (op.kind === 'equal') {
-      if (oldCount === 0) oldStart = op.oldLine
-      if (newCount === 0) newStart = op.newLine
-      oldCount += 1
-      newCount += 1
-    } else if (op.kind === 'remove') {
-      if (oldCount === 0) oldStart = op.oldLine
-      oldCount += 1
-    } else {
-      if (newCount === 0) newStart = op.newLine
-      newCount += 1
-    }
-  }
-
-  if (oldCount === 0) oldStart = ops[0]?.oldLine ?? 0
-  if (newCount === 0) newStart = ops[0]?.newLine ?? 0
-
-  const out = [`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`]
-  for (const op of ops) {
-    if (op.kind === 'equal') out.push(` ${op.line}`)
-    else if (op.kind === 'remove') out.push(`-${op.line}`)
-    else out.push(`+${op.line}`)
-  }
-  return out.join('\n')
 }
 
 type FileDiffSummary = {
@@ -256,33 +82,17 @@ function diffModifiedFile(path: string, beforeText: string, afterText: string): 
   const beforeLines = splitTextLines(beforeText)
   const afterLines = splitTextLines(afterText)
 
-  let prefix = 0
-  const maxPrefix = Math.min(beforeLines.length, afterLines.length)
-  while (prefix < maxPrefix && beforeLines[prefix] === afterLines[prefix]) {
-    prefix += 1
-  }
-
-  if (prefix === beforeLines.length && prefix === afterLines.length) {
+  const { prefixCount, suffixCount, ops: middleOps } = diffLineArrays(beforeLines, afterLines)
+  if (prefixCount === beforeLines.length && prefixCount === afterLines.length) {
     // Only trailing newline / line-ending differed.
     return { added: 0, removed: 0, hunks: 0, section: '' }
   }
 
-  let suffix = 0
-  const maxSuffix = Math.min(beforeLines.length - prefix, afterLines.length - prefix)
-  while (
-    suffix < maxSuffix &&
-    beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]
-  ) {
-    suffix += 1
-  }
+  const leadingStart = Math.max(0, prefixCount - UNIFIED_DIFF_CONTEXT_LINES)
+  const trailingCount = Math.min(suffixCount, UNIFIED_DIFF_CONTEXT_LINES)
 
-  const leadingStart = Math.max(0, prefix - UNIFIED_DIFF_CONTEXT_LINES)
-  const trailingCount = Math.min(suffix, UNIFIED_DIFF_CONTEXT_LINES)
-  const middleBefore = beforeLines.slice(prefix, beforeLines.length - suffix)
-  const middleAfter = afterLines.slice(prefix, afterLines.length - suffix)
-
-  const ops: DiffOp[] = []
-  for (let index = leadingStart; index < prefix; index += 1) {
+  const ops: LineDiffOp[] = []
+  for (let index = leadingStart; index < prefixCount; index += 1) {
     ops.push({
       kind: 'equal',
       line: beforeLines[index],
@@ -290,10 +100,10 @@ function diffModifiedFile(path: string, beforeText: string, afterText: string): 
       newLine: index + 1
     })
   }
-  ops.push(...diffLineSlice(middleBefore, middleAfter, prefix, prefix))
+  ops.push(...middleOps)
 
-  const suffixOldStart = beforeLines.length - suffix
-  const suffixNewStart = afterLines.length - suffix
+  const suffixOldStart = beforeLines.length - suffixCount
+  const suffixNewStart = afterLines.length - suffixCount
   for (let offset = 0; offset < trailingCount; offset += 1) {
     ops.push({
       kind: 'equal',
@@ -329,13 +139,13 @@ function diffModifiedFile(path: string, beforeText: string, afterText: string): 
     } else if (nextStart <= hunkEnd + 1) {
       hunkEnd = nextEnd
     } else {
-      hunkTexts.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1)))
+      hunkTexts.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1), 'standard'))
       hunkStart = nextStart
       hunkEnd = nextEnd
     }
   }
   if (hunkStart !== -1) {
-    hunkTexts.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1)))
+    hunkTexts.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1), 'standard'))
   }
 
   const section =
