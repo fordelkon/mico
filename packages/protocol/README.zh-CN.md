@@ -19,6 +19,7 @@
 | 子代理角色、任务分派、事件与工作树状态 | [子代理](src/types/subagent.ts) | [子代理校验](src/schemas/subagent.ts) |
 | 工具实时输出与嵌套调用 | [工具输出](src/types/tool-output.ts) | [轮次校验](src/schemas/turn.ts) |
 | `RunCode` 工具模式、执行轮次与嵌套工具调用 | [Code Mode](src/types/code-mode.ts) | [Code Mode 校验](src/schemas/code-mode.ts) |
+| 记忆枚举、默认值、记录与工具/写入输入 | [记忆](src/types/memory.ts) | [记忆校验](src/schemas/memory.ts) |
 
 保持[纯代理默认值](src/types/agent-defaults.ts)与[桌面设置解析器](../../src/shared/ipc/schemas/agent-settings.ts)一致。分别保留 `sandboxMode` 和 `approvalMode`。将两者映射到旧的 `permissionMode` 会丢失信息。
 

@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 无头会话 | [`@mico/coding-agent`](src/index.ts) 的 [`createAgentSession`](src/presets/create-agent-session.ts) | 传入 `provider` 与 `cwd`（可为 `null`），按需开启发现、自动压缩、子代理与持久化，结束时调用 `dispose()`。 |
 | 桌面或多会话宿主 | [`@mico/coding-agent`](src/index.ts) 的 [`CodingAgent`](src/runtime/coding-agent.ts) | 提供 [`SessionStore`](src/ports/index.ts)、模型、审批与生命周期管理。桌面 [`SessionHost`](../../src/main/ai/session/session-host.ts) 在此接入 SQLite 存储与回合策略。根入口同时导出 [`createWorkspaceTools`](src/runtime/workspace-tools.ts)、[`ToolRegistry`](src/tools/registry.ts)、[`ExtensionRunner`](src/extensions/runner.ts)、[`WorktreePool`](src/agents/isolation/worktree-pool/index.ts) 以及治理/上下文 API。 |
-| 叶子知识契约与工具函数 | [`@mico/coding-agent/knowledge`](src/knowledge.ts) | 纯叶子导出：技能（`skills/*`）、记忆契约与 Schema（`memory/schema.ts`）、MCP 类型（`ports/mcp.ts`）、符号大纲（`workspace/outline/`）、混合 BM25（`search/hybrid-bm25.ts`）与 `redactSecrets`。供 `src/main/ai/{memory,workspace,mcp}` 直接使用，不加载回合运行时。 |
+| 叶子知识契约与工具函数 | [`@mico/coding-agent/knowledge`](src/knowledge.ts) | 低层知识导出：技能（`skills/*`）、统一记忆契约、写入治理、证据校验、召回与投影（`memory/*`）、MCP 类型（`ports/mcp.ts`）、符号大纲（`workspace/outline/`）、混合 BM25（`search/hybrid-bm25.ts`）与密钥安全（`security/secret-redactor.ts`）。供 `src/main/ai/{memory,workspace,mcp}` 直接使用，不加载回合运行时或 `@mico/code-mode`。 |
 | 叶子操作系统沙箱与工具链发现 | [`@mico/coding-agent/sandbox`](src/sandbox.ts) | 窄叶子导出（`resolveActiveBashSandbox`、`resolveSandboxPosture`、`discoverLocalToolchains`、`SandboxPosture`、`redactSecrets`）。供 [`system-settings.ts`](../../src/main/desktop/system-settings.ts) 与 [`agents.ts`](../../src/main/ipc/handlers/agents.ts) 使用，不加载回合运行时。 |
 | 脚本化测试工作区 | `@mico/coding-agent/testing` 的 [`createTestHarness`](src/testing.ts) | 提供可信测试夹具与来自 `@mico/ai-providers/testing` 的脚本化响应。默认 `'auto-approve'`，结束时调用 `cleanup()`。 |
 
@@ -22,7 +22,7 @@
 
 | 层级 | 模块 | 依赖边界 |
 | --- | --- | --- |
-| 叶子契约与工具 | `ports/`、`governance/ports/`、`memory/`、`search/`、`security/`、`workspace/outline/`、`skills/`、`workspace/`、`prompt/` | 纯叶子与低层知识/提示词切片，独立于 `governance/`、`tools/`、`context/`、`agents/` 与 `runtime/`；通过 [`knowledge.ts`](src/knowledge.ts) 向外暴露。 |
+| 严格叶子与一级知识切片 | 严格叶子：`ports/`、`governance/ports/`、`search/`、`security/`、`workspace/outline/`；一级切片：`skills/`、`memory/`、`workspace/`、`prompt/` | 纯叶子与低层知识/提示词切片（`memory/` 可导入 `search/`、`security/` 与 `workspace/outline/`，与 `skills/` 依赖 `search/` 平行），严格独立于 `governance/`、`context/`、`tools/`、`extensions/`、`agents/`、`runtime/` 与 `presets/`；通过 [`knowledge.ts`](src/knowledge.ts) 对外暴露。 |
 | 治理、上下文与会话存储 | `governance/`、`context/`、`session/`、`models/`、`presentation/` | Shell 解析、沙箱态势、策略/IFC/验证门禁（`governance/`）、[`ContextBuilder`](src/context/projection/context-builder.ts)、投影/管线/压缩/观察（`context/`）与会话存储；独立于 `tools/`、`extensions/`、`agents/` 与 `runtime/`。 |
 | 执行与编排 | `tools/`、`extensions/`、`agents/` | 内置工作区工具、[`ToolRegistry`](src/tools/registry.ts)、基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts) 接入、[`ExtensionRunner`](src/extensions/runner.ts)、[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；独立于 `runtime/` 与 `presets/`。 |
 | 装配与公开入口 | `runtime/`、`presets/`、`testing.ts`、`index.ts`、`knowledge.ts`、`sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts)、[`AgentSession`](src/runtime/agent-session.ts)、[`createWorkspaceTools`](src/runtime/workspace-tools.ts)、[`createAgentSession`](src/presets/create-agent-session.ts) 及窄叶子导出入口。 |

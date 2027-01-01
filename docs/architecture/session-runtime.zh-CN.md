@@ -123,7 +123,7 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 | 命令 | 安全读取与验证命令可能自动运行。在 Auto 下，普通 Shell 命令要满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)才符合自动放行策略。Plan 允许自动运行只读命令。危险命令可能被直接拦截。 |
 | 持久修改 | `RememberMemory`、`ForgetMemory` 与 `SaveSkill` 需要授权。测试通过、已存偏好与本轮纠正都不授予写入权限。 |
 | 拒绝 | [权限层](../../packages/coding-agent/src/governance/policy/evaluator.ts)在同一尝试内抑制相同工具和参数的重复弹窗（含嵌套读取）。请求变更后按[策略](../../packages/coding-agent/src/governance/policy/permission-policy.ts)重新评估。 |
-| [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/policy/taint-gate.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 记忆。 |
+| [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/policy/taint-gate.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 或 `pinned` 记忆。 |
 
 [授权检查](../../packages/coding-agent/src/governance/policy/evaluator.ts)在调用[可选分类器](../../packages/coding-agent/src/governance/policy/classifier-gate.ts)之前检查策略、[会话规则](../../packages/coding-agent/src/governance/policy/session-rules.ts)和适用的[授权记录](../../src/main/ai/session/stores/approval-grants-repo.ts)。钩子强制要求审批时不会自动放行。审批前请核实实际参数、来源与作用范围。修改参数后运行时会再次检查。
 
@@ -211,10 +211,10 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 ### 保存的知识如何进入请求
 
 * **预览与快照隔离。** **Settings → Memory** 支持预览召回并配置自动召回、项目纳入与主题上限（0–3）。`openContext()` 固定 `snapshotCommitSeq` 提供回合快照隔离与读己之写，`checkRevisions()` 则查询实时头版本支撑 PlanFence v3。
-* [检索](../../src/main/ai/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../src/main/ai/memory/evidence.ts)可以标记移动、变更或丢失的源文件。执行前应对照工作区核实过期指导。
-* 记忆写入需要授权与[安全检查](../../src/main/ai/memory/safety.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
+* [检索](../../packages/coding-agent/src/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../packages/coding-agent/src/memory/evidence.ts)可以标记移动、变更或丢失的源文件。执行前应对照工作区核实过期指导。
+* 记忆写入需要授权与[治理与安全检查](../../packages/coding-agent/src/memory/governance.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
 
-[记忆契约](../../packages/coding-agent/src/memory/schema.ts) · [版本过滤](../../packages/coding-agent/src/memory/reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
+[记忆契约](../../packages/protocol/src/types/memory.ts) · [校验规则](../../packages/protocol/src/schemas/memory.ts) · [版本过滤](../../packages/coding-agent/src/memory/reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
 
 ## 9. 流式显示、重试与恢复
 

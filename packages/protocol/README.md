@@ -19,6 +19,7 @@ Mico shares data shapes between the desktop, agent runtime and evaluation code t
 | Worker roles, assignments, events and worktree state | [Subagents](src/types/subagent.ts) | [Subagent schemas](src/schemas/subagent.ts) |
 | Live tool output and nested calls | [Tool output](src/types/tool-output.ts) | [Turn schemas](src/schemas/turn.ts) |
 | `RunCode` loadouts, epochs and nested tool calls | [Code Mode](src/types/code-mode.ts) | [Code Mode schemas](src/schemas/code-mode.ts) |
+| Memory enums, defaults, records and tool/write inputs | [Memory](src/types/memory.ts) | [Memory schemas](src/schemas/memory.ts) |
 
 Keep [pure agent defaults](src/types/agent-defaults.ts) aligned with the [desktop settings parser](../../src/shared/ipc/schemas/agent-settings.ts). Preserve `sandboxMode` and `approvalMode` independently. Projecting them to the legacy `permissionMode` loses information.
 

@@ -123,7 +123,7 @@ The [composer](../../src/renderer/components/chat/composer/composer-permission-s
 | Commands | Safe reads and verification commands may run automatically. In Auto, ordinary shell commands qualify for automatic approval only with [kernel containment](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts). Plan permits automatic read-only commands. A dangerous command can be blocked outright. |
 | Lasting changes | `RememberMemory`, `ForgetMemory` and `SaveSkill` require authorization. Passing tests, saved preferences and steering text never grant write access. |
 | Denial | [Permissions](../../packages/coding-agent/src/governance/policy/evaluator.ts) suppress repeat prompts for the same denied tool and input within an attempt, including nested reads. Changing the request re-evaluates [policy](../../packages/coding-agent/src/governance/policy/permission-policy.ts). |
-| [Lethal Trifecta guard](../../packages/coding-agent/src/governance/policy/taint-gate.ts) | When active private and untrusted inputs coincide, open-world MCP calls, including read-only ones, require confirmation. The outbound Bash guard accounts for network containment. Untrusted input also blocks saving a `hard_guardrail` memory. |
+| [Lethal Trifecta guard](../../packages/coding-agent/src/governance/policy/taint-gate.ts) | When active private and untrusted inputs coincide, open-world MCP calls, including read-only ones, require confirmation. The outbound Bash guard accounts for network containment. Untrusted input also blocks saving `hard_guardrail` or `pinned` memories. |
 
 The [authorization evaluator](../../packages/coding-agent/src/governance/policy/evaluator.ts) checks policy, [session rules](../../packages/coding-agent/src/governance/policy/session-rules.ts) and eligible [approval grants](../../src/main/ai/session/stores/approval-grants-repo.ts) before invoking the [optional classifier](../../packages/coding-agent/src/governance/policy/classifier-gate.ts). A mandatory approval hook bypasses these automatic grants. Check the resolved arguments, origin and scope before approving. Modified inputs are checked again.
 
@@ -211,10 +211,10 @@ With an active plan, the [pre-action check](../../packages/coding-agent/src/runt
 ### How saved knowledge enters a request
 
 * **Preview & snapshot isolation.** **Settings → Memory** previews recall and configures automatic recall, project inclusion, and topic limit (0–3). `openContext()` pins `snapshotCommitSeq` for turn snapshot isolation with read-your-own-writes while `checkRevisions()` inspects live head revisions for PlanFence v3.
-* [Recall](../../src/main/ai/memory/recall/index.ts) ranks records for the task and fits them into a bounded index. The [evidence check](../../src/main/ai/memory/evidence.ts) can flag moved, changed or missing source files. Verify stale guidance against the workspace.
-* Memory writes require authorization and a [safety check](../../src/main/ai/memory/safety.ts). Use **Settings → Memory** to review sources or forget a record. See [memory and source review](context-and-memory.md#memory-sources-and-review).
+* [Recall](../../packages/coding-agent/src/memory/recall/index.ts) ranks records for the task and fits them into a bounded index. The [evidence check](../../packages/coding-agent/src/memory/evidence.ts) can flag moved, changed or missing source files. Verify stale guidance against the workspace.
+* Memory writes require authorization and [governance and safety checks](../../packages/coding-agent/src/memory/governance.ts). Use **Settings → Memory** to review sources or forget a record. See [memory and source review](context-and-memory.md#memory-sources-and-review).
 
-[Memory contract](../../packages/coding-agent/src/memory/schema.ts) · [Revision filtering](../../packages/coding-agent/src/memory/reference.ts) · [Memory store](../../src/main/ai/memory/memories.ts)
+[Memory contract](../../packages/protocol/src/types/memory.ts) · [Schemas](../../packages/protocol/src/schemas/memory.ts) · [Revision filtering](../../packages/coding-agent/src/memory/reference.ts) · [Memory store](../../src/main/ai/memory/memories.ts)
 
 ## 9. Streaming, retries and recovery
 

@@ -12,7 +12,7 @@
 
 ## 决策
 
-技能和 MCP 发现采用混合 BM25。分开计量正向词和排除词，优先精确标识符，证据不足时放弃推荐。记忆单独排序，考虑快照可见性、证据变化与各类召回预算。缩短观察投影并折叠已完成的探索，保留可通过句柄找回的产物。软阈值压缩前核对[摘要边界](005-prefix-immutable-context.zh-CN.md)及预计缓存重建成本。
+技能和 MCP 发现采用混合 BM25。分开计量正向词和排除词，优先精确标识符，证据不足时放弃推荐。记忆共用底层文本、模糊匹配、BM25 与邻近度原语，同时单独执行考虑快照可见性、证据变化与各类召回预算的排序路径。缩短观察投影并折叠已完成的探索，保留可通过句柄找回的产物。软阈值压缩前核对[摘要边界](005-prefix-immutable-context.zh-CN.md)及预计缓存重建成本。
 
 自动发现探索片段时，排除标记为修改工作区的 RunCode 调用。溢出结果仍可通过观察句柄找回。
 
@@ -26,4 +26,4 @@
 
 ## 实现依据
 
-[`hybrid-bm25.ts`](../../packages/coding-agent/src/search/hybrid-bm25.ts) · [`slot-selector.ts`](../../src/main/ai/memory/recall/slot-selector.ts) · [`scorer.ts`](../../src/main/ai/memory/recall/scorer.ts) · [`TurnObservations`](../../packages/coding-agent/src/context/observations/observations.ts) · [`pipeline`](../../packages/coding-agent/src/context/pipeline/) · [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) · [`folds-repo.ts`](../../src/main/ai/session/stores/folds-repo.ts) · [`economics.ts`](../../packages/coding-agent/src/context/compaction/economics.ts) · [`computeFoldableSpans`](../../packages/coding-agent/src/context/pipeline/folding.ts)
+[`text-primitives.ts`](../../packages/coding-agent/src/search/text-primitives.ts) · [`hybrid-bm25.ts`](../../packages/coding-agent/src/search/hybrid-bm25.ts) · [`slot-selector.ts`](../../packages/coding-agent/src/memory/recall/slot-selector.ts) · [`scorer.ts`](../../packages/coding-agent/src/memory/recall/scorer.ts) · [`TurnObservations`](../../packages/coding-agent/src/context/observations/observations.ts) · [`pipeline`](../../packages/coding-agent/src/context/pipeline/) · [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) · [`folds-repo.ts`](../../src/main/ai/session/stores/folds-repo.ts) · [`economics.ts`](../../packages/coding-agent/src/context/compaction/economics.ts) · [`computeFoldableSpans`](../../packages/coding-agent/src/context/pipeline/folding.ts)

@@ -17,7 +17,7 @@ Import each domain through its `index.ts`. Within `src/main/ai`, `session` compo
 | Run inspection or accounting | [Diagnostics](session/diagnostics.ts) | [Step projections](session/context-projections/), [auxiliary model usage](session/auxiliary-usage.ts), [global usage](session/usage.ts) |
 | Model selection or provider edits | [Models](models/index.ts) | [Provider library](models/provider-library.ts), [codec](models/provider-library-codec.ts), [live cache](models/provider-cache.ts) |
 | Project selection or skills | [Workspaces](workspace/index.ts) | [Inspector](workspace/inspector/), [skill manager](workspace/skill-manager.ts), [importer](workspace/skill-importer.ts) |
-| Persistent memory | [Memories](memory/index.ts) | [Turn snapshot](memory/context-snapshot.ts), [recall](memory/recall/), [writes](memory/mutations.ts), [evidence](memory/evidence.ts) |
+| Persistent memory | [Memories](memory/index.ts) | [Turn snapshot](memory/context-snapshot.ts), [repository](memory/repository.ts), [writes](memory/mutations.ts), [FTS5 prefilter](memory/fts.ts), [Settings IPC](memory/manage-dispatcher.ts); shared [governance, evidence & recall](../../../packages/coding-agent/src/memory/) |
 | MCP discovery or dispatch | [Servers](mcp/index.ts) | [Catalog](mcp/catalog.ts), [pool](mcp/pool.ts), [revalidation](mcp/revalidation.ts), [transport](mcp/connection.ts) |
 
 `SessionHost.agent` is the shared `CodingAgent` instance. `SessionHost.sessions` exposes a subset of the same SQLite store to desktop callers. Route approval responses through `SessionHost.respondToPermission` so the requesting window retains ownership. Scheduled read-only turns cannot resolve interactive approvals.

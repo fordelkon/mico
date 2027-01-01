@@ -9,7 +9,7 @@ Follow the [context assembly map](../diagrams/mico-context-assembly.html) for on
 | What was available at the start of the turn? | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/turn-capture.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
 | Why did a reference fit or get skipped? | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/optional-references.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
 | What was shortened and where did the cache prefix change? | [Projection recorder](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts) → [block comparison](../../packages/coding-agent/src/context/projection/projection-diff.ts) → [desktop queries](../../src/main/ai/session/context-projections/queries.ts) |
-| Why did a memory rank or disappear? | [Snapshot](../../src/main/ai/memory/context-snapshot.ts) → [ranking](../../src/main/ai/memory/recall/scorer.ts) → [prompt selection](../../src/main/ai/memory/recall/slot-selector.ts) |
+| Why did a memory rank or disappear? | [Snapshot](../../src/main/ai/memory/context-snapshot.ts) → [ranking](../../packages/coding-agent/src/memory/recall/scorer.ts) → [prompt selection](../../packages/coding-agent/src/memory/recall/slot-selector.ts) |
 
 ## Prompt Framing and Prefix Stability
 
@@ -144,25 +144,27 @@ The [cold batch planner](../../packages/coding-agent/src/context/compaction/summ
 
 ## Hybrid BM25 Retrieval
 
-The [hybrid ranker](../../packages/coding-agent/src/search/hybrid-bm25.ts) powers skill suggestions, `SearchSkills` and `SearchMcpTools`. It splits identifiers, normalizes Unicode, stems English words and indexes adjacent Han characters. Exact identifiers and nearby positive terms gain weight. Exclusions penalize terms found only in the negative field. A one-edit fallback applies to sufficiently long ASCII terms. `abstained` indicates weak or absent evidence, `corpusMissing` indicates no matching terms in the corpus, and `disambiguationHints` can point to a sibling entry. Memory has a separate [ranking implementation](../../src/main/ai/memory/recall/scorer.ts) that accounts for evidence drift.
+The [hybrid ranker](../../packages/coding-agent/src/search/hybrid-bm25.ts) powers skill suggestions, `SearchSkills` and `SearchMcpTools`. It splits identifiers, normalizes Unicode, stems English words and indexes adjacent Han characters, sharing low-level text normalization, Han extraction, one-edit fuzzy matching, BM25 and proximity primitives in [`text-primitives.ts`](../../packages/coding-agent/src/search/text-primitives.ts) with the [memory ranker](../../packages/coding-agent/src/memory/recall/scorer.ts), which additionally accounts for evidence drift. Exact identifiers and nearby positive terms gain weight. Exclusions penalize terms found only in the negative field. A one-edit fallback applies to sufficiently long ASCII terms. `abstained` indicates weak or absent evidence, `corpusMissing` indicates no matching terms in the corpus, and `disambiguationHints` can point to a sibling entry.
 
 ## Bi-Temporal MVCC Memory
 
-[`Memories`](../../src/main/ai/memory/memories.ts) owns the [SQLite store](../../src/main/data/memory/migrations.ts). [Version queries](../../src/main/ai/memory/repository.ts) distinguish when a fact holds from when the host recorded it. The [turn snapshot](../../src/main/ai/memory/context-snapshot.ts) pins a commit sequence and includes its own subsequent writes. The latest local commit for each entry overrides the pinned version even after an intervening foreign write. A local deletion hides the pinned version. `asOf` reconstructs a historical view. Rolling back appends a revision.
+Canonical memory enums, constants, `resolveKnowledgeDefaults`, pure contracts, and base Zod schemas live in [`@mico/protocol`](../../packages/protocol/src/types/memory.ts) and [`@mico/protocol/schemas`](../../packages/protocol/src/schemas/memory.ts) (re-exported via [`memory/schema.ts`](../../packages/coding-agent/src/memory/schema.ts)). Shared write governance, evidence verification, recall ranking/packing, prompt projection, and turn references live in [`packages/coding-agent/src/memory/`](../../packages/coding-agent/src/memory/) and are exposed to desktop adapters through [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) without loading the turn runtime.
+
+[`Memories`](../../src/main/ai/memory/memories.ts) owns the [SQLite store](../../src/main/data/memory/migrations.ts) and desktop Settings IPC ([`manage-dispatcher.ts`](../../src/main/ai/memory/manage-dispatcher.ts), [`ipc-mappers.ts`](../../src/main/ai/memory/ipc-mappers.ts)). [Version queries](../../src/main/ai/memory/repository.ts) distinguish when a fact holds from when the host recorded it. The [turn snapshot](../../src/main/ai/memory/context-snapshot.ts) pins a commit sequence and includes its own subsequent writes. The latest local commit for each entry overrides the pinned version even after an intervening foreign write. A local deletion hides the pinned version. `asOf` reconstructs a historical view. Rolling back appends a revision.
 
 ### Write Governance, Anti-Poisoning, and Anti-Spoofing
 
-The [write guard](../../src/main/ai/memory/write-guard.ts) checks authority, quotes, expected revisions and rejected fingerprints. [Safety checks](../../src/main/ai/memory/safety.ts) inspect raw and decoded fields through [shared knowledge rules](../../packages/protocol/src/knowledge-safety.ts). The host supplies provenance and taint. An assistant cannot set those fields via [tool input](../../packages/coding-agent/src/memory/schema.ts) or save a `hard_guardrail` under untrusted context. [Mutations](../../src/main/ai/memory/mutations.ts) preserve version history, record tombstones on deletion and identify related active keys for review.
+[`governance.ts`](../../packages/coding-agent/src/memory/governance.ts) centralizes write authority, source-quote matching, scope binding, CAS/tombstone preconditions, rejected fingerprints, provenance stamping, and anti-poisoning checks. `assertSafeMemoryWrite` inspects raw and single-layer decoded fields by reusing `buildDecodedSafetyView` and `hasStructuredSecretMaterial` from [`security/`](../../packages/coding-agent/src/security/secret-redactor.ts) alongside `assertSafeKnowledgeText` from [shared knowledge rules](../../packages/protocol/src/knowledge-safety.ts). The host supplies provenance and taint authoritatively: an assistant cannot set those fields via [`MemoryToolRememberInputSchema`](../../packages/protocol/src/schemas/memory.ts) (re-exported by [`memory/schema.ts`](../../packages/coding-agent/src/memory/schema.ts)), and `untrusted_context` blocks saving both `hard_guardrail` and `pinned` memories so untrusted input cannot escalate into Slot 0. [Mutations](../../src/main/ai/memory/mutations.ts) enforce these guards against SQLite, preserve version history, record tombstones on deletion and identify related active keys for review.
 
 ### Asymmetric FTS5 Prefilter, TypeRetrieve Slots, and `taskPhase` Routing
 
-Search can use the [FTS5 prefilter](../../src/main/ai/memory/recall/prefilter.ts) above 64 active records. The index represents current heads only. A historical snapshot or intervening foreign write requires visibility-aware reads to avoid hiding older records. Search verifies evidence and re-ranks candidates before attaching warning text.
+Search can use the SQLite [FTS5 prefilter](../../src/main/ai/memory/fts.ts) above 64 active records. The index represents current heads only. A historical snapshot or intervening foreign write requires visibility-aware reads to avoid hiding older records. Search verifies evidence and re-ranks candidates in [`scorer.ts`](../../packages/coding-agent/src/memory/recall/scorer.ts) before attaching warning text.
 
-[`packRecallSummaries`](../../src/main/ai/memory/recall/slot-assembler.ts) fits JSONL summaries into 8 KiB. [Selection](../../src/main/ai/memory/recall/slot-selector.ts) gives the project version of a key precedence over a shared one before ranking.
+[`packRecallSummaries`](../../packages/coding-agent/src/memory/recall/slot-assembler.ts) packs [`projection.ts`](../../packages/coding-agent/src/memory/projection.ts) JSONL summaries (escaping `<` as `\u003c`) into 8 KiB. [Selection](../../packages/coding-agent/src/memory/recall/slot-selector.ts) gives the project version of a key precedence over a shared one before ranking.
 
-1. Pinned records and hard guardrails have a reserved 2,560-byte allowance.
+1. Pinned records and hard guardrails have a reserved 2,560-byte (2.5 KiB) Slot 0 allowance.
 2. Explicitly named topic keys come next.
-3. Preferences and policies leave 1,536 bytes for waiting topics. When a topic is present, at most six similar background style variants per wording and trust context survive. Named, relevant, conditional and evidence-backed preferences bypass that sampling.
+3. Preferences and policies leave 1,536 bytes (1.5 KiB) for waiting Slot 3 topics. When a topic is present, at most six similar background style variants per wording and trust context survive. Named, relevant, conditional and evidence-backed preferences bypass that sampling.
 4. Ranked topics use the remaining space. Deferred preferences can fill unused capacity.
 
 [Task phase](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) affects unnamed topics. Explicitly requested topic keys bypass these phase filters. Rejected items are eligible only during verification.
@@ -173,7 +175,7 @@ Search can use the [FTS5 prefilter](../../src/main/ai/memory/recall/prefilter.ts
 
 ### 6-State Evidence Verification and Pre-Edit Path-Bound Hints
 
-`verifyMemoryEvidence` ([`evidence.ts`](../../src/main/ai/memory/evidence.ts)) verifies workspace-contained project evidence (`<= 1 MiB`) into six severity-ordered states:
+[`evidence.ts`](../../packages/coding-agent/src/memory/evidence.ts) unifies write-time resolution (`resolveEvidenceFiles` with single-read `normalizedTokenSha`) and read-time verification (`verifyMemoryEvidence`) over a shared bounded LRU cache backed by [`workspace/outline/`](../../packages/coding-agent/src/workspace/outline/), classifying workspace-contained project evidence (`<= 1 MiB`) into six severity-ordered states:
 
 | `driftState` | Condition | Ranking / auto-recall impact |
 | --- | --- | --- |
@@ -184,7 +186,7 @@ Search can use the [FTS5 prefilter](../../src/main/ai/memory/recall/prefilter.ts
 | `unresolved` | `>= 2` ambiguous moved symbol candidates match | `0.5x` ranking penalty + `[Stale memory: ...]` banner |
 | `missing` | File deleted/outside root, or `0` symbol candidates found | `0.2x` in search; omitted from auto-recall unless pinned/guardrail or explicitly named |
 
-- **Path-bound hints.** [Turn context](../../packages/coding-agent/src/runtime/turn/memory-hints.ts) consults up to three drift-checked project candidates on Read and as an Edit/Write fallback. Each session surfaces a path once. At most two escaped hints of 1 KiB each carry the key, revision and trust markers. Changed, missing or ambiguous evidence gets a warning in place of the old rule.
+- **Path-bound hints.** [Turn context](../../packages/coding-agent/src/runtime/turn/memory-hints.ts) consults up to three drift-checked project candidates (prioritized by `compareFileLookupPriority`) on Read and as an Edit/Write fallback. Each session surfaces a path once. At most two escaped hints of 1 KiB each—formatted via `formatFileMemoryHint` in [`projection.ts`](../../packages/coding-agent/src/memory/projection.ts)—carry the key, revision and trust markers. Changed, missing or ambiguous evidence gets a warning in place of the old rule.
 
 ### Memory sources and review
 

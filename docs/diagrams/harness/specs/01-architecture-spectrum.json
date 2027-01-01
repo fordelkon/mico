@@ -561,7 +561,12 @@
         "packages/coding-agent/src/sandbox.ts",
         "packages/coding-agent/src/prompt/system-prompt.ts",
         "packages/coding-agent/src/prompt/agent-instructions.ts",
+        "packages/coding-agent/src/search/text-primitives.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
+        "packages/coding-agent/src/memory/governance.ts",
+        "packages/coding-agent/src/memory/evidence.ts",
+        "packages/coding-agent/src/memory/projection.ts",
+        "packages/coding-agent/src/memory/recall/index.ts",
         "packages/coding-agent/src/governance/sandbox/sandbox-posture.ts"
       ],
       "symbols": [
@@ -768,7 +773,7 @@
         "packages/coding-agent/src/skills/trust.ts",
         "packages/coding-agent/src/runtime/turn/turn-capture.ts",
         "packages/coding-agent/src/tools/save-skill.ts",
-        "src/main/ai/memory/recall/index.ts",
+        "packages/coding-agent/src/memory/recall/index.ts",
         "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
         "packages/coding-agent/src/agents/orchestration/tools.ts",
         "packages/coding-agent/src/agents/orchestration/coordinator.ts",
@@ -1136,7 +1141,9 @@
         "packages/protocol/src/index.ts",
         "packages/protocol/src/ipc-result.ts",
         "packages/protocol/src/types/context-measurement.ts",
+        "packages/protocol/src/types/memory.ts",
         "packages/protocol/src/schemas/index.ts",
+        "packages/protocol/src/schemas/memory.ts",
         "scripts/lint/architecture.mjs"
       ],
       "symbols": ["IpcResult", "ContextTokenBreakdown"],
