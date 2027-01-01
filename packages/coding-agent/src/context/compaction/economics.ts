@@ -68,6 +68,45 @@ function resolveCacheWriteReadRatio(provider?: string, cacheRetention?: CacheRet
   return 1.0
 }
 
+type CompactionTriggerOutcome = 'trigger' | 'not_needed' | 'skipped_tail_of_run' | 'skipped_roi'
+
+interface CompactionTriggerDecision {
+  readonly shouldCompact: boolean
+  readonly outcome: CompactionTriggerOutcome
+  readonly effectiveTokens: number
+  readonly threshold: number | undefined
+  readonly windowLimit: number | undefined
+  readonly exceedsHardWindow: boolean
+  readonly economics: CompactionEconomicsDecision | undefined
+}
+
+/**
+ * Computes effective input tokens for compaction gating by taking the max of
+ * the current local estimate and the provider-reported watermark minus any
+ * observation tokens reclaimed during the current projection.
+ */
+function computeEffectiveCompactionTokens(
+  estimatedTokens: number,
+  lastReportedInputTokens?: number,
+  reclaimedObservationTokens?: number
+): number {
+  const estimated = Number.isFinite(estimatedTokens) ? Math.max(0, estimatedTokens) : 0
+  const rawReported =
+    lastReportedInputTokens !== undefined &&
+    Number.isFinite(lastReportedInputTokens) &&
+    lastReportedInputTokens > 0
+      ? lastReportedInputTokens
+      : 0
+  const reclaimed =
+    reclaimedObservationTokens !== undefined &&
+    Number.isFinite(reclaimedObservationTokens) &&
+    reclaimedObservationTokens > 0
+      ? reclaimedObservationTokens
+      : 0
+  const adjustedReported = Math.max(0, rawReported - reclaimed)
+  return Math.max(estimated, adjustedReported)
+}
+
 /**
  * SoL-Pi Online Context Compact break-even ROI gate for soft-budget compaction.
  * Rewriting history invalidates the warm KV-cache prefix, paying `ratio * prefix`
@@ -76,31 +115,56 @@ function resolveCacheWriteReadRatio(provider?: string, cacheRetention?: CacheRet
  * the warm KV cache instead of triggering a negative-ROI soft compaction.
  */
 function evaluateCompactionEconomics(input: CompactionEconomicsInput): CompactionEconomicsDecision {
-  if (input.remainingSteps === undefined || !Number.isFinite(input.remainingSteps)) {
-    return { worthCompacting: true, reason: 'insufficient_data' }
-  }
-  const remainingSteps = Math.max(0, input.remainingSteps)
-  if (remainingSteps <= MIN_COMPACTION_ROI_REMAINING_STEPS) {
-    return { worthCompacting: false, reason: 'tail_of_run' }
-  }
-  if (
-    input.estimatedPostCompactPrefixTokens === undefined ||
-    !Number.isFinite(input.estimatedPostCompactPrefixTokens) ||
-    input.estimatedPostCompactPrefixTokens < 0 ||
-    input.estimatedEvictedTokens === undefined ||
-    !Number.isFinite(input.estimatedEvictedTokens) ||
-    input.estimatedEvictedTokens < 0
-  ) {
-    return { worthCompacting: true, reason: 'insufficient_data' }
-  }
   const ratio =
     input.cacheWriteReadRatio !== undefined &&
     Number.isFinite(input.cacheWriteReadRatio) &&
     input.cacheWriteReadRatio > 0
       ? input.cacheWriteReadRatio
       : 1.0
-  const rebuildCostTokens = ratio * input.estimatedPostCompactPrefixTokens
-  const projectedSavingsTokens = remainingSteps * input.estimatedEvictedTokens
+  const prefixTokens = input.estimatedPostCompactPrefixTokens
+  const rebuildCostTokens =
+    prefixTokens !== undefined && Number.isFinite(prefixTokens) && prefixTokens >= 0
+      ? ratio * prefixTokens
+      : undefined
+  const evictedTokens = input.estimatedEvictedTokens
+  const validEvictedTokens =
+    evictedTokens !== undefined && Number.isFinite(evictedTokens) && evictedTokens >= 0
+      ? evictedTokens
+      : undefined
+
+  if (input.remainingSteps === undefined || !Number.isFinite(input.remainingSteps)) {
+    const decision: CompactionEconomicsDecision = {
+      worthCompacting: true,
+      reason: 'insufficient_data'
+    }
+    if (rebuildCostTokens !== undefined) decision.rebuildCostTokens = rebuildCostTokens
+    return decision
+  }
+  const remainingSteps = Math.max(0, input.remainingSteps)
+  const projectedSavingsTokens =
+    validEvictedTokens !== undefined ? remainingSteps * validEvictedTokens : undefined
+  if (remainingSteps <= MIN_COMPACTION_ROI_REMAINING_STEPS) {
+    const decision: CompactionEconomicsDecision = {
+      worthCompacting: false,
+      reason: 'tail_of_run'
+    }
+    if (rebuildCostTokens !== undefined) decision.rebuildCostTokens = rebuildCostTokens
+    if (projectedSavingsTokens !== undefined) {
+      decision.projectedSavingsTokens = projectedSavingsTokens
+    }
+    return decision
+  }
+  if (rebuildCostTokens === undefined || projectedSavingsTokens === undefined) {
+    const decision: CompactionEconomicsDecision = {
+      worthCompacting: true,
+      reason: 'insufficient_data'
+    }
+    if (rebuildCostTokens !== undefined) decision.rebuildCostTokens = rebuildCostTokens
+    if (projectedSavingsTokens !== undefined) {
+      decision.projectedSavingsTokens = projectedSavingsTokens
+    }
+    return decision
+  }
   if (projectedSavingsTokens < rebuildCostTokens) {
     return {
       worthCompacting: false,
@@ -131,43 +195,73 @@ function resolveCompactionLimits(input: {
   return { windowLimit, threshold }
 }
 
-function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
+function evaluateCompactionTrigger(input: ShouldTriggerCompactionInput): CompactionTriggerDecision {
   const estimated = Number.isFinite(input.estimatedTokens) ? Math.max(0, input.estimatedTokens) : 0
-  const rawReported =
-    input.lastReportedInputTokens !== undefined &&
-    Number.isFinite(input.lastReportedInputTokens) &&
-    input.lastReportedInputTokens > 0
-      ? input.lastReportedInputTokens
-      : 0
-  const reclaimed =
-    input.reclaimedObservationTokens !== undefined &&
-    Number.isFinite(input.reclaimedObservationTokens) &&
-    input.reclaimedObservationTokens > 0
-      ? input.reclaimedObservationTokens
-      : 0
-  const adjustedReported = Math.max(0, rawReported - reclaimed)
-  const effectiveTokens = Math.max(estimated, adjustedReported)
-
+  const effectiveTokens = computeEffectiveCompactionTokens(
+    input.estimatedTokens,
+    input.lastReportedInputTokens,
+    input.reclaimedObservationTokens
+  )
   const { threshold, windowLimit } = resolveCompactionLimits(input)
+  const exceedsHardWindow = windowLimit !== undefined && effectiveTokens > windowLimit
 
   const early = input.triggerAtTokens !== undefined && estimated >= input.triggerAtTokens
   if (threshold === undefined || (!early && effectiveTokens <= threshold)) {
-    return false
+    return {
+      shouldCompact: false,
+      outcome: 'not_needed',
+      effectiveTokens,
+      threshold,
+      windowLimit,
+      exceedsHardWindow,
+      economics: undefined
+    }
   }
+
+  const economics =
+    input.economics !== undefined ? evaluateCompactionEconomics(input.economics) : undefined
 
   // Hard model context-window protection always overrides soft KV-cache ROI economics.
-  const exceedsHardWindow = windowLimit !== undefined && effectiveTokens > windowLimit
-  if (!exceedsHardWindow && input.economics !== undefined) {
-    return evaluateCompactionEconomics(input.economics).worthCompacting
+  if (!exceedsHardWindow && economics !== undefined && !economics.worthCompacting) {
+    return {
+      shouldCompact: false,
+      outcome: economics.reason === 'tail_of_run' ? 'skipped_tail_of_run' : 'skipped_roi',
+      effectiveTokens,
+      threshold,
+      windowLimit,
+      exceedsHardWindow,
+      economics
+    }
   }
 
-  return true
+  return {
+    shouldCompact: true,
+    outcome: 'trigger',
+    effectiveTokens,
+    threshold,
+    windowLimit,
+    exceedsHardWindow,
+    economics
+  }
 }
 
-export type { CompactionEconomicsInput, ShouldTriggerCompactionInput }
+function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
+  return evaluateCompactionTrigger(input).shouldCompact
+}
+
+export type {
+  CompactionEconomicsDecision,
+  CompactionEconomicsInput,
+  CompactionTriggerDecision,
+  CompactionTriggerOutcome,
+  ShouldTriggerCompactionInput
+}
 export {
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   MIN_COMPACTION_ROI_REMAINING_STEPS,
+  computeEffectiveCompactionTokens,
+  evaluateCompactionEconomics,
+  evaluateCompactionTrigger,
   resolveCacheWriteReadRatio,
   resolveCompactionLimits,
   shouldTriggerCompaction

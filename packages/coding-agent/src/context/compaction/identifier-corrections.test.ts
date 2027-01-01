@@ -1,6 +1,10 @@
 import type { ChatProviderTextPart } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { IdentifierCorrections } from './identifier-corrections'
+import {
+  IdentifierCorrections,
+  USER_CORRECTION_PREFIX_RE,
+  isUserCorrectionStatement
+} from './identifier-corrections'
 
 describe('IdentifierCorrections activeFacts', () => {
   it('user assigns and corrects identifiers when compacting, then activeFacts returns only non-superseded user assignments', () => {
@@ -62,5 +66,14 @@ describe('IdentifierCorrections activeFacts', () => {
     corrections.observeCorrection('更正：发布编号改为A-11。')
 
     expect(corrections.activeFacts()).toEqual(['发布编号: A-11'])
+  })
+
+  it('user submits correction prefixes with empty or populated bodies when checking statements, then only non-empty bodies match', () => {
+    expect(USER_CORRECTION_PREFIX_RE.test('Correction: ')).toBe(true)
+    expect(isUserCorrectionStatement('Correction: ')).toBe(false)
+    expect(isUserCorrectionStatement('更正：   ')).toBe(false)
+    expect(isUserCorrectionStatement('Correction: release ID is R-729.')).toBe(true)
+    expect(isUserCorrectionStatement('更正：回滚工单改为 K-463。')).toBe(true)
+    expect(isUserCorrectionStatement('Regular statement without prefix.')).toBe(false)
   })
 })

@@ -9,7 +9,13 @@ const REPLACEMENT =
   /^replace (?:the )?(?:(?:earlier|old|original|previous|initial) )?([a-z][a-z -]{0,48} (?:id|identifier|ticket|code|number|version|reference)) with ([a-z0-9_-]{1,64})[.!]?$/i
 const CJK_ASSIGNMENT =
   /^(?:初始|原始|当前|之前的)?([\p{Script=Han}]{1,24}(?:编号|工单|标识|版本|代码|单号|ID))\s*(?:为|是|改为|[:：=])\s*([a-z0-9_-]{1,64})[。！]?$/iu
-const CORRECTION = /^(?:correction|更正|纠正|修正)\s*[:：]\s*/iu
+export const USER_CORRECTION_PREFIX_RE = /^(?:correction|更正|纠正|修正)\s*[:：]\s*/iu
+
+/** Matches an explicit user correction prefix followed by a non-empty body. */
+export function isUserCorrectionStatement(text: string): boolean {
+  const match = USER_CORRECTION_PREFIX_RE.exec(text)
+  return match !== null && match[0].length < text.length
+}
 const PRESERVE_EVIDENCE =
   /\b(?:not|never|must|except|pending|unknown|unresolved|unconfirmed|uncertain|timeout|timed out|failed|denied|awaiting)\b|(?:不要|不得|禁止|未决|未知|失败|待确认)/iu
 const MAX_ACTIVE_FACTS = 16
@@ -37,7 +43,7 @@ function assignment(text: string, correction: boolean) {
     .replace(/^[\s*•-]+/, '')
     .replace(/[*`]/g, '')
     .trim()
-  const body = correction ? plain.replace(CORRECTION, '') : plain
+  const body = correction ? plain.replace(USER_CORRECTION_PREFIX_RE, '') : plain
   const match =
     (correction && REPLACEMENT.exec(body)) || ASSIGNMENT.exec(body) || CJK_ASSIGNMENT.exec(body)
   if (!match || !/\d/.test(match[2]) || unsafeKnowledgeReason([text])) return
@@ -46,7 +52,7 @@ function assignment(text: string, correction: boolean) {
 }
 
 export function correctedIdentifier(text: string) {
-  return CORRECTION.test(text) ? assignment(text, true) : undefined
+  return USER_CORRECTION_PREFIX_RE.test(text) ? assignment(text, true) : undefined
 }
 
 /** Facts come from user clauses only. Summary prose is never a source of corrections. */
@@ -57,7 +63,7 @@ export class IdentifierCorrections {
   readonly #pending = new Map<string, Mention[]>()
 
   observeFact(text: string, part: ChatProviderTextPart, offset: number): void {
-    const fact = assignment(text, CORRECTION.test(text))
+    const fact = assignment(text, USER_CORRECTION_PREFIX_RE.test(text))
     if (!fact || !text.includes(fact.value)) return
     const mention = {
       field: fact.field,
@@ -79,7 +85,7 @@ export class IdentifierCorrections {
 
   /** Seeds a verified prior checkpoint fact so it carries forward unless later superseded. */
   observePriorFact(text: string): void {
-    const fact = assignment(text, CORRECTION.test(text))
+    const fact = assignment(text, USER_CORRECTION_PREFIX_RE.test(text))
     if (!fact) return
     const prior = this.#fields.get(fact.field)
     const superseded = prior?.superseded ?? new Set<string>()

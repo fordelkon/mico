@@ -1,7 +1,6 @@
 import { type ChatProviderMessage, safeParseJsonObject } from '@mico/ai-providers'
 import { SEARCH_LANDMARK_TOOLS } from '@mico/protocol'
 import * as z from 'zod'
-import { parseFilePathArgument } from '../../workspace/fs/tracked-path'
 import { BASH_NONZERO_EXIT_RE } from '../../workspace/verification-patterns'
 import { extractObservationHandles, formatLandmarkHandleTag } from '../observations/handle-codec'
 import {
@@ -10,27 +9,22 @@ import {
   MAX_SINGLE_LANDMARK_CHARS,
   MAX_VERIFIED_DEAD_ENDS,
   STRUCTURAL_SECTION_TAG_RE,
-  cleanBoundedBulletLine,
-  extractCheckpointPayloadText,
+  cleanBulletLine,
+  decodeCheckpointPayload,
   normalizeConstraintKey,
   parseEvictionLandmarksSection,
   parseVerifiedDeadEndsSection
 } from './section-parsers'
 
-const PathArgumentSchema = z.object({
-  path: z.string().min(1)
-})
-const CommandArgumentSchema = z.object({
-  command: z.string().min(1)
-})
-const PatternArgumentSchema = z.object({
-  pattern: z.string().min(1)
-})
-const QueryArgumentSchema = z.object({
-  query: z.string().min(1)
-})
-const ArchivedArgumentsSchema = z.object({
-  archivedArguments: z.string().min(1)
+const NonEmptyArgField = z.string().min(1).optional().catch(undefined)
+
+const ToolTargetArgsSchema = z.object({
+  file_path: NonEmptyArgField,
+  path: NonEmptyArgField,
+  command: NonEmptyArgField,
+  pattern: NonEmptyArgField,
+  query: NonEmptyArgField,
+  archivedArguments: NonEmptyArgField
 })
 
 interface EvictionLandmarksResult {
@@ -54,37 +48,26 @@ const DEAD_END_ERROR_LINE_RE =
 function extractToolTargetSummary(argumentsJson: string): ToolTargetSummary {
   const parsed = safeParseJsonObject(argumentsJson)
   if (!parsed) return {}
+  const argsResult = ToolTargetArgsSchema.safeParse(parsed)
+  if (!argsResult.success) return {}
+  const args = argsResult.data
   let target: string | undefined
-  const filePath = parseFilePathArgument(argumentsJson)
-  if (filePath !== undefined) {
-    target = cleanBoundedBulletLine(filePath, 80)
-  } else {
-    const pathArg = PathArgumentSchema.safeParse(parsed)
-    if (pathArg.success) {
-      target = cleanBoundedBulletLine(pathArg.data.path, 80)
-    } else {
-      const command = CommandArgumentSchema.safeParse(parsed)
-      if (command.success) {
-        const firstLine = command.data.command.split(/\r?\n/)[0] ?? command.data.command
-        target = `"${cleanBoundedBulletLine(firstLine, 64)}"`
-      } else {
-        const pattern = PatternArgumentSchema.safeParse(parsed)
-        if (pattern.success) {
-          target = `"${cleanBoundedBulletLine(pattern.data.pattern, 56)}"`
-        } else {
-          const query = QueryArgumentSchema.safeParse(parsed)
-          if (query.success) {
-            target = `"${cleanBoundedBulletLine(query.data.query, 56)}"`
-          }
-        }
-      }
-    }
+  if (args.file_path !== undefined) {
+    target = cleanBulletLine(args.file_path, 80)
+  } else if (args.path !== undefined) {
+    target = cleanBulletLine(args.path, 80)
+  } else if (args.command !== undefined) {
+    const firstLine = args.command.split(/\r?\n/)[0] ?? args.command
+    target = `"${cleanBulletLine(firstLine, 64)}"`
+  } else if (args.pattern !== undefined) {
+    target = `"${cleanBulletLine(args.pattern, 56)}"`
+  } else if (args.query !== undefined) {
+    target = `"${cleanBulletLine(args.query, 56)}"`
   }
-  let archivedHandle: string | undefined
-  const archived = ArchivedArgumentsSchema.safeParse(parsed)
-  if (archived.success) {
-    archivedHandle = extractObservationHandles(archived.data.archivedArguments)[0]
-  }
+  const archivedHandle =
+    args.archivedArguments !== undefined
+      ? extractObservationHandles(args.archivedArguments)[0]
+      : undefined
   return { target, archivedHandle }
 }
 
@@ -110,7 +93,7 @@ function extractEvictionLandmarks(
 
   const byKey = new Map<string, { text: string; handles: string[] }>()
   const addLandmark = (raw: string, explicitHandles: readonly string[] = []): void => {
-    const cleaned = cleanBoundedBulletLine(raw, MAX_SINGLE_LANDMARK_CHARS)
+    const cleaned = cleanBulletLine(raw, MAX_SINGLE_LANDMARK_CHARS)
     if (!cleaned) return
     const key = normalizeConstraintKey(cleaned)
     if (!key) return
@@ -133,7 +116,7 @@ function extractEvictionLandmarks(
       if (skipCheckpointScan) continue
       for (const part of message.parts) {
         if (part.type !== 'text') continue
-        const payload = extractCheckpointPayloadText(part.text)
+        const payload = decodeCheckpointPayload(part.text, { allowUnencodedFallback: true })
         if (payload !== null) {
           for (const item of parseEvictionLandmarksSection(payload)) {
             addLandmark(item)
@@ -220,7 +203,7 @@ function extractFailureSnippet(output: string): string {
     .filter((line) => line.length > 0)
   if (lines.length === 0) return 'failed with empty output'
   const errorLine = lines.find((line) => DEAD_END_ERROR_LINE_RE.test(line)) ?? lines[0]
-  return cleanBoundedBulletLine(errorLine, 120)
+  return cleanBulletLine(errorLine, 120)
 }
 
 /**
@@ -243,7 +226,7 @@ function extractVerifiedDeadEnds(
 
   const byKey = new Map<string, string>()
   const addDeadEnd = (raw: string): void => {
-    const cleaned = cleanBoundedBulletLine(raw, MAX_SINGLE_DEAD_END_CHARS)
+    const cleaned = cleanBulletLine(raw, MAX_SINGLE_DEAD_END_CHARS)
     if (!cleaned) return
     const key = normalizeConstraintKey(cleaned)
     if (!key) return
@@ -262,7 +245,7 @@ function extractVerifiedDeadEnds(
       if (skipCheckpointScan) continue
       for (const part of message.parts) {
         if (part.type !== 'text') continue
-        const payload = extractCheckpointPayloadText(part.text)
+        const payload = decodeCheckpointPayload(part.text, { allowUnencodedFallback: true })
         if (payload !== null) {
           for (const item of parseVerifiedDeadEndsSection(payload)) {
             addDeadEnd(item)

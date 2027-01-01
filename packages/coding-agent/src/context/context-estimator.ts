@@ -386,11 +386,6 @@ function estimateToolTokens(tool: ChatProviderTool): number {
   return getMemoizedToolTokenProfile(tool).tokens
 }
 
-/** Estimates bounded heuristic tokens for a tool definition array (memoized per array/first tool). */
-function estimateToolsTokens(tools: readonly ChatProviderTool[]): number {
-  return tools.length > 0 ? resolveToolsArrayProfile(tools).totalTokens : 0
-}
-
 /**
  * Application projection only: excludes provider framing, metadata and hidden Responses state.
  * Computes a `claude-devtools`-style bucket breakdown whose values sum identically to
@@ -479,7 +474,6 @@ export {
   estimatePreparedContextTokens,
   estimateTextTokens,
   estimateToolTokens,
-  estimateToolsTokens,
   scaleCalibratedTokenCount,
   updateTokenCalibration
 }

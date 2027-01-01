@@ -31,7 +31,7 @@ import { IdentifierCorrections } from './identifier-corrections'
 import {
   extractFileOperations,
   extractPriorCheckpointSections,
-  formatCheckpointFactsSection,
+  formatCheckpointFactsBlock,
   formatEvictionLandmarksSection,
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
@@ -521,7 +521,7 @@ function assembleBoundedCompactionSummary({
     reservedChars > 0 ? Math.max(0, maxSummaryChars - reservedChars - 2) : maxSummaryChars
   const fittedFacts = fitNewestSectionItems(
     activeFacts,
-    formatCheckpointFactsSection,
+    (items) => formatCheckpointFactsBlock(items, { includePreamble: false }),
     remainingForFacts
   )
   appendReserved(fittedFacts)

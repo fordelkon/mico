@@ -4,14 +4,13 @@ import {
   isAttributedOrSyntheticUserText,
   unsafeKnowledgeReason
 } from '@mico/protocol'
-import { IdentifierCorrections } from './identifier-corrections'
+import { IdentifierCorrections, isUserCorrectionStatement } from './identifier-corrections'
 import {
   MAX_SINGLE_CONSTRAINT_CHARS,
   PINNED_CONSTRAINTS_SECTION_RE,
   SESSION_CONSTRAINTS_SECTION_RE,
-  cleanBoundedBulletLine,
+  cleanBulletLine,
   decodeCheckpointPayload,
-  extractCheckpointPayloadText,
   normalizeConstraintKey,
   parsePinnedConstraintsSection,
   parseSessionConstraintsSection
@@ -55,10 +54,6 @@ const KNOWLEDGE_CLASS_PRIORITY = {
 } as const satisfies Record<KnowledgeClass, number>
 
 const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g
-
-// A superseding value can be a factual statement with no imperative verb.
-// Preserve explicitly marked corrections under the same source and size limits.
-const USER_CORRECTION_RE = /^(?:correction|更正|纠正|修正)\s*[:：]\s*\S/iu
 
 /**
  * Filters interrogative questions (`?`/`？` or leading question words) so diagnostic
@@ -106,14 +101,14 @@ const EPISODIC_RE =
   /\b(?:earlier\s+we|previously\s+we|last\s+time|yesterday|already\s+(?:tried|tested|ran|rolled\s+back|checked))\b|(?:之前我们|上次|昨天|已经试过)/i
 
 function cleanConstraintLine(raw: string): string {
-  return cleanBoundedBulletLine(raw, MAX_SINGLE_CONSTRAINT_CHARS)
+  return cleanBulletLine(raw, MAX_SINGLE_CONSTRAINT_CHARS)
 }
 
-/** @internal Classifies a single user statement into one of 5 TypeCompact knowledge tiers. */
-function classifyKnowledgeEntry(text: string): KnowledgeClass {
-  const cleaned = cleanConstraintLine(text)
+function classifyExplicitKnowledgeClass(cleaned: string): KnowledgeClass | null {
+  // A superseding value can be a factual statement with no imperative verb.
+  // Preserve explicitly marked corrections under the same source and size limits.
   if (
-    (USER_CORRECTION_RE.test(cleaned) && !unsafeKnowledgeReason([cleaned])) ||
+    (isUserCorrectionStatement(cleaned) && !unsafeKnowledgeReason([cleaned])) ||
     EN_STRICT_CONSTRAINT_RE.test(cleaned) ||
     CJK_STRICT_CONSTRAINT_RE.test(cleaned)
   ) {
@@ -128,11 +123,19 @@ function classifyKnowledgeEntry(text: string): KnowledgeClass {
   if (BELIEF_RE.test(cleaned)) {
     return 'belief'
   }
-  return 'episodic'
+  if (EPISODIC_RE.test(cleaned)) {
+    return 'episodic'
+  }
+  return null
+}
+
+/** @internal Classifies a single user statement into one of 5 TypeCompact knowledge tiers. */
+function classifyKnowledgeEntry(text: string): KnowledgeClass {
+  return classifyExplicitKnowledgeClass(cleanConstraintLine(text)) ?? 'episodic'
 }
 
 function extractPinnedConstraintsFromCheckpointText(text: string): string[] {
-  const payload = extractCheckpointPayloadText(text)
+  const payload = decodeCheckpointPayload(text, { allowUnencodedFallback: true })
   return payload === null ? [] : parsePinnedConstraintsSection(payload)
 }
 
@@ -176,6 +179,7 @@ function trimTypedConstraintsByPriority(
 }
 
 /**
+ * @internal
  * 5-class TypeCompact knowledge triage (`constraint | procedural | preference | belief | episodic`):
  * - Filters interrogative questions (`?`/`？` and leading question words) so questions never
  *   pollute pinned constraints.
@@ -279,20 +283,9 @@ function collectConstraints(
           offset = start + candidate.length
           if (isInterrogativeClause(candidate)) continue
           corrections.observeFact(candidate, part, start)
-          if (
-            (USER_CORRECTION_RE.test(candidate) && !unsafeKnowledgeReason([candidate])) ||
-            EN_STRICT_CONSTRAINT_RE.test(candidate) ||
-            CJK_STRICT_CONSTRAINT_RE.test(candidate)
-          ) {
-            addEntry(candidate, 'constraint')
-          } else if (EN_PROCEDURAL_RE.test(candidate) || CJK_PROCEDURAL_RE.test(candidate)) {
-            addEntry(candidate, 'procedural')
-          } else if (PREFERENCE_RE.test(candidate)) {
-            addEntry(candidate, 'preference')
-          } else if (BELIEF_RE.test(candidate)) {
-            addEntry(candidate, 'belief')
-          } else if (EPISODIC_RE.test(candidate)) {
-            addEntry(candidate, 'episodic')
+          const kind = classifyExplicitKnowledgeClass(candidate)
+          if (kind !== null) {
+            addEntry(candidate, kind)
           }
         }
       }
@@ -331,21 +324,6 @@ function extractPinnedConstraintsWithTriage(
   return { pinnedConstraints, hardConstraints }
 }
 
-/**
- * Deterministically extracts user-authored hard constraints strictly from genuine
- * `role === 'user'` turns (ignoring tool outputs, assistant messages, interrogatives,
- * markdown code fences, and attributed guidance/skill/middleware blocks) and carries
- * prior constraints forward losslessly across multi-round compactions without letting
- * later procedural notes evict hard constraints.
- */
-function extractPinnedConstraints(
-  messages: readonly ChatProviderMessage[],
-  prior?: readonly string[],
-  corrections = new IdentifierCorrections()
-): string[] {
-  return extractPinnedConstraintsWithTriage(messages, { prior, corrections }).pinnedConstraints
-}
-
 export type {
   ExtractPinnedConstraintsWithTriageOptions,
   ExtractTypedConstraintsOptions,
@@ -355,7 +333,6 @@ export type {
 }
 export {
   classifyKnowledgeEntry,
-  extractPinnedConstraints,
   extractPinnedConstraintsWithTriage,
   extractTypedConstraints,
   isInterrogativeClause

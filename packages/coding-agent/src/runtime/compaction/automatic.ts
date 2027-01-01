@@ -2,10 +2,11 @@ import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mi
 import type { ContextProjectionCompactionDecision } from '@mico/protocol'
 import {
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
-  MIN_COMPACTION_ROI_REMAINING_STEPS,
+  computeEffectiveCompactionTokens,
+  evaluateCompactionTrigger,
   resolveCacheWriteReadRatio,
   resolveCompactionLimits,
-  shouldTriggerCompaction,
+  type CompactionEconomicsDecision,
   type CompactionEconomicsInput,
   type ShouldTriggerCompactionInput
 } from '../../context/compaction/economics'
@@ -65,32 +66,12 @@ function buildPendingEconomics(
   }
 }
 
-function computeEffectiveTokens(
-  estimated: number,
-  lastReportedInputTokens?: number,
-  reclaimedObservationTokens?: number
-): number {
-  const safeEstimated = Number.isFinite(estimated) ? Math.max(0, Math.trunc(estimated)) : 0
-  const rawReported =
-    lastReportedInputTokens !== undefined &&
-    Number.isFinite(lastReportedInputTokens) &&
-    lastReportedInputTokens > 0
-      ? lastReportedInputTokens
-      : 0
-  const reclaimed =
-    reclaimedObservationTokens !== undefined &&
-    Number.isFinite(reclaimedObservationTokens) &&
-    reclaimedObservationTokens > 0
-      ? reclaimedObservationTokens
-      : 0
-  return Math.max(safeEstimated, Math.max(0, Math.trunc(rawReported - reclaimed)))
-}
-
 function buildCompactionDecision(
   outcome: ContextProjectionCompactionDecision['outcome'],
   effectiveTokens: number,
   thresholdTokens: number | null,
-  economics: CompactionEconomicsInput | undefined,
+  economicsInput: CompactionEconomicsInput | undefined,
+  economicsDecision: CompactionEconomicsDecision | undefined,
   reason: string
 ): ContextProjectionCompactionDecision {
   const decision: ContextProjectionCompactionDecision = {
@@ -99,26 +80,20 @@ function buildCompactionDecision(
     thresholdTokens: thresholdTokens !== null ? Math.max(0, Math.trunc(thresholdTokens)) : null,
     reason
   }
-  if (economics?.cacheWriteReadRatio !== undefined) {
-    decision.cacheWriteReadRatio = economics.cacheWriteReadRatio
+  if (economicsInput?.cacheWriteReadRatio !== undefined) {
+    decision.cacheWriteReadRatio = economicsInput.cacheWriteReadRatio
   }
-  if (
-    economics?.cacheWriteReadRatio !== undefined &&
-    economics.estimatedPostCompactPrefixTokens !== undefined
-  ) {
-    decision.rebuildCostTokens = Math.max(
+  if (economicsDecision?.rebuildCostTokens !== undefined) {
+    decision.rebuildCostTokens = Math.max(0, Math.round(economicsDecision.rebuildCostTokens))
+  }
+  if (economicsInput?.remainingSteps !== undefined) {
+    decision.remainingSteps = Math.max(0, Math.trunc(economicsInput.remainingSteps))
+  }
+  if (economicsDecision?.projectedSavingsTokens !== undefined) {
+    decision.projectedSavingsTokens = Math.max(
       0,
-      Math.round(economics.cacheWriteReadRatio * economics.estimatedPostCompactPrefixTokens)
+      Math.round(economicsDecision.projectedSavingsTokens)
     )
-  }
-  if (economics?.remainingSteps !== undefined) {
-    decision.remainingSteps = Math.max(0, Math.trunc(economics.remainingSteps))
-    if (economics.estimatedEvictedTokens !== undefined) {
-      decision.projectedSavingsTokens = Math.max(
-        0,
-        Math.round(economics.remainingSteps * economics.estimatedEvictedTokens)
-      )
-    }
   }
   return decision
 }
@@ -140,12 +115,12 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
   if (budget === false) return
   const estimate = (): number => captured.estimate(replay(), thinkingEffort)
   const estimated = estimate()
-  const effectiveTokens = computeEffectiveTokens(
+  const effectiveTokens = computeEffectiveCompactionTokens(
     estimated,
     options.lastReportedInputTokens,
     options.reclaimedObservationTokens
   )
-  const { threshold, windowLimit } = resolveCompactionLimits({
+  const { threshold } = resolveCompactionLimits({
     contextWindow: options.contextWindow,
     reserveTokens: options.reserveTokens,
     budgetTokens: budget
@@ -171,6 +146,7 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
             effectiveTokens,
             effectiveThreshold,
             undefined,
+            undefined,
             'Automatic compaction circuit breaker is open after consecutive failures'
           )
         )
@@ -180,6 +156,7 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
             'skipped_no_source',
             effectiveTokens,
             effectiveThreshold,
+            undefined,
             undefined,
             !compactor
               ? 'No session compactor configured'
@@ -204,6 +181,7 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
     return captured.estimate(projected, thinkingEffort) + summaryReserve <= budget
   }
   let economics: CompactionEconomicsInput | undefined
+  let economicsDecision: CompactionEconomicsDecision | undefined
 
   // Early summaries respect cache economics without lowering the hard input budget.
   if (estimated <= budget) {
@@ -229,41 +207,51 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
     if (options.reserveTokens !== undefined) {
       triggerInput.reserveTokens = options.reserveTokens
     }
-    if (options.remainingSteps !== undefined && shouldTriggerCompaction(triggerInput)) {
+    let trigger = evaluateCompactionTrigger(triggerInput)
+    if (options.remainingSteps !== undefined && trigger.shouldCompact) {
       const selected = compactor.selectSource?.(sessionId, source, canRetainTail) ?? source
       // Both stores replay a covered checkpoint first. It must be carried
       // forward, so only previously uncovered evidence can pay for a rewrite.
       const fresh = coverage > 0 ? selected.messages.slice(1) : selected.messages
       economics = buildPendingEconomics(options, estimated, fresh)
-      if (economics) triggerInput.economics = economics
+      if (economics) {
+        trigger = evaluateCompactionTrigger({ ...triggerInput, economics })
+      }
     }
-    if (!shouldTriggerCompaction(triggerInput)) {
+    economicsDecision = trigger.economics
+    if (!trigger.shouldCompact) {
       if (onDecision) {
-        const early = triggerAtTokens !== undefined && estimated >= triggerAtTokens
-        const aboveSoftThreshold = threshold !== undefined && (early || effectiveTokens > threshold)
-        const exceedsHardWindow = windowLimit !== undefined && effectiveTokens > windowLimit
-        if (aboveSoftThreshold && !exceedsHardWindow && economics !== undefined) {
-          const isTail =
-            economics.remainingSteps !== undefined &&
-            economics.remainingSteps <= MIN_COMPACTION_ROI_REMAINING_STEPS
+        if (trigger.outcome === 'skipped_tail_of_run') {
+          const remaining = Math.max(0, Math.trunc(economics?.remainingSteps ?? 0))
           onDecision(
             buildCompactionDecision(
-              isTail ? 'skipped_tail_of_run' : 'skipped_roi',
-              effectiveTokens,
+              'skipped_tail_of_run',
+              trigger.effectiveTokens,
               effectiveThreshold,
               economics,
-              isTail
-                ? `Skipped soft compaction at tail of run (${economics.remainingSteps} steps left)`
-                : 'Skipped soft compaction: projected savings below KV-cache rebuild cost'
+              economicsDecision,
+              `Skipped soft compaction at tail of run (${remaining} steps left)`
+            )
+          )
+        } else if (trigger.outcome === 'skipped_roi') {
+          onDecision(
+            buildCompactionDecision(
+              'skipped_roi',
+              trigger.effectiveTokens,
+              effectiveThreshold,
+              economics,
+              economicsDecision,
+              'Skipped soft compaction: projected savings below KV-cache rebuild cost'
             )
           )
         } else {
           onDecision(
             buildCompactionDecision(
               'not_needed',
-              effectiveTokens,
+              trigger.effectiveTokens,
               effectiveThreshold,
               economics,
+              economicsDecision,
               'Effective input tokens remain below compaction threshold'
             )
           )
@@ -286,6 +274,7 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
         effectiveTokens,
         effectiveThreshold,
         economics,
+        economicsDecision,
         outcome.status === 'failed'
           ? outcome.message
           : 'Automatic compaction cancelled or rejected before acceptance'
@@ -304,6 +293,7 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
       effectiveTokens,
       effectiveThreshold,
       economics,
+      economicsDecision,
       'Automatic pre-turn compaction accepted'
     )
   )

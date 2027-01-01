@@ -11,7 +11,6 @@ import {
   estimatePartTokens,
   estimatePreparedContextTokens,
   estimateToolTokens,
-  estimateToolsTokens,
   scaleCalibratedTokenCount,
   updateTokenCalibration
 } from './context-estimator'
@@ -387,9 +386,11 @@ describe('estimatePreparedContextTokens', () => {
 
     const singleToolTokens = estimateToolTokens(tool)
     expect(singleToolTokens).toBeGreaterThan(0)
-    expect(estimateToolsTokens([])).toBe(0)
-    expect(estimateToolsTokens([tool])).toBe(singleToolTokens)
-    expect(estimateToolsTokens([tool, tool])).toBe(singleToolTokens * 2)
+    expect(estimatePreparedContextTokens([], []).estimatedInputTokens).toBe(0)
+    expect(estimateInputTokens([], [tool])).toBe(singleToolTokens)
+    expect(estimatePreparedContextTokens([], [tool, tool]).estimatedInputTokens).toBe(
+      singleToolTokens * 2
+    )
   })
 
   it('user reuses cloned tool arrays when caching with createToolArrayCache, then hits avoid recompute until a field changes', () => {

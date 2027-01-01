@@ -604,7 +604,21 @@ describe('SessionCompactor', () => {
       decision: {
         outcome: 'skipped_tail_of_run',
         thresholdTokens: 24_000,
-        cacheWriteReadRatio: 12.5
+        cacheWriteReadRatio: 12.5,
+        rebuildCostTokens: expect.any(Number),
+        projectedSavingsTokens: expect.any(Number)
+      }
+    },
+    {
+      trigger: 'projected savings fall below cache rebuild cost',
+      options: { autoCompactionPercent: 50, remainingSteps: 5 },
+      decision: {
+        outcome: 'skipped_roi',
+        thresholdTokens: 24_000,
+        cacheWriteReadRatio: 12.5,
+        remainingSteps: 5,
+        rebuildCostTokens: expect.any(Number),
+        projectedSavingsTokens: expect.any(Number)
       }
     }
   ])(
@@ -631,6 +645,44 @@ describe('SessionCompactor', () => {
       expect(stream).not.toHaveBeenCalled()
     }
   )
+
+  it('user starts a turn when hard window overrides negative ROI, then compaction runs and reports economics metrics', async () => {
+    const { compactor, runtime, stream } = setup({
+      stream: async () => summaryStream('Compacted under hard window.')
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'ckpt-hard-win' })
+    const onDecision = vi.fn<NonNullable<PendingContextOptions['onDecision']>>()
+
+    await compactPendingContext({
+      sessionId,
+      budget: 200_000,
+      contextWindow: 64_000,
+      reserveTokens: 16_000,
+      captured: { estimate: () => 60_000 },
+      replay: () => [],
+      runtime,
+      compactor,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal,
+      providerId: 'anthropic-compatible',
+      cacheRetention: 'short',
+      remainingSteps: 1,
+      onDecision
+    })
+
+    expect(stream).toHaveBeenCalledOnce()
+    expect(onDecision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        outcome: 'compacted',
+        effectiveTokens: 60_000,
+        thresholdTokens: 48_000,
+        cacheWriteReadRatio: 12.5,
+        remainingSteps: 1,
+        rebuildCostTokens: expect.any(Number),
+        projectedSavingsTokens: expect.any(Number)
+      })
+    )
+  })
 
   it('user compacts a tainted session when untrusted external output was ingested, then clean constraints persist without promoting new ones', async () => {
     const cleanConstraint = 'Never disable TLS verification.'

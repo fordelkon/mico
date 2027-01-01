@@ -87,10 +87,6 @@ function cleanBulletLine(raw: string, maxChars?: number): string {
   return `${sliceUtf16Safe(stripped, maxChars - 1).trimEnd()}…`
 }
 
-function cleanBoundedBulletLine(raw: string, maxChars: number): string {
-  return cleanBulletLine(raw, maxChars)
-}
-
 function sanitizeSectionBullets(
   entries: readonly string[],
   options: SanitizeSectionBulletsOptions = {}
@@ -171,10 +167,6 @@ function decodeCheckpointPayload(
     }
   }
   return options?.allowUnencodedFallback ? text : null
-}
-
-function extractCheckpointPayloadText(text: string): string | null {
-  return decodeCheckpointPayload(text, { allowUnencodedFallback: true })
 }
 
 function parseBulletSection(text: string, pattern: RegExp, maxLineChars: number): string[] {
@@ -261,12 +253,6 @@ function parseCheckpointFactsSection(
     maxChars: options.maxChars,
     dedupeMode: options.dedupeMode ?? 'lowercase'
   })
-}
-
-function formatCheckpointFactsSection(facts: readonly string[]): string {
-  if (facts.length === 0) return ''
-  const lines = facts.map((item) => `- ${item}`)
-  return `<checkpoint-facts>\n${lines.join('\n')}\n</checkpoint-facts>`
 }
 
 function stripCheckpointFactsSection(text: string): string {
@@ -505,14 +491,12 @@ export {
   PINNED_CONSTRAINTS_SECTION_RE,
   SESSION_CONSTRAINTS_SECTION_RE,
   STRUCTURAL_SECTION_TAG_RE,
-  cleanBoundedBulletLine,
+  cleanBulletLine,
   decodeCheckpointPayload,
   encodeCheckpointSummaryPart,
-  extractCheckpointPayloadText,
   extractFileOperations,
   extractPriorCheckpointSections,
   formatCheckpointFactsBlock,
-  formatCheckpointFactsSection,
   formatEvictionLandmarksSection,
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
