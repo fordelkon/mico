@@ -2,20 +2,18 @@ import type {
   CacheRetention,
   ChatProviderMessage,
   ChatProviderTool,
-  ChatProviderToolCallPart,
-  ChatProviderToolResultPart,
   ProviderUsage
 } from '@mico/ai-providers'
 import { ATTRIBUTED_PREFIXES, type ContextProjectionOptionalDecision } from '@mico/protocol'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
 import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
-import { scaleCalibratedTokenCount, updateTokenCalibration } from '../../context/context-estimator'
+import { updateTokenCalibration } from '../../context/context-estimator'
 import type { FoldableSpan } from '../../context/pipeline/folding'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
+import { settledWriteFilePath } from '../../context/pipeline/write-archival'
 import type { ContextBuilder } from '../../context/projection/context-builder'
 import { buildRuntimeMeter, optionalReference } from '../../context/projection/optional-input'
 import { computeYoungDalyOptimalInterval } from '../../governance/verification/young-daly'
-import { parseFilePathArgument } from '../../workspace/fs/tracked-path'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import type { SessionTurnState } from '../session-runtime'
@@ -194,22 +192,6 @@ function enrichStepRequestAndMeasurement(input: EnrichStepRequestAndMeasurementI
 
 const REPEATED_EDITS = 3
 
-function settledWriteFilePath(
-  call: ChatProviderToolCallPart,
-  result?: ChatProviderToolResultPart
-): string | undefined {
-  if (
-    !result ||
-    result.isError ||
-    call.toolName !== result.toolName ||
-    call.toolCallId !== result.toolCallId ||
-    (call.toolName !== 'Write' && call.toolName !== 'Edit')
-  ) {
-    return undefined
-  }
-  return parseFilePathArgument(call.argumentsJson)
-}
-
 /**
  * Consecutive single-file mutations without an intervening check are a
  * signal to verify, never a reason to grant permissions or stop the loop.
@@ -310,7 +292,6 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): ContextProjecti
       reason: built.reason
     }
   }
-  const effectiveCost = scaleCalibratedTokenCount(built.item.cost, input.calibrationFactor)
   const admitted = input.stepBuilder.tryAdmit({
     item: built.item,
     meta: {
@@ -326,7 +307,7 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): ContextProjecti
       source: 'runtime_meter',
       label: 'Transient runtime meter',
       status: 'admitted',
-      tokens: effectiveCost,
+      tokens: built.item.cost,
       reason: built.reason
     }
   }
@@ -334,7 +315,7 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): ContextProjecti
     source: 'runtime_meter',
     label: 'Transient runtime meter',
     status: 'skipped_budget',
-    tokens: effectiveCost,
+    tokens: built.item.cost,
     reason: 'Skipped: exceeds remaining input budget'
   }
 }

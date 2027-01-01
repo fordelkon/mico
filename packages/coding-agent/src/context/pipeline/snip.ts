@@ -2,12 +2,7 @@ import { type ChatProviderMessage, safeParseJsonObject } from '@mico/ai-provider
 import type { ContextMeasurement } from '@mico/protocol'
 import * as z from 'zod'
 import { normalizeRelativePath, parseFilePathArgument } from '../../workspace/fs/tracked-path'
-import {
-  addContextMeasurementBucket,
-  clampCalibrationFactor,
-  estimateTextTokens,
-  scaleCalibratedTokenCount
-} from '../context-estimator'
+import { addContextMeasurementBucket, estimateTextTokens } from '../context-estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
 import type { TurnObservations } from '../observations/observations'
 import type { ProjectionTraceCollector } from '../projection/trace-collector'
@@ -26,7 +21,7 @@ interface SnipSupersededOptions {
   occurrences?: ReadonlyMap<number, readonly number[]>
   retroactivelyMutatedIndices?: Set<number>
   measurement?: ContextMeasurement
-  calibrationFactor?: number
+  batchInfo?: ToolBatchDistances
   trace?: ProjectionTraceCollector
 }
 
@@ -112,7 +107,7 @@ function parseCallTargetKey(toolName: string, argumentsJson: string): CallTarget
 }
 
 /**
- * Pass 3 — Zero-LLM Snip: conservatively collapses older completed read-only
+ * Pass 2 — Zero-LLM Snip: conservatively collapses older completed read-only
  * `Glob`/`Grep`/`Read` tool results whose exact file/path was subsequently edited
  * or re-read into compact 1-line receipts with CAS handles, strictly monotonically
  * latched in `TurnObservations` so they never re-inflate on subsequent steps.
@@ -121,16 +116,9 @@ function snipSupersededExplorations(
   messages: ChatProviderMessage[],
   options: SnipSupersededOptions = {}
 ): SnipSupersededResult {
-  const {
-    observations,
-    occurrences,
-    retroactivelyMutatedIndices,
-    measurement,
-    calibrationFactor,
-    trace
-  } = options
-  const effectiveFactor = clampCalibrationFactor(calibrationFactor)
-  const { lastToolMessageIndex } = computeToolBatchDistances(messages)
+  const { observations, occurrences, retroactivelyMutatedIndices, measurement, batchInfo, trace } =
+    options
+  const { lastToolMessageIndex } = batchInfo ?? computeToolBatchDistances(messages)
   if (lastToolMessageIndex <= 0) return { snippedCount: 0, reclaimedTokens: 0 }
 
   // Index call targets by toolCallId and track the latest completed/settled message index per key/path.
@@ -238,9 +226,7 @@ function snipSupersededExplorations(
       })
       modifiedMessage = true
       snippedCount += 1
-      const rawSaved = beforeTokens - afterTokens
-      const saved =
-        effectiveFactor === 1 ? rawSaved : scaleCalibratedTokenCount(rawSaved, effectiveFactor)
+      const saved = beforeTokens - afterTokens
       reclaimedTokens += saved
       if (measurement) {
         addContextMeasurementBucket(measurement, 'toolObservations', -saved)

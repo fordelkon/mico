@@ -12,6 +12,8 @@ import type { ProjectionTraceCollector } from '../projection/trace-collector'
 interface ArchiveSettledWritesOptions {
   /** Skip archiving settled writes whose adjacent tool message is the last tool message. */
   readonly excludeLastBatch?: boolean
+  /** Precomputed index of the last tool message in `messages` (avoids rescanning when `excludeLastBatch` is true). */
+  readonly lastToolMessageIndex?: number
   /** Only archive arguments larger than `minBytes` UTF-8 bytes. */
   readonly minBytes?: number
   /** Optional callback receiving the assistant message index whenever a write is archived. */
@@ -145,10 +147,14 @@ function archiveSettledWrites(
   let deficit = deficitTokens
   let lastToolIndex = -1
   if (options.excludeLastBatch) {
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      if (messages[i].role === 'tool') {
-        lastToolIndex = i
-        break
+    if (options.lastToolMessageIndex !== undefined) {
+      lastToolIndex = options.lastToolMessageIndex
+    } else {
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        if (messages[i].role === 'tool') {
+          lastToolIndex = i
+          break
+        }
       }
     }
   }
@@ -201,5 +207,5 @@ function archiveSettledWrites(
   return count
 }
 
-export { archiveSettledWrites, reapplyArchivedWrites }
+export { archiveSettledWrites, reapplyArchivedWrites, settledWriteFilePath }
 export type { ArchiveSettledWritesOptions }

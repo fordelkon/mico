@@ -1,6 +1,14 @@
 import type { AgentStep, Continuation } from '@mico/agent-core'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
+import {
+  estimatePreparedContextTokens,
+  scaleCalibratedTokenCount
+} from '../../context/context-estimator'
+import { ContextBuilder } from '../../context/projection/context-builder'
+import { optionalReference } from '../../context/projection/optional-input'
+import { ReplayAnchors } from '../../context/projection/replay-anchors'
+import { ProjectionTraceCollector } from '../../context/projection/trace-collector'
 import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { AfterModelStepHookResult } from '../../extensions/types'
 import { createSessionTurnState } from '../session-runtime'
@@ -12,8 +20,11 @@ import {
   createMidTurnCompactionController,
   type MidTurnCompactionInput
 } from './mid-turn-compaction'
+import { createInitialOptionalDecisions } from './optional-references'
 import { resolveTurnPolicyConfig, type TurnPolicy } from './policy'
+import { recordStepProjectionSnapshot } from './projection-recorder'
 import { createResponseFormatValidator } from './response-validation'
+import { applyRuntimeMeterToStep } from './step-metering'
 import type { TurnContextOptions } from './turn-types'
 
 function userMsg(text: string): ChatProviderMessage {
@@ -892,5 +903,191 @@ describe('resolveTransformedBoundary', () => {
       ])
     ).toBe(1)
     expect(resolveTransformedBoundary([u1, a1, u2], 3, [u2])).toBe(1)
+  })
+})
+
+describe('recordStepProjectionSnapshot decision token calibration', () => {
+  it('user calibrates token estimates when recording step projections, then all decisions share one calibrated scale', () => {
+    const history: ChatProviderMessage[] = [
+      userMsg('Inspect src/app.ts'),
+      { role: 'assistant', parts: [{ type: 'text', text: 'Checking.' }] }
+    ]
+    const buildScenario = (samples: number, factor: number) => {
+      const sessionState = createSessionTurnState()
+      sessionState.usageCalibration = { factor, samples }
+      const messages = [...history]
+      const rawTokens = estimatePreparedContextTokens(messages).estimatedInputTokens
+      const calibrationFactor = samples > 0 ? factor : undefined
+      const measurement = estimatePreparedContextTokens(
+        messages,
+        [],
+        calibrationFactor !== undefined ? { calibrationFactor } : undefined
+      )
+      measurement.applicationInputBudgetTokens = measurement.estimatedInputTokens + 5_000
+      const trace = new ProjectionTraceCollector()
+      const stepBuilder = new ContextBuilder({ trace })
+      for (const message of messages) {
+        stepBuilder.add({
+          message,
+          ring: 'history',
+          source: message.role === 'assistant' ? 'assistant_message' : 'user_message',
+          bucket: 'conversationText',
+          label: message.role
+        })
+      }
+      stepBuilder.bindProjected(messages, measurement, {
+        calibrationFactor,
+        rawEstimatedInputTokens: rawTokens
+      })
+      const prepared = {
+        request: {
+          messages,
+          thinkingEffort: 'none' as const,
+          signal: new AbortController().signal
+        },
+        measurement,
+        rawEstimatedInputTokens: rawTokens,
+        calibrationFactor: calibrationFactor ?? 1,
+        reclaimedObservationTokens: 0
+      }
+
+      const tokensBeforeMeter = measurement.estimatedInputTokens
+      const runtimeMeterDecision = applyRuntimeMeterToStep({
+        prepared,
+        sessionState,
+        history,
+        stepContext: { step: 8, maxSteps: 10 },
+        enabled: true,
+        maxDurationMs: undefined,
+        unverifiedModifiedFiles: 1,
+        foldableSpans: undefined,
+        foldContextAvailable: true,
+        stepBuilder,
+        calibrationFactor
+      })
+      const meterDelta = measurement.estimatedInputTokens - tokensBeforeMeter
+
+      const catalog = optionalReference(
+        'Skill discovery data for this request.\n- tdd',
+        'skillsAndMcpCatalog'
+      )
+      const admission = createInitialOptionalDecisions({
+        catalog,
+        handoff: null,
+        matches: null,
+        automaticSkills: true,
+        hasInvocation: false
+      })
+      const memoryMsg = userMsg(
+        'Saved memory reference for this request.\n{"key":"pkg","summary":"Use pnpm"}'
+      )
+      const anchorReconcile = new ReplayAnchors().reconcile([...messages], undefined, false)
+
+      const snapshot = recordStepProjectionSnapshot({
+        turn: {
+          acceptedHandle: {
+            runId: 'run-cal',
+            profile: {
+              modelEntryId: 'entry-1',
+              providerId: 'anthropic',
+              modelId: 'claude-sonnet-4-5',
+              thinkingEffort: 'none',
+              configurationDigest: 'digest-1'
+            }
+          },
+          userRequestText: 'Inspect src/app.ts',
+          ring1: {
+            system: 'System prompt',
+            systemSectionAnatomy: [],
+            prefix: [],
+            staticWorkspaceContext: [],
+            quarantinedConstraints: undefined,
+            catalog,
+            matches: null,
+            rootGuidanceTokens: 40,
+            mcpMapTokens: 0,
+            projectRefTokens: 12,
+            constraintsTokens: 0
+          },
+          workspace: undefined,
+          mcpToolCount: 0,
+          catalogFailed: false,
+          persistedConstraintCount: 0,
+          taskPhase: 'verification',
+          admission,
+          effectivePreset: 'standard',
+          effectiveCacheRetention: 'short',
+          wireProtocol: 'anthropic-compatible',
+          cacheTtlMs: undefined,
+          extensionNames: undefined,
+          sessionState
+        },
+        stepNum: 8,
+        now: 1_700_000_000_000,
+        stepBuilder,
+        prepared,
+        memoryMessages: [memoryMsg],
+        thinkingEffort: 'none',
+        diagnostics: undefined,
+        tools: { allowed: true, choice: 'auto', pinnedForCache: false },
+        idle: { expired: false, elapsedMs: undefined },
+        decisions: {
+          verifyNudge: undefined,
+          runtimeMeter: runtimeMeterDecision,
+          compaction: undefined
+        },
+        state: {
+          midTurnCompactedCount: 0,
+          midTurnSnipEnabled: false,
+          anchorReconcile,
+          lastStepFinalEstimatedTokens: undefined,
+          foldableSpans: undefined,
+          planFence: undefined,
+          unverifiedModifiedFiles: 1
+        }
+      })
+
+      return { runtimeMeterDecision, meterDelta, snapshot, catalog }
+    }
+
+    // Calibrated (samples > 0, factor 1.5): applyRuntimeMeterToStep returns raw uncalibrated tokens,
+    // stepBuilder scales measurement by 1.5, and recordStepProjectionSnapshot scales EVERY non-zero decision by 1.5.
+    const calibrated = buildScenario(3, 1.5)
+    expect(calibrated.runtimeMeterDecision.status).toBe('admitted')
+    expect(calibrated.runtimeMeterDecision.tokens).toBeGreaterThan(0)
+    expect(calibrated.meterDelta).toBe(
+      scaleCalibratedTokenCount(calibrated.runtimeMeterDecision.tokens, 1.5)
+    )
+
+    const bySource = (decisions: typeof calibrated.snapshot.decisions, source: string) =>
+      decisions.find((decision) => decision.source === source)
+
+    expect(bySource(calibrated.snapshot.decisions, 'root_guidance')?.tokens).toBe(
+      scaleCalibratedTokenCount(40, 1.5)
+    )
+    expect(bySource(calibrated.snapshot.decisions, 'project_references')?.tokens).toBe(
+      scaleCalibratedTokenCount(12, 1.5)
+    )
+    expect(bySource(calibrated.snapshot.decisions, 'skill_catalog')?.tokens).toBe(
+      scaleCalibratedTokenCount(calibrated.catalog.cost, 1.5)
+    )
+    expect(bySource(calibrated.snapshot.decisions, 'runtime_meter')?.tokens).toBe(
+      scaleCalibratedTokenCount(calibrated.runtimeMeterDecision.tokens, 1.5)
+    )
+    expect(bySource(calibrated.snapshot.decisions, 'mcp_server_map')?.tokens).toBe(0)
+    expect(bySource(calibrated.snapshot.decisions, 'session_constraints')?.tokens).toBe(0)
+
+    // Uncalibrated (samples === 0): decisions stay raw even if factor !== 1.
+    const uncalibrated = buildScenario(0, 1.5)
+    expect(bySource(uncalibrated.snapshot.decisions, 'root_guidance')?.tokens).toBe(40)
+    expect(bySource(uncalibrated.snapshot.decisions, 'runtime_meter')?.tokens).toBe(
+      uncalibrated.runtimeMeterDecision.tokens
+    )
+    expect(bySource(calibrated.snapshot.decisions, 'recalled_memory')?.tokens).toBe(
+      scaleCalibratedTokenCount(
+        bySource(uncalibrated.snapshot.decisions, 'recalled_memory')!.tokens,
+        1.5
+      )
+    )
   })
 })

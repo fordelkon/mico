@@ -4,11 +4,7 @@ import {
   type ContextMeasurement,
   type ContextTokenBreakdown
 } from '@mico/protocol'
-import {
-  addContextMeasurementBucket,
-  estimateInputTokens,
-  scaleCalibratedTokenCount
-} from '../context-estimator'
+import { estimateInputTokens } from '../context-estimator'
 
 const RUNTIME_METER_STEP_RATIO = 0.6
 const RUNTIME_METER_BUDGET_RATIO = 0.7
@@ -31,29 +27,6 @@ function optionalReference(
 ): OptionalReferenceItem {
   const message: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text }] }
   return { message, bucket, cost: estimateInputTokens([message]) }
-}
-
-/** Only the outgoing request owns this array. A missing measurement means an unbudgeted step. */
-function insertOptionalReference(
-  messages: ChatProviderMessage[],
-  measurement: ContextMeasurement | undefined,
-  item: OptionalReferenceItem,
-  index = messages.length,
-  calibrationFactor?: number
-): boolean {
-  if (measurement) {
-    const effectiveCost = scaleCalibratedTokenCount(item.cost, calibrationFactor)
-    const { estimatedInputTokens, applicationInputBudgetTokens } = measurement
-    if (
-      applicationInputBudgetTokens &&
-      estimatedInputTokens + effectiveCost > applicationInputBudgetTokens
-    ) {
-      return false
-    }
-    addContextMeasurementBucket(measurement, item.bucket, effectiveCost)
-  }
-  messages.splice(index, 0, item.message)
-  return true
 }
 
 interface FoldableSpanHint {
@@ -149,14 +122,6 @@ interface BuildRuntimeMeterResult {
   readonly item?: OptionalReferenceItem
   readonly reason: RuntimeMeterReason
   readonly text?: string
-}
-
-interface RuntimeMeterResult {
-  readonly appended: boolean
-  readonly reason: string
-  readonly text?: string
-  readonly cost?: number
-  readonly rawCost?: number
 }
 
 /**
@@ -353,42 +318,11 @@ function buildRuntimeMeter(
   }
 }
 
-/** Append after capturing any replay or fork prefix. Never carry the meter into history. */
-function appendRuntimeMeter(
-  request: Pick<ChatProviderStreamInput, 'messages' | 'tools'>,
-  measurement: ContextMeasurement | undefined,
-  input: RuntimeMeterInput
-): RuntimeMeterResult {
-  const built = buildRuntimeMeter(request, measurement, input)
-  if (!built.item) {
-    return {
-      appended: false,
-      reason: built.reason
-    }
-  }
-  const effectiveCost = scaleCalibratedTokenCount(built.item.cost, input.calibrationFactor)
-  const appended = insertOptionalReference(
-    request.messages,
-    measurement,
-    built.item,
-    request.messages.length,
-    input.calibrationFactor
-  )
-  return {
-    appended,
-    reason: appended ? built.reason : 'Skipped: exceeds remaining input budget',
-    text: built.text,
-    cost: effectiveCost,
-    rawCost: built.item.cost
-  }
-}
-
-export { appendRuntimeMeter, buildRuntimeMeter, insertOptionalReference, optionalReference }
+export { buildRuntimeMeter, optionalReference }
 export type {
   BuildRuntimeMeterResult,
   FoldableSpanHint,
   OptionalReferenceItem,
   RuntimeMeterInput,
-  RuntimeMeterReason,
-  RuntimeMeterResult
+  RuntimeMeterReason
 }

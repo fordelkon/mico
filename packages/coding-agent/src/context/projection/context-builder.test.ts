@@ -8,7 +8,7 @@ import { redactSecrets } from '../../security/secret-redactor'
 import { TurnObservations } from '../observations/observations'
 import { buildContextProjectionSnapshot, ContextBuilder } from './context-builder'
 import { classifyHistoryEntry } from './history-classifier'
-import { appendRuntimeMeter, optionalReference } from './optional-input'
+import { buildRuntimeMeter, optionalReference } from './optional-input'
 import type { RedactTextFn } from './part-preview'
 import { ReplayAnchors } from './replay-anchors'
 import {
@@ -192,28 +192,27 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       signal: new AbortController().signal
     })
 
+    builder.bindProjected(prepared.request.messages, prepared.measurement)
     const anchors = new ReplayAnchors()
-    const anchorReconcile = anchors.reconcile(
-      prepared.request.messages,
-      prepared.request.tools,
-      true
-    )
-    const meterResult = appendRuntimeMeter(prepared.request, prepared.measurement, {
+    const anchorReconcile = builder.reconcileAnchors(anchors, prepared.request.tools, true)
+    const builtMeter = buildRuntimeMeter(prepared.request, prepared.measurement, {
       history: rawHistory,
       step: 8,
       maxSteps: 10,
       unverifiedModifiedFiles: 1
     })
-    expect(meterResult.appended).toBe(true)
-    const meterMsg = prepared.request.messages[prepared.request.messages.length - 1]
-    builder.add({
-      message: meterMsg,
-      ring: 'tail',
-      source: 'runtime_meter',
-      bucket: 'conversationText',
-      label: 'Transient runtime meter',
-      detail: meterResult.reason
+    expect(builtMeter.item).toBeDefined()
+    const meterAdmitted = builder.tryAdmit({
+      item: builtMeter.item!,
+      meta: {
+        ring: 'tail',
+        source: 'runtime_meter',
+        bucket: builtMeter.item!.bucket,
+        label: 'Transient runtime meter',
+        detail: builtMeter.reason
+      }
     })
+    expect(meterAdmitted).toBe(true)
 
     const snapshot = buildContextProjectionSnapshot({
       stepIndex: 2,
@@ -247,8 +246,8 @@ describe('ContextBuilder and dynamic projection tracing', () => {
           source: 'runtime_meter',
           label: 'Transient runtime meter',
           status: 'admitted',
-          tokens: meterResult.cost ?? 0,
-          reason: meterResult.reason
+          tokens: builtMeter.item!.cost,
+          reason: builtMeter.reason
         }
       ],
       idleTtlExpired: false,
@@ -612,7 +611,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(snap2.pipeline.totalRedactedSecrets).toBe(3)
   })
 
-  it('user runs range folds, sawtooth latches, and previews when preparing turns, then provenance distinguishes latched vs new transforms', () => {
+  it('user runs call-id folds, sawtooth latches, and previews when preparing turns, then provenance distinguishes latched vs new transforms', () => {
     const observations = new TurnObservations()
     const bulkyRead = `line\n${'x'.repeat(3_500)}`
     const researchOutput = JSON.stringify([
@@ -805,7 +804,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(idleWarmTrace.getPartTrace(1, 0)?.transforms).not.toContain('ingest_cap')
     expect(idleWarmTrace.getPartTrace(1, 0)?.latchedFromPriorStep).toBe(true)
 
-    // 1-message range fold (from === to) records rawBytes, originalTokens, artifactHandle, and remaps indices cleanly!
+    // Call-id fold records rawBytes, originalTokens, artifactHandle, and latches across steps.
     const foldObservations = new TurnObservations()
     const singleFoldHistory: ChatProviderMessage[] = [
       { role: 'user', parts: [{ type: 'text', text: 'Start' }] },
@@ -824,13 +823,9 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Continue' }] }
     ]
     const foldTrace1 = new ProjectionTraceCollector()
-    let mappedBoundaryOnFold = -1
     prepareTurnInput({
       history: singleFoldHistory,
-      prepareMessages: (msgs, mapIndex) => {
-        mappedBoundaryOnFold = mapIndex ? mapIndex(2) : 2
-        return [...msgs]
-      },
+      prepareMessages: (msgs) => [...msgs],
       toolContext: {
         observations: foldObservations,
         definitions: sampleTools,
@@ -840,15 +835,13 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         {
           spanKey: 'single-msg-fold',
           gist: 'Collapsed single Read output',
-          fromMessageIndex: 1,
-          toMessageIndex: 1
+          coveredToolCallIds: ['call-single']
         }
       ],
       trace: foldTrace1,
       thinkingEffort: 'none',
       signal: new AbortController().signal
     })
-    expect(mappedBoundaryOnFold).toBe(2)
     expect(foldTrace1.foldedCount).toBe(1)
     expect(foldTrace1.newlyFoldedCount).toBe(1)
     const foldPart1 = foldTrace1.getPartTrace(1, 0)
@@ -858,7 +851,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(foldPart1?.artifactHandle).toMatch(/^[0-9a-f]{24}$/)
     expect(foldPart1?.latchedFromPriorStep).toBe(false)
 
-    // Replaying the same range fold on step 2 marks it latchedFromPriorStep: true and newlyFoldedCount: 0.
+    // Replaying the same call-id fold on step 2 marks it latchedFromPriorStep: true and newlyFoldedCount: 0.
     const foldTrace2 = new ProjectionTraceCollector()
     prepareTurnInput({
       history: singleFoldHistory,
@@ -872,8 +865,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         {
           spanKey: 'single-msg-fold',
           gist: 'Collapsed single Read output',
-          fromMessageIndex: 1,
-          toMessageIndex: 1
+          coveredToolCallIds: ['call-single']
         }
       ],
       trace: foldTrace2,
@@ -1101,7 +1093,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     const trace = new ProjectionTraceCollector()
     const anchors = new ReplayAnchors()
 
-    // 1. Ollama with toolsAllowed=false MUST NOT claim toolsPinnedForCache: true.
+    // 1. Ollama passes through step-preparer's toolsPinnedForCache=false and emits the tool-drop wire note.
     const ollamaMsgs: ChatProviderMessage[] = [
       { role: 'user', parts: [{ type: 'text', text: 'Summarize findings' }] }
     ]
@@ -1114,7 +1106,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       tools: sampleTools,
       toolChoice: 'none',
       toolsAllowed: false,
-      toolsPinnedForCache: true,
+      toolsPinnedForCache: false,
       thinkingEffort: 'none',
       promptPreset: 'standard',
       taskPhase: 'planning_or_qa',
@@ -1135,7 +1127,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       'Ollama drops tool schemas when toolChoice=none.'
     )
 
-    // 1b. Ollama with toolsAllowed=true and toolChoice='none' MUST also force toolsPinnedForCache: false.
+    // 1b. Ollama with toolsAllowed=true and toolChoice='none' also notes tool schema dropping.
     const ollamaChoiceNoneSnap = buildContextProjectionSnapshot({
       stepIndex: 1,
       createdAt: 1_700_000_000_000,
@@ -1145,7 +1137,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       tools: sampleTools,
       toolChoice: 'none',
       toolsAllowed: true,
-      toolsPinnedForCache: true,
+      toolsPinnedForCache: false,
       thinkingEffort: 'none',
       promptPreset: 'standard',
       taskPhase: 'planning_or_qa',
@@ -1827,5 +1819,85 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(snapshot.tools.every((tool) => tool.tokens > 0)).toBe(true)
     const singleRaw = estimatePreparedContextTokens([], [manyTools[0]]).estimatedInputTokens
     expect(snapshot.tools[0]?.tokens).toBe(Math.max(1, Math.round(singleRaw * 1.5)))
+  })
+
+  it('user projects attributed notices when tagging or replaying history, then labels and details stay aligned', () => {
+    const designTokensMsg: ChatProviderMessage = {
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: 'Context for the current user request; does not replace that request.\nDesign tokens from packages/ui/DESIGN.md:\n--brand: #111'
+        }
+      ]
+    }
+    const designTokensNoPathMsg: ChatProviderMessage = {
+      role: 'user',
+      parts: [{ type: 'text', text: 'Design tokens from :\n--brand: #111' }]
+    }
+    const unavailableMemoryMsg: ChatProviderMessage = {
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: 'Saved memory reference for this request.\nSaved memory is unavailable for this turn.'
+        }
+      ]
+    }
+    const foldedSpanMsg: ChatProviderMessage = {
+      role: 'user',
+      parts: [{ type: 'text', text: '[Folded span explore-1-auth: Verified token checks.]' }]
+    }
+    const legacySubagentCheckpointMsg: ChatProviderMessage = {
+      role: 'user',
+      parts: [
+        {
+          type: 'text',
+          text: '[Subagent compaction checkpoint — earlier steps summarized]\nDone inspecting.'
+        }
+      ]
+    }
+
+    const counters = { userTurns: 0, assistantTurns: 0 }
+    const taggedDesign = createTaggedScopedGuidanceEntry(designTokensMsg)
+    const historyDesign = classifyHistoryEntry(designTokensMsg, 0, 5, counters)
+    expect(taggedDesign.label).toBe('Design tokens: packages/ui/DESIGN.md')
+    expect(historyDesign.label).toBe('Design tokens: packages/ui/DESIGN.md')
+    expect(historyDesign.ring).toBe('tail')
+    expect(historyDesign.source).toBe('scoped_guidance')
+    expect(historyDesign.bucket).toBe('workspaceGuidance')
+
+    expect(createTaggedScopedGuidanceEntry(designTokensNoPathMsg).label).toBe(
+      'Scoped DESIGN.md tokens'
+    )
+    expect(classifyHistoryEntry(designTokensNoPathMsg, 1, 5, counters).label).toBe(
+      'Scoped DESIGN.md tokens'
+    )
+
+    const taggedMemory = createTaggedDynamicEntry(unavailableMemoryMsg)
+    const historyMemory = classifyHistoryEntry(unavailableMemoryMsg, 2, 5, counters)
+    expect(taggedMemory.detail).toBe('Saved memory unavailable notice')
+    expect(historyMemory.detail).toBe('Saved memory unavailable notice')
+    expect(historyMemory.ring).toBe('dynamic')
+    expect(historyMemory.source).toBe('recalled_memory')
+    expect(historyMemory.bucket).toBe('recalledMemory')
+
+    const historyFold = classifyHistoryEntry(foldedSpanMsg, 3, 5, counters)
+    expect(historyFold.label).toBe('Folded span: explore-1-auth')
+    expect(historyFold.detail).toBe('FoldContext overlay')
+    expect(historyFold.ring).toBe('history')
+    expect(historyFold.source).toBe('folded_span')
+    expect(historyFold.bucket).toBe('toolObservations')
+
+    const historySubagentCheckpoint = classifyHistoryEntry(
+      legacySubagentCheckpointMsg,
+      4,
+      5,
+      counters
+    )
+    expect(historySubagentCheckpoint.ring).toBe('checkpoint')
+    expect(historySubagentCheckpoint.source).toBe('compaction_checkpoint')
+    expect(historySubagentCheckpoint.bucket).toBe('compactionCheckpoint')
+    expect(historySubagentCheckpoint.label).toBe('Subagent checkpoint')
   })
 })

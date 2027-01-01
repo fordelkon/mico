@@ -7,7 +7,11 @@ import type {
   ContextProjectionYoungDaly
 } from '@mico/protocol'
 import type { SessionTurnState } from '../session-runtime'
-import { estimateInputTokens } from '../../context/context-estimator'
+import {
+  clampCalibrationFactor,
+  estimateInputTokens,
+  scaleCalibratedTokenCount
+} from '../../context/context-estimator'
 import type { FoldableSpan } from '../../context/pipeline/folding'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import type { ContextBuilder } from '../../context/projection/context-builder'
@@ -90,7 +94,7 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
   const scopedGuidanceTokens = estimateInputTokens(
     sessionState.latchedScopedGuidance.map((item) => item.message)
   )
-  const decisions: ContextProjectionOptionalDecision[] = [
+  const rawDecisions: ContextProjectionOptionalDecision[] = [
     {
       source: 'root_guidance',
       label: 'Root project guidance',
@@ -182,6 +186,21 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
     ...(input.decisions.verifyNudge ? [input.decisions.verifyNudge] : []),
     input.decisions.runtimeMeter
   ]
+  const effectiveCalibrationFactor =
+    sessionState.usageCalibration.samples > 0
+      ? clampCalibrationFactor(sessionState.usageCalibration.factor)
+      : 1
+  const decisions: ContextProjectionOptionalDecision[] =
+    effectiveCalibrationFactor === 1
+      ? rawDecisions
+      : rawDecisions.map((decision) =>
+          decision.tokens > 0
+            ? {
+                ...decision,
+                tokens: scaleCalibratedTokenCount(decision.tokens, effectiveCalibrationFactor)
+              }
+            : decision
+        )
 
   const youngDaly: ContextProjectionYoungDaly = {
     stepsSinceLastVerify: sessionState.stepsSinceLastVerify,

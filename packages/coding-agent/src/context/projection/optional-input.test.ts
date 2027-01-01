@@ -1,13 +1,10 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { ContextMeasurement } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from '../context-estimator'
 import { computeYoungDalyOptimalInterval } from '../../governance/verification/young-daly'
-import {
-  appendRuntimeMeter,
-  buildRuntimeMeter,
-  insertOptionalReference,
-  optionalReference
-} from './optional-input'
+import { ContextBuilder } from './context-builder'
+import { buildRuntimeMeter, optionalReference, type RuntimeMeterInput } from './optional-input'
 
 function makeHistory(size: number): ChatProviderMessage[] {
   return [
@@ -16,14 +13,56 @@ function makeHistory(size: number): ChatProviderMessage[] {
   ]
 }
 
-describe('appendRuntimeMeter', () => {
-  it('user passes elapsedMs and 78 percent budget utilization when appending meter, then elapsed duration and soft FoldContext hint appear', () => {
-    const history = makeHistory(3_000)
-    const request = { messages: [...history] }
-    const measurement = estimatePreparedContextTokens(request.messages)
-    measurement.applicationInputBudgetTokens = Math.round(measurement.estimatedInputTokens / 0.78)
+function makeBoundBuilder(
+  messages: ChatProviderMessage[],
+  measurement: ContextMeasurement,
+  options?: { readonly calibrationFactor?: number; readonly rawEstimatedInputTokens?: number }
+): ContextBuilder {
+  const builder = new ContextBuilder()
+  for (const message of messages) {
+    builder.add({
+      message,
+      ring: 'history',
+      source: message.role === 'assistant' ? 'assistant_message' : 'user_message',
+      bucket: 'conversationText',
+      label: message.role
+    })
+  }
+  builder.bindProjected(messages, measurement, options)
+  return builder
+}
 
-    appendRuntimeMeter(request, measurement, {
+function admitRuntimeMeter(
+  builder: ContextBuilder,
+  measurement: ContextMeasurement,
+  input: RuntimeMeterInput
+) {
+  const built = buildRuntimeMeter({ messages: builder.getMessages() }, measurement, input)
+  if (!built.item) {
+    return { admitted: false, built }
+  }
+  const admitted = builder.tryAdmit({
+    item: built.item,
+    meta: {
+      ring: 'tail',
+      source: 'runtime_meter',
+      bucket: built.item.bucket,
+      label: 'Transient runtime meter',
+      detail: built.reason
+    }
+  })
+  return { admitted, built }
+}
+
+describe('buildRuntimeMeter and ContextBuilder.tryAdmit', () => {
+  it('user passes elapsedMs and 78 percent budget utilization when admitting meter, then elapsed duration and soft FoldContext hint appear', () => {
+    const history = makeHistory(3_000)
+    const messages = [...history]
+    const measurement = estimatePreparedContextTokens(messages)
+    measurement.applicationInputBudgetTokens = Math.round(measurement.estimatedInputTokens / 0.78)
+    const builder = makeBoundBuilder(messages, measurement)
+
+    const { admitted } = admitRuntimeMeter(builder, measurement, {
       history,
       step: 4,
       maxSteps: 10,
@@ -33,7 +72,8 @@ describe('appendRuntimeMeter', () => {
       foldableSpans: 3
     })
 
-    const tail = request.messages.at(-1)
+    expect(admitted).toBe(true)
+    const tail = messages.at(-1)
     const text = tail?.role === 'user' && tail.parts[0]?.type === 'text' ? tail.parts[0].text : ''
     expect(text).toContain('[Runtime meter:')
     expect(text).toContain('elapsed 12.4s')
@@ -42,14 +82,15 @@ describe('appendRuntimeMeter', () => {
     expect(history).toHaveLength(2)
   })
 
-  it('user crosses 90 percent budget when appending meter, then FoldContext is strongly recommended within budget', () => {
+  it('user crosses 90 percent budget when admitting meter, then FoldContext is strongly recommended within budget', () => {
     const history = makeHistory(3_600)
-    const request = { messages: [...history] }
-    const measurement = estimatePreparedContextTokens(request.messages)
+    const messages = [...history]
+    const measurement = estimatePreparedContextTokens(messages)
     // Leave plenty of room for the meter message itself while sitting at ~92% utilization.
     measurement.applicationInputBudgetTokens = Math.round(measurement.estimatedInputTokens / 0.92)
+    const builder = makeBoundBuilder(messages, measurement)
 
-    appendRuntimeMeter(request, measurement, {
+    const { admitted } = admitRuntimeMeter(builder, measurement, {
       history,
       step: 8,
       maxSteps: 10,
@@ -58,7 +99,8 @@ describe('appendRuntimeMeter', () => {
       foldableSpans: 2
     })
 
-    const tail = request.messages.at(-1)
+    expect(admitted).toBe(true)
+    const tail = messages.at(-1)
     const text = tail?.role === 'user' && tail.parts[0]?.type === 'text' ? tail.parts[0].text : ''
     expect(text).toContain('elapsed 2m 5s')
     expect(text).toContain(
@@ -69,26 +111,30 @@ describe('appendRuntimeMeter', () => {
     )
 
     // When remaining budget is smaller than the meter itself, meter is skipped cleanly.
-    const tightRequest = { messages: [...history] }
-    const tightMeasurement = estimatePreparedContextTokens(tightRequest.messages)
+    const tightMessages = [...history]
+    const tightMeasurement = estimatePreparedContextTokens(tightMessages)
     tightMeasurement.applicationInputBudgetTokens = tightMeasurement.estimatedInputTokens + 1
-    appendRuntimeMeter(tightRequest, tightMeasurement, {
+    const tightBuilder = makeBoundBuilder(tightMessages, tightMeasurement)
+    const tightResult = admitRuntimeMeter(tightBuilder, tightMeasurement, {
       history,
       step: 9,
       maxSteps: 10,
       unverifiedModifiedFiles: 0
     })
-    expect(tightRequest.messages).toHaveLength(history.length)
+    expect(tightResult.built.item).toBeDefined()
+    expect(tightResult.admitted).toBe(false)
+    expect(tightMessages).toHaveLength(history.length)
   })
 
-  it('user passes remainingDurationMs below 30 and 15 percent when appending meter, then time and urgency cues appear', () => {
+  it('user passes remainingDurationMs below 30 and 15 percent when admitting meter, then time and urgency cues appear', () => {
     const history = makeHistory(400)
 
     // 25% remaining triggers meter even when step/token ratios are low.
-    const warnRequest = { messages: [...history] }
-    const warnMeasurement = estimatePreparedContextTokens(warnRequest.messages)
+    const warnMessages = [...history]
+    const warnMeasurement = estimatePreparedContextTokens(warnMessages)
     warnMeasurement.applicationInputBudgetTokens = 100_000
-    appendRuntimeMeter(warnRequest, warnMeasurement, {
+    const warnBuilder = makeBoundBuilder(warnMessages, warnMeasurement)
+    admitRuntimeMeter(warnBuilder, warnMeasurement, {
       history,
       step: 1,
       maxSteps: 20,
@@ -96,7 +142,7 @@ describe('appendRuntimeMeter', () => {
       remainingDurationMs: 30_000,
       maxDurationMs: 120_000
     })
-    const warnTail = warnRequest.messages.at(-1)
+    const warnTail = warnMessages.at(-1)
     const warnText =
       warnTail?.role === 'user' && warnTail.parts[0]?.type === 'text' ? warnTail.parts[0].text : ''
     expect(warnText).toContain('[Runtime meter:')
@@ -104,10 +150,11 @@ describe('appendRuntimeMeter', () => {
     expect(warnText).not.toContain('final stretch')
 
     // 10% remaining adds qualitative urgency cue alongside explicit remaining time.
-    const urgentRequest = { messages: [...history] }
-    const urgentMeasurement = estimatePreparedContextTokens(urgentRequest.messages)
+    const urgentMessages = [...history]
+    const urgentMeasurement = estimatePreparedContextTokens(urgentMessages)
     urgentMeasurement.applicationInputBudgetTokens = 100_000
-    appendRuntimeMeter(urgentRequest, urgentMeasurement, {
+    const urgentBuilder = makeBoundBuilder(urgentMessages, urgentMeasurement)
+    admitRuntimeMeter(urgentBuilder, urgentMeasurement, {
       history,
       step: 2,
       maxSteps: 20,
@@ -115,7 +162,7 @@ describe('appendRuntimeMeter', () => {
       remainingDurationMs: 12_000,
       maxDurationMs: 120_000
     })
-    const urgentTail = urgentRequest.messages.at(-1)
+    const urgentTail = urgentMessages.at(-1)
     const urgentText =
       urgentTail?.role === 'user' && urgentTail.parts[0]?.type === 'text'
         ? urgentTail.parts[0].text
@@ -124,7 +171,7 @@ describe('appendRuntimeMeter', () => {
     expect(urgentText).toContain('final stretch')
   })
 
-  it('user approaches cost budget or Young-Daly verify interval when appending meter, then cost and cadence cues appear', () => {
+  it('user approaches cost budget or Young-Daly verify interval when admitting meter, then cost and cadence cues appear', () => {
     const interval = computeYoungDalyOptimalInterval(1, 0.1)
     expect(interval).not.toBeNull()
     expect(interval!).toBeGreaterThan(2)
@@ -135,10 +182,11 @@ describe('appendRuntimeMeter', () => {
     const history = makeHistory(400)
 
     // Cost >= 70% triggers meter independently.
-    const costRequest = { messages: [...history] }
-    const costMeasurement = estimatePreparedContextTokens(costRequest.messages)
+    const costMessages = [...history]
+    const costMeasurement = estimatePreparedContextTokens(costMessages)
     costMeasurement.applicationInputBudgetTokens = 100_000
-    appendRuntimeMeter(costRequest, costMeasurement, {
+    const costBuilder = makeBoundBuilder(costMessages, costMeasurement)
+    admitRuntimeMeter(costBuilder, costMeasurement, {
       history,
       step: 2,
       maxSteps: 20,
@@ -146,16 +194,17 @@ describe('appendRuntimeMeter', () => {
       spentCostUsd: 1.5,
       maxCostUsd: 2.0
     })
-    const costTail = costRequest.messages.at(-1)
+    const costTail = costMessages.at(-1)
     const costText =
       costTail?.role === 'user' && costTail.parts[0]?.type === 'text' ? costTail.parts[0].text : ''
     expect(costText).toContain('cost $1.50/$2.00 (75%)')
 
     // Unverified files + stepsSinceLastVerify >= recommendedVerifyInterval triggers cadence cue.
-    const cadenceRequest = { messages: [...history] }
-    const cadenceMeasurement = estimatePreparedContextTokens(cadenceRequest.messages)
+    const cadenceMessages = [...history]
+    const cadenceMeasurement = estimatePreparedContextTokens(cadenceMessages)
     cadenceMeasurement.applicationInputBudgetTokens = 100_000
-    appendRuntimeMeter(cadenceRequest, cadenceMeasurement, {
+    const cadenceBuilder = makeBoundBuilder(cadenceMessages, cadenceMeasurement)
+    admitRuntimeMeter(cadenceBuilder, cadenceMeasurement, {
       history,
       step: 4,
       maxSteps: 20,
@@ -163,7 +212,7 @@ describe('appendRuntimeMeter', () => {
       stepsSinceLastVerify: 4,
       recommendedVerifyInterval: interval ?? 3
     })
-    const cadenceTail = cadenceRequest.messages.at(-1)
+    const cadenceTail = cadenceMessages.at(-1)
     const cadenceText =
       cadenceTail?.role === 'user' && cadenceTail.parts[0]?.type === 'text'
         ? cadenceTail.parts[0].text
@@ -173,12 +222,13 @@ describe('appendRuntimeMeter', () => {
 
     // Concrete foldableSpans renders 1-3 spanKey examples with compact token counts.
     const spansHistory = makeHistory(3_200)
-    const spansRequest = { messages: [...spansHistory] }
-    const spansMeasurement = estimatePreparedContextTokens(spansRequest.messages)
+    const spansMessages = [...spansHistory]
+    const spansMeasurement = estimatePreparedContextTokens(spansMessages)
     spansMeasurement.applicationInputBudgetTokens = Math.round(
       spansMeasurement.estimatedInputTokens / 0.8
     )
-    appendRuntimeMeter(spansRequest, spansMeasurement, {
+    const spansBuilder = makeBoundBuilder(spansMessages, spansMeasurement)
+    admitRuntimeMeter(spansBuilder, spansMeasurement, {
       history: spansHistory,
       step: 5,
       maxSteps: 20,
@@ -190,7 +240,7 @@ describe('appendRuntimeMeter', () => {
         { spanKey: 'explore-4-extra', estimatedTokens: 300 }
       ]
     })
-    const spansTail = spansRequest.messages.at(-1)
+    const spansTail = spansMessages.at(-1)
     const spansText =
       spansTail?.role === 'user' && spansTail.parts[0]?.type === 'text'
         ? spansTail.parts[0].text
@@ -201,7 +251,7 @@ describe('appendRuntimeMeter', () => {
     expect(spansText).not.toContain('explore-4-extra')
   })
 
-  it('user inserts optional references and meters when calibrationFactor is 1.8, then calibrated budgets hold', () => {
+  it('user admits optional references and meters when calibrationFactor is 1.8, then calibrated budgets and raw tokens hold', () => {
     const baseMessages = makeHistory(400)
     const item = optionalReference('A'.repeat(400), 'skillsAndMcpCatalog')
     const calibratedCost = Math.round(item.cost * 1.8)
@@ -209,6 +259,7 @@ describe('appendRuntimeMeter', () => {
 
     // Budget fits raw item.cost but NOT calibrated item.cost -> MUST reject under calibrationFactor 1.8.
     const tightMessages = [...baseMessages]
+    const rawInitial = estimatePreparedContextTokens(tightMessages).estimatedInputTokens
     const tightMeasurement = estimatePreparedContextTokens(tightMessages, [], {
       calibrationFactor: 1.8
     })
@@ -217,50 +268,66 @@ describe('appendRuntimeMeter', () => {
     expect(tightMeasurement.applicationInputBudgetTokens).toBeLessThan(
       initialTokens + calibratedCost
     )
+    const tightBuilder = makeBoundBuilder(tightMessages, tightMeasurement, {
+      calibrationFactor: 1.8,
+      rawEstimatedInputTokens: rawInitial
+    })
 
-    const rejected = insertOptionalReference(
-      tightMessages,
-      tightMeasurement,
+    const rejected = tightBuilder.tryAdmit({
       item,
-      tightMessages.length,
-      1.8
-    )
+      meta: {
+        ring: 'ring1_static',
+        source: 'skill_catalog',
+        label: 'L0 skill domain map'
+      }
+    })
     expect(rejected).toBe(false)
     expect(tightMessages).toHaveLength(baseMessages.length)
     expect(tightMeasurement.estimatedInputTokens).toBe(initialTokens)
+    expect(tightBuilder.rawEstimatedInputTokens).toBe(rawInitial)
 
-    // Expanding budget to cover calibratedCost admits the reference and adds calibratedCost.
+    // Expanding budget to cover calibratedCost admits the reference, scales measurement by 1.8,
+    // and adds uncalibrated item.cost to rawEstimatedInputTokens.
     tightMeasurement.applicationInputBudgetTokens = initialTokens + calibratedCost
-    const admitted = insertOptionalReference(
-      tightMessages,
-      tightMeasurement,
+    const admitted = tightBuilder.tryAdmit({
       item,
-      tightMessages.length,
-      1.8
-    )
+      meta: {
+        ring: 'ring1_static',
+        source: 'skill_catalog',
+        label: 'L0 skill domain map'
+      }
+    })
     expect(admitted).toBe(true)
     expect(tightMessages).toHaveLength(baseMessages.length + 1)
     expect(tightMeasurement.estimatedInputTokens).toBe(initialTokens + calibratedCost)
     expect(tightMeasurement.breakdown?.skillsAndMcpCatalog).toBe(calibratedCost)
+    expect(tightBuilder.rawEstimatedInputTokens).toBe(rawInitial + item.cost)
 
-    // appendRuntimeMeter scales its measurement delta and exposes uncalibrated rawCost separately.
-    const meterRequest = { messages: [...baseMessages] }
-    const meterMeasurement = estimatePreparedContextTokens(meterRequest.messages, [], {
+    // Admitting a runtime meter via buildRuntimeMeter + ContextBuilder.tryAdmit scales
+    // measurement by 1.8 while preserving uncalibrated raw token tracking.
+    const meterMessages = [...baseMessages]
+    const rawBeforeMeter = estimatePreparedContextTokens(meterMessages).estimatedInputTokens
+    const meterMeasurement = estimatePreparedContextTokens(meterMessages, [], {
       calibrationFactor: 1.8
     })
     const beforeMeterTokens = meterMeasurement.estimatedInputTokens
     meterMeasurement.applicationInputBudgetTokens = beforeMeterTokens + 1_000
-    const meterResult = appendRuntimeMeter(meterRequest, meterMeasurement, {
+    const meterBuilder = makeBoundBuilder(meterMessages, meterMeasurement, {
+      calibrationFactor: 1.8,
+      rawEstimatedInputTokens: rawBeforeMeter
+    })
+    const { admitted: meterAdmitted, built } = admitRuntimeMeter(meterBuilder, meterMeasurement, {
       history: baseMessages,
       step: 8,
       maxSteps: 10,
       unverifiedModifiedFiles: 1,
       calibrationFactor: 1.8
     })
-    expect(meterResult.appended).toBe(true)
-    expect(meterResult.rawCost).toBeGreaterThan(0)
-    expect(meterResult.cost).toBe(Math.round(meterResult.rawCost! * 1.8))
-    expect(meterMeasurement.estimatedInputTokens).toBe(beforeMeterTokens + meterResult.cost!)
+    expect(meterAdmitted).toBe(true)
+    expect(built.item?.cost).toBeGreaterThan(0)
+    const calibratedMeterCost = Math.round(built.item!.cost * 1.8)
+    expect(meterMeasurement.estimatedInputTokens).toBe(beforeMeterTokens + calibratedMeterCost)
+    expect(meterBuilder.rawEstimatedInputTokens).toBe(rawBeforeMeter + built.item!.cost)
   })
 
   it('user builds a runtime meter purely when thresholds trigger or stay idle, then request and measurement remain unmutated', () => {

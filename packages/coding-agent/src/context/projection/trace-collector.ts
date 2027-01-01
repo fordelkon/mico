@@ -39,9 +39,9 @@ function shiftPartKeySet(keys: Set<string>, insertIndex: number, delta: number):
 
 /**
  * Collects per-message and per-part transformation provenance while `prepareTurnInput`
- * runs the 4-stage context pressure pipeline (ingest cap, dedup, idle-TTL sweep,
- * sawtooth eviction, SmartCrusher/LogCrusher/preview shortening, Stage-3 snip,
- * Stage-4 fold, write archival, and OpenAI Responses anchor stripping).
+ * runs the 4-pass context pressure pipeline (ingest cap, dedup, idle-TTL sweep,
+ * sawtooth eviction, SmartCrusher/LogCrusher/preview shortening, snipping,
+ * FoldContext overlays, write archival, and OpenAI Responses anchor stripping).
  */
 class ProjectionTraceCollector {
   private readonly partTraces = new Map<string, PartTransformTrace>()
@@ -142,7 +142,7 @@ class ProjectionTraceCollector {
 
   /**
    * Clears tool-result part traces before a second `projectToolHistory` pass (e.g. after
-   * `archiveWrites` frees room) while preserving assistant `write_archived` and user range-fold traces.
+   * `archiveWrites` frees room) while preserving assistant `write_archived` traces.
    */
   clearToolResultTraces(messages: readonly ChatProviderMessage[]): void {
     for (const k of this.partTraces.keys()) {

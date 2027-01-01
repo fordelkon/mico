@@ -95,7 +95,7 @@ interface BuildContextProjectionInput {
 
 /**
  * Materializes one complete, redacted, bounded `ContextProjectionSnapshot` directly from
- * the assembled messages, declared tools, 4-stage pipeline traces, optional admission
+ * the assembled messages, declared tools, 4-pass pipeline traces, optional admission
  * decisions, and cross-step `ReplayAnchors` cache-stability result.
  */
 function buildContextProjectionSnapshot(
@@ -128,11 +128,6 @@ function buildContextProjectionSnapshot(
   )
   const totalRedactedSecrets = blockSecrets + toolSecrets
 
-  const effectiveToolsPinnedForCache =
-    input.wireProtocol === 'ollama' && (!input.toolsAllowed || input.toolChoice === 'none')
-      ? false
-      : input.toolsPinnedForCache
-
   const wireNotes: string[] = []
   const pipeline: ContextProjectionPipelineSummary = {
     promptPreset: input.promptPreset,
@@ -140,7 +135,7 @@ function buildContextProjectionSnapshot(
     cacheRetention: input.cacheRetention,
     toolChoice: input.toolChoice,
     toolsAllowed: input.toolsAllowed,
-    toolsPinnedForCache: effectiveToolsPinnedForCache,
+    toolsPinnedForCache: input.toolsPinnedForCache,
     toolCount: tools.length,
     thinkingEffort: input.thinkingEffort,
     idleTtlExpired: input.idleTtlExpired,

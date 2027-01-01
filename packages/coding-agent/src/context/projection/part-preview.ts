@@ -1,5 +1,6 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import {
+  formatPreviewLine,
   sliceUtf16Safe,
   type ContextMeasurement,
   type ContextProjectionCheckpointSections,
@@ -11,11 +12,7 @@ import {
 import * as z from 'zod'
 import {
   decodeCheckpointPayload,
-  parseEvictionLandmarksSection,
-  parseFileOperationsSection,
-  parsePinnedConstraintsSection,
-  parseSessionConstraintsSection,
-  parseVerifiedDeadEndsSection
+  extractPriorCheckpointSections
 } from '../compaction/section-parsers'
 import {
   estimatePartTokens,
@@ -97,12 +94,6 @@ function truncateForInspectionPreview(text: string, maxChars: number): Truncated
     text: `${sliceUtf16Safe(text, maxChars)}\n… [truncated for inspection]`,
     truncated: true
   }
-}
-
-function formatPreviewLine(text: string, maxChars: number): string {
-  const collapsed = text.replace(/\s+/g, ' ').trim()
-  if (collapsed.length <= maxChars) return collapsed
-  return `${sliceUtf16Safe(collapsed, maxChars - 1)}…`
 }
 
 function getMemoizedPartMetrics(part: MessagePart, redact: RedactTextFn): CachedPartMetrics {
@@ -364,37 +355,24 @@ function parseRecalledMemorySlots(
   }
 }
 
-function decodeCheckpointPartText(text: string): string {
-  return decodeCheckpointPayload(text, { allowUnencodedFallback: true }) ?? text
-}
-
 function parseCheckpointSections(
   message: ChatProviderMessage
 ): ContextProjectionCheckpointSections | undefined {
   const rawTexts = message.parts.filter((part) => part.type === 'text').map((part) => part.text)
   if (rawTexts.length === 0) return undefined
 
-  const decodedPayload = rawTexts.map(decodeCheckpointPartText).join('\n\n')
-  const rawCombined = rawTexts.join('\n\n')
-
-  const pinnedSet = new Set<string>()
-  for (const item of parsePinnedConstraintsSection(decodedPayload)) {
-    pinnedSet.add(item.toLowerCase())
-  }
-  for (const item of parseSessionConstraintsSection(rawCombined)) {
-    pinnedSet.add(item.toLowerCase())
-  }
-  const fileOps = parseFileOperationsSection(decodedPayload)
-  const verifiedDeadEnds = parseVerifiedDeadEndsSection(decodedPayload)
-  const evictionLandmarks = parseEvictionLandmarksSection(decodedPayload)
+  const extracted = extractPriorCheckpointSections([message], { allowUnencodedFallback: true })
+  const decodedPayload = rawTexts
+    .map((text) => decodeCheckpointPayload(text, { allowUnencodedFallback: true }) ?? text)
+    .join('\n\n')
   const retainedHandles = extractObservationHandles(decodedPayload)
 
   const sections: ContextProjectionCheckpointSections = {
-    pinnedConstraints: pinnedSet.size,
-    readFiles: fileOps.readFiles.length,
-    modifiedFiles: fileOps.modifiedFiles.length,
-    verifiedDeadEnds: verifiedDeadEnds.length,
-    evictionLandmarks: evictionLandmarks.length
+    pinnedConstraints: extracted.pinnedConstraints.length,
+    readFiles: extracted.fileOps.readFiles.length,
+    modifiedFiles: extracted.fileOps.modifiedFiles.length,
+    verifiedDeadEnds: extracted.verifiedDeadEnds.length,
+    evictionLandmarks: extracted.evictionLandmarks.length
   }
   if (retainedHandles.length > 0) {
     sections.retainedHandles = retainedHandles.length
@@ -405,7 +383,6 @@ function parseCheckpointSections(
 export type { FormattedToolProjectionResult, RedactTextFn }
 export {
   NOOP_REDACT,
-  formatPreviewLine,
   formatPromptPreview,
   formatToolProjectionEntries,
   getMemoizedPartMetrics,

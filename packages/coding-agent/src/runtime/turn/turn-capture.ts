@@ -185,6 +185,9 @@ async function captureTurnContext(
   )
   if (sessionState.activeFolds.length === 0 && listContextFolds) {
     for (const stored of listContextFolds()) {
+      // Mid-turn compaction mirrors store 24-hex CAS observation handles in
+      // `retainedHandles` rather than `FoldContext` `coveredToolCallIds`.
+      if (stored.summary.startsWith('[mid-turn-compaction]')) continue
       const spanMatch = /^\[([^\]]+)\]\s+([\s\S]+)$/.exec(stored.summary)
       sessionState.activeFolds.push({
         spanKey: spanMatch?.[1] ?? stored.id,
@@ -316,12 +319,11 @@ async function captureTurnContext(
       const full = withAcceptedContext(replay)
       const dynamic = memoryReference.preview(full)
       return estimateTurnInput({
-        prepareMessages: (messages, mapHistoryIndex) =>
+        prepareMessages: (messages) =>
           assembleRingContext(rings, {
             history: messages,
             boundary: full.length,
-            dynamicExtras: dynamic,
-            mapHistoryIndex
+            dynamicExtras: dynamic
           }).builder.getMessages(),
         toolContext,
         signal,

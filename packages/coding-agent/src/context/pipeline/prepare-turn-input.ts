@@ -12,7 +12,7 @@ import {
 import type { ReplayAnchors } from '../projection/replay-anchors'
 import type { ProjectionTraceCollector } from '../projection/trace-collector'
 import { enforceBudgetAndArchive, finalizeHistory } from './budget-enforcer'
-import { type ActiveContextFold, applyMessageRangeFolds, recordRangeFoldTraces } from './folding'
+import type { ActiveContextFold } from './folding'
 import {
   computeToolPartOccurrences,
   projectToolHistory,
@@ -22,10 +22,7 @@ import { computeToolBatchDistances, snipSupersededExplorations } from './snip'
 
 interface TurnInput {
   history: readonly ChatProviderMessage[]
-  prepareMessages: (
-    history: readonly ChatProviderMessage[],
-    mapHistoryIndex?: (originalIndex: number) => number
-  ) => ChatProviderMessage[]
+  prepareMessages: (history: readonly ChatProviderMessage[]) => ChatProviderMessage[]
   toolContext?: ToolContext
   toolsAllowed?: boolean
   applicationInputBudgetTokens?: number | false
@@ -36,7 +33,7 @@ interface TurnInput {
   calibrationFactor?: number
   /** Active model-initiated `FoldContext` overlays projected without mutating durable history. */
   activeFolds?: readonly ActiveContextFold[]
-  /** Explicitly trigger Pass-3 zero-LLM snip of superseded read-only explorations. */
+  /** Explicitly trigger Pass-2 zero-LLM snip of superseded read-only explorations. */
   snipSuperseded?: boolean
   /** Session-scoped replay anchor tracker owning OpenAI Responses anchor invalidation. */
   anchors?: ReplayAnchors
@@ -55,7 +52,7 @@ interface PreparedProviderInput {
   calibrationFactor: number
   /**
    * Estimated tokens freed during this projection by `idleTtlExpired` sweeps,
-   * Pass-3 snipping, `fitObservations` eviction, or `archiveSettledWrites` relative
+   * Pass-2 snipping, `fitObservations` eviction, or `archiveSettledWrites` relative
    * to pre-eviction projection. Compaction triggers subtract this from stale
    * `lastReportedInputTokens` watermarks.
    */
@@ -82,13 +79,12 @@ function estimateTurnInput(
 }
 
 /**
- * Projects accepted history into one provider request across the 5-pass working-view
+ * Projects accepted history into one provider request across the 4-pass working-view
  * context pipeline without mutating durable session history:
- * - Pass 1: Fold Overlays (`folding.ts`)
- * - Pass 2: Ingest, Latched Replay, CallId Folds & Idle-TTL (`ingest-projection.ts`)
- * - Pass 3: Superseded Exploration Snip (`snip.ts`)
- * - Pass 4: Budget Eviction & Write Archival (`budget-enforcer.ts`, `sawtooth-eviction.ts`, `write-archival.ts`)
- * - Pass 5: Responses Anchor Hygiene (`budget-enforcer.ts` + `ReplayAnchors`)
+ * - Pass 1: Ingest, Latched Replay, CallId Folds & Idle-TTL (`ingest-projection.ts` + `folding.ts`)
+ * - Pass 2: Superseded Exploration Snip (`snip.ts`)
+ * - Pass 3: Budget Eviction & Write Archival (`budget-enforcer.ts`, `sawtooth-eviction.ts`, `write-archival.ts`)
+ * - Pass 4: Responses Anchor Hygiene (`budget-enforcer.ts` + `ReplayAnchors`)
  */
 function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   input.signal.throwIfAborted()
@@ -96,17 +92,12 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   const effectiveFactor = clampCalibrationFactor(input.calibrationFactor)
   const trace = input.trace
 
-  // Pass 1: Fold Overlays
-  const rangeFolded = applyMessageRangeFolds(input.history, input.activeFolds, observations)
-  const history = input.prepareMessages(rangeFolded.messages, rangeFolded.mapIndex)
+  const history = input.prepareMessages(input.history)
 
-  // Pass 2: Ingest, Latched Replay, CallId Folds & Idle-TTL
+  // Pass 1: Ingest, Latched Replay, CallId Folds & Idle-TTL
   const occurrences = computeToolPartOccurrences(history, observations)
   const batchInfo = computeToolBatchDistances(history)
   const retroactivelyMutatedIndices = new Set<number>()
-  if (rangeFolded.newlyFolded) {
-    retroactivelyMutatedIndices.add(0)
-  }
   const idleReclaimed = { tokens: 0 }
   const archivedTracker = { count: 0 }
   const stepNewlyFoldedSpans = new Set<string>()
@@ -129,9 +120,6 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
     thinkingEffort: input.thinkingEffort,
     signal: input.signal
   }
-  if (trace && rangeFolded.foldedSpans.length > 0) {
-    recordRangeFoldTraces(request.messages, rangeFolded.foldedSpans, trace)
-  }
   if (input.toolContext && input.toolsAllowed !== false) {
     request.tools = input.toolContext.definitions
   }
@@ -139,18 +127,20 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   let measurement = estimatePreparedContextTokens(request.messages, request.tools)
   const tokensAfterInitialProject = measurement.estimatedInputTokens
 
-  // Pass 3: Superseded Exploration Snip
-  if (input.snipSuperseded || input.idleTtlExpired) {
+  // Pass 2: Superseded Exploration Snip
+  const alreadySnipped = Boolean(input.snipSuperseded || input.idleTtlExpired)
+  if (alreadySnipped) {
     snipSupersededExplorations(request.messages, {
       observations,
       occurrences,
       retroactivelyMutatedIndices,
       measurement,
+      batchInfo,
       trace
     })
   }
 
-  // Pass 4: Budget Eviction & Write Archival
+  // Pass 3: Budget Eviction & Write Archival
   const budget = input.applicationInputBudgetTokens
   const rawBudget = budget
     ? effectiveFactor === 1
@@ -165,6 +155,7 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
       history,
       toolContext: input.toolContext,
       idleTtlExpired: input.idleTtlExpired,
+      alreadySnipped,
       occurrences,
       retroactivelyMutatedIndices,
       batchInfo,
@@ -179,7 +170,7 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
     measurement.archivedToolInputs = archivedTracker.count
   }
 
-  // Pass 5: Responses Anchor Hygiene
+  // Pass 4: Responses Anchor Hygiene
   const shortened = finalizeHistory(
     history,
     request.messages,

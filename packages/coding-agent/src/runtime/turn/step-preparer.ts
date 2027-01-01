@@ -178,7 +178,6 @@ function createPreparedTurnContext(
     }
     const assemble = (
       messages: readonly ChatProviderMessage[],
-      mapHistoryIndex?: (index: number) => number,
       classifyOptions?: ClassifyHistoryEntryOptions,
       trace?: ProjectionTraceCollector
     ) =>
@@ -187,7 +186,6 @@ function createPreparedTurnContext(
         boundary,
         staticExtras,
         dynamicExtras: [...dynamicExtras, ...memoryMessages],
-        mapHistoryIndex,
         classifyOptions,
         tailNotices: latchedTailNotices,
         trace
@@ -341,7 +339,7 @@ function createPreparedTurnContext(
       const { estimatedInputTokens, applicationInputBudgetTokens } = estimateTurnInput({
         ...input,
         stepIndex: sessionState.modelStepCount + 1,
-        prepareMessages: (messages, map) => assemble(messages, map).builder.getMessages()
+        prepareMessages: (messages) => assemble(messages).builder.getMessages()
       })
       return { estimatedInputTokens, applicationInputBudgetTokens }
     },
@@ -399,8 +397,8 @@ function createPreparedTurnContext(
         anchors: sessionState.anchors,
         stepIndex,
         trace,
-        prepareMessages: (messages, mapHistoryIndex) => {
-          assembled = assemble(messages, mapHistoryIndex, diagnostics, trace)
+        prepareMessages: (messages) => {
+          assembled = assemble(messages, diagnostics, trace)
           return assembled.builder.toMessages()
         }
       })

@@ -16,6 +16,7 @@ interface EnforceBudgetInput {
   readonly history: readonly ChatProviderMessage[]
   readonly toolContext?: ToolContext
   readonly idleTtlExpired?: boolean
+  readonly alreadySnipped?: boolean
   readonly occurrences: ReadonlyMap<number, readonly number[]>
   readonly retroactivelyMutatedIndices: Set<number>
   readonly batchInfo: ToolBatchDistances
@@ -27,8 +28,8 @@ interface EnforceBudgetInput {
 }
 
 /**
- * Pass 4 — Enforces the final application input budget under pressure:
- * 1. Zero-LLM snip of superseded read-only explorations.
+ * Pass 3 — Enforces the final application input budget under pressure:
+ * 1. Zero-LLM snip of superseded read-only explorations (skipped when Pass 2 already ran).
  * 2. Sawtooth eviction (75% Phase 1 -> 85% Phase 2).
  * 3. Settled `Write`/`Edit` input archival (`archiveSettledWrites`) followed by
  *    re-projecting recent evidence into the reclaimed headroom and a final
@@ -41,6 +42,7 @@ function enforceBudgetAndArchive(input: EnforceBudgetInput): ContextMeasurement 
     history,
     toolContext,
     idleTtlExpired,
+    alreadySnipped,
     occurrences,
     retroactivelyMutatedIndices,
     batchInfo,
@@ -53,13 +55,14 @@ function enforceBudgetAndArchive(input: EnforceBudgetInput): ContextMeasurement 
   const observations = toolContext?.observations
   let measurement = input.initialMeasurement
 
-  if (measurement.estimatedInputTokens > budget) {
-    // Stage 3 snip runs first under budget pressure to reclaim superseded explorations cleanly.
+  if (!alreadySnipped && measurement.estimatedInputTokens > budget) {
+    // Pass-2 snip runs first under budget pressure to reclaim superseded explorations cleanly.
     snipSupersededExplorations(request.messages, {
       observations,
       occurrences,
       retroactivelyMutatedIndices,
       measurement,
+      batchInfo,
       trace
     })
   }
@@ -131,7 +134,7 @@ function enforceBudgetAndArchive(input: EnforceBudgetInput): ContextMeasurement 
 }
 
 /**
- * Pass 5 — OpenAI Responses anchor hygiene and shortened-part accounting.
+ * Pass 4 — OpenAI Responses anchor hygiene and shortened-part accounting.
  * Only strips a Responses anchor when earlier history was retroactively mutated
  * or when `anchors` already recorded that `responseId` as invalidated.
  */

@@ -9,7 +9,7 @@ import { ProjectionTraceCollector } from '../projection/trace-collector'
 import { prepareTurnInput } from './prepare-turn-input'
 import { PHASE2_SAWTOOTH_TARGET_RATIO } from './sawtooth-eviction'
 import { crushStructuredJsonObservation } from './smart-crusher'
-import { snipSupersededExplorations } from './snip'
+import { computeToolBatchDistances, snipSupersededExplorations } from './snip'
 
 function sumBreakdown(breakdown: ContextTokenBreakdown): number {
   return (
@@ -1586,31 +1586,121 @@ describe('tool history projection', () => {
     if (originalTool.role !== 'tool') throw new Error('Expected original tool result.')
     expect(originalTool.parts[0].output).toBe(rawRead)
 
-    // Message-range fold collapses messages [1..2] into one compact projection message.
-    const byRange = prepareTurnInput({
-      history,
-      prepareMessages: (messages) => [...messages],
-      toolContext: {
-        definitions: [],
-        historyBudgets: new Map(),
-        observations: new TurnObservations()
+    // Multi-call coveredToolCallIds fold preserves assistant/tool pairing, strips prior
+    // Responses anchors on first application, records stage4_fold traces, and latches
+    // monotonically across subsequent warm replays.
+    const multiObs = new TurnObservations()
+    const multiAnchors = new ReplayAnchors()
+    const multiTrace1 = new ProjectionTraceCollector()
+    const secondRead = 'const themeAccent = "#123456";\n'.repeat(100)
+    const multiHistory: ChatProviderMessage[] = [
+      ...history.slice(0, 3),
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-before-multi-fold' },
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'explore-2',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/theme.ts"}'
+          }
+        ]
       },
-      activeFolds: [
-        {
-          spanKey: 'range-scan',
-          gist: 'Inspected config.ts cleanly.',
-          fromMessageIndex: 1,
-          toMessageIndex: 2
-        }
-      ],
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'explore-2',
+            toolName: 'Read',
+            output: secondRead,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-after-explore-2' },
+        parts: [{ type: 'text', text: 'Config and theme verified.' }]
+      }
+    ]
+    const multiFolds = [
+      {
+        spanKey: 'multi-scan',
+        gist: 'Inspected config.ts and theme.ts cleanly.',
+        coveredToolCallIds: ['explore-1', 'explore-2']
+      }
+    ]
+    const multiToolContext = {
+      definitions: [],
+      historyBudgets: new Map<string, number>(),
+      observations: multiObs
+    }
+    const multiStep1 = prepareTurnInput({
+      history: multiHistory,
+      prepareMessages: (messages) => [...messages],
+      toolContext: multiToolContext,
+      activeFolds: multiFolds,
+      anchors: multiAnchors,
+      trace: multiTrace1,
       thinkingEffort: 'none',
       signal: new AbortController().signal
     })
-    expect(byRange.request.messages).toHaveLength(3)
-    const rangeMsg = byRange.request.messages[1]
-    expect(rangeMsg.role).toBe('user')
-    const rangeText = rangeMsg.parts[0]?.type === 'text' ? rangeMsg.parts[0].text : ''
-    expect(rangeText).toContain('[Folded span range-scan: Inspected config.ts cleanly.')
+    expect(multiStep1.request.messages).toHaveLength(multiHistory.length)
+    const firstMultiFolded = multiStep1.request.messages[2]
+    const secondMultiFolded = multiStep1.request.messages[4]
+    if (firstMultiFolded.role !== 'tool' || secondMultiFolded.role !== 'tool') {
+      throw new Error('Expected paired tool messages for multi-call fold.')
+    }
+    expect(firstMultiFolded.parts[0].output).toContain(
+      '[Folded span multi-scan: Inspected config.ts and theme.ts cleanly.'
+    )
+    expect(secondMultiFolded.parts[0].output).toContain('[Folded into span multi-scan')
+    expect(multiStep1.request.messages[3]).not.toHaveProperty('replay')
+    expect(multiStep1.request.messages[5]).not.toHaveProperty('replay')
+    expect(multiTrace1.isAnchorStripped(3)).toBe(true)
+    expect(multiTrace1.isAnchorStripped(5)).toBe(true)
+    expect(multiTrace1.foldedCount).toBe(2)
+    expect(multiTrace1.newlyFoldedCount).toBe(2)
+    expect(multiTrace1.getPartTrace(2, 0)).toMatchObject({
+      transforms: ['stage4_fold'],
+      foldSpanKey: 'multi-scan',
+      latchedFromPriorStep: false
+    })
+    expect(multiTrace1.getPartTrace(4, 0)).toMatchObject({
+      transforms: ['stage4_fold'],
+      foldSpanKey: 'multi-scan',
+      latchedFromPriorStep: false
+    })
+
+    // Warm replay with the same fold keeps both folded notices latched and preserves new anchors.
+    const multiTrace2 = new ProjectionTraceCollector()
+    const multiStep2 = prepareTurnInput({
+      history: [
+        ...structuredClone(multiHistory),
+        {
+          role: 'assistant',
+          replay: { provider: 'openai-responses', responseId: 'resp-post-multi-fold' },
+          parts: [{ type: 'text', text: 'Next step.' }]
+        }
+      ],
+      prepareMessages: (messages) => [...messages],
+      toolContext: multiToolContext,
+      activeFolds: multiFolds,
+      anchors: multiAnchors,
+      trace: multiTrace2,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(multiTrace2.foldedCount).toBe(2)
+    expect(multiTrace2.newlyFoldedCount).toBe(0)
+    expect(multiTrace2.getPartTrace(2, 0)?.latchedFromPriorStep).toBe(true)
+    expect(multiTrace2.getPartTrace(4, 0)?.latchedFromPriorStep).toBe(true)
+    expect(multiStep2.request.messages[6]).toHaveProperty(
+      'replay.responseId',
+      'resp-post-multi-fold'
+    )
   })
 
   it('user folds a tool span when archiveWrites re-projects in one step, then trace preserves newlyFoldedCount', () => {
@@ -1688,7 +1778,7 @@ describe('tool history projection', () => {
       signal: new AbortController().signal
     })
 
-    // Confirm archiveWrites actually ran and triggered Pass 2 projectToolHistory re-projection.
+    // Confirm archiveWrites actually ran and triggered Pass 1 projectToolHistory re-projection.
     expect(prepared.measurement.archivedToolInputs).toBe(1)
     expect(trace.newlyFoldedCount).toBe(1)
     expect(trace.foldedCount).toBe(1)
@@ -1698,7 +1788,7 @@ describe('tool history projection', () => {
   it.each([1.8, 0.6])(
     'user projects snip and sawtooth eviction when calibrationFactor is %s, then budgets and breakdowns stay exact',
     (calibrationFactor) => {
-      // 1. Stage-3 snip: obs #1 superseded, obs #2 active -> obs #2 MUST never be zeroed out.
+      // 1. Pass-2 snip: obs #1 superseded, obs #2 active -> obs #2 MUST never be zeroed out.
       const snipObs = new TurnObservations()
       const snipHistory: ChatProviderMessage[] = [
         { role: 'user', parts: [{ type: 'text', text: 'Inspect and edit files.' }] },
@@ -1800,28 +1890,23 @@ describe('tool history projection', () => {
         Math.abs(snipped.measurement.estimatedInputTokens - freshSnipped.estimatedInputTokens)
       ).toBeLessThanOrEqual(1)
 
-      // Standalone snipSupersededExplorations with calibrationFactor also keeps obs #2 positive.
+      // Standalone snipSupersededExplorations operates in raw uncalibrated token space
+      // and accepts precomputed batchInfo without mutating active obs #2.
       const standaloneMsgs = structuredClone(snipHistory)
-      const standaloneMeasurement = estimatePreparedContextTokens(standaloneMsgs, [], {
-        calibrationFactor
-      })
+      const standaloneMeasurement = estimatePreparedContextTokens(standaloneMsgs, [])
       snipSupersededExplorations(standaloneMsgs, {
         observations: new TurnObservations(),
         measurement: standaloneMeasurement,
-        calibrationFactor
+        batchInfo: computeToolBatchDistances(standaloneMsgs)
       })
       expect(standaloneMeasurement.breakdown!.toolObservations).toBeGreaterThan(100)
       expect(sumBreakdown(standaloneMeasurement.breakdown!)).toBe(
         standaloneMeasurement.estimatedInputTokens
       )
-      const freshStandalone = estimatePreparedContextTokens(standaloneMsgs, [], {
-        calibrationFactor
-      })
-      expect(
-        Math.abs(standaloneMeasurement.estimatedInputTokens - freshStandalone.estimatedInputTokens)
-      ).toBeLessThanOrEqual(1)
+      const freshStandalone = estimatePreparedContextTokens(standaloneMsgs, [])
+      expect(standaloneMeasurement.estimatedInputTokens).toBe(freshStandalone.estimatedInputTokens)
 
-      // 2. Stage-2 Phase 1 (older cold batch swept while newest batch stays intact).
+      // 2. Pass-3 Phase 1 (older cold batch swept while newest batch stays intact).
       const phase1Obs = new TurnObservations()
       const phase1History: ChatProviderMessage[] = [
         { role: 'user', parts: [{ type: 'text', text: 'Inspect modules.' }] },
@@ -1925,7 +2010,7 @@ describe('tool history projection', () => {
       // Newest batch stayed intact under Phase 1.
       expect(phase1.request.messages[6]).toEqual(phase1History[6])
 
-      // 3. Stage-2 Phase 2 (tight budget forces binary-search shrink on newest observation).
+      // 3. Pass-3 Phase 2 (tight budget forces binary-search shrink on newest observation).
       const phase2Obs = new TurnObservations()
       const phase2History: ChatProviderMessage[] = [
         { role: 'user', parts: [{ type: 'text', text: 'Read huge file.' }] },

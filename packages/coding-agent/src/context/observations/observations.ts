@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ChatProviderToolCallPart, ChatProviderToolResultPart } from '@mico/ai-providers'
-import { INDEXABLE_OBSERVATIONS, sliceUtf16Safe } from '@mico/protocol'
+import { formatPreviewLine, INDEXABLE_OBSERVATIONS } from '@mico/protocol'
 import type {
   ObservationBackingStore,
   ObservationLineSlice,
@@ -31,16 +31,11 @@ function tokenizeSearchQuery(query: string): string[] {
     .filter((token) => token.length > 0 && /[\p{L}\p{N}]/u.test(token))
 }
 
-function trimSnippet(line: string, maxChars = 220): string {
-  const collapsed = line.replace(/\s+/g, ' ').trim()
-  if (collapsed.length <= maxChars) return collapsed
-  return `${sliceUtf16Safe(collapsed, maxChars - 1)}…`
-}
-
 const MAX_LATCHED_BUDGETS = 2_048
 const DEFAULT_MAX_RETAINED_HANDLES = 16
 const DEFAULT_SEARCH_LIMIT = 10
 const MAX_SEARCH_LIMIT = 100
+const MAX_SEARCH_SNIPPET_CHARS = 220
 const DEFAULT_REGEX_MAX_MATCHES = 50
 /**
  * 2-turn hot window (NVlabs/SoL-Pi ObservationPack): medium-to-large read-only
@@ -212,7 +207,7 @@ class TurnObservations {
     return this.#latchedBudgets.get(this.#latchKey(result, occurrence))
   }
 
-  /** Monotonically latches a Stage-3 zero-LLM snip receipt so superseded reads never re-inflate. */
+  /** Monotonically latches a zero-LLM snip receipt so superseded reads never re-inflate. */
   latchSnip(result: ChatProviderToolResultPart, receipt: string, occurrence = 0): void {
     const key = this.#latchKey(result, occurrence)
     if (this.#latchedSnips.has(key)) return
@@ -406,7 +401,7 @@ class TurnObservations {
             toolName,
             startLine: i + 1,
             endLine: i + 1,
-            snippet: trimSnippet(lines[i]),
+            snippet: formatPreviewLine(lines[i], MAX_SEARCH_SNIPPET_CHARS),
             score: score + 1
           })
           matchedInObservation = true
@@ -425,7 +420,7 @@ class TurnObservations {
               toolName,
               startLine: start + 1,
               endLine: end,
-              snippet: trimSnippet(joined),
+              snippet: formatPreviewLine(joined, MAX_SEARCH_SNIPPET_CHARS),
               score: tokens.length * 0.5
             })
             break

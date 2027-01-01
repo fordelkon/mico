@@ -2791,4 +2791,79 @@ describe('Turn context skill admission', () => {
     }
     expect(warmingState.usageCalibration.factor).toBeGreaterThan(1.4)
   })
+
+  it('user rehydrates stored context folds when capturing a turn, then mid-turn compaction mirrors are skipped while genuine explore folds load', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-rehydrate-folds-')
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Continue investigation.' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-rehydrate-folds',
+        sessionState,
+        toolProfile: 'minimal',
+        listContextFolds: () => [
+          {
+            id: 'fold-compaction-mirror',
+            summary: '[mid-turn-compaction] Condensed earlier tool loops into checkpoint.',
+            startSequence: 1,
+            endSequence: 6,
+            retainedHandles: ['0123456789abcdef01234567', 'fedcba9876543210fedcba98']
+          },
+          {
+            id: 'fold-explore-1',
+            summary: '[explore-1-auth] Inspected src/auth.ts and src/token.ts.',
+            startSequence: 7,
+            endSequence: 10,
+            retainedHandles: ['call-read-auth', 'call-read-token']
+          }
+        ]
+      },
+      signal
+    )
+
+    expect(sessionState.activeFolds).toEqual([
+      {
+        spanKey: 'explore-1-auth',
+        gist: 'Inspected src/auth.ts and src/token.ts.',
+        coveredToolCallIds: ['call-read-auth', 'call-read-token']
+      }
+    ])
+
+    const prepared = captured.accept(createMockHandle(cwd))
+    const history: ChatProviderMessage[] = [
+      ...prepared.history,
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'call-read-auth',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/auth.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'call-read-auth',
+            toolName: 'Read',
+            output: 'export const authConfig = true;\n'.repeat(40),
+            isError: false
+          }
+        ]
+      }
+    ]
+    const step = prepared.prepareStep(history, 'none', true)
+    const foldedTool = step.request.messages.find((message) => message.role === 'tool')
+    expect(foldedTool?.role).toBe('tool')
+    expect(foldedTool?.parts[0]?.output).toContain(
+      '[Folded span explore-1-auth: Inspected src/auth.ts and src/token.ts.'
+    )
+  })
 })

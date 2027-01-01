@@ -1,14 +1,13 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import {
-  ATTRIBUTED_PREFIXES,
+  formatPreviewLine,
   matchAttributedUserText,
   stripGuidanceWrapper,
-  type AttributedMessageDescriptor,
+  type AttributedMessageId,
   type ContextProjectionBucket,
   type ContextProjectionRing
 } from '@mico/protocol'
-import { formatPreviewLine } from './part-preview'
-import { type ContextDraftEntry, extractScopedGuidancePath } from './ring-taggers'
+import { createAttributedDraftEntry, type ContextDraftEntry } from './ring-taggers'
 
 interface ClassifyHistoryEntryOptions {
   readonly extensionInjectedMessages?: ReadonlySet<ChatProviderMessage>
@@ -20,6 +19,23 @@ interface HistoryTurnCounters {
   assistantTurns: number
 }
 
+/**
+ * Runtime notices that take `postBoundaryRing` (`'tail'` when appended after the
+ * turn boundary, `'history'` when replayed from an earlier turn).
+ */
+const POST_BOUNDARY_NOTICE_IDS: ReadonlySet<AttributedMessageId> = new Set([
+  'output_recovery',
+  'repeated_tool_failures',
+  'oscillating_tool_failures',
+  'verify_nudge',
+  'convergence_warning',
+  'derivation_currency_warning',
+  'mcp_tools_unavailable',
+  'active_tools_updated',
+  'mcp_tool_gate',
+  'compaction_request'
+])
+
 function countAttachedDocuments(message: ChatProviderMessage): number {
   let count = 0
   for (const part of message.parts) {
@@ -28,284 +44,6 @@ function countAttachedDocuments(message: ChatProviderMessage): number {
     if (matches) count += matches.length
   }
   return count
-}
-
-function classifyMatchedAttributedUserMessage(
-  message: ChatProviderMessage,
-  candidate: string,
-  matched: AttributedMessageDescriptor,
-  postBoundaryRing: ContextProjectionRing
-): ContextDraftEntry {
-  switch (matched.id) {
-    case 'folded_span': {
-      const spanMatch = /^\[Folded span ([^:\]]+)/.exec(candidate)
-      return {
-        message,
-        ring: 'history',
-        source: 'folded_span',
-        bucket: 'toolObservations',
-        label: spanMatch?.[1] ? `Folded span: ${spanMatch[1]}` : 'Folded exploration span',
-        detail: 'Stage-4 FoldContext overlay'
-      }
-    }
-    case 'workspace_snapshot':
-      return {
-        message,
-        ring: 'extension',
-        source: 'workspace_snapshot',
-        bucket: 'workspaceGuidance',
-        label: 'Workspace snapshot',
-        detail: 'Extension pre-step snapshot'
-      }
-    case 'compaction_checkpoint': {
-      const hasQuarantinedConstraints = message.parts.some(
-        (part) => part.type === 'text' && part.text.includes(ATTRIBUTED_PREFIXES.sessionConstraints)
-      )
-      const hasCheckpointFacts = message.parts.some(
-        (part) => part.type === 'text' && part.text.includes(ATTRIBUTED_PREFIXES.checkpointFacts)
-      )
-      const detail =
-        hasQuarantinedConstraints && hasCheckpointFacts
-          ? 'Includes quarantined <session-constraints> & <checkpoint-facts>'
-          : hasQuarantinedConstraints
-            ? 'Includes quarantined <session-constraints>'
-            : hasCheckpointFacts
-              ? 'Includes quarantined <checkpoint-facts>'
-              : 'Historical conversation summary'
-      return {
-        message,
-        ring: 'checkpoint',
-        source: 'compaction_checkpoint',
-        bucket: 'compactionCheckpoint',
-        label: 'Compaction checkpoint',
-        detail
-      }
-    }
-    case 'branch_summary':
-      return {
-        message,
-        ring: 'checkpoint',
-        source: 'compaction_checkpoint',
-        bucket: 'compactionCheckpoint',
-        label: 'Branch summary',
-        detail: 'Historical branch summary'
-      }
-    case 'subagent_checkpoint':
-      return {
-        message,
-        ring: 'checkpoint',
-        source: 'compaction_checkpoint',
-        bucket: 'compactionCheckpoint',
-        label: 'Subagent checkpoint',
-        detail: 'Subagent compaction summary'
-      }
-    case 'checkpoint_facts':
-      return {
-        message,
-        ring: 'checkpoint',
-        source: 'compaction_checkpoint',
-        bucket: 'conversationText',
-        label: 'Checkpoint facts',
-        detail: 'Quarantined <checkpoint-facts> block'
-      }
-    case 'explicit_skill': {
-      const skillMatch = /Skill:\s*([^\n]+)/i.exec(candidate) ?? /Name:\s*([^\n]+)/i.exec(candidate)
-      return {
-        message,
-        ring: 'history',
-        source: 'explicit_skill',
-        bucket: 'skillsAndMcpCatalog',
-        label: skillMatch?.[1] ? `Invoked skill: ${skillMatch[1].trim()}` : 'Invoked skill',
-        detail: 'Explicit $skill instructions'
-      }
-    }
-    case 'session_constraints':
-      return {
-        message,
-        ring: 'quarantine',
-        source: 'session_constraints',
-        bucket: 'conversationText',
-        label: 'Quarantined constraints',
-        detail: 'Protected outside checkpoint wrapper'
-      }
-    case 'scoped_guidance':
-    case 'design_tokens': {
-      const scopedPath = extractScopedGuidancePath(candidate)
-      return {
-        message,
-        ring: 'tail',
-        source: 'scoped_guidance',
-        bucket: 'workspaceGuidance',
-        label: scopedPath ? `Scoped guidance: ${scopedPath}` : 'Scoped guidance',
-        detail: 'Lazy tail-latched instruction'
-      }
-    }
-    case 'output_recovery':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'output_recovery',
-        bucket: 'conversationText',
-        label: 'Output token recovery',
-        detail: 'Model loop max_tokens continuation prompt'
-      }
-    case 'repeated_tool_failures':
-    case 'oscillating_tool_failures':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'tool_failure_warning',
-        bucket: 'conversationText',
-        label: 'Tool failure guard',
-        detail: candidate.includes('Tools are disabled')
-          ? 'Tools disabled after repeated failures'
-          : 'Repeated tool failure warning'
-      }
-    case 'spec_critic':
-      return {
-        message,
-        ring: 'extension',
-        source: 'spec_critic',
-        bucket: 'conversationText',
-        label: 'Spec critic audit',
-        detail: 'L3 independent specification gap report'
-      }
-    case 'verification_gate_blocked':
-    case 'verification_gate_unverified':
-    case 'verification_gate_spec_audit':
-    case 'verification_gate_citation_audit':
-      return {
-        message,
-        ring: 'extension',
-        source: 'verification_gate',
-        bucket: 'conversationText',
-        label: 'Verification gate',
-        detail:
-          matched.id === 'verification_gate_citation_audit'
-            ? 'Ungrounded file:line citation audit'
-            : matched.id === 'verification_gate_spec_audit'
-              ? 'Pre-completion specification self-audit'
-              : 'Unverified edit / anti-cheat gate'
-      }
-    case 'runtime_meter':
-      return {
-        message,
-        ring: 'tail',
-        source: 'runtime_meter',
-        bucket: 'conversationText',
-        label: 'Transient runtime meter',
-        detail: formatPreviewLine(candidate, 80) || undefined
-      }
-    case 'verify_nudge':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'runtime_warning',
-        bucket: 'conversationText',
-        label: 'Verification nudge',
-        detail: 'Runtime notice'
-      }
-    case 'convergence_warning':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'runtime_warning',
-        bucket: 'conversationText',
-        label: 'Convergence warning',
-        detail: 'Runtime notice'
-      }
-    case 'derivation_currency_warning':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'runtime_warning',
-        bucket: 'conversationText',
-        label: 'PlanFence currency warning',
-        detail: 'Runtime notice'
-      }
-    case 'mcp_tools_unavailable':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'runtime_warning',
-        bucket: 'skillsAndMcpCatalog',
-        label: 'MCP unavailable notice',
-        detail: 'Runtime notice'
-      }
-    case 'active_tools_updated':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'runtime_warning',
-        bucket: 'conversationText',
-        label: 'Active tools updated',
-        detail: 'Runtime notice'
-      }
-    case 'mcp_tool_gate':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'runtime_warning',
-        bucket: 'conversationText',
-        label: 'MCP tool gate notice',
-        detail: 'Runtime notice'
-      }
-    case 'compaction_request':
-      return {
-        message,
-        ring: postBoundaryRing,
-        source: 'continuation_prompt',
-        bucket: 'conversationText',
-        label: 'Compaction prompt',
-        detail: 'Internal compaction instruction'
-      }
-    case 'recalled_memory':
-      return {
-        message,
-        ring: 'dynamic',
-        source: 'recalled_memory',
-        bucket: 'recalledMemory',
-        label: 'Recalled memory (4-slot)',
-        detail: 'MVCC TypeRetrieve snapshot'
-      }
-    case 'task_handoff':
-      return {
-        message,
-        ring: 'dynamic',
-        source: 'task_handoff',
-        bucket: 'recalledMemory',
-        label: 'PlanFence task handoff',
-        detail: 'Checkpoint progress reminder'
-      }
-    case 'mcp_server_map':
-      return {
-        message,
-        ring: 'ring1_static',
-        source: 'mcp_server_map',
-        bucket: 'skillsAndMcpCatalog',
-        label: 'L0 MCP server map',
-        detail: 'Ring-1 immutable server overview'
-      }
-    case 'skill_discovery':
-      return {
-        message,
-        ring: 'ring1_static',
-        source: 'skill_catalog',
-        bucket: 'skillsAndMcpCatalog',
-        label: 'L0 skill domain map',
-        detail: 'Skill discovery metadata'
-      }
-    case 'root_guidance':
-    case 'root_guidance_diagnostic':
-      return {
-        message,
-        ring: 'ring1_static',
-        source: 'root_guidance',
-        bucket: 'workspaceGuidance',
-        label: 'Root project guidance',
-        detail: 'AGENTS.md / CLAUDE.md'
-      }
-  }
 }
 
 /**
@@ -389,7 +127,12 @@ function classifyHistoryEntry(
   const postBoundaryRing: ContextProjectionRing = indexInHistory >= boundary ? 'tail' : 'history'
   const matched = matchAttributedUserText(firstText)
   if (matched !== null) {
-    return classifyMatchedAttributedUserMessage(message, candidate, matched, postBoundaryRing)
+    return createAttributedDraftEntry(
+      message,
+      candidate,
+      matched,
+      POST_BOUNDARY_NOTICE_IDS.has(matched.id) ? { ring: postBoundaryRing } : undefined
+    )
   }
 
   if (options?.extensionInjectedMessages?.has(message)) {

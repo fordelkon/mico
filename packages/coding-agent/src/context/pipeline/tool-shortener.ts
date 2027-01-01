@@ -8,6 +8,7 @@ import { crushStructuredJsonObservation } from './smart-crusher'
 
 const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output shortened for model context.]\n\n'
 const MAX_BUDGET_CACHE_ENTRIES_PER_PART = 8
+const DELEGATE_RESEARCH_TOOL_NAME = 'DelegateResearch'
 
 const PageSchema = z.object({
   offset: z.number().int().nonnegative(),
@@ -239,6 +240,39 @@ function researchPreview(result: ChatProviderToolResultPart) {
 }
 
 /**
+ * Returns whether a tool result participates in Phase-2 budget shrinking
+ * (`OBSERVATION_TOOLS` plus structured `DelegateResearch` reports).
+ */
+function isShrinkableObservationTool(toolName: string): boolean {
+  return OBSERVATION_TOOLS.has(toolName) || toolName === DELEGATE_RESEARCH_TOOL_NAME
+}
+
+/**
+ * Re-renders a previously latched `DelegateResearch` per-task report preview when
+ * the part is a non-error `DelegateResearch` result and the rendered preview fits
+ * within `maxBudget`. Returns `undefined` for other tools, errors, malformed payloads,
+ * or previews exceeding `maxBudget`.
+ */
+function renderLatchedResearchPreview(
+  result: ChatProviderToolResultPart,
+  latchedBudget: number,
+  maxBudget: number
+): ShortenedToolResult | undefined {
+  if (result.toolName !== DELEGATE_RESEARCH_TOOL_NAME || result.isError) {
+    return undefined
+  }
+  const preview = researchPreview(result)?.(latchedBudget)
+  if (!preview || Buffer.byteLength(preview.output) > maxBudget) {
+    return undefined
+  }
+  return {
+    part: preview,
+    crusher: 'research_preview',
+    detail: 'DelegateResearch latched report preview'
+  }
+}
+
+/**
  * Resolves the deterministic preview/crusher strategy for one tool result across
  * ingest capping and sawtooth eviction Phase 1 & Phase 2.
  */
@@ -274,7 +308,7 @@ function resolveResultPreviewStrategy(
         }
       }
     }
-    if (options.allowResearch && result.toolName === 'DelegateResearch') {
+    if (options.allowResearch && result.toolName === DELEGATE_RESEARCH_TOOL_NAME) {
       const research = researchPreview(sourcePart)
       if (research) {
         return {
@@ -363,4 +397,9 @@ export type {
   ShortenCrusherKind,
   ShortenedToolResult
 }
-export { renderToolResultAtBudget, researchPreview, resolveResultPreviewStrategy }
+export {
+  isShrinkableObservationTool,
+  renderLatchedResearchPreview,
+  renderToolResultAtBudget,
+  resolveResultPreviewStrategy
+}

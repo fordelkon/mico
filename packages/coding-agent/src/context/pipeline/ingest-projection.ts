@@ -13,7 +13,11 @@ import {
 import type { ProjectionTraceCollector } from '../projection/trace-collector'
 import { type ActiveContextFold, buildFoldByCallIdMap, projectCallIdFoldOutput } from './folding'
 import { computeToolBatchDistances } from './snip'
-import { renderToolResultAtBudget, researchPreview } from './tool-shortener'
+import {
+  isShrinkableObservationTool,
+  renderLatchedResearchPreview,
+  renderToolResultAtBudget
+} from './tool-shortener'
 import { archiveSettledWrites, reapplyArchivedWrites } from './write-archival'
 
 const DEFAULT_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
@@ -112,11 +116,11 @@ function resolveObservationAgeSteps(
 }
 
 /**
- * Pass 2 — Prefix-immutable tool history projection (ObservationPack + KV-cache invariant):
+ * Pass 1 — Prefix-immutable tool history projection (ObservationPack + KV-cache invariant):
  * - Observations (including `isError: true` logs from `Bash` / `LOCAL_OBSERVATIONS` / `CallMcpTool`)
  *   are capped once at ingest (`INGEST_OBSERVATION_BYTES` = 32 KiB) and duplicates collapse
  *   forward-only so warm prompt-cache prefixes stay byte-identical across steps.
- * - Previously archived `Write`/`Edit` arguments and Stage-3 snipped explorations stay latched
+ * - Previously archived `Write`/`Edit` arguments and Pass-2 snipped explorations stay latched
  *   monotonically across warm replays and clones so they never re-inflate.
  * - On normal warm steps (`!idleTtlExpired`), older observations are NEVER rewritten in place,
  *   even after aging past `HOT_WINDOW_STEPS` (2), because rewriting an earlier prefix message
@@ -156,6 +160,7 @@ function projectToolHistory(
       : 0
     const archivedOnIdle = archiveSettledWrites(projected, observations, Number.MAX_SAFE_INTEGER, {
       excludeLastBatch: true,
+      lastToolMessageIndex: batchInfo.lastToolMessageIndex,
       minBytes: OLDER_OBSERVATION_PREVIEW_BYTES,
       onArchivedMessageIndex: (idx) => retroactivelyMutatedIndices?.add(idx),
       trace,
@@ -200,7 +205,7 @@ function projectToolHistory(
         return getMemoizedOverlayPart(result, foldedText)
       }
 
-      // Previously latched Stage-3 snip receipt stays monotonically collapsed.
+      // Previously latched Pass-2 snip receipt stays monotonically collapsed.
       const latchedSnip = observations?.getLatchedSnip(result, occurrence)
       if (latchedSnip !== undefined) {
         trace?.recordSnip(index, partIndex, {
@@ -305,19 +310,18 @@ function projectToolHistory(
             primaryTransform = 'ingest_cap'
           }
         }
-      }
-      if (result.toolName === 'DelegateResearch' && !result.isError) {
+      } else if (isShrinkableObservationTool(result.toolName)) {
         const latchedEntry = observations?.getLatchedBudgetEntry(result, occurrence)
         if (latchedEntry !== undefined) {
-          const preview = researchPreview(result)?.(latchedEntry.budget)
-          if (preview && Buffer.byteLength(preview.output) <= budget) {
-            if (trace && preview.output !== result.output) {
+          const preview = renderLatchedResearchPreview(result, latchedEntry.budget, budget)
+          if (preview) {
+            if (trace && preview.part.output !== result.output) {
               const rawTokens = estimateTextTokens(result.output)
               const meta = {
                 rawBytes: size,
                 originalTokens: rawTokens,
                 latchedFromPriorStep: true,
-                crusherDetail: 'DelegateResearch latched report preview'
+                crusherDetail: preview.detail
               }
               trace.recordPartTransform(
                 index,
@@ -325,9 +329,9 @@ function projectToolHistory(
                 LATCH_KIND_TO_TRANSFORM[latchedEntry.kind],
                 meta
               )
-              trace.recordPartTransform(index, partIndex, 'research_preview', meta)
+              trace.recordPartTransform(index, partIndex, preview.crusher, meta)
             }
-            return getMemoizedOverlayPart(result, preview.output)
+            return getMemoizedOverlayPart(result, preview.part.output)
           }
         }
       }

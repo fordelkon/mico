@@ -7,7 +7,7 @@ import type {
 import { ATTRIBUTED_PREFIXES, FOLDABLE_EXPLORATION_TOOLS } from '@mico/protocol'
 import { hasMutatedWorkspaceFlag } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import { estimatePartPayloadTokens, estimatePreparedContextTokens } from '../context-estimator'
+import { estimatePartPayloadTokens } from '../context-estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
 import type { TurnObservations } from '../observations/observations'
 import type { ProjectionTraceCollector } from '../projection/trace-collector'
@@ -27,8 +27,6 @@ interface ActiveContextFold {
   readonly spanKey: string
   readonly gist: string
   readonly coveredToolCallIds?: readonly string[]
-  readonly fromMessageIndex?: number
-  readonly toMessageIndex?: number
 }
 
 interface ComputeFoldableSpansOptions {
@@ -46,26 +44,6 @@ interface FoldableSpan {
   readonly estimatedTokens: number
   readonly fromMessageIndex: number
   readonly toMessageIndex: number
-}
-
-interface AppliedRangeFoldSpan {
-  readonly outputIndex: number
-  readonly fromMessageIndex: number
-  readonly toMessageIndex: number
-  readonly spanKey: string
-  readonly rawBytes: number
-  readonly originalTokens: number
-  readonly handles: readonly string[]
-  readonly removedCount: number
-  readonly newlyFolded: boolean
-  readonly message: ChatProviderMessage
-}
-
-interface RangeFoldResult {
-  readonly messages: ChatProviderMessage[]
-  readonly newlyFolded: boolean
-  readonly foldedSpans: readonly AppliedRangeFoldSpan[]
-  readonly mapIndex: (originalIndex: number) => number
 }
 
 interface CallIdFoldState {
@@ -418,20 +396,6 @@ function computeFoldableSpans(
   return foldable
 }
 
-function measureMessageRawBytes(message: ChatProviderMessage): number {
-  let bytes = 0
-  for (const part of message.parts) {
-    if (part.type === 'text' || part.type === 'reasoning') {
-      bytes += Buffer.byteLength(part.text, 'utf8')
-    } else if (part.type === 'tool-call') {
-      bytes += Buffer.byteLength(part.argumentsJson, 'utf8')
-    } else {
-      bytes += Buffer.byteLength(part.output, 'utf8')
-    }
-  }
-  return bytes
-}
-
 function formatFoldedSpanNotice(
   fold: ActiveContextFold,
   handles: readonly string[],
@@ -447,129 +411,6 @@ function formatFoldedSpanNotice(
     return `[Folded into span ${fold.spanKey} (raw observations remain queryable via ${handleReference})]`
   }
   return `${ATTRIBUTED_PREFIXES.foldedSpan}${fold.spanKey}: ${fold.gist} (raw observations remain queryable via ${handleReference})]`
-}
-
-function identityHistoryIndex(originalIndex: number): number {
-  return originalIndex
-}
-
-/**
- * Pass 1 working-view overlay: applies message-index range folds
- * (`fromMessageIndex`..`toMessageIndex`) onto a shallow copy of conversation
- * history without mutating durable journal messages. All covered tool results
- * are indexed into `observations` before folding so raw evidence remains
- * queryable via `ReadToolResult`.
- */
-function applyMessageRangeFolds(
-  history: readonly ChatProviderMessage[],
-  activeFolds: readonly ActiveContextFold[] | undefined,
-  observations?: TurnObservations
-): RangeFoldResult {
-  if (!activeFolds?.length || history.length === 0) {
-    return {
-      messages: [...history],
-      newlyFolded: false,
-      foldedSpans: [],
-      mapIndex: identityHistoryIndex
-    }
-  }
-  const rangeFolds = activeFolds
-    .filter(
-      (fold) =>
-        fold.fromMessageIndex !== undefined &&
-        fold.toMessageIndex !== undefined &&
-        Number.isInteger(fold.fromMessageIndex) &&
-        Number.isInteger(fold.toMessageIndex) &&
-        fold.fromMessageIndex >= 0 &&
-        fold.toMessageIndex >= fold.fromMessageIndex
-    )
-    .toSorted((a, b) => (a.fromMessageIndex ?? 0) - (b.fromMessageIndex ?? 0))
-
-  if (rangeFolds.length === 0) {
-    return {
-      messages: [...history],
-      newlyFolded: false,
-      foldedSpans: [],
-      mapIndex: identityHistoryIndex
-    }
-  }
-
-  const out: ChatProviderMessage[] = []
-  const foldedSpans: AppliedRangeFoldSpan[] = []
-  let cursor = 0
-  let newlyFolded = false
-
-  for (const fold of rangeFolds) {
-    const start = Math.max(cursor, Math.min(fold.fromMessageIndex ?? 0, history.length - 1))
-    let end = Math.min(fold.toMessageIndex ?? start, history.length - 1)
-    if (start > end || start < cursor) continue
-
-    // Keep assistant tool-calls paired with their following tool results so no orphaned tool message survives.
-    while (end + 1 < history.length && history[end + 1].role === 'tool') {
-      end += 1
-    }
-
-    for (let i = cursor; i < start; i += 1) {
-      out.push(history[i])
-    }
-
-    const handles: string[] = []
-    let rawBytes = 0
-    for (let i = start; i <= end; i += 1) {
-      const msg = history[i]
-      rawBytes += measureMessageRawBytes(msg)
-      if (msg.role !== 'tool') continue
-      for (const part of msg.parts) {
-        const handle = observations?.index(part)
-        if (handle && !handles.includes(handle)) handles.push(handle)
-      }
-    }
-    const originalTokens = estimatePreparedContextTokens(
-      history.slice(start, end + 1)
-    ).estimatedInputTokens
-    const foldedMessage: ChatProviderMessage = {
-      role: 'user',
-      parts: [{ type: 'text', text: formatFoldedSpanNotice(fold, handles, false) }]
-    }
-    const outputIndex = out.length
-    out.push(foldedMessage)
-    const spanNewlyFolded = observations ? observations.markFoldApplied(fold.spanKey) : true
-    if (spanNewlyFolded) {
-      newlyFolded = true
-    }
-    foldedSpans.push({
-      outputIndex,
-      fromMessageIndex: start,
-      toMessageIndex: end,
-      spanKey: fold.spanKey,
-      rawBytes,
-      originalTokens,
-      handles,
-      removedCount: end - start + 1,
-      newlyFolded: spanNewlyFolded,
-      message: foldedMessage
-    })
-    cursor = end + 1
-  }
-
-  for (let i = cursor; i < history.length; i += 1) {
-    out.push(history[i])
-  }
-
-  const mapIndex = (originalIndex: number): number => {
-    const clamped = Math.max(0, Math.min(originalIndex, history.length))
-    let shift = 0
-    for (const span of foldedSpans) {
-      if (clamped < span.fromMessageIndex) break
-      if (clamped <= span.toMessageIndex) {
-        return span.outputIndex
-      }
-      shift += span.removedCount - 1
-    }
-    return clamped - shift
-  }
-
-  return { messages: out, newlyFolded, foldedSpans, mapIndex }
 }
 
 /** Builds a callId -> active fold lookup for `coveredToolCallIds` overlays. */
@@ -588,8 +429,9 @@ function buildFoldByCallIdMap(
 }
 
 /**
- * Applies a `coveredToolCallIds` fold overlay to one tool result part while preserving
- * assistant/tool call pairing, CAS handle indexing, and `stage4_fold` provenance traces.
+ * Pass 1 overlay helper — applies a `coveredToolCallIds` fold overlay to one tool result
+ * part while preserving assistant/tool call pairing, CAS handle indexing, and `stage4_fold`
+ * provenance traces.
  */
 function projectCallIdFoldOutput(
   result: ChatProviderToolResultPart,
@@ -629,46 +471,10 @@ function projectCallIdFoldOutput(
   return foldedText
 }
 
-/**
- * Records `stage4_fold` traces onto the projected message list for every range
- * fold produced by `applyMessageRangeFolds`.
- */
-function recordRangeFoldTraces(
-  messages: readonly ChatProviderMessage[],
-  foldedSpans: readonly AppliedRangeFoldSpan[],
-  trace: ProjectionTraceCollector
-): void {
-  if (foldedSpans.length === 0) return
-  const spanByMessage = new Map<ChatProviderMessage, AppliedRangeFoldSpan>()
-  for (const span of foldedSpans) {
-    spanByMessage.set(span.message, span)
-  }
-  for (let msgIndex = 0; msgIndex < messages.length; msgIndex += 1) {
-    const span = spanByMessage.get(messages[msgIndex])
-    if (!span) continue
-    trace.recordFold(msgIndex, 0, {
-      rawBytes: span.rawBytes,
-      originalTokens: span.originalTokens,
-      artifactHandle: span.handles[0],
-      foldSpanKey: span.spanKey,
-      latchedFromPriorStep: !span.newlyFolded
-    })
-  }
-}
-
 export {
-  applyMessageRangeFolds,
   buildFoldByCallIdMap,
   computeFoldableSpans,
   formatFoldedSpanNotice,
-  projectCallIdFoldOutput,
-  recordRangeFoldTraces
+  projectCallIdFoldOutput
 }
-export type {
-  ActiveContextFold,
-  AppliedRangeFoldSpan,
-  CallIdFoldState,
-  ComputeFoldableSpansOptions,
-  FoldableSpan,
-  RangeFoldResult
-}
+export type { ActiveContextFold, CallIdFoldState, ComputeFoldableSpansOptions, FoldableSpan }

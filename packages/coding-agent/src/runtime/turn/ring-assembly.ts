@@ -192,13 +192,11 @@ function resolveSafeGuidanceSlot(
 
 function groupBySafeSlot<T extends { readonly insertAt: number }>(
   entries: readonly T[],
-  history: readonly ChatProviderMessage[],
-  mapHistoryIndex?: (originalIndex: number) => number
+  history: readonly ChatProviderMessage[]
 ): Map<number, T[]> {
   const bySlot = new Map<number, T[]>()
   for (const entry of entries) {
-    const remappedSlot = mapHistoryIndex ? mapHistoryIndex(entry.insertAt) : entry.insertAt
-    const slot = resolveSafeGuidanceSlot(history, remappedSlot)
+    const slot = resolveSafeGuidanceSlot(history, entry.insertAt)
     const bucket = bySlot.get(slot)
     if (bucket) bucket.push(entry)
     else bySlot.set(slot, [entry])
@@ -334,7 +332,6 @@ interface StepRings {
   readonly boundary: number
   readonly staticExtras?: readonly ChatProviderMessage[]
   readonly dynamicExtras: readonly ChatProviderMessage[]
-  readonly mapHistoryIndex?: (originalIndex: number) => number
   readonly classifyOptions?: ClassifyHistoryEntryOptions
   readonly tailNotices?: readonly LatchedScopedGuidance[]
   readonly trace?: ProjectionTraceCollector
@@ -353,7 +350,6 @@ function assembleRingContext(
     boundary,
     staticExtras = [],
     dynamicExtras,
-    mapHistoryIndex,
     classifyOptions,
     tailNotices = [],
     trace
@@ -390,8 +386,7 @@ function assembleRingContext(
       detail: `${persistedConstraintCount} durable ${persistedConstraintCount === 1 ? 'rule' : 'rules'} outside checkpoint wrapper`
     })
   }
-  const mappedBoundary = mapHistoryIndex ? mapHistoryIndex(boundary) : boundary
-  const clampedBoundary = Math.max(0, Math.min(mappedBoundary, history.length))
+  const clampedBoundary = Math.max(0, Math.min(boundary, history.length))
   const counters = { userTurns: 0, assistantTurns: 0 }
   if (latchedScopedGuidance.length === 0 && tailNotices.length === 0) {
     for (let i = 0; i < clampedBoundary; i += 1) {
@@ -406,8 +401,8 @@ function assembleRingContext(
     }
     return { builder, history, boundary: clampedBoundary }
   }
-  const guidanceByIndex = groupBySafeSlot(latchedScopedGuidance, history, mapHistoryIndex)
-  const noticesByIndex = groupBySafeSlot(tailNotices, history, mapHistoryIndex)
+  const guidanceByIndex = groupBySafeSlot(latchedScopedGuidance, history)
+  const noticesByIndex = groupBySafeSlot(tailNotices, history)
   for (let index = 0; index <= history.length; index += 1) {
     if (index === clampedBoundary) {
       builder.markDynamicInsertIndex()

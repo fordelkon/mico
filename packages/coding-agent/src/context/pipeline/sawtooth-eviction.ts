@@ -14,7 +14,11 @@ import {
   resolveObservationAgeSteps
 } from './ingest-projection'
 import { computeToolBatchDistances } from './snip'
-import { resolveResultPreviewStrategy, type ShortenCrusherKind } from './tool-shortener'
+import {
+  isShrinkableObservationTool,
+  resolveResultPreviewStrategy,
+  type ShortenCrusherKind
+} from './tool-shortener'
 
 const SAWTOOTH_EVICTION_TARGET_RATIO = 0.75
 /** @internal */
@@ -143,7 +147,7 @@ function fitObservations(
         if (measurement.estimatedInputTokens <= phase2TargetBudget) return
         if (isNewest && result.isError && !includeNewestBatchErrors) continue
         if (isNewest && !result.isError && includeNewestBatchErrors) continue
-        if (result.toolName !== 'DelegateResearch' && !OBSERVATION_TOOLS.has(result.toolName)) {
+        if (!isShrinkableObservationTool(result.toolName)) {
           continue
         }
         const size = Buffer.byteLength(result.output)
@@ -157,8 +161,9 @@ function fitObservations(
           handle,
           allowResearch: true
         })
+        const isObservationTool = OBSERVATION_TOOLS.has(result.toolName)
         const isResearch = strategy.kind === 'research_preview'
-        if (!isResearch && !OBSERVATION_TOOLS.has(result.toolName)) continue
+        if (!isResearch && !isObservationTool) continue
         let lastCrusher: ShortenCrusherKind | undefined
         let lastCrusherDetail: string | undefined
         const previewAt = (bytes: number): ChatProviderToolResultPart => {
@@ -191,15 +196,12 @@ function fitObservations(
             cost = tokens
           }
         }
-        if (
-          original.type === 'tool-result' &&
-          (OBSERVATION_TOOLS.has(result.toolName) || isResearch)
-        ) {
+        if (original.type === 'tool-result') {
           observations?.latchBudget(original, low, occurrence, 'sawtooth_p2')
         }
         retroactivelyMutatedIndices?.add(messageIndex)
         if (trace) {
-          const ageSteps = OBSERVATION_TOOLS.has(result.toolName)
+          const ageSteps = isObservationTool
             ? resolveObservationAgeSteps(
                 sourcePart,
                 occurrence,
