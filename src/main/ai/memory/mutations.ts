@@ -1,12 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import type { MemoryDatabase } from '@main/data/memory/database'
-import type {
-  MemoryForgetInput,
-  MemoryReceipt,
-  MemoryRememberInput
+import {
+  assertMutationPreconditions,
+  assertTombstoneAllowsRecreate,
+  type BoundScope,
+  computeContentSha256,
+  computeRejectedFingerprint,
+  type EnrichedEvidenceMetadata,
+  type MemoryForgetInput,
+  type MemoryReceipt,
+  type MemoryRememberInput,
+  stampWriteProvenance,
+  type WriteAuthority
 } from '@mico/coding-agent/knowledge'
+import { resolveKnowledgeDefaults } from '@mico/protocol'
 import * as z from 'zod'
-import type { EnrichedEvidenceMetadata } from './evidence'
 import type { MemoryRepository } from './repository'
 import {
   CountRowSchema,
@@ -16,16 +24,7 @@ import {
   JoinedRecordRowSchema,
   TombstoneRowSchema
 } from './rows'
-import { resolveKnowledgeDefaults } from './schema'
-import {
-  assertMutationPreconditions,
-  assertTombstoneAllowsRecreate,
-  type BoundScope,
-  computeContentSha256,
-  computeRejectedFingerprint,
-  stampWriteProvenance,
-  type WriteAuthority
-} from './write-guard'
+import { MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE } from './schema'
 
 export function commitMemoryRollback(
   database: MemoryDatabase,
@@ -174,6 +173,10 @@ export function commitMemoryRollback(
   })
 }
 
+export type MemoryMutationCommand =
+  | { readonly deleted: false; readonly input: MemoryRememberInput }
+  | { readonly deleted: true; readonly input: MemoryForgetInput }
+
 export interface CommittedMutation {
   receipt: MemoryReceipt
   entryId: string
@@ -184,14 +187,12 @@ export function commitMemoryMutation(params: {
   database: MemoryDatabase
   repository: MemoryRepository
   scope: BoundScope
-  input: MemoryRememberInput | MemoryForgetInput
-  remembered: MemoryRememberInput | undefined
-  deleted: boolean
+  command: MemoryMutationCommand
   authority: WriteAuthority
   enrichedEvidence: readonly EnrichedEvidenceMetadata[]
 }): CommittedMutation {
-  const { database, repository, scope, input, remembered, deleted, authority, enrichedEvidence } =
-    params
+  const { database, repository, scope, command, authority, enrichedEvidence } = params
+  const { deleted, input } = command
 
   return database.transaction(() => {
     const existingRaw = database.connection
@@ -217,12 +218,21 @@ export function commitMemoryMutation(params: {
       activeCount = activeCountRow.total
     }
 
-    assertMutationPreconditions({ existing, deleted, scope, input, activeCount })
+    assertMutationPreconditions({
+      existing: existing
+        ? { currentRevision: existing.current_revision, status: existing.status }
+        : undefined,
+      deleted,
+      scope,
+      input,
+      activeCount,
+      maxActiveRecords: MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE
+    })
 
     const revision = existing?.current_revision ?? 0
     const isExistingDeleted = existing?.status === 'deleted'
 
-    if (!deleted && remembered && existing && isExistingDeleted) {
+    if (!command.deleted && existing && isExistingDeleted) {
       const tombstoneRaw = database.connection
         .prepare(
           'SELECT entry_id, revision, rejected_fingerprint FROM memory_tombstones WHERE entry_id = ?'
@@ -230,14 +240,14 @@ export function commitMemoryMutation(params: {
         .get(existing.id)
       if (tombstoneRaw) {
         const tombstone = TombstoneRowSchema.parse(tombstoneRaw)
-        assertTombstoneAllowsRecreate(tombstone.rejected_fingerprint, remembered)
+        assertTombstoneAllowsRecreate(tombstone.rejected_fingerprint, command.input)
       }
     }
 
     const now = Date.now()
     const nextRevision = revision + 1
 
-    if (deleted || !remembered) {
+    if (command.deleted) {
       if (!existing || !existing.current_version_id) {
         throw new Error(
           `Memory "${input.key}" was not found in ${scope.scope} memory. Check the key and scope with SearchMemory.`
@@ -315,6 +325,8 @@ export function commitMemoryMutation(params: {
       }
       return { receipt, entryId: existing.id, commitSeq }
     }
+
+    const remembered = command.input
 
     // Remember (create, update, or recreate from tombstone)
     const commitSeq = repository.insertCommit(

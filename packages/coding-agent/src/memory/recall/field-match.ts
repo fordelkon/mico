@@ -1,5 +1,11 @@
 import {
-  ASCII_ALNUM,
+  ASCII_ALNUM_PATTERN,
+  bm25TfNorm,
+  hasProximityCooccurrence,
+  PROXIMITY_BOOST_MULTIPLIER,
+  PROXIMITY_WINDOW_CHARS
+} from '../../search/text-primitives'
+import {
   commonWords,
   isWithinEditDistanceOne,
   MIN_FUZZY_CANDIDATE_LENGTH,
@@ -8,17 +14,15 @@ import {
   silentEStemVariant,
   stemEnglishWord,
   wordSegmenter
-} from './prefilter'
+} from './text'
 
-const BM25_K1 = 1.2
-const BM25_B = 0.75
 const STEM_MATCH_WEIGHT = 0.95
 const PREFIX_MATCH_WEIGHT = 0.88
 const FUZZY_MATCH_DISCOUNT = 0.85
 const SUBSTRING_MATCH_WEIGHT = 0.4
 
-export const PROXIMITY_WINDOW_CHARS = 40
-export const PROXIMITY_BOOST = 1.25
+export const PROXIMITY_BOOST = PROXIMITY_BOOST_MULTIPLIER
+export { bm25TfNorm, PROXIMITY_WINDOW_CHARS }
 
 export interface TokenOccurrence {
   word: string
@@ -170,10 +174,10 @@ export function matchWordInField(
   }
 
   // 1-edit Damerau-Levenshtein tolerance for query words of length >= 5 against tokens >= 4.
-  if (word.length >= MIN_FUZZY_TERM_LENGTH && ASCII_ALNUM.test(word)) {
+  if (word.length >= MIN_FUZZY_TERM_LENGTH && ASCII_ALNUM_PATTERN.test(word)) {
     const fuzzyOffsets: number[] = []
     for (const token of field.tokens) {
-      if (token.word.length < MIN_FUZZY_CANDIDATE_LENGTH || !ASCII_ALNUM.test(token.word)) {
+      if (token.word.length < MIN_FUZZY_CANDIDATE_LENGTH || !ASCII_ALNUM_PATTERN.test(token.word)) {
         continue
       }
       const wordClose = isWithinEditDistanceOne(word, token.word)
@@ -257,29 +261,5 @@ export function hasFieldProximityCooccurrence(
   windowChars = PROXIMITY_WINDOW_CHARS
 ): boolean {
   if (termOffsets.size < 2) return false
-  const events: Array<{ offset: number; termId: number }> = []
-  let termId = 0
-  for (const offsets of termOffsets.values()) {
-    for (const offset of offsets) {
-      events.push({ offset, termId })
-    }
-    termId += 1
-  }
-  if (events.length < 2) return false
-  events.sort((left, right) => left.offset - right.offset)
-  for (let index = 1; index < events.length; index++) {
-    const prev = events[index - 1]
-    const curr = events[index]
-    if (curr.termId !== prev.termId && curr.offset - prev.offset <= windowChars) {
-      return true
-    }
-  }
-  return false
-}
-
-export function bm25TfNorm(tf: number, fieldLength: number, avgFieldLength: number): number {
-  return (
-    (tf * (BM25_K1 + 1)) /
-    (tf + BM25_K1 * (1 - BM25_B + BM25_B * (fieldLength / Math.max(1, avgFieldLength))))
-  )
+  return hasProximityCooccurrence(termOffsets.values(), windowChars)
 }

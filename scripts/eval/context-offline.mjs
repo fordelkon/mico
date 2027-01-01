@@ -362,7 +362,7 @@ if (isCliEntry) {
       server.ssrLoadModule('/packages/coding-agent/src/index.ts'),
       server.ssrLoadModule('/packages/eval/src/index.ts'),
       server.ssrLoadModule('/packages/ai-providers/src/faux-provider.ts'),
-      server.ssrLoadModule('/src/main/ai/memory/recall/index.ts'),
+      server.ssrLoadModule('/packages/coding-agent/src/knowledge.ts'),
       server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts')
     ])
     const report = await runContextOffline(

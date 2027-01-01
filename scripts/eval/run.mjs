@@ -437,7 +437,7 @@ async function main() {
       return
     }
     if (args.suite === 'context-live' || args.suite === 'context-matrix') {
-      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall/index.ts')
+      const memory = await server.ssrLoadModule('/packages/coding-agent/src/knowledge.ts')
       const core = await server.ssrLoadModule('/packages/agent-core/src/index.ts')
       const mcp = codingMod
       const skills = codingMod
@@ -520,7 +520,7 @@ async function main() {
       const providersTestingMod = await server.ssrLoadModule(
         '/packages/ai-providers/src/faux-provider.ts'
       )
-      const memory = await server.ssrLoadModule('/src/main/ai/memory/recall/index.ts')
+      const memory = await server.ssrLoadModule('/packages/coding-agent/src/knowledge.ts')
       const estimator = await server.ssrLoadModule(
         '/packages/coding-agent/src/context/context-estimator.ts'
       )
@@ -610,7 +610,7 @@ async function main() {
       const [providersTestingMod, memoryRecall, memoryMod, memoryDbMod, estimator, mcpToolsMod] =
         await Promise.all([
           server.ssrLoadModule('/packages/ai-providers/src/faux-provider.ts'),
-          server.ssrLoadModule('/src/main/ai/memory/recall/index.ts'),
+          server.ssrLoadModule('/packages/coding-agent/src/knowledge.ts'),
           server.ssrLoadModule('/src/main/ai/memory/index.ts'),
           server.ssrLoadModule('/src/main/data/memory/database.ts'),
           server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts'),

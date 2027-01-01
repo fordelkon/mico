@@ -1228,7 +1228,7 @@ describe('Turn context skill admission', () => {
     await writeFile(join(cwd, 'src', 'router.ts'), 'export const port = 3000\n', 'utf8')
 
     const openBindings: Array<{
-      projectId: string | null
+      projectId?: string | null
       cwd?: string | null
       sessionId?: string | null
       getTaintLevel?: () => string

@@ -1,9 +1,13 @@
 import {
-  type MemoryForgetInput,
+  applyEvidenceVerification,
+  type BoundScope,
+  bindMemoryScopes,
   MemoryForgetInputSchema,
   type MemoryReceipt,
   type MemoryRememberInput,
-  MemoryRememberInputSchema
+  MemoryRememberInputSchema,
+  verifyMemoryEvidence,
+  type WriteAuthority
 } from '@mico/coding-agent/knowledge'
 import type { MemoryScope } from '@mico/protocol'
 import {
@@ -15,17 +19,10 @@ import {
   MemorySettingsSchema,
   type MemoryVersionView
 } from '@shared/ipc/schemas/memory'
-import { applyEvidenceVerification, verifyMemoryEvidence } from './evidence'
-import type { CommittedMutation } from './mutations'
+import { evidenceView, toMemoryItem } from './ipc-mappers'
+import type { CommittedMutation, MemoryMutationCommand } from './mutations'
 import type { MemoryRepository } from './repository'
 import type { MemoryVersionRecord } from './schema'
-import {
-  type BoundScope,
-  bindMemoryScopes,
-  evidenceView,
-  toMemoryItem,
-  type WriteAuthority
-} from './write-guard'
 
 export interface ManageDispatcherDeps {
   initialize: () => Promise<void>
@@ -33,8 +30,7 @@ export interface ManageDispatcherDeps {
   repository: MemoryRepository
   mutate: (
     scope: BoundScope,
-    input: MemoryRememberInput | MemoryForgetInput,
-    deleted: boolean,
+    command: MemoryMutationCommand,
     authority: WriteAuthority,
     signal?: AbortSignal
   ) => Promise<CommittedMutation>
@@ -166,8 +162,7 @@ export async function dispatchMemoryManage(
     const parsed = MemoryRememberInputSchema.parse(rememberPayload)
     await deps.mutate(
       select(scope),
-      parsed,
-      false,
+      { deleted: false, input: parsed },
       { actor: 'user', taintLevel: 'clean', cwd },
       undefined
     )
@@ -187,8 +182,7 @@ export async function dispatchMemoryManage(
     const parsed = MemoryForgetInputSchema.parse({ key, scope, expectedRevision })
     const { receipt } = await deps.mutate(
       select(scope),
-      parsed,
-      true,
+      { deleted: true, input: parsed },
       { actor: 'user', taintLevel: 'clean', cwd },
       undefined
     )

@@ -1,7 +1,11 @@
 /**
- * 6-state file- and symbol-level evidence verification for project-scoped memories.
+ * Unified write-time and read-time file/symbol evidence engine for project memories.
  *
  * Architectural rationale:
+ * - Resolves and validates workspace-relative evidence paths with single lexical ->
+ *   `realpath` -> canonical containment -> `stat` checks and shares a bounded LRU
+ *   (`EvidenceSnapshotLru`) across `resolveEvidenceFiles`, `enrichEvidenceMetadata`,
+ *   and `verifyMemoryEvidence` so symbol-anchored writes read and parse each file once.
  * - Whole-file SHA-256 hits short-circuit immediately as `'fresh'`.
  * - When a file changes on symbol-bound evidence, we re-extract the symbol block
  *   via `extractSymbolSourceBlock` and check raw `snippetSha256` AND comment/
@@ -19,21 +23,32 @@
  *   evidence path so symlink escapes or oversized files can never be read.
  */
 import { createHash } from 'node:crypto'
-import { readFile, realpath, stat } from 'node:fs/promises'
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
-
+import { lstat, readFile, realpath, stat } from 'node:fs/promises'
+import { extname, isAbsolute, posix, relative, resolve, sep } from 'node:path'
+import {
+  MAX_MEMORY_EVIDENCE_FILE_BYTES,
+  MAX_MEMORY_EVIDENCE_PATH_CHARS,
+  MAX_MEMORY_EVIDENCE_SYMBOL_CHARS,
+  type MemoryDriftState,
+  type MemoryEvidence,
+  type MemoryRecord
+} from '@mico/protocol'
 import {
   extractSymbolOutline,
   extractSymbolSourceBlock,
   isOutlineSourceExtension,
-  type MemoryRecord
-} from '@mico/coding-agent/knowledge'
-import type { MemoryDriftState, MemoryEvidence } from './schema'
+  type SymbolSourceBlock
+} from '../workspace/outline'
+import { NO_PROJECT_WORKSPACE } from './governance'
 
-const MAX_EVIDENCE_VERIFY_BYTES = 1024 * 1024
-const NO_PROJECT_WORKSPACE = '(no project workspace)'
 const MOVED_TOKEN_JACCARD_THRESHOLD = 0.92
 const CANONICAL_SYMBOL_PLACEHOLDER = '__SYM__'
+const MAX_GIT_HEAD_BYTES = 4096
+const MAX_REPORTED_SYMBOLS = 12
+
+const MAX_EVIDENCE_CACHE_ENTRIES = 256
+const MAX_EVIDENCE_CACHE_TOTAL_BYTES = 16 * 1024 * 1024
+const MAX_EVIDENCE_CACHE_FILE_BYTES = 256 * 1024
 
 const DRIFT_SEVERITY = {
   unverified: 0,
@@ -49,6 +64,7 @@ interface ContainedFileSnapshot {
   bytes: Buffer
   mtimeMs: number
   size: number
+  symbolBlocks: Map<string, SymbolSourceBlock | null>
   normalizedShas: Map<string, string>
 }
 
@@ -57,10 +73,6 @@ interface CachedContainedFileEntry {
   readonly size: number
   readonly snapshot: ContainedFileSnapshot
 }
-
-const MAX_EVIDENCE_CACHE_ENTRIES = 256
-const MAX_EVIDENCE_CACHE_TOTAL_BYTES = 16 * 1024 * 1024
-const MAX_EVIDENCE_CACHE_FILE_BYTES = 256 * 1024
 
 class EvidenceSnapshotLru {
   private readonly entries = new Map<string, CachedContainedFileEntry>()
@@ -110,11 +122,32 @@ class EvidenceSnapshotLru {
 
 const evidenceSnapshotCache = new EvidenceSnapshotLru()
 
+type ContainedFileErrorKind = 'outside_root' | 'missing' | 'not_file' | 'too_large' | 'unreadable'
+
+type ContainedFileStatOk = {
+  kind: 'ok'
+  canonicalTarget: string
+  relativePath: string
+  rawMtimeMs: number
+  mtimeMs: number
+  size: number
+}
+
+type ContainedFileStatResult = ContainedFileStatOk | { kind: ContainedFileErrorKind }
+
 type ContainedFileReadResult =
-  | { kind: 'ok'; snapshot: ContainedFileSnapshot }
-  | { kind: 'missing' }
-  | { kind: 'outside_root' }
-  | { kind: 'unreadable' }
+  | {
+      kind: 'ok'
+      canonicalTarget: string
+      relativePath: string
+      snapshot: ContainedFileSnapshot
+    }
+  | { kind: ContainedFileErrorKind }
+
+interface ParsedEvidenceSpec {
+  rawPath: string
+  symbol?: string
+}
 
 interface NormalizedTokenOptions {
   ext?: string
@@ -137,8 +170,12 @@ interface EnrichedEvidenceMetadata {
   size?: number
 }
 
-function isWithinRoot(root: string, target: string): boolean {
-  const rel = relative(root, target)
+function recordIdentity(record: Pick<MemoryRecord, 'scope' | 'key'>): string {
+  return `${record.scope}/${record.key}`
+}
+
+function isWithinCanonicalRoot(canonicalRoot: string, target: string): boolean {
+  const rel = relative(canonicalRoot, target)
   return (
     rel === '' ||
     (!rel.startsWith(`..${sep}`) &&
@@ -149,8 +186,122 @@ function isWithinRoot(root: string, target: string): boolean {
   )
 }
 
-function recordIdentity(record: Pick<MemoryRecord, 'scope' | 'key'>): string {
-  return `${record.scope}/${record.key}`
+function normalizePosixEvidencePath(rawPath: string): string | null {
+  const normalizedSlashes = rawPath.trim().replaceAll('\\', '/')
+  if (!normalizedSlashes) return null
+  const normalized = posix.normalize(normalizedSlashes).replace(/^\.\//, '')
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../')) {
+    return null
+  }
+  return normalized
+}
+
+async function normalizeLookupFilePath(
+  rawPath: string,
+  cwd: string | null | undefined
+): Promise<string | null> {
+  const trimmed = rawPath.trim()
+  if (!trimmed) return null
+  const normalizedSlashes = trimmed.replaceAll('\\', '/')
+  if (!isAbsolute(trimmed) && !normalizedSlashes.startsWith('/')) {
+    return normalizePosixEvidencePath(trimmed)
+  }
+  if (!cwd || cwd === NO_PROJECT_WORKSPACE) return null
+  const lexicalRoot = resolve(cwd)
+  const lexicalCandidate = resolve(trimmed)
+  const lexicalRel = relative(lexicalRoot, lexicalCandidate)
+  if (lexicalRel && isWithinCanonicalRoot(lexicalRoot, lexicalCandidate)) {
+    return normalizePosixEvidencePath(lexicalRel.split(sep).join('/'))
+  }
+  // Handle macOS /var -> /private/var symlink prefixes via canonical realpath comparison.
+  try {
+    const canonicalRoot = await realpath(lexicalRoot)
+    const canonicalCandidate = await realpath(lexicalCandidate)
+    const canonicalRel = relative(canonicalRoot, canonicalCandidate)
+    if (canonicalRel && isWithinCanonicalRoot(canonicalRoot, canonicalCandidate)) {
+      return normalizePosixEvidencePath(canonicalRel.split(sep).join('/'))
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+/**
+ * Best-effort zero-subprocess read of the current branch name from `.git/HEAD`
+ * when `.git/HEAD` is a regular contained file pointing to `refs/heads/<branch>`.
+ */
+async function readWorkspaceGitBranch(canonicalCwd: string): Promise<string | undefined> {
+  const headPath = resolve(canonicalCwd, '.git', 'HEAD')
+  try {
+    const linkInfo = await lstat(headPath)
+    if (!linkInfo.isFile() || linkInfo.size > MAX_GIT_HEAD_BYTES) return undefined
+    const canonicalHead = await realpath(headPath)
+    if (!isWithinCanonicalRoot(canonicalCwd, canonicalHead)) return undefined
+    const raw = (await readFile(canonicalHead, 'utf8')).trim()
+    const match = /^ref:\s*refs\/heads\/(.+)$/.exec(raw)
+    if (!match) return undefined
+    const branch = match[1].trim()
+    if (!branch || branch.length > 128) return undefined
+    return branch
+  } catch {
+    return undefined
+  }
+}
+
+function parseEvidencePathSpec(rawSpec: string): ParsedEvidenceSpec {
+  const hashIndex = rawSpec.lastIndexOf('#')
+  if (hashIndex === -1) return { rawPath: rawSpec }
+  const afterHash = rawSpec.slice(hashIndex + 1)
+  if (afterHash.includes('/') || afterHash.includes('\\')) {
+    return { rawPath: rawSpec }
+  }
+  const rawPath = rawSpec.slice(0, hashIndex).trim()
+  const symbol = afterHash.trim()
+  if (!rawPath) {
+    throw new Error(
+      `Evidence path "${rawSpec}" must include a workspace-relative file path before "#".`
+    )
+  }
+  if (!symbol) {
+    throw new Error(
+      `Evidence path "${rawSpec}" has an empty symbol after "#". Specify a top-level symbol name or omit "#".`
+    )
+  }
+  if (symbol.length > MAX_MEMORY_EVIDENCE_SYMBOL_CHARS) {
+    throw new Error(
+      `Evidence symbol in "${rawSpec}" exceeds the ${MAX_MEMORY_EVIDENCE_SYMBOL_CHARS}-character limit.`
+    )
+  }
+  return { rawPath, symbol }
+}
+
+function assertSymbolBlockExists(
+  text: string,
+  ext: string,
+  filePath: string,
+  symbol: string
+): string {
+  const block = extractSymbolSourceBlock(text, ext, symbol)
+  if (block !== null) return block.text
+  if (!isOutlineSourceExtension(ext)) {
+    throw new Error(
+      `Symbol evidence "${filePath}#${symbol}" is not supported for ${ext || 'files without a source extension'}. Omit "#${symbol}" to bind the whole file instead.`
+    )
+  }
+  const available = extractSymbolOutline(text, ext, {
+    includeUnexported: true,
+    maxSymbols: MAX_REPORTED_SYMBOLS
+  })
+  if (available.length > 0) {
+    const listed = available.map((entry) => entry.name).join(', ')
+    throw new Error(
+      `Symbol "${symbol}" was not found in "${filePath}". Available top-level symbols: ${listed}. Choose one of these or omit "#${symbol}" to bind the whole file.`
+    )
+  }
+  throw new Error(
+    `Symbol "${symbol}" was not found in "${filePath}" (no top-level symbols detected). Omit "#${symbol}" to bind the whole file.`
+  )
 }
 
 function isIdentStart(ch: string): boolean {
@@ -222,7 +373,7 @@ function extractNormalizedTokens(source: string, options: NormalizedTokenOptions
       continue
     }
 
-    // Python triple-quoted strings (skip docstrings only if treated as strings; keep verbatim!)
+    // Python triple-quoted strings preserved verbatim.
     if (isPython && (ch === '"' || ch === "'") && source.slice(i, i + 3) === ch.repeat(3)) {
       const quote = ch.repeat(3)
       const start = i
@@ -289,7 +440,7 @@ function extractNormalizedTokens(source: string, options: NormalizedTokenOptions
       continue
     }
 
-    // Multi-character operators (===, !==, =>, <=, >=, ==, !=, &&, ||, ??, ::, ->)
+    // Multi-character operators (===, !==, ..., =>, <=, >=, ==, !=, &&, ||, ??, ::, ->, ?.)
     const three = source.slice(i, i + 3)
     if (three === '===' || three === '!==' || three === '...') {
       tokens.push(three)
@@ -373,13 +524,44 @@ function computeTokenJaccard(
   return union === 0 ? 0 : intersection / union
 }
 
-async function readContainedFile(
+function getCachedSymbolBlock(
+  snapshot: ContainedFileSnapshot,
+  ext: string,
+  symbol: string
+): SymbolSourceBlock | null {
+  const cacheKey = `${ext}\0${symbol}`
+  const cached = snapshot.symbolBlocks.get(cacheKey)
+  if (cached !== undefined) return cached
+  const block = extractSymbolSourceBlock(snapshot.bytes.toString('utf8'), ext, symbol)
+  snapshot.symbolBlocks.set(cacheKey, block)
+  return block
+}
+
+function getCachedNormalizedTokenSha(
+  snapshot: ContainedFileSnapshot,
+  ext: string,
+  symbol: string,
+  block: SymbolSourceBlock
+): string {
+  const normKey = `${ext}\0${symbol}\0${block.startLine}:${block.endLine}`
+  let normSha = snapshot.normalizedShas.get(normKey)
+  if (normSha === undefined) {
+    normSha = computeNormalizedTokenSha(block.text, {
+      ext,
+      symbolName: symbol
+    })
+    snapshot.normalizedShas.set(normKey, normSha)
+  }
+  return normSha
+}
+
+async function resolveContainedFile(
   lexicalRoot: string,
   canonicalRoot: string,
-  filePath: string
-): Promise<ContainedFileReadResult> {
-  const candidate = resolve(lexicalRoot, filePath)
-  if (!isWithinRoot(lexicalRoot, candidate)) return { kind: 'outside_root' }
+  rawPath: string
+): Promise<ContainedFileStatResult> {
+  const candidate = resolve(lexicalRoot, rawPath)
+  if (!isWithinCanonicalRoot(lexicalRoot, candidate)) return { kind: 'outside_root' }
   let canonicalTarget: string
   try {
     canonicalTarget = await realpath(candidate)
@@ -389,40 +571,187 @@ async function readContainedFile(
     }
     return { kind: 'unreadable' }
   }
-  if (!isWithinRoot(canonicalRoot, canonicalTarget)) return { kind: 'outside_root' }
+  if (!isWithinCanonicalRoot(canonicalRoot, canonicalTarget)) return { kind: 'outside_root' }
   try {
     const metadata = await stat(canonicalTarget)
-    if (!metadata.isFile() || metadata.size > MAX_EVIDENCE_VERIFY_BYTES) {
-      return { kind: 'unreadable' }
-    }
-    const cached = evidenceSnapshotCache.get(canonicalTarget, metadata.mtimeMs, metadata.size)
-    if (cached) {
-      return { kind: 'ok', snapshot: cached }
-    }
-    const bytes = await readFile(canonicalTarget)
-    if (bytes.byteLength > MAX_EVIDENCE_VERIFY_BYTES) return { kind: 'unreadable' }
-    const sha256 = createHash('sha256').update(bytes).digest('hex')
-    const snapshot: ContainedFileSnapshot = {
-      sha256,
-      bytes,
-      mtimeMs: Math.trunc(metadata.mtimeMs),
-      size: metadata.size,
-      normalizedShas: new Map()
-    }
-    evidenceSnapshotCache.set(canonicalTarget, metadata.mtimeMs, snapshot)
+    if (!metadata.isFile()) return { kind: 'not_file' }
+    if (metadata.size > MAX_MEMORY_EVIDENCE_FILE_BYTES) return { kind: 'too_large' }
+    const relativePath = relative(canonicalRoot, canonicalTarget).split(sep).join('/')
     return {
       kind: 'ok',
-      snapshot
+      canonicalTarget,
+      relativePath,
+      rawMtimeMs: metadata.mtimeMs,
+      mtimeMs: Math.trunc(metadata.mtimeMs),
+      size: metadata.size
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return { kind: 'missing' }
+    }
     return { kind: 'unreadable' }
   }
 }
 
+async function loadContainedSnapshot(
+  resolved: ContainedFileStatOk
+): Promise<ContainedFileReadResult> {
+  const cached = evidenceSnapshotCache.get(
+    resolved.canonicalTarget,
+    resolved.rawMtimeMs,
+    resolved.size
+  )
+  if (cached) {
+    return {
+      kind: 'ok',
+      canonicalTarget: resolved.canonicalTarget,
+      relativePath: resolved.relativePath,
+      snapshot: cached
+    }
+  }
+  try {
+    const bytes = await readFile(resolved.canonicalTarget)
+    if (bytes.byteLength > MAX_MEMORY_EVIDENCE_FILE_BYTES) {
+      return { kind: 'too_large' }
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const snapshot: ContainedFileSnapshot = {
+      sha256,
+      bytes,
+      mtimeMs: resolved.mtimeMs,
+      size: resolved.size,
+      symbolBlocks: new Map(),
+      normalizedShas: new Map()
+    }
+    evidenceSnapshotCache.set(resolved.canonicalTarget, resolved.rawMtimeMs, snapshot)
+    return {
+      kind: 'ok',
+      canonicalTarget: resolved.canonicalTarget,
+      relativePath: resolved.relativePath,
+      snapshot
+    }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
+      return { kind: 'missing' }
+    }
+    return { kind: 'unreadable' }
+  }
+}
+
+async function readContainedFile(
+  lexicalRoot: string,
+  canonicalRoot: string,
+  rawPath: string
+): Promise<ContainedFileReadResult> {
+  const resolved = await resolveContainedFile(lexicalRoot, canonicalRoot, rawPath)
+  if (resolved.kind !== 'ok') return resolved
+  return loadContainedSnapshot(resolved)
+}
+
+function throwContainedFileError(rawSpec: string, kind: ContainedFileErrorKind): never {
+  switch (kind) {
+    case 'outside_root':
+      throw new Error('Path must be inside the session workspace.')
+    case 'not_file':
+      throw new Error(
+        `Evidence path "${rawSpec}" must point to a regular file inside the workspace.`
+      )
+    case 'too_large':
+      throw new Error(`Evidence file "${rawSpec}" exceeds the 1 MiB limit.`)
+    case 'missing':
+      throw new Error(`Evidence path "${rawSpec}" does not exist inside the workspace.`)
+    case 'unreadable':
+      throw new Error(`Evidence path "${rawSpec}" could not be read inside the workspace.`)
+  }
+}
+
 /**
- * Best-effort enrichment of evidence entries at write time when `cwd` is
- * available: computes `normalizedTokenSha`, `startLine`, `endLine`, `mtimeMs`,
- * and `size` for symbol-anchored evidence inside canonical workspace containment.
+ * Validates and optionally hashes workspace-relative evidence specs (`path/to/file.ts`
+ * or `path/to/file.ts#symbolName`). Warms the shared `EvidenceSnapshotLru` when
+ * reading so subsequent `enrichEvidenceMetadata` calls avoid re-reading or re-parsing.
+ */
+async function resolveEvidenceFiles(
+  cwd: string,
+  evidencePaths: readonly string[],
+  signal: AbortSignal,
+  computeHashes: boolean
+): Promise<MemoryEvidence[]> {
+  if (!cwd || cwd === NO_PROJECT_WORKSPACE) {
+    throw new Error('Cannot bind evidencePaths without an active project workspace.')
+  }
+  const lexicalCwd = resolve(cwd)
+  const canonicalCwd = await realpath(lexicalCwd)
+  const gitBranch = computeHashes ? await readWorkspaceGitBranch(canonicalCwd) : undefined
+  const seen = new Set<string>()
+  const snapshotCache = new Map<string, Promise<ContainedFileReadResult>>()
+  const entries: MemoryEvidence[] = []
+
+  const loadCached = (resolved: ContainedFileStatOk): Promise<ContainedFileReadResult> => {
+    const existing = snapshotCache.get(resolved.canonicalTarget)
+    if (existing) return existing
+    const pending = loadContainedSnapshot(resolved)
+    snapshotCache.set(resolved.canonicalTarget, pending)
+    return pending
+  }
+
+  for (const rawSpec of evidencePaths) {
+    signal.throwIfAborted()
+    const { rawPath, symbol } = parseEvidencePathSpec(rawSpec)
+    const resolved = await resolveContainedFile(lexicalCwd, canonicalCwd, rawPath)
+    if (resolved.kind !== 'ok') {
+      throwContainedFileError(rawSpec, resolved.kind)
+    }
+    const filePath = resolved.relativePath
+    if (!filePath || filePath.length > MAX_MEMORY_EVIDENCE_PATH_CHARS) {
+      throw new Error(`Evidence path "${rawSpec}" must point to a file inside the workspace.`)
+    }
+    const dedupKey = symbol ? `${filePath}#${symbol}` : filePath
+    if (seen.has(dedupKey)) continue
+    seen.add(dedupKey)
+    if (!computeHashes && !symbol) continue
+
+    const read = await loadCached(resolved)
+    if (read.kind !== 'ok') {
+      throwContainedFileError(rawSpec, read.kind)
+    }
+
+    let snippetSha256: string | undefined
+    let normalizedTokenSha: string | undefined
+    if (symbol) {
+      const ext = extname(resolved.canonicalTarget)
+      const block = getCachedSymbolBlock(read.snapshot, ext, symbol)
+      if (block === null) {
+        assertSymbolBlockExists(read.snapshot.bytes.toString('utf8'), ext, filePath, symbol)
+      } else if (computeHashes) {
+        snippetSha256 = createHash('sha256').update(block.text, 'utf8').digest('hex')
+        normalizedTokenSha = getCachedNormalizedTokenSha(read.snapshot, ext, symbol, block)
+      }
+    }
+    if (!computeHashes) continue
+
+    const entry: MemoryEvidence = { filePath, sha256: read.snapshot.sha256 }
+    if (symbol && snippetSha256) {
+      entry.symbol = symbol
+      entry.snippetSha256 = snippetSha256
+      if (normalizedTokenSha) {
+        entry.normalizedTokenSha = normalizedTokenSha
+      }
+    }
+    if (gitBranch) {
+      entry.gitBranch = gitBranch
+    }
+    entries.push(entry)
+  }
+  return entries
+}
+
+/**
+ * Best-effort enrichment of evidence entries at write time when `cwd` is available:
+ * - File-only evidence uses stat-only resolution (zero `readFile`).
+ * - Symbol evidence that already carries `normalizedTokenSha` reuses cached symbol
+ *   line bounds on LRU hit without reading or re-tokenizing, and falls back to
+ *   `stat`-only `mtimeMs`/`size` on LRU miss (e.g., files > 256 KiB).
+ * - Raw symbol callers without `normalizedTokenSha` read and enrich identically.
  */
 async function enrichEvidenceMetadata(
   entries: readonly MemoryEvidence[],
@@ -440,17 +769,70 @@ async function enrichEvidenceMetadata(
     return entries.map((evidence) => ({ evidence }))
   }
 
-  const cache = new Map<string, Promise<ContainedFileReadResult>>()
-  const readCached = (filePath: string): Promise<ContainedFileReadResult> => {
-    const existing = cache.get(filePath)
+  const statCache = new Map<string, Promise<ContainedFileStatResult>>()
+  const readCache = new Map<string, Promise<ContainedFileReadResult>>()
+
+  const resolveCached = (filePath: string): Promise<ContainedFileStatResult> => {
+    const existing = statCache.get(filePath)
     if (existing) return existing
-    const pending = readContainedFile(lexicalRoot, canonicalRoot, filePath)
-    cache.set(filePath, pending)
+    const pending = resolveContainedFile(lexicalRoot, canonicalRoot, filePath)
+    statCache.set(filePath, pending)
+    return pending
+  }
+
+  const readCached = (filePath: string): Promise<ContainedFileReadResult> => {
+    const existing = readCache.get(filePath)
+    if (existing) return existing
+    const pending = resolveCached(filePath).then((resolved) =>
+      resolved.kind === 'ok' ? loadContainedSnapshot(resolved) : resolved
+    )
+    readCache.set(filePath, pending)
     return pending
   }
 
   const results: EnrichedEvidenceMetadata[] = []
   for (const entry of entries) {
+    if (!entry.symbol) {
+      const resolved = await resolveCached(entry.filePath)
+      if (resolved.kind !== 'ok') {
+        results.push({ evidence: entry })
+        continue
+      }
+      results.push({
+        evidence: { ...entry },
+        mtimeMs: resolved.mtimeMs,
+        size: resolved.size
+      })
+      continue
+    }
+
+    if (entry.normalizedTokenSha) {
+      const resolved = await resolveCached(entry.filePath)
+      if (resolved.kind !== 'ok') {
+        results.push({ evidence: entry })
+        continue
+      }
+      const enriched: EnrichedEvidenceMetadata = {
+        evidence: { ...entry },
+        mtimeMs: resolved.mtimeMs,
+        size: resolved.size
+      }
+      const cached = evidenceSnapshotCache.get(
+        resolved.canonicalTarget,
+        resolved.rawMtimeMs,
+        resolved.size
+      )
+      if (cached) {
+        const block = getCachedSymbolBlock(cached, extname(entry.filePath), entry.symbol)
+        if (block !== null) {
+          enriched.startLine = block.startLine
+          enriched.endLine = block.endLine
+        }
+      }
+      results.push(enriched)
+      continue
+    }
+
     const read = await readCached(entry.filePath)
     if (read.kind !== 'ok') {
       results.push({ evidence: entry })
@@ -461,23 +843,17 @@ async function enrichEvidenceMetadata(
       mtimeMs: read.snapshot.mtimeMs,
       size: read.snapshot.size
     }
-    if (entry.symbol) {
-      const ext = extname(entry.filePath)
-      const block = extractSymbolSourceBlock(
-        read.snapshot.bytes.toString('utf8'),
+    const ext = extname(entry.filePath)
+    const block = getCachedSymbolBlock(read.snapshot, ext, entry.symbol)
+    if (block !== null) {
+      enriched.startLine = block.startLine
+      enriched.endLine = block.endLine
+      enriched.evidence.normalizedTokenSha = getCachedNormalizedTokenSha(
+        read.snapshot,
         ext,
-        entry.symbol
+        entry.symbol,
+        block
       )
-      if (block !== null) {
-        enriched.startLine = block.startLine
-        enriched.endLine = block.endLine
-        if (!enriched.evidence.normalizedTokenSha) {
-          enriched.evidence.normalizedTokenSha = computeNormalizedTokenSha(block.text, {
-            ext,
-            symbolName: entry.symbol
-          })
-        }
-      }
     }
     results.push(enriched)
   }
@@ -485,7 +861,7 @@ async function enrichEvidenceMetadata(
 }
 
 function findMovedSymbolCandidates(
-  source: string,
+  snapshot: ContainedFileSnapshot,
   ext: string,
   entry: MemoryEvidence,
   sourceQuote: string | undefined
@@ -493,17 +869,15 @@ function findMovedSymbolCandidates(
   if (!entry.symbol || !isOutlineSourceExtension(ext)) return []
   if (!entry.normalizedTokenSha && !sourceQuote) return []
 
+  const source = snapshot.bytes.toString('utf8')
   const outline = extractSymbolOutline(source, ext, { includeUnexported: true })
   const matches: string[] = []
   for (const candidate of outline) {
     if (candidate.name === entry.symbol) continue
-    const block = extractSymbolSourceBlock(source, ext, candidate.name)
+    const block = getCachedSymbolBlock(snapshot, ext, candidate.name)
     if (block === null) continue
     if (entry.normalizedTokenSha) {
-      const candidateSha = computeNormalizedTokenSha(block.text, {
-        ext,
-        symbolName: candidate.name
-      })
+      const candidateSha = getCachedNormalizedTokenSha(snapshot, ext, candidate.name, block)
       if (candidateSha === entry.normalizedTokenSha) {
         matches.push(candidate.name)
         continue
@@ -616,9 +990,8 @@ async function verifyMemoryEvidence(
           continue
         }
 
-        const source = read.snapshot.bytes.toString('utf8')
         const ext = extname(entry.filePath)
-        const block = extractSymbolSourceBlock(source, ext, entry.symbol)
+        const block = getCachedSymbolBlock(read.snapshot, ext, entry.symbol)
         if (block !== null) {
           if (entry.snippetSha256) {
             const rawSha = createHash('sha256').update(block.text, 'utf8').digest('hex')
@@ -627,15 +1000,7 @@ async function verifyMemoryEvidence(
             }
           }
           if (entry.normalizedTokenSha) {
-            const normKey = `${ext}\0${entry.symbol}\0${block.startLine}:${block.endLine}`
-            let normSha = read.snapshot.normalizedShas.get(normKey)
-            if (normSha === undefined) {
-              normSha = computeNormalizedTokenSha(block.text, {
-                ext,
-                symbolName: entry.symbol
-              })
-              read.snapshot.normalizedShas.set(normKey, normSha)
-            }
+            const normSha = getCachedNormalizedTokenSha(read.snapshot, ext, entry.symbol, block)
             if (normSha === entry.normalizedTokenSha) {
               continue
             }
@@ -647,7 +1012,12 @@ async function verifyMemoryEvidence(
         }
 
         // Symbol missing under original name: scan same file for unambiguous move/rename.
-        const movedCandidates = findMovedSymbolCandidates(source, ext, entry, record.sourceQuote)
+        const movedCandidates = findMovedSymbolCandidates(
+          read.snapshot,
+          ext,
+          entry,
+          record.sourceQuote
+        )
         if (movedCandidates.length === 1) {
           const targetSymbol = movedCandidates[0]
           aggregateState = worstDriftState(aggregateState, 'moved')
@@ -699,22 +1069,6 @@ async function verifyMemoryEvidence(
   return results
 }
 
-/**
- * Backward-compatible helper returning inline stale/moved annotations keyed by
- * `${scope}/${key}`.
- */
-async function findStaleMemoryAnnotations(
-  records: readonly MemoryRecord[],
-  cwd: string | null | undefined
-): Promise<Map<string, string>> {
-  const verified = await verifyMemoryEvidence(records, cwd)
-  const annotations = new Map<string, string>()
-  for (const [id, outcome] of verified) {
-    if (outcome.banner) annotations.set(id, outcome.banner)
-  }
-  return annotations
-}
-
 function applyEvidenceVerification(
   record: MemoryRecord,
   verifications: ReadonlyMap<string, MemoryEvidenceVerification>
@@ -741,16 +1095,52 @@ function applyStaleAnnotation(
   return { ...record, summary: `${record.summary} ${notice}` }
 }
 
-export type { EnrichedEvidenceMetadata, MemoryEvidenceVerification, NormalizedTokenOptions }
+function applyDriftMetadataOnly(
+  record: MemoryRecord,
+  verifications: ReadonlyMap<string, MemoryEvidenceVerification>
+): MemoryRecord {
+  const outcome = verifications.get(recordIdentity(record))
+  if (!outcome) return record
+  const next: MemoryRecord = { ...record, driftState: outcome.driftState }
+  if (outcome.driftDetail) next.driftDetail = outcome.driftDetail
+  if (outcome.resolvedFilePath) next.resolvedFilePath = outcome.resolvedFilePath
+  if (outcome.resolvedSymbol) next.resolvedSymbol = outcome.resolvedSymbol
+  return next
+}
+
+function buildBannerMap(
+  verifications: ReadonlyMap<string, MemoryEvidenceVerification>
+): Map<string, string> {
+  const banners = new Map<string, string>()
+  for (const [id, outcome] of verifications) {
+    if (outcome.banner) banners.set(id, outcome.banner)
+  }
+  return banners
+}
+
+export type {
+  EnrichedEvidenceMetadata,
+  MemoryEvidenceVerification,
+  NormalizedTokenOptions,
+  ParsedEvidenceSpec
+}
 export {
+  applyDriftMetadataOnly,
   applyEvidenceVerification,
   applyStaleAnnotation,
+  assertSymbolBlockExists,
+  buildBannerMap,
   computeNormalizedTokenSha,
   computeTokenJaccard,
   enrichEvidenceMetadata,
   extractNormalizedTokens,
-  findStaleMemoryAnnotations,
+  isWithinCanonicalRoot,
   MOVED_TOKEN_JACCARD_THRESHOLD,
+  normalizeLookupFilePath,
+  normalizePosixEvidencePath,
+  parseEvidencePathSpec,
+  readWorkspaceGitBranch,
   recordIdentity,
+  resolveEvidenceFiles,
   verifyMemoryEvidence
 }

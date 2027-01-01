@@ -1,5 +1,6 @@
 ---- MODULE MemoryStoreMvcc ----
-\* Maps to: src/main/ai/memory/{context-snapshot,repository,memories,mutations,write-guard}.ts,
+\* Maps to: src/main/ai/memory/{context-snapshot,repository,memories,mutations}.ts,
+\*          packages/coding-agent/src/memory/governance.ts,
 \*          src/main/data/memory/migrations.ts (memory_commits, memory_entries,
 \*          memory_versions, memory_tombstones)
 EXTENDS Integers, FiniteSets, TLC

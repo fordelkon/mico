@@ -45,7 +45,7 @@ function currentMemoryReference(index: string, history: readonly ChatProviderMes
 }
 
 interface TurnMemoryBinding {
-  projectId: string | null
+  projectId?: string | null
   cwd?: string | null
   sessionId?: string | null
   /** Only the host can locate the original user event after the turn is admitted. */
@@ -54,6 +54,7 @@ interface TurnMemoryBinding {
   taintLevel?: MemoryTaintLevel
   /** Dynamic per-call taint resolver so mid-turn untrusted ingestion immediately hardens writes. */
   getTaintLevel?: () => MemoryTaintLevel
+  snapshotCommitSeq?: number
 }
 
 interface TurnMemory {

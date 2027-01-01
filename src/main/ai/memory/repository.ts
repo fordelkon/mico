@@ -1,17 +1,32 @@
 import type { MemoryDatabase } from '@main/data/memory/database'
-import type { MemoryRecord } from '@mico/coding-agent/knowledge'
-import type { MemoryScope } from '@mico/protocol'
-import { MemorySettingsSchema } from '@shared/ipc/schemas/memory'
-import * as z from 'zod'
-import { verifyMemoryEvidence } from './evidence'
 import {
-  buildFtsMatchQuery,
-  buildWideFtsTokens,
+  applyDriftMetadataOnly,
+  type BoundScope,
+  buildBannerMap,
+  computeContentSha256,
+  computeRejectedFingerprint,
   extractDistinctiveTerms,
   type PackedRecall,
   packRecallSummaries,
-  selectRecallRecords
-} from './recall'
+  selectRecallRecords,
+  verifyMemoryEvidence
+} from '@mico/coding-agent/knowledge'
+import type {
+  MemoryEvidence,
+  MemoryRecord,
+  MemoryRevisionCheckResult,
+  MemoryRevisionDependency,
+  MemoryScope,
+  MemoryTaskPhase
+} from '@mico/protocol'
+import { MemorySettingsSchema } from '@shared/ipc/schemas/memory'
+import * as z from 'zod'
+import { buildFtsMatchQuery, buildWideFtsTokens } from './fts'
+import {
+  DEFAULT_RECALL_SETTINGS,
+  RECALL_SETTINGS_META_KEY,
+  type RecallSettings
+} from './ipc-mappers'
 import {
   CommitSeqRowSchema,
   CountRowSchema,
@@ -27,24 +42,7 @@ import {
   rowToVersionRecord,
   SiblingRowSchema
 } from './rows'
-import type {
-  MemoryEvidence,
-  MemoryRevisionCheckResult,
-  MemoryRevisionDependency,
-  MemoryTaskPhase,
-  MemoryVersionRecord
-} from './schema'
-import {
-  applyDriftMetadataOnly,
-  type BoundScope,
-  buildBannerMap,
-  computeContentSha256,
-  computeRejectedFingerprint,
-  DEFAULT_RECALL_SETTINGS,
-  RECALL_SETTINGS_META_KEY,
-  type RecallSettings,
-  type SnapshotVisibility
-} from './write-guard'
+import type { MemoryVersionRecord, SnapshotVisibility } from './schema'
 
 const FTS_PREFILTER_LIMIT = 64
 const MAX_SIBLING_SWEEP_KEYS = 5

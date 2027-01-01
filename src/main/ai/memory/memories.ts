@@ -7,28 +7,31 @@
 import { resolve } from 'node:path'
 import { MemoryDatabase } from '@main/data/memory/database'
 import {
-  type MemoryContext,
-  type MemoryForgetInput,
-  type MemoryReceipt,
-  type MemoryRecord,
-  type MemoryRememberInput,
-  MemoryRememberInputSchema
-} from '@mico/coding-agent/knowledge'
-import type { MemoryScope } from '@mico/protocol'
-import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
-import { createMemoryContextSnapshot, type MemoryBinding } from './context-snapshot'
-import { enrichEvidenceMetadata } from './evidence'
-import { dispatchMemoryManage } from './manage-dispatcher'
-import { type CommittedMutation, commitMemoryMutation, commitMemoryRollback } from './mutations'
-import { MemoryRepository } from './repository'
-import type { MemoryVersionRecord } from './schema'
-import {
   assertWriteAuthorityAllowed,
   type BoundScope,
   bindMemoryScopes,
-  type RecallSettings,
+  enrichEvidenceMetadata,
+  type MemoryContext,
+  type MemoryReceipt,
+  type MemoryRecord,
+  type TurnMemoryBinding,
   type WriteAuthority
-} from './write-guard'
+} from '@mico/coding-agent/knowledge'
+import type { MemoryScope } from '@mico/protocol'
+import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
+import { createMemoryContextSnapshot } from './context-snapshot'
+import type { RecallSettings } from './ipc-mappers'
+import { dispatchMemoryManage } from './manage-dispatcher'
+import {
+  type CommittedMutation,
+  commitMemoryMutation,
+  commitMemoryRollback,
+  type MemoryMutationCommand
+} from './mutations'
+import { MemoryRepository } from './repository'
+import type { MemoryVersionRecord } from './schema'
+
+type MemoryBinding = TurnMemoryBinding
 
 interface MemoriesOptions {
   directory: string
@@ -149,8 +152,8 @@ class Memories {
         initialize: () => this.initialize(),
         enqueueWrite: (operation) => this.#enqueueWrite(operation),
         repository: this.#repository,
-        mutate: (scope, input, deleted, authority, signal) =>
-          this.#mutate(scope, input, deleted, authority, signal),
+        mutate: (scope, command, authority, signal) =>
+          this.#mutate(scope, command, authority, signal),
         getVersionHistory: (scope, projectId, key) => this.getVersionHistory(scope, projectId, key),
         rollback: (scope, projectId, key, targetRevision, expectedRevision) =>
           this.rollback(scope, projectId, key, targetRevision, expectedRevision)
@@ -166,8 +169,8 @@ class Memories {
         initialize: () => this.initialize(),
         readSettings: () => this.#readSettings(),
         repository: this.#repository,
-        mutate: (scope, input, deleted, authority, signal) =>
-          this.#mutate(scope, input, deleted, authority, signal)
+        mutate: (scope, command, authority, signal) =>
+          this.#mutate(scope, command, authority, signal)
       },
       binding
     )
@@ -175,14 +178,13 @@ class Memories {
 
   #mutate(
     scope: BoundScope,
-    input: MemoryRememberInput | MemoryForgetInput,
-    deleted: boolean,
+    command: MemoryMutationCommand,
     authority: WriteAuthority,
     signal?: AbortSignal
   ): Promise<CommittedMutation> {
     return this.#enqueueWrite(async () => {
       signal?.throwIfAborted()
-      const remembered = deleted ? undefined : MemoryRememberInputSchema.parse(input)
+      const remembered = command.deleted ? undefined : command.input
       if (remembered) {
         assertWriteAuthorityAllowed(remembered, authority.taintLevel)
       }
@@ -191,19 +193,16 @@ class Memories {
       signal?.throwIfAborted()
 
       // Best-effort workspace evidence enrichment (normalizedTokenSha + line bounds) outside SQLite tx.
-      const enrichedEvidence =
-        remembered?.evidence?.length && !deleted
-          ? await enrichEvidenceMetadata(remembered.evidence, authority.cwd)
-          : []
+      const enrichedEvidence = remembered?.evidence?.length
+        ? await enrichEvidenceMetadata(remembered.evidence, authority.cwd)
+        : []
       signal?.throwIfAborted()
 
       return commitMemoryMutation({
         database: this.#database,
         repository: this.#repository,
         scope,
-        input,
-        remembered,
-        deleted,
+        command,
         authority,
         enrichedEvidence
       })

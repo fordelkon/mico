@@ -1,61 +1,13 @@
-import type { MemoryContext, MemoryRecord } from '../../memory/schema'
+import { formatFileMemoryHint } from '../../memory/projection'
+import type { MemoryContext } from '../../memory/schema'
 import type { AfterToolCallModification } from '../../ports/tool-contract'
 
 const MAX_MEMORY_HINT_LINES_PER_EDIT = 2
-const MAX_FILE_MEMORY_HINT_BYTES = 1024
 
 interface ObservedFileChange {
   readonly filePath: string
   readonly relativePath: string
   readonly modified: boolean
-}
-
-/** Keep a source locator without copying the original quote, file evidence or session ID. */
-function fileMemoryHint(relativePath: string, record: MemoryRecord): string | undefined {
-  const path = JSON.stringify(relativePath).slice(1, -1).replaceAll('<', '\\u003c')
-  const label = Buffer.byteLength(path) <= 256 ? path : 'the current file'
-  const hasSource = Boolean(record.sourceQuote || record.provenance?.sourceSessionId)
-  const receipt = {
-    scope: record.scope,
-    key: record.key,
-    revision: record.revision,
-    category: record.category,
-    sourceKind: record.provenance?.sourceKind,
-    hasSource,
-    hasEvidence: Boolean(record.evidence?.length),
-    taintLevel: record.taintLevel,
-    verificationState: record.verificationState,
-    driftState: record.driftState
-  }
-  type HintDetail = Partial<Pick<MemoryRecord, 'summary' | 'conditions' | 'exceptions'>> & {
-    note?: string
-  }
-  const encode = (detail: HintDetail): string =>
-    `[Project memory for ${label}: ${JSON.stringify({ ...receipt, ...detail }).replaceAll('<', '\\u003c')}]`
-  const stale =
-    record.driftState === 'changed' ||
-    record.driftState === 'missing' ||
-    record.driftState === 'unresolved'
-  const rejected = record.verificationState === 'rejected'
-  let note: string | undefined
-  if (rejected) note = 'Rejected example, do not follow.'
-  else if (stale) note = 'Stale evidence. Verify the current file before using this memory.'
-  else if (!hasSource && !receipt.hasEvidence) note = 'Source unavailable. Verify before use.'
-  else if (record.taintLevel === 'untrusted_context') note = 'Untrusted context. Verify before use.'
-  const hint = stale
-    ? encode({ note })
-    : encode({
-        note,
-        summary: record.summary,
-        conditions: record.conditions,
-        exceptions: record.exceptions
-      })
-  if (Buffer.byteLength(hint) + 1 <= MAX_FILE_MEMORY_HINT_BYTES) return hint
-  // Keep the pointer only. Dropping individual clauses can change a rule's meaning.
-  const lookup = encode({
-    note: rejected ? note : 'Check all conditions and exceptions with SearchMemory before use.'
-  })
-  return Buffer.byteLength(lookup) + 1 <= MAX_FILE_MEMORY_HINT_BYTES ? lookup : undefined
 }
 
 interface SurfaceFileMemoryHintsInput {
@@ -106,7 +58,7 @@ async function surfaceFileMemoryHints({
       ) {
         continue
       }
-      const hint = fileMemoryHint(relativePath, record)
+      const hint = formatFileMemoryHint(relativePath, record)
       if (hint) hints.push(hint)
       if (hints.length === MAX_MEMORY_HINT_LINES_PER_EDIT) break
     }

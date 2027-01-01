@@ -1,9 +1,17 @@
 import {
+  MAX_MEMORY_CONTENT_BYTES,
+  MAX_MEMORY_SOURCE_QUOTE_CHARS,
+  MAX_RECALLED_TOPICS,
   MemoryCategorySchema,
+  MemoryClauseListSchema,
   MemoryDriftStateSchema,
   MemoryEnforcementSchema,
+  MemoryKeySchema,
   MemoryKnowledgeClassSchema,
+  MemoryRevisionSchema,
   MemoryScopeSchema,
+  MemorySourceKindSchema,
+  MemorySummarySchema,
   MemoryTaintLevelSchema,
   MemoryTaskPhaseSchema,
   MemoryVerificationStateSchema
@@ -11,9 +19,7 @@ import {
 import * as z from 'zod'
 import { WorkspaceProjectIdSchema } from '../../data/schemas/workspace'
 
-const MAX_MEMORY_RECORDS = 200
 const MAX_MEMORY_PAGE_LIMIT = 100
-const MAX_RECALLED_TOPICS = 3
 const MAX_MEMORY_HISTORY_LIMIT = 100
 const MAX_MEMORY_VERIFY_TARGETS = 50
 
@@ -26,17 +32,16 @@ const MemorySettingsSchema = z.strictObject({
 
 const projectId = WorkspaceProjectIdSchema.max(512).optional()
 const identity = {
-  key: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/),
+  key: MemoryKeySchema,
   scope: MemoryScopeSchema
 }
 const fields = {
   ...identity,
-  summary: z.string().trim().min(1).max(160),
-  content: z.string().min(1).max(4096),
+  summary: MemorySummarySchema,
+  content: z.string().min(1).max(MAX_MEMORY_CONTENT_BYTES),
   category: MemoryCategorySchema
 }
 const revision = z.number().int().positive()
-const MemoryClauseListSchema = z.array(z.string().trim().min(1).max(200)).max(8)
 
 const MemoryEvidenceViewSchema = z.strictObject({
   filePath: z.string(),
@@ -46,7 +51,7 @@ const MemoryEvidenceViewSchema = z.strictObject({
 })
 
 const MemoryProvenanceViewSchema = z.strictObject({
-  sourceKind: z.enum(['user', 'assistant']).optional(),
+  sourceKind: MemorySourceKindSchema.optional(),
   sourceSessionId: z.string().optional(),
   sourceEventSeq: z.int().positive().optional()
 })
@@ -74,7 +79,7 @@ const MemoryItemSchema = z.strictObject({
   pinned: z.boolean().optional(),
   conditions: MemoryClauseListSchema.optional(),
   exceptions: MemoryClauseListSchema.optional(),
-  sourceQuote: z.string().max(320).optional(),
+  sourceQuote: z.string().max(MAX_MEMORY_SOURCE_QUOTE_CHARS).optional(),
   taintLevel: MemoryTaintLevelSchema.optional(),
   evidence: z.array(MemoryEvidenceViewSchema).optional(),
   provenance: MemoryProvenanceViewSchema.optional(),
@@ -88,7 +93,7 @@ const MemoryItemSchema = z.strictObject({
 const MemoryVersionViewSchema = z.strictObject({
   revision,
   commitSeq: z.number().int().nonnegative(),
-  sourceQuote: z.string().max(320).optional(),
+  sourceQuote: z.string().max(MAX_MEMORY_SOURCE_QUOTE_CHARS).optional(),
   evidence: z.array(MemoryEvidenceViewSchema).optional(),
   taintLevel: MemoryTaintLevelSchema.optional(),
   lastVerifiedAt: z.string().optional(),
@@ -108,7 +113,7 @@ const MemoryVersionViewSchema = z.strictObject({
 
 const MemoryPreviewItemSchema = z.strictObject({
   verificationState: MemoryVerificationStateSchema.optional(),
-  sourceKind: z.enum(['user', 'assistant']).optional(),
+  sourceKind: MemorySourceKindSchema.optional(),
   hasSource: z.boolean().optional(),
   hasEvidence: z.boolean().optional(),
   conditions: MemoryClauseListSchema.optional(),
@@ -165,14 +170,14 @@ const MemoryRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('save'),
     projectId,
     ...fields,
-    expectedRevision: z.number().int().nonnegative(),
+    expectedRevision: MemoryRevisionSchema,
     // Omitted fields preserve the previous choice. Null restores category defaults.
     knowledgeClass: MemoryKnowledgeClassSchema.nullable().optional(),
     enforcement: MemoryEnforcementSchema.nullable().optional(),
     pinned: z.boolean().optional(),
     conditions: MemoryClauseListSchema.optional(),
     exceptions: MemoryClauseListSchema.optional(),
-    sourceQuote: z.string().trim().max(320).nullable().optional(),
+    sourceQuote: z.string().trim().max(MAX_MEMORY_SOURCE_QUOTE_CHARS).nullable().optional(),
     verificationState: MemoryVerificationStateSchema.optional()
   }),
   z.strictObject({
@@ -243,7 +248,7 @@ const MemoryResultSchema = z.discriminatedUnion('kind', [
     kind: z.literal('history'),
     scope: MemoryScopeSchema,
     key: identity.key,
-    currentRevision: z.number().int().nonnegative(),
+    currentRevision: MemoryRevisionSchema,
     versions: z.array(MemoryVersionViewSchema).max(MAX_MEMORY_HISTORY_LIMIT)
   }),
   z.strictObject({
@@ -268,33 +273,32 @@ type MemoryVersionView = z.output<typeof MemoryVersionViewSchema>
 type MemoryDriftResult = z.output<typeof MemoryDriftResultSchema>
 
 export {
-  MemorySourceRequestSchema,
-  MemorySourceSchema,
-  type MemorySourceRequest,
-  type MemorySource,
   MAX_MEMORY_HISTORY_LIMIT,
   MAX_MEMORY_PAGE_LIMIT,
-  MAX_MEMORY_RECORDS,
   MAX_MEMORY_VERIFY_TARGETS,
   MAX_RECALLED_TOPICS,
   MemoryCategorySchema,
   MemoryClauseListSchema,
+  type MemoryDriftResult,
   MemoryDriftResultSchema,
   MemoryEvidenceViewSchema,
+  type MemoryItem,
   MemoryItemSchema,
+  type MemoryPreviewItem,
   MemoryPreviewItemSchema,
   MemoryPreviewSchema,
+  type MemoryRequest,
   MemoryRequestSchema,
+  type MemoryResult,
   MemoryResultSchema,
   MemoryScopeCountsSchema,
-  MemorySettingsSchema,
-  MemoryVersionViewSchema,
-  type MemoryDriftResult,
-  type MemoryItem,
-  type MemoryPreviewItem,
-  type MemoryRequest,
-  type MemoryResult,
   type MemorySettings,
+  MemorySettingsSchema,
+  type MemorySource,
+  type MemorySourceRequest,
+  MemorySourceRequestSchema,
+  MemorySourceSchema,
   type MemoryVersionView,
+  MemoryVersionViewSchema,
   type ParsedMemoryRequest
 }

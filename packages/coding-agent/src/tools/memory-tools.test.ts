@@ -3,6 +3,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
+import { computeNormalizedTokenSha } from '../memory/evidence'
 import type {
   MemoryContext,
   MemoryQueryOptions,
@@ -208,9 +209,17 @@ describe('Memory workspace tools', () => {
     const computeSnippetSha = createHash('sha256')
       .update(computeBlock?.text ?? '', 'utf8')
       .digest('hex')
+    const computeNormalizedSha = computeNormalizedTokenSha(computeBlock?.text ?? '', {
+      ext: '.ts',
+      symbolName: 'computeTtl'
+    })
     const evictSnippetSha = createHash('sha256')
       .update(evictBlock?.text ?? '', 'utf8')
       .digest('hex')
+    const evictNormalizedSha = computeNormalizedTokenSha(evictBlock?.text ?? '', {
+      ext: '.ts',
+      symbolName: 'evictOld'
+    })
 
     const { memory, rememberSpy } = createSpyMemory()
     const tools = createWorkspaceTools(workspace, {
@@ -251,6 +260,7 @@ describe('Memory workspace tools', () => {
           sha256: fileSha,
           symbol: 'computeTtl',
           snippetSha256: computeSnippetSha,
+          normalizedTokenSha: computeNormalizedSha,
           gitBranch: 'feat/memory-upgrade'
         },
         {
@@ -258,6 +268,7 @@ describe('Memory workspace tools', () => {
           sha256: fileSha,
           symbol: 'evictOld',
           snippetSha256: evictSnippetSha,
+          normalizedTokenSha: evictNormalizedSha,
           gitBranch: 'feat/memory-upgrade'
         }
       ]

@@ -3,17 +3,17 @@ import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryDatabase } from '@main/data/memory/database'
-import { extractSymbolSourceBlock } from '@mico/coding-agent/knowledge'
 import {
+  extractSymbolSourceBlock,
   MAX_MEMORY_SEARCH_BYTES,
   type MemoryContext,
-  type MemoryRememberInput
+  type MemoryRememberInput,
+  stemEnglishWord
 } from '@mico/coding-agent/knowledge'
+import { MAX_MEMORY_PREFERENCES_BYTES } from '@mico/protocol'
 import { MemoryResultSchema } from '@shared/ipc/schemas/memory'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from './index'
-import { stemEnglishWord } from './recall'
-import { MAX_MEMORY_PREFERENCES_BYTES } from './schema'
 
 const preference: MemoryRememberInput = {
   scope: 'user',
@@ -1773,4 +1773,135 @@ describe('Memories', () => {
       expect(await readdir(directory)).toEqual([])
     }
   )
+
+  it('user saves a pinned memory when context is untrusted, then write blocks before persistence', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'mico-memory-untrusted-pinned-'))
+    directories.push(directory)
+    const owner = trackOwner(new Memories({ directory }))
+    const untrusted = owner.openContext({
+      projectId: 'project-a',
+      sessionId: 'sess-untrusted-pinned',
+      taintLevel: 'untrusted_context'
+    })
+
+    await expect(
+      untrusted.remember({
+        scope: 'project',
+        key: 'tainted-pinned',
+        category: 'project',
+        enforcement: 'soft_style',
+        pinned: true,
+        summary: 'Pinned note from untrusted context.',
+        content: 'Should be blocked before creating memory.db.'
+      })
+    ).rejects.toThrow(/untrusted context cannot save pinned memories/i)
+    expect(await readdir(directory)).toEqual([])
+  })
+
+  it('user looks up file memories when guardrails and classes mix, then priority keeps defaults', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-memory-file-priority-'))
+    directories.push(workspace)
+    await mkdir(join(workspace, 'src'), { recursive: true })
+
+    const billingContent = 'export function settleInvoice() { return true }\n'
+    const billingFile = join(workspace, 'src', 'billing.ts')
+    await writeFile(billingFile, billingContent, 'utf8')
+    const billingSha = createHash('sha256').update(billingContent).digest('hex')
+
+    const ledgerContent = 'export function appendLedger() { return true }\n'
+    const ledgerFile = join(workspace, 'src', 'ledger.ts')
+    await writeFile(ledgerFile, ledgerContent, 'utf8')
+    const ledgerSha = createHash('sha256').update(ledgerContent).digest('hex')
+
+    const { owner } = await createOwner()
+    const context = owner.openContext({ projectId: 'project-a', cwd: workspace })
+
+    // Pinned / hard_guardrail records and explicit knowledgeClass outrank default categories.
+    await context.remember({
+      scope: 'project',
+      key: 'd-project-default',
+      category: 'project',
+      summary: 'Default procedural project note on billing.',
+      content: 'Use decimal arithmetic for billing amounts.',
+      evidence: [{ filePath: 'src/billing.ts', sha256: billingSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'c-ref-constraint',
+      category: 'reference',
+      knowledgeClass: 'constraint',
+      summary: 'Explicit constraint stored under reference category.',
+      content: 'Never round intermediate invoice totals.',
+      evidence: [{ filePath: 'src/billing.ts', sha256: billingSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'b-user-guardrail',
+      category: 'user',
+      enforcement: 'hard_guardrail',
+      summary: 'Hard guardrail stored under user category.',
+      content: 'Require idempotency key on settlement calls.',
+      evidence: [{ filePath: 'src/billing.ts', sha256: billingSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'a-ref-pinned',
+      category: 'reference',
+      pinned: true,
+      summary: 'Pinned reference note on billing.',
+      content: 'Audit every billing override in ledger.',
+      evidence: [{ filePath: 'src/billing.ts', sha256: billingSha }]
+    })
+
+    const billingLookup = await context.forFilePath?.('src/billing.ts')
+    expect(billingLookup?.map(({ key }) => key)).toEqual([
+      'a-ref-pinned',
+      'b-user-guardrail',
+      'c-ref-constraint'
+    ])
+
+    // Default category ordering (feedback > project > reference > user) is preserved,
+    // and rejected pinned entries do not receive pinned guardrail priority.
+    await context.remember({
+      scope: 'project',
+      key: 'ledger-rejected-pinned',
+      category: 'user',
+      pinned: true,
+      verificationState: 'rejected',
+      summary: 'Rejected pinned user note on ledger.',
+      content: 'Superseded ledger note.',
+      evidence: [{ filePath: 'src/ledger.ts', sha256: ledgerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'ledger-ref',
+      category: 'reference',
+      summary: 'Reference note on ledger.',
+      content: 'Ledger entries are append-only.',
+      evidence: [{ filePath: 'src/ledger.ts', sha256: ledgerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'ledger-project',
+      category: 'project',
+      summary: 'Project note on ledger.',
+      content: 'Flush ledger WAL on shutdown.',
+      evidence: [{ filePath: 'src/ledger.ts', sha256: ledgerSha }]
+    })
+    await context.remember({
+      scope: 'project',
+      key: 'ledger-feedback',
+      category: 'feedback',
+      summary: 'Feedback constraint on ledger.',
+      content: 'Never rewrite committed ledger entries.',
+      evidence: [{ filePath: 'src/ledger.ts', sha256: ledgerSha }]
+    })
+
+    const ledgerLookup = await context.forFilePath?.('src/ledger.ts')
+    expect(ledgerLookup?.map(({ key }) => key)).toEqual([
+      'ledger-feedback',
+      'ledger-project',
+      'ledger-ref'
+    ])
+  })
 })

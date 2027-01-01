@@ -1,4 +1,5 @@
-import type { MemoryRecord } from '@mico/coding-agent/knowledge'
+import type { MemoryRecord } from '@mico/protocol'
+import { bm25Idf } from '../../search/text-primitives'
 import { recordIdentity } from '../evidence'
 import {
   bm25TfNorm,
@@ -19,7 +20,7 @@ import {
   normalizeMemoryText,
   type QueryWordSpec,
   queryWordSpec
-} from './prefilter'
+} from './text'
 
 const MIN_WEAK_QUALITY_SCORE = 0.15
 const MAX_PARTIAL_MISSING_RECORDS = 10
@@ -237,7 +238,7 @@ function analyzeSearchCorpus(records: readonly MemoryRecord[], query: SearchQuer
 
   const idf = new Map<string, number>()
   for (const [term, df] of frequencies) {
-    idf.set(term, Math.log(1 + (records.length - df + 0.5) / (df + 0.5)))
+    idf.set(term, bm25Idf(records.length, df))
   }
   const averages = lengths.map((length) => length / Math.max(1, records.length))
   return {
@@ -262,8 +263,9 @@ function scoreSearchRecord(
     for (const term of candidate.terms) {
       const hit = field.hits.get(term)
       if (!hit) continue
+      const termIdf = idf.get(term) ?? 0
       const tf = bm25TfNorm(hit.count, field.length, averages[i])
-      fieldScore += idf.get(term)! * SEARCH_FIELDS[i].weight * tf * hit.weight
+      fieldScore += termIdf * SEARCH_FIELDS[i].weight * tf * hit.weight
     }
     if (hasFieldProximityCooccurrence(field.offsets)) fieldScore *= PROXIMITY_BOOST
     score += fieldScore

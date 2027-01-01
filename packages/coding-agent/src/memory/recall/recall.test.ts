@@ -1,13 +1,13 @@
-import type { MemoryRecord } from '@mico/coding-agent/knowledge'
+import { MAX_MEMORY_PREFERENCES_BYTES, type MemoryRecord } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 
 import {
+  compareFileLookupPriority,
   formatRecallSummaries,
   rankSearchRecordsDetailed,
   recallSummaries,
   selectRecallRecords
-} from './recall'
-import { MAX_MEMORY_PREFERENCES_BYTES } from './schema'
+} from './index'
 
 function makeRecord(overrides: Partial<MemoryRecord> & { key: string }): MemoryRecord {
   return {
@@ -318,5 +318,135 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
     expect(selected.relatedTopics.map((r) => r.key)).toEqual(['cache-fresh', 'cache-changed'])
     expect(selected.pinnedGuardrails?.map((r) => r.key)).toEqual(['guardrail-missing'])
     expect(formatRecallSummaries(selected)).toContain('guardrail-missing')
+  })
+
+  it('user recalls episodic feedback when execution focuses, then it routes as a topic and stays suppressed', () => {
+    const feedbackEpisodic = makeRecord({
+      key: 'release-incident',
+      category: 'feedback',
+      knowledgeClass: 'episodic',
+      summary: 'Staging deployment rollback incident during Friday maintenance.'
+    })
+    const userBelief = makeRecord({
+      key: 'queue-assumption',
+      category: 'user',
+      knowledgeClass: 'belief',
+      summary: 'Deployment queue probably retries staging jobs three times.'
+    })
+    const defaultFeedback = makeRecord({
+      key: 'require-staging-checks',
+      category: 'feedback',
+      summary: 'Always verify staging health checks before promoting.'
+    })
+
+    const records = [feedbackEpisodic, userBelief, defaultFeedback]
+
+    const planning = selectRecallRecords(records, 'staging deployment rollback', {
+      taskPhase: 'planning_or_qa'
+    })
+    expect(planning.preferences.map((r) => r.key)).toEqual(['require-staging-checks'])
+    expect(planning.relatedTopics.map((r) => r.key)).toContain('release-incident')
+
+    const focused = selectRecallRecords(records, 'staging deployment rollback', {
+      taskPhase: 'focused_execution'
+    })
+    expect(focused.preferences.map((r) => r.key)).toEqual(['require-staging-checks'])
+    expect(focused.relatedTopics.map((r) => r.key)).not.toContain('release-incident')
+    expect(focused.relatedTopics.map((r) => r.key)).not.toContain('queue-assumption')
+
+    const verification = selectRecallRecords(records, 'staging deployment rollback', {
+      taskPhase: 'verification'
+    })
+    expect(verification.preferences.map((r) => r.key)).toEqual(['require-staging-checks'])
+    expect(verification.relatedTopics.map((r) => r.key)).not.toContain('release-incident')
+  })
+
+  it('user sorts file memories when classes and pins differ, then guardrails and explicit classes lead', () => {
+    const defaultUser = makeRecord({ key: 'd-user', category: 'user', updatedAt: 400 })
+    const defaultRef = makeRecord({ key: 'c-ref', category: 'reference', updatedAt: 300 })
+    const defaultProject = makeRecord({ key: 'b-proj', category: 'project', updatedAt: 200 })
+    const defaultFeedback = makeRecord({ key: 'a-fb', category: 'feedback', updatedAt: 100 })
+
+    // Default categories preserve legacy feedback > project > reference > user order.
+    const defaultSorted = [defaultUser, defaultRef, defaultProject, defaultFeedback].sort(
+      compareFileLookupPriority
+    )
+    expect(defaultSorted.map((r) => r.key)).toEqual(['a-fb', 'b-proj', 'c-ref', 'd-user'])
+
+    // Pinned / hard_guardrail non-rejected records lead, followed by explicit knowledgeClass,
+    // updatedAt descending, and key ascending; rejected pinned records do not jump ahead.
+    const pinnedEpisodic = makeRecord({
+      key: 'z-pinned-ep',
+      category: 'reference',
+      knowledgeClass: 'episodic',
+      pinned: true,
+      updatedAt: 50
+    })
+    const hardGuardrailUser = makeRecord({
+      key: 'y-guard-user',
+      category: 'user',
+      enforcement: 'hard_guardrail',
+      updatedAt: 50
+    })
+    const rejectedPinned = makeRecord({
+      key: 'x-rejected-pinned',
+      category: 'feedback',
+      pinned: true,
+      enforcement: 'hard_guardrail',
+      verificationState: 'rejected',
+      updatedAt: 999
+    })
+    const explicitConstraintOnUser = makeRecord({
+      key: 'm-user-constraint',
+      category: 'user',
+      knowledgeClass: 'constraint',
+      updatedAt: 500
+    })
+    const explicitEpisodicOnFeedback = makeRecord({
+      key: 'k-fb-episodic',
+      category: 'feedback',
+      knowledgeClass: 'episodic',
+      updatedAt: 900
+    })
+    const newerConstraint = makeRecord({
+      key: 'b-constraint-newer',
+      category: 'feedback',
+      updatedAt: 600
+    })
+    const tieKeyA = makeRecord({
+      key: 'a-tie',
+      category: 'feedback',
+      updatedAt: 500
+    })
+
+    const sorted = [
+      explicitEpisodicOnFeedback,
+      defaultUser,
+      defaultRef,
+      defaultProject,
+      tieKeyA,
+      explicitConstraintOnUser,
+      newerConstraint,
+      rejectedPinned,
+      pinnedEpisodic,
+      hardGuardrailUser
+    ].sort(compareFileLookupPriority)
+
+    expect(sorted.map((r) => r.key)).toEqual([
+      // Active pinned/hard_guardrail first, ordered by resolved knowledgeClass (preference < episodic)
+      'y-guard-user',
+      'z-pinned-ep',
+      // Next: constraint (including rejected pinned feedback which falls back to normal class rank,
+      // ordered by updatedAt desc then key asc)
+      'x-rejected-pinned',
+      'b-constraint-newer',
+      'a-tie',
+      'm-user-constraint',
+      // Next: procedural, belief, preference, episodic
+      'b-proj',
+      'c-ref',
+      'd-user',
+      'k-fb-episodic'
+    ])
   })
 })

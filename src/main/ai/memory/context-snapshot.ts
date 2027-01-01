@@ -1,59 +1,37 @@
 import {
-  MAX_MEMORY_SEARCH_BYTES,
-  type MemoryContext,
-  type MemoryForgetInput,
-  MemoryForgetInputSchema,
-  type MemoryReceipt,
-  type MemoryRecord,
-  type MemoryRememberInput,
-  MemoryRememberInputSchema,
-  MemorySearchInputSchema,
-  type MemorySearchResult
-} from '@mico/coding-agent/knowledge'
-import { applyEvidenceVerification, verifyMemoryEvidence } from './evidence'
-import type { CommittedMutation } from './mutations'
-import { rankSearchRecordsDetailed } from './recall'
-import type { MemoryRepository } from './repository'
-import { assertSafeMemoryWrite } from './safety'
-import type {
-  MemoryQueryOptions,
-  MemoryRevisionCheckResult,
-  MemoryRevisionDependency,
-  MemoryTaintLevel,
-  MemoryTaskPhase
-} from './schema'
-import {
   applyDriftMetadataOnly,
+  applyEvidenceVerification,
   type BoundScope,
   bindMemoryScopes,
+  compareFileLookupPriority,
+  MAX_MEMORY_SEARCH_BYTES,
+  type MemoryContext,
+  MemoryForgetInputSchema,
+  type MemoryQueryOptions,
+  type MemoryReceipt,
+  type MemoryRecord,
+  MemoryRememberInputSchema,
+  type MemoryRevisionCheckResult,
+  type MemoryRevisionDependency,
+  MemorySearchInputSchema,
+  type MemorySearchResult,
+  type MemoryTaintLevel,
+  type MemoryTaskPhase,
   normalizeLookupFilePath,
   normalizePosixEvidencePath,
-  type RecallSettings,
-  type SnapshotVisibility,
+  rankSearchRecordsDetailed,
+  type TurnMemoryBinding,
   validateSourceQuoteMatch,
+  verifyMemoryEvidence,
   type WriteAuthority
-} from './write-guard'
+} from '@mico/coding-agent/knowledge'
+import type { RecallSettings } from './ipc-mappers'
+import type { CommittedMutation, MemoryMutationCommand } from './mutations'
+import type { MemoryRepository } from './repository'
+import type { SnapshotVisibility } from './schema'
 
 const MAX_FILE_PATH_MEMORIES = 3
 const FTS_PREFILTER_THRESHOLD = 64
-
-const FILE_LOOKUP_CATEGORY_PRIORITY = {
-  feedback: 0,
-  project: 1,
-  reference: 2,
-  user: 3
-} satisfies Record<MemoryRecord['category'], number>
-
-export interface MemoryBinding {
-  projectId?: string | null
-  cwd?: string | null
-  sessionId?: string | null
-  getSourceEventSeq?: () => number | undefined
-  sourceText?: string
-  taintLevel?: MemoryTaintLevel
-  getTaintLevel?: () => MemoryTaintLevel
-  snapshotCommitSeq?: number
-}
 
 export interface ContextSnapshotDeps {
   initialize: () => Promise<void>
@@ -61,8 +39,7 @@ export interface ContextSnapshotDeps {
   repository: MemoryRepository
   mutate: (
     scope: BoundScope,
-    input: MemoryRememberInput | MemoryForgetInput,
-    deleted: boolean,
+    command: MemoryMutationCommand,
     authority: WriteAuthority,
     signal?: AbortSignal
   ) => Promise<CommittedMutation>
@@ -147,7 +124,7 @@ async function searchMemorySnapshot(
 
 export function createMemoryContextSnapshot(
   deps: ContextSnapshotDeps,
-  binding: MemoryBinding = {}
+  binding: TurnMemoryBinding = {}
 ): MemoryContext {
   const {
     projectId,
@@ -237,22 +214,15 @@ export function createMemoryContextSnapshot(
     remember: async (input, signal) => {
       signal?.throwIfAborted()
       const parsed = MemoryRememberInputSchema.parse(input)
-      assertSafeMemoryWrite(parsed)
       const citationError = parsed.sourceQuote && validateSourceQuote(parsed.sourceQuote)
       if (citationError) throw new Error(citationError)
       const effectiveTaint = resolveEffectiveTaint()
-      if (effectiveTaint === 'untrusted_context' && parsed.enforcement === 'hard_guardrail') {
-        throw new Error(
-          'Memory write blocked: untrusted context cannot save hard_guardrail enforcement memories.'
-        )
-      }
       const boundScope = select(parsed.scope)
       // Ensure turn snapshot is pinned before committing our own write so concurrent writes stay isolated.
       const preCapture = pinnedCommitSeq ?? currentCommit()
       const mutation = await deps.mutate(
         boundScope,
-        parsed,
-        false,
+        { deleted: false, input: parsed },
         {
           actor: 'assistant',
           sessionId: normalizedSessionId,
@@ -271,8 +241,7 @@ export function createMemoryContextSnapshot(
       const preCapture = pinnedCommitSeq ?? currentCommit()
       const mutation = await deps.mutate(
         boundScope,
-        parsed,
-        true,
+        { deleted: true, input: parsed },
         {
           actor: 'assistant',
           sessionId: normalizedSessionId,
@@ -298,13 +267,7 @@ export function createMemoryContextSnapshot(
             (entry) => normalizePosixEvidencePath(entry.filePath) === normalizedTarget
           )
         )
-        .sort(
-          (left, right) =>
-            FILE_LOOKUP_CATEGORY_PRIORITY[left.category] -
-              FILE_LOOKUP_CATEGORY_PRIORITY[right.category] ||
-            right.updatedAt - left.updatedAt ||
-            left.key.localeCompare(right.key, 'en')
-        )
+        .sort(compareFileLookupPriority)
         .slice(0, MAX_FILE_PATH_MEMORIES)
       if (!matching.length) return []
       const verifications = await verifyMemoryEvidence(matching, activeCwd)

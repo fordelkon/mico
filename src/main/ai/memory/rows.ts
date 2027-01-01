@@ -1,14 +1,14 @@
-import type { MemoryRecord } from '@mico/coding-agent/knowledge'
-import { MemoryVerificationStateSchema } from '@mico/protocol/schemas'
-import * as z from 'zod'
+import type { MemoryEvidence, MemoryRecord } from '@mico/coding-agent/knowledge'
 import {
-  MemoryCategoryEnumSchema,
-  MemoryEnforcementEnumSchema,
-  type MemoryEvidence,
-  MemoryKnowledgeClassEnumSchema,
-  MemoryTaintLevelEnumSchema,
-  type MemoryVersionRecord
-} from './schema'
+  MemoryCategorySchema,
+  MemoryEnforcementSchema,
+  MemoryKnowledgeClassSchema,
+  MemorySourceKindSchema,
+  MemoryTaintLevelSchema,
+  MemoryVerificationStateSchema
+} from '@mico/protocol/schemas'
+import * as z from 'zod'
+import type { MemoryVersionRecord } from './schema'
 
 // Zod row schemas for type-safe SQLite hydration without type assertions.
 export const CountRowSchema = z.object({ total: z.number().int() })
@@ -42,20 +42,20 @@ export const JoinedRecordRowSchema = z.object({
   version_id: z.string(),
   revision: z.number().int(),
   commit_seq: z.number().int(),
-  category: MemoryCategoryEnumSchema,
-  knowledge_class: MemoryKnowledgeClassEnumSchema,
-  enforcement: MemoryEnforcementEnumSchema,
+  category: MemoryCategorySchema,
+  knowledge_class: MemoryKnowledgeClassSchema,
+  enforcement: MemoryEnforcementSchema,
   summary: z.string(),
   content: z.string(),
   content_sha256: z.string(),
   conditions_json: z.string().nullable(),
   exceptions_json: z.string().nullable(),
   verification_state: MemoryVerificationStateSchema.nullable(),
-  source_kind: z.enum(['user', 'assistant']).nullable(),
+  source_kind: MemorySourceKindSchema.nullable(),
   source_session_id: z.string().nullable(),
   source_event_seq: z.number().int().nullable(),
   source_quote: z.string().nullable(),
-  taint_level: MemoryTaintLevelEnumSchema,
+  taint_level: MemoryTaintLevelSchema,
   valid_from_at: z.number().int(),
   valid_to_at: z.number().int().nullable(),
   recorded_at: z.number().int(),

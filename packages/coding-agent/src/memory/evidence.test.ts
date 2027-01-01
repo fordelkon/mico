@@ -1,17 +1,23 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { extractSymbolSourceBlock } from '@mico/coding-agent/knowledge'
-import type { MemoryRecord } from '@mico/coding-agent/knowledge'
 import { afterEach, describe, expect, it } from 'vitest'
-
+import { extractSymbolSourceBlock } from '../workspace/outline'
 import {
+  applyDriftMetadataOnly,
   applyEvidenceVerification,
+  applyStaleAnnotation,
+  buildBannerMap,
   computeNormalizedTokenSha,
   computeTokenJaccard,
+  enrichEvidenceMetadata,
+  normalizeLookupFilePath,
+  normalizePosixEvidencePath,
+  resolveEvidenceFiles,
   verifyMemoryEvidence
 } from './evidence'
+import type { MemoryRecord } from './schema'
 
 function sha256(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
@@ -37,7 +43,7 @@ function makeProjectRecord(
   return record
 }
 
-describe('Evidence 6-state verification', () => {
+describe('Evidence 6-state verification and resolution', () => {
   const directories: string[] = []
 
   afterEach(async () => {
@@ -169,6 +175,11 @@ describe('Evidence 6-state verification', () => {
     expect(applied.summary).toContain(
       '(code moved: src/auth.ts#validateToken -> src/auth.ts#verifyBearerToken)'
     )
+    const metadataOnly = applyDriftMetadataOnly(record, map)
+    expect(metadataOnly.summary).toBe('Summary for token-moved.')
+    expect(metadataOnly.resolvedSymbol).toBe('verifyBearerToken')
+    const banners = buildBannerMap(map)
+    expect(applyStaleAnnotation(record, banners).summary).toBe(applied.summary)
   })
 
   it('user duplicates a renamed symbol when original name disappears, then driftState is unresolved', async () => {
@@ -279,5 +290,153 @@ describe('Evidence 6-state verification', () => {
     await rm(file)
     const missingFileMap = await verifyMemoryEvidence([symRecord], workspace)
     expect(missingFileMap.get('project/sym-edit')?.driftState).toBe('missing')
+  })
+
+  it('user resolves and enriches symbol evidence when LRU is warm, then enrichment avoids re-reading', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-evidence-lru-'))
+    directories.push(workspace)
+    await mkdir(join(workspace, 'src'), { recursive: true })
+    await mkdir(join(workspace, '.git'), { recursive: true })
+    await writeFile(join(workspace, '.git', 'HEAD'), 'ref: refs/heads/main\n', 'utf8')
+
+    const smallFile = join(workspace, 'src', 'cache.ts')
+    const smallSource = [
+      'export function computeTtl(seconds: number): number {',
+      '  return seconds * 1000',
+      '}',
+      '',
+      'export const DEFAULT_TTL = 30_000',
+      ''
+    ].join('\n')
+    await writeFile(smallFile, smallSource, 'utf8')
+
+    const wholeFile = join(workspace, 'src', 'plain.ts')
+    await writeFile(wholeFile, 'export const plain = true\n', 'utf8')
+
+    // >256 KiB source file exceeds EvidenceSnapshotLru per-file cap (tests stat-only LRU miss path).
+    const largeFile = join(workspace, 'src', 'large.ts')
+    const largePadding = `// ${'x'.repeat(120)}\n`.repeat(2_300)
+    const largeSource = `${largePadding}export function bigHelper(): number {\n  return 42\n}\n`
+    expect(Buffer.byteLength(largeSource, 'utf8')).toBeGreaterThan(256 * 1024)
+    await writeFile(largeFile, largeSource, 'utf8')
+
+    const signal = new AbortController().signal
+    const expectedSmallBlock = extractSymbolSourceBlock(smallSource, '.ts', 'computeTtl')
+    expect(expectedSmallBlock).not.toBeNull()
+    const expectedSmallNormSha = computeNormalizedTokenSha(expectedSmallBlock?.text ?? '', {
+      ext: '.ts',
+      symbolName: 'computeTtl'
+    })
+    const expectedLargeBlock = extractSymbolSourceBlock(largeSource, '.ts', 'bigHelper')
+    expect(expectedLargeBlock).not.toBeNull()
+    const expectedLargeNormSha = computeNormalizedTokenSha(expectedLargeBlock?.text ?? '', {
+      ext: '.ts',
+      symbolName: 'bigHelper'
+    })
+
+    // resolveEvidenceFiles computes normalizedTokenSha directly and warms the shared LRU for <=256 KiB files.
+    const resolved = await resolveEvidenceFiles(
+      workspace,
+      ['src/cache.ts#computeTtl', 'src/plain.ts', 'src/large.ts#bigHelper'],
+      signal,
+      true
+    )
+    expect(resolved).toEqual([
+      {
+        filePath: 'src/cache.ts',
+        sha256: sha256(smallSource),
+        symbol: 'computeTtl',
+        snippetSha256: sha256(expectedSmallBlock?.text ?? ''),
+        normalizedTokenSha: expectedSmallNormSha,
+        gitBranch: 'main'
+      },
+      {
+        filePath: 'src/plain.ts',
+        sha256: sha256('export const plain = true\n'),
+        gitBranch: 'main'
+      },
+      {
+        filePath: 'src/large.ts',
+        sha256: sha256(largeSource),
+        symbol: 'bigHelper',
+        snippetSha256: sha256(expectedLargeBlock?.text ?? ''),
+        normalizedTokenSha: expectedLargeNormSha,
+        gitBranch: 'main'
+      }
+    ])
+
+    // Remove read permission without altering mtimeMs or size so any readFile attempt would fail with EACCES.
+    await chmod(smallFile, 0o000)
+    await chmod(wholeFile, 0o000)
+    await chmod(largeFile, 0o000)
+    try {
+      const enriched = await enrichEvidenceMetadata(resolved, workspace)
+      // 1) Small symbol entry hits LRU: startLine/endLine populated with ZERO readFile!
+      expect(enriched[0]).toMatchObject({
+        evidence: resolved[0],
+        startLine: expectedSmallBlock?.startLine,
+        endLine: expectedSmallBlock?.endLine,
+        size: Buffer.byteLength(smallSource, 'utf8')
+      })
+      expect(enriched[0]?.mtimeMs).toBeTypeOf('number')
+
+      // 2) File-only entry uses stat-only resolution (ZERO readFile).
+      expect(enriched[1]).toMatchObject({
+        evidence: resolved[1],
+        size: Buffer.byteLength('export const plain = true\n', 'utf8')
+      })
+      expect(enriched[1]?.startLine).toBeUndefined()
+
+      // 3) >256 KiB symbol entry already carrying normalizedTokenSha misses LRU and returns stat-only metadata (ZERO readFile).
+      expect(enriched[2]).toMatchObject({
+        evidence: resolved[2],
+        size: Buffer.byteLength(largeSource, 'utf8')
+      })
+      expect(enriched[2]?.startLine).toBeUndefined()
+      expect(enriched[2]?.endLine).toBeUndefined()
+    } finally {
+      await chmod(smallFile, 0o644)
+      await chmod(wholeFile, 0o644)
+      await chmod(largeFile, 0o644)
+    }
+
+    // Raw caller omitting normalizedTokenSha still reads and computes normalizedTokenSha + line bounds.
+    const rawEnriched = await enrichEvidenceMetadata(
+      [{ filePath: 'src/cache.ts', sha256: sha256(smallSource), symbol: 'computeTtl' }],
+      workspace
+    )
+    expect(rawEnriched[0]).toMatchObject({
+      evidence: {
+        filePath: 'src/cache.ts',
+        symbol: 'computeTtl',
+        normalizedTokenSha: expectedSmallNormSha
+      },
+      startLine: expectedSmallBlock?.startLine,
+      endLine: expectedSmallBlock?.endLine
+    })
+  })
+
+  it('user normalizes lookup paths when workspace paths vary, then POSIX paths return or outside paths reject', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-evidence-paths-'))
+    const outside = await mkdtemp(join(tmpdir(), 'mico-evidence-paths-out-'))
+    directories.push(workspace, outside)
+    await mkdir(join(workspace, 'src', 'auth'), { recursive: true })
+    const file = join(workspace, 'src', 'auth', 'jwt.ts')
+    await writeFile(file, 'export const jwt = 1\n', 'utf8')
+    const outsideFile = join(outside, 'other.ts')
+    await writeFile(outsideFile, 'export const other = 1\n', 'utf8')
+
+    expect(normalizePosixEvidencePath('./src\\auth\\jwt.ts')).toBe('src/auth/jwt.ts')
+    expect(normalizePosixEvidencePath('../escape.ts')).toBeNull()
+    expect(normalizePosixEvidencePath('.')).toBeNull()
+    expect(normalizePosixEvidencePath('   ')).toBeNull()
+
+    expect(await normalizeLookupFilePath('./src\\auth\\jwt.ts', workspace)).toBe('src/auth/jwt.ts')
+    expect(await normalizeLookupFilePath(file, workspace)).toBe('src/auth/jwt.ts')
+    const canonicalFile = await realpath(file)
+    expect(await normalizeLookupFilePath(canonicalFile, workspace)).toBe('src/auth/jwt.ts')
+    expect(await normalizeLookupFilePath(outsideFile, workspace)).toBeNull()
+    expect(await normalizeLookupFilePath(file, undefined)).toBeNull()
+    expect(await normalizeLookupFilePath('../escape.ts', workspace)).toBeNull()
   })
 })

@@ -88,7 +88,6 @@ const internalPackageGuards = [
   leafGuard('coding-agent', 'governance/ports'),
   leafGuard('coding-agent', 'search'),
   leafGuard('coding-agent', 'security'),
-  leafGuard('coding-agent', 'memory'),
   leafGuard('coding-agent', 'workspace/outline'),
   leafGuard('eval', 'types'),
   {
@@ -136,6 +135,14 @@ const internalPackageGuards = [
     target: /^packages\/coding-agent\/src\/(?!skills(?:\/|$)|search(?:\/|$))/,
     reason: 'packages/coding-agent/src/skills must stay a low-level knowledge slice',
     remediation: 'Depend only on sibling skills/ modules, ../search, or @mico/protocol.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/memory\//,
+    target:
+      /^packages\/coding-agent\/src\/(?!memory(?:\/|$)|search(?:\/|$)|security(?:\/|$)|workspace\/outline(?:\/|$))/,
+    reason: 'packages/coding-agent/src/memory must stay a low-level knowledge slice',
+    remediation:
+      'Depend only on sibling memory/ modules, ../search, ../security, ../workspace/outline, or @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/workspace\//,

@@ -1,5 +1,11 @@
-import type { MemoryRecord } from '@mico/coding-agent/knowledge'
-import { type MemoryTaskPhase, resolveKnowledgeDefaults } from '../schema'
+import {
+  type MemoryKnowledgeClass,
+  type MemoryRecord,
+  type MemoryTaskPhase,
+  resolveKnowledgeDefaults
+} from '@mico/protocol'
+import { bm25Idf, HAN_BIGRAM_PATTERN } from '../../search/text-primitives'
+import { hasMemorySource } from '../projection'
 import {
   bm25TfNorm,
   buildFieldIndex,
@@ -14,14 +20,21 @@ import {
   extractDistinctiveTerms,
   extractHanRuns,
   extractWordFrequencies,
-  HAN_BIGRAM,
   normalizeMemoryText,
   type QueryWordSpec,
   queryWordSpec
-} from './prefilter'
+} from './text'
 
 const VERIFICATION_PHASE_BOOST = 1.35
 const MAX_BACKGROUND_STYLE_VARIANTS = 6
+
+const FILE_LOOKUP_CLASS_PRIORITY = {
+  constraint: 0,
+  procedural: 1,
+  belief: 2,
+  preference: 3,
+  episodic: 4
+} satisfies Record<MemoryKnowledgeClass, number>
 
 export interface SelectedRecallRecords {
   pinnedGuardrails?: MemoryRecord[]
@@ -40,10 +53,6 @@ interface RecallQueryAnalysis {
   hanQueryTerms: Set<string>
   conceptCount: number
   mentionedKeys: Set<string>
-}
-
-export function hasSource(record: MemoryRecord): boolean {
-  return Boolean(record.sourceQuote || record.provenance?.sourceSessionId)
 }
 
 function analyzeRecallQuery(query: string): RecallQueryAnalysis {
@@ -104,7 +113,7 @@ function distinctSummaries(records: MemoryRecord[], mentionedKeys: Set<string>):
       record.taintLevel,
       record.driftState,
       record.provenance?.sourceKind,
-      hasSource(record),
+      hasMemorySource(record),
       record.evidence
     ])
     if (seen.has(identity) && !mentionedKeys.has(record.key)) return false
@@ -152,7 +161,7 @@ function repeatedBackgroundStyles(
       record.projectId,
       record.category,
       record.provenance?.sourceKind,
-      hasSource(record),
+      hasMemorySource(record),
       record.taintLevel,
       record.verificationState,
       record.driftState,
@@ -177,6 +186,35 @@ function repeatedBackgroundStyles(
 
 function isPinnedGuardrailRecord(record: MemoryRecord): boolean {
   return record.enforcement === 'hard_guardrail' || record.pinned === true
+}
+
+/**
+ * Deterministic comparator for file-path evidence lookup (`forFilePath`).
+ * Ranks non-rejected pinned / `hard_guardrail` records first, then orders by
+ * resolved `knowledgeClass` (`constraint > procedural > belief > preference > episodic`),
+ * recency (`updatedAt` descending), and lexical `key` order.
+ */
+export function compareFileLookupPriority(left: MemoryRecord, right: MemoryRecord): number {
+  const leftPinned = Number(left.verificationState !== 'rejected' && isPinnedGuardrailRecord(left))
+  const rightPinned = Number(
+    right.verificationState !== 'rejected' && isPinnedGuardrailRecord(right)
+  )
+  if (leftPinned !== rightPinned) return rightPinned - leftPinned
+
+  const leftClass = resolveKnowledgeDefaults(
+    left.category,
+    left.knowledgeClass,
+    left.enforcement
+  ).knowledgeClass
+  const rightClass = resolveKnowledgeDefaults(
+    right.category,
+    right.knowledgeClass,
+    right.enforcement
+  ).knowledgeClass
+  const classDiff = FILE_LOOKUP_CLASS_PRIORITY[leftClass] - FILE_LOOKUP_CLASS_PRIORITY[rightClass]
+  if (classDiff !== 0) return classDiff
+
+  return right.updatedAt - left.updatedAt || left.key.localeCompare(right.key, 'en')
 }
 
 function isTopicAllowedInPhase(
@@ -262,11 +300,7 @@ export function selectRecallRecords(
       record.knowledgeClass,
       record.enforcement
     )
-    const isPreferenceSlot =
-      knowledgeClass === 'preference' ||
-      knowledgeClass === 'constraint' ||
-      record.category === 'user' ||
-      record.category === 'feedback'
+    const isPreferenceSlot = knowledgeClass === 'preference' || knowledgeClass === 'constraint'
 
     if (isPreferenceSlot) {
       // Verification favors constraints & default policies over soft style notes unless mentioned.
@@ -372,7 +406,7 @@ export function selectRecallRecords(
       let score = 0
       for (const [term, hit] of docMatchedTerms) {
         const df = documentFrequency.get(term) ?? 1
-        const idf = Math.log(1 + (topicCount - df + 0.5) / (df + 0.5))
+        const idf = bm25Idf(topicCount, df)
         const tfNorm = bm25TfNorm(hit.count, docLength, avgDocLength)
         const keyBoost = keyMatchedTerms.has(term) ? 1.5 : 1
         score += idf * tfNorm * hit.weight * keyBoost
@@ -413,7 +447,7 @@ export function selectRecallRecords(
     if (item.matchedCount !== 1 || hasMultiTermMatch) return false
     const singleTerm = item.matchedTerms.keys().next().value
     if (!singleTerm) return false
-    const isHan = HAN_BIGRAM.test(singleTerm)
+    const isHan = HAN_BIGRAM_PATTERN.test(singleTerm)
     const inKey = item.keyMatchedTerms.has(singleTerm)
     const substantive = isHan || singleTerm.length >= 4 || inKey
     if (!substantive) return false
