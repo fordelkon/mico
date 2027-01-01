@@ -20,16 +20,27 @@ import {
   DEFAULT_SUBAGENT_PROFILES,
   EXCLUDABLE_TOOL_NAMES,
   isActiveSubagentState,
+  MAX_MEMORY_CONTENT_BYTES,
   type McpCallInput,
   type McpCallResult,
   type McpErrorEnvelope,
   type McpSearchResults,
   type McpSearchTool,
   type McpToolAnnotations,
+  MEMORY_SOURCE_KINDS,
+  type MemoryEvidence,
+  type MemoryForgetInput,
+  type MemoryProvenance,
+  type MemoryRememberInput,
+  type MemoryRevisionDependency,
+  type MemorySearchInput,
+  type MemorySourceKind,
+  type MemoryToolRememberInput,
   type PermissionResponse,
   type PersistedSession,
   type ResearchInput,
   type ResearchResult,
+  resolveKnowledgeDefaults,
   SANDBOX_MODES,
   type SandboxContainmentStatus,
   type SandboxMode,
@@ -91,6 +102,15 @@ import {
   McpSearchResultsSchema,
   McpSearchToolSchema,
   McpToolAnnotationsSchema,
+  MemoryContentSchema,
+  MemoryEvidenceSchema,
+  MemoryForgetInputSchema,
+  MemoryProvenanceSchema,
+  MemoryRememberInputSchema,
+  MemorySearchInputSchema,
+  MemorySourceKindSchema,
+  MemoryToolRememberInputSchema,
+  MemoryVersionSchema,
   PermissionResponseSchema,
   PersistedSessionSchema,
   ResearchInputSchema,
@@ -717,6 +737,16 @@ describe('Shared protocol contracts', () => {
     expectTypeOf<z.infer<typeof McpCallResultSchema>>().toEqualTypeOf<McpCallResult>()
     expectTypeOf<z.infer<typeof McpSearchToolSchema>>().toEqualTypeOf<McpSearchTool>()
     expectTypeOf<z.infer<typeof McpSearchResultsSchema>>().toEqualTypeOf<McpSearchResults>()
+    expectTypeOf<z.infer<typeof MemorySourceKindSchema>>().toEqualTypeOf<MemorySourceKind>()
+    expectTypeOf<z.infer<typeof MemoryEvidenceSchema>>().toEqualTypeOf<MemoryEvidence>()
+    expectTypeOf<z.infer<typeof MemoryProvenanceSchema>>().toEqualTypeOf<MemoryProvenance>()
+    expectTypeOf<z.infer<typeof MemorySearchInputSchema>>().toEqualTypeOf<MemorySearchInput>()
+    expectTypeOf<z.infer<typeof MemoryRememberInputSchema>>().toEqualTypeOf<MemoryRememberInput>()
+    expectTypeOf<
+      z.infer<typeof MemoryToolRememberInputSchema>
+    >().toEqualTypeOf<MemoryToolRememberInput>()
+    expectTypeOf<z.infer<typeof MemoryForgetInputSchema>>().toEqualTypeOf<MemoryForgetInput>()
+    expectTypeOf<z.infer<typeof MemoryVersionSchema>>().toEqualTypeOf<MemoryRevisionDependency>()
     expectTypeOf<
       z.infer<typeof SessionExecutionModesSchema>
     >().toEqualTypeOf<SessionExecutionModes>()
@@ -945,5 +975,148 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
     expect(DEFAULT_AGENT_SETTINGS.permissions.protectSensitiveReads).toBe(true)
     expect(DEFAULT_AGENT_SETTINGS.permissions.blockDangerousCommands).toBe(true)
     expect(DEFAULT_AGENT_SETTINGS.excludeTools).toEqual([])
+  })
+})
+
+describe('memory protocol contracts and knowledge defaults', () => {
+  it('user stores memory content when ASCII or multibyte UTF-8 nears 4 KiB, then byte length is enforced without Node Buffer', () => {
+    expect(MemoryContentSchema.safeParse('a'.repeat(MAX_MEMORY_CONTENT_BYTES)).success).toBe(true)
+    expect(MemoryContentSchema.safeParse('a'.repeat(MAX_MEMORY_CONTENT_BYTES + 1)).success).toBe(
+      false
+    )
+
+    // 3-byte CJK characters: 1365 * 3 + 1 = 4096 bytes fits; 1366 * 3 = 4098 bytes exceeds 4 KiB.
+    const cjkExact = `${'中'.repeat(1365)}a`
+    expect(MemoryContentSchema.safeParse(cjkExact).success).toBe(true)
+    const cjkOverflow = MemoryContentSchema.safeParse('中'.repeat(1366))
+    expect(cjkOverflow.success).toBe(false)
+    expect(cjkOverflow.error?.issues[0]?.message).toBe(
+      'Memory content must not exceed 4 KiB of UTF-8 text.'
+    )
+
+    // 4-byte emoji surrogate pairs: 1024 * 4 = 4096 bytes fits; +1 byte exceeds 4 KiB.
+    const emojiExact = '😀'.repeat(1024)
+    expect(MemoryContentSchema.safeParse(emojiExact).success).toBe(true)
+    const emojiOverflow = MemoryContentSchema.safeParse(`${emojiExact}a`)
+    expect(emojiOverflow.success).toBe(false)
+    expect(emojiOverflow.error?.issues[0]?.message).toBe(
+      'Memory content must not exceed 4 KiB of UTF-8 text.'
+    )
+  })
+
+  it('user parses memory version references when extra metadata is present, then unknown fields are tolerated', () => {
+    expect(
+      MemoryVersionSchema.parse({
+        scope: 'project',
+        key: 'build.target',
+        revision: 0,
+        summary: 'Extra summary line',
+        updatedAt: 1_700_000_000
+      })
+    ).toEqual({
+      scope: 'project',
+      key: 'build.target',
+      revision: 0
+    })
+
+    expect(
+      MemoryVersionSchema.safeParse({
+        scope: 'project',
+        key: 'INVALID_KEY',
+        revision: 1
+      }).success
+    ).toBe(false)
+    expect(
+      MemoryVersionSchema.safeParse({
+        scope: 'project',
+        key: 'valid.key',
+        revision: -1
+      }).success
+    ).toBe(false)
+  })
+
+  it('user invokes RememberMemory when provenance or taintLevel is supplied, then authority fields are rejected', () => {
+    const baseInput = {
+      scope: 'project' as const,
+      key: 'test.rule',
+      category: 'feedback' as const,
+      summary: 'Prefer pnpm scripts',
+      content: 'Run pnpm test before committing.'
+    }
+
+    expect(MEMORY_SOURCE_KINDS).toEqual(['user', 'assistant'])
+    expect(
+      MemoryRememberInputSchema.parse({
+        ...baseInput,
+        provenance: { sourceKind: 'user', sourceSessionId: 'sess-1', sourceEventSeq: 3 },
+        taintLevel: 'untrusted_context',
+        sourceQuote: 'Run pnpm test before committing.'
+      })
+    ).toMatchObject({
+      provenance: { sourceKind: 'user' },
+      taintLevel: 'untrusted_context'
+    })
+
+    expect(MemoryToolRememberInputSchema.parse(baseInput)).toEqual(baseInput)
+    expect(
+      MemoryToolRememberInputSchema.safeParse({
+        ...baseInput,
+        provenance: { sourceKind: 'user' }
+      }).success
+    ).toBe(false)
+    expect(
+      MemoryToolRememberInputSchema.safeParse({
+        ...baseInput,
+        taintLevel: 'clean'
+      }).success
+    ).toBe(false)
+
+    const toolJsonSchema = JSON.stringify(
+      z.toJSONSchema(MemoryToolRememberInputSchema, { io: 'input' })
+    )
+    expect(toolJsonSchema).not.toContain('"provenance"')
+    expect(toolJsonSchema).not.toContain('"taintLevel"')
+    expect(toolJsonSchema).toContain(
+      'Optional exact excerpt of the current user message supporting this memory.'
+    )
+
+    expect(
+      MemoryForgetInputSchema.parse({
+        scope: 'user',
+        key: 'test.rule',
+        expectedRevision: 0
+      })
+    ).toEqual({
+      scope: 'user',
+      key: 'test.rule',
+      expectedRevision: 0
+    })
+  })
+
+  it('user resolves knowledge defaults when class or enforcement is omitted, then category mappings and overrides apply', () => {
+    expect(resolveKnowledgeDefaults('feedback')).toEqual({
+      knowledgeClass: 'constraint',
+      enforcement: 'default_policy'
+    })
+    expect(resolveKnowledgeDefaults('user')).toEqual({
+      knowledgeClass: 'preference',
+      enforcement: 'soft_style'
+    })
+    expect(resolveKnowledgeDefaults('project')).toEqual({
+      knowledgeClass: 'procedural',
+      enforcement: 'default_policy'
+    })
+    expect(resolveKnowledgeDefaults('reference')).toEqual({
+      knowledgeClass: 'belief',
+      enforcement: 'soft_style'
+    })
+    expect(resolveKnowledgeDefaults('feedback', 'episodic', 'hard_guardrail')).toEqual({
+      knowledgeClass: 'episodic',
+      enforcement: 'hard_guardrail'
+    })
+    expect(resolveKnowledgeDefaults('user', undefined, 'hard_guardrail')).toEqual({
+      knowledgeClass: 'preference',
+      enforcement: 'hard_guardrail'
+    })
   })
 })
