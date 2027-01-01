@@ -1,10 +1,6 @@
 import { type ChatProvider, type ThinkingSelection } from '@mico/ai-providers'
 import { defineExtension, type Extension } from '../types'
-import {
-  BashCommandInputSchema,
-  hasMaskedExitCode,
-  isVerificationSuiteCommand
-} from './verification-command'
+import { isVerificationInput } from '../../governance/shell'
 import { resolveSessionKey } from './session-key'
 
 export interface ReasoningSandwichOptions {
@@ -78,21 +74,9 @@ export function createReasoningSandwichExtension(
         if (!event.isError && (event.toolName === 'Edit' || event.toolName === 'Write')) {
           state.hasEdits = true
           state.verifiedClean = false
-        } else if (event.toolName === 'Bash') {
-          const parsed = BashCommandInputSchema.safeParse(event.input)
-          if (
-            parsed.success &&
-            isVerificationSuiteCommand(parsed.data.command) &&
-            !hasMaskedExitCode(parsed.data.command)
-          ) {
-            if (!event.isError) {
-              state.verifiedClean = true
-              state.consecutiveVerifyFailures = 0
-            } else {
-              state.verifiedClean = false
-              state.consecutiveVerifyFailures += 1
-            }
-          }
+        } else if (event.toolName === 'Bash' && isVerificationInput(event.input)) {
+          state.verifiedClean = !event.isError
+          state.consecutiveVerifyFailures = event.isError ? state.consecutiveVerifyFailures + 1 : 0
         }
       })
 

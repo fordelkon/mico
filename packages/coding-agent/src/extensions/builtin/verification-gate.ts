@@ -7,10 +7,7 @@ import { defineExtension, type Extension, type ToolResultHookEvent } from '../ty
 import {
   computeAntiCheatIssueSignature,
   formatAntiCheatContinuationPrompt,
-  scanAddedAntiCheatViolations,
-  scanModifiedFilesForAntiCheat,
-  type AntiCheatRule,
-  type AntiCheatViolation
+  scanModifiedFilesForAntiCheat
 } from '../../governance/verification/anti-cheat'
 import { findBrokenFileLineCitations } from '../../governance/verification/citation-check'
 import {
@@ -56,24 +53,14 @@ import {
   type WorkspaceSnapshotState
 } from '../../governance/verification/workspace-hash'
 import { resolveSessionKey } from './session-key'
-import { FilePathInputSchema, formatDisplayPath } from './tracked-path'
-import { BashCommandInputSchema, isReadOnlyVerificationCommand } from './verification-command'
+import { FilePathArgumentSchema, formatWorkspaceDisplayPath } from '../../workspace/fs/tracked-path'
+import { BashCommandInputSchema, isReadOnlyBashCommand } from '../../governance/shell'
 
 const MAX_PERSISTED_SESSIONS = 64
 
 const ApplyEditPlanFilesDetailsSchema = z.object({
   files: z.array(z.object({ filePath: z.string().min(1) }))
 })
-
-export {
-  findBrokenFileLineCitations,
-  scanAddedAntiCheatViolations,
-  type AntiCheatRule,
-  type AntiCheatViolation,
-  type BudgetUrgencyMode,
-  type ExpectedVerificationCheck,
-  type RuntimeVerdictReceipt
-}
 
 export interface VerificationGateOptions {
   readonly maxUnverifiedNudges?: number
@@ -249,7 +236,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
   const isKernelReadOnlyBashInput = (rawInput: JsonObject): boolean => {
     if (sandboxMode !== 'read-only') return false
     const parsed = BashCommandInputSchema.safeParse(rawInput)
-    return parsed.success && isReadOnlyVerificationCommand(parsed.data.command)
+    return parsed.success && isReadOnlyBashCommand(parsed.data.command)
   }
 
   async function reconcile(state: VerifyTurnState, cwd: string): Promise<boolean> {
@@ -474,7 +461,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           return { action: 'allow' }
         }
         if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
-        const parsed = FilePathInputSchema.safeParse(event.input)
+        const parsed = FilePathArgumentSchema.safeParse(event.input)
         if (!parsed.success) return { action: 'allow' }
         let resolvedTarget
         try {
@@ -484,7 +471,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         } catch {
           return { action: 'allow' }
         }
-        const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
+        const displayPath = formatWorkspaceDisplayPath(event.cwd, resolvedTarget.path)
         if (
           resolvedTarget.isHardLocked ||
           resolvedTarget.isSensitiveCredential ||
@@ -522,11 +509,11 @@ export function createVerificationGateExtension(options: VerificationGateOptions
             if (parsed.success) paths = parsed.data.files.map((entry) => entry.filePath)
             if (paths.length === 0 && state.workspaceSnapshot) await reconcile(state, event.cwd)
           } else {
-            const parsed = FilePathInputSchema.safeParse(event.input)
+            const parsed = FilePathArgumentSchema.safeParse(event.input)
             if (parsed.success) paths = [parsed.data.file_path]
           }
           for (const path of paths) {
-            const displayPath = formatDisplayPath(event.cwd, path)
+            const displayPath = formatWorkspaceDisplayPath(event.cwd, path)
             const fullPath = resolve(event.cwd, path)
             if (event.toolName === 'ApplyEditPlan' && !state.preEditBaselines.has(displayPath)) {
               const entry = state.workspaceSnapshot?.entries.get(displayPath)

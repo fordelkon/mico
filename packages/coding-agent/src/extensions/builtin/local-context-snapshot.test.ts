@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { createTestHarness } from '../../testing'
 import { buildHardenedGitEnv, runGit } from '../../workspace/snapshot'
 import { createExtensionRunner } from '../runner'
-import { createLocalContextSnapshotExtension } from './index'
+import { createLocalContextSnapshotExtension } from './local-context-snapshot'
 
 describe('local-context-snapshot', () => {
   it('user opens a repository when Git status is optional, then only an explicit unrestricted snapshot includes safe paths', async () => {

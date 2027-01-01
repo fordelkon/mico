@@ -1,10 +1,31 @@
+import type { JsonObject } from '@mico/ai-providers'
+import * as z from 'zod'
 import type { BashCommandAnalyzer } from '../../ports/tool-contract'
 import {
   analyzeGitCommandAccess,
+  analyzeShellCommand,
   classifyBashCommandIntent,
   extractBashNetworkDirection,
   isReadOnlyBashCommand
 } from './analyzed-command'
+
+export const BashCommandInputSchema = z.object({ command: z.string().min(1) })
+
+/** A successful tool call only verifies edits if its exit status is meaningful. */
+export function isVerificationInput(input: JsonObject): boolean {
+  const parsed = BashCommandInputSchema.safeParse(input)
+  if (!parsed.success) return false
+  const analysis = analyzeShellCommand(parsed.data.command)
+  return analysis.isVerificationSuite && !analysis.hasMaskedExitCode
+}
+
+export function hasMaskedExitCode(command: string): boolean {
+  return analyzeShellCommand(command).hasMaskedExitCode
+}
+
+export function isVerificationSuiteCommand(command: string): boolean {
+  return analyzeShellCommand(command).isVerificationSuite
+}
 
 const defaultShellAnalyzer: BashCommandAnalyzer = {
   classifyIntent: classifyBashCommandIntent,

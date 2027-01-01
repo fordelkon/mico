@@ -63,12 +63,9 @@ export {
 } from './governance/verification/receipt'
 export {
   createFrontierHarnessExtensions,
-  createSpecCriticExtension,
-  type FrontierHarnessExtensionOptions,
-  hasMaskedExitCode,
-  isVerificationInput,
-  isVerificationSuiteCommand
-} from './extensions/builtin'
+  type FrontierHarnessExtensionOptions
+} from './extensions/builtin/frontier'
+export { createSpecCriticExtension } from './extensions/builtin/spec-critic'
 export { createExtensionRunner, ExtensionRunner } from './extensions/runner'
 export {
   defineExtension,
@@ -91,7 +88,13 @@ export {
   type ToolApprovalRequest,
   type ToolPermissionOptions
 } from './governance/authorization'
-export { analyzeGitCommandAccess, classifyBashCommandIntent } from './governance/shell'
+export {
+  analyzeGitCommandAccess,
+  classifyBashCommandIntent,
+  hasMaskedExitCode,
+  isVerificationInput,
+  isVerificationSuiteCommand
+} from './governance/shell'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
 export type {
   ActiveBashSandbox,

@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest'
 
 import {
   hasMaskedExitCode,
-  isReadOnlyVerificationCommand,
+  isReadOnlyBashCommand,
   isVerificationInput,
   isVerificationSuiteCommand
-} from './verification-command'
+} from './index'
 
 describe('verification-command', () => {
   it('user passes exit-code-masking shell forms when verifying, then hasMaskedExitCode flags every masking pattern', () => {
@@ -48,11 +48,14 @@ describe('verification-command', () => {
       false
     )
     expect(isVerificationInput({ command: 'node --test test/a.test.mjs || true' })).toBe(false)
+    expect(isVerificationInput({})).toBe(false)
+    expect(isVerificationInput({ command: '' })).toBe(false)
+    expect(isVerificationInput({ command: ['pnpm', 'test'] })).toBe(false)
   })
 
-  it('user classifies read-only vs mutating commands when checking isReadOnlyVerificationCommand, then AST shell analysis decides accurately', () => {
-    expect(isReadOnlyVerificationCommand('ls -la')).toBe(true)
-    expect(isReadOnlyVerificationCommand('git status')).toBe(true)
-    expect(isReadOnlyVerificationCommand('rm -rf dist')).toBe(false)
+  it('user checks shell commands when verifying, then reads and mutations are distinguished', () => {
+    expect(isReadOnlyBashCommand('ls -la')).toBe(true)
+    expect(isReadOnlyBashCommand('git status')).toBe(true)
+    expect(isReadOnlyBashCommand('rm -rf dist')).toBe(false)
   })
 })

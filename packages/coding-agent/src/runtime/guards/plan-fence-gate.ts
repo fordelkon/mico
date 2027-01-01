@@ -2,9 +2,8 @@ import * as z from 'zod'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionPlanFence, MemoryContext } from '@mico/protocol'
 import type { SessionRuntimeState } from '../session/runtime'
-import { isReadOnlyBashCommand } from '../../governance/shell/analyzed-command'
+import { isReadOnlyBashCommand, isVerificationInput } from '../../governance/shell'
 import type { McpTool } from '../../ports/mcp'
-import { isVerificationInput } from '../../extensions/builtin/verification-command'
 import {
   optionalReference,
   type OptionalReferenceItem

@@ -15,13 +15,9 @@ import {
 import { generateWindowedDiff } from '../../tools/filesystem/edit-diff'
 import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import { defineExtension, type Extension } from '../types'
-import {
-  BashCommandInputSchema,
-  hasMaskedExitCode,
-  isVerificationSuiteCommand
-} from './verification-command'
+import { analyzeShellCommand, BashCommandInputSchema } from '../../governance/shell'
 import { resolveSessionKey } from './session-key'
-import { FilePathInputSchema, formatDisplayPath } from './tracked-path'
+import { FilePathArgumentSchema, formatWorkspaceDisplayPath } from '../../workspace/fs/tracked-path'
 import * as z from 'zod'
 
 const SpecCriticResponseSchema = z.object({
@@ -298,7 +294,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
         if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
         const state = stateBySession.get(resolveSessionKey(event.sessionId))
         if (!state) return { action: 'allow' }
-        const parsed = FilePathInputSchema.safeParse(event.input)
+        const parsed = FilePathArgumentSchema.safeParse(event.input)
         if (!parsed.success) return { action: 'allow' }
         let resolvedTarget
         try {
@@ -309,7 +305,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           // Reject out-of-workspace / traversal / escaping symlink targets before reading.
           return { action: 'allow' }
         }
-        const displayPath = formatDisplayPath(event.cwd, resolvedTarget.path)
+        const displayPath = formatWorkspaceDisplayPath(event.cwd, resolvedTarget.path)
         if (
           resolvedTarget.isHardLocked ||
           resolvedTarget.isSensitiveCredential ||
@@ -333,10 +329,10 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
         if (!state) return
         if (event.toolName === 'Edit' || event.toolName === 'Write') {
           if (event.isError) return
-          const parsed = FilePathInputSchema.safeParse(event.input)
+          const parsed = FilePathArgumentSchema.safeParse(event.input)
           if (parsed.success) {
             const fullPath = resolve(event.cwd, parsed.data.file_path)
-            const displayPath = formatDisplayPath(event.cwd, parsed.data.file_path)
+            const displayPath = formatWorkspaceDisplayPath(event.cwd, parsed.data.file_path)
             state.modifiedFiles.set(displayPath, fullPath)
           }
           state.dirtySinceLastVerify = true
@@ -344,9 +340,9 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
           state.verifiedTreeSha = null
         } else if (event.toolName === 'Bash') {
           const parsed = BashCommandInputSchema.safeParse(event.input)
-          if (!parsed.success || !isVerificationSuiteCommand(parsed.data.command)) {
-            return
-          }
+          if (!parsed.success) return
+          const analysis = analyzeShellCommand(parsed.data.command)
+          if (!analysis.isVerificationSuite) return
           if (event.isError) {
             // Deterministic-first invariant: a failed test run invalidates prior passing verdicts.
             state.dirtySinceLastVerify = true
@@ -354,7 +350,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
             state.verifiedTreeSha = null
             return
           }
-          if (!hasMaskedExitCode(parsed.data.command)) {
+          if (!analysis.hasMaskedExitCode) {
             state.dirtySinceLastVerify = false
             state.lastVerifyPassed = true
             state.lastVerifyCommand = parsed.data.command

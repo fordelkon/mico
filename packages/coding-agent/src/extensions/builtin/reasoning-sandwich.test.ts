@@ -1,7 +1,7 @@
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { createTestHarness } from '../../testing'
-import { createReasoningSandwichExtension } from './index'
+import { createReasoningSandwichExtension } from './reasoning-sandwich'
 
 describe('reasoning-sandwich', () => {
   it('user runs ReasoningSandwich when using a budget-mode provider or hitting test failures, then budget mode stays passive and failures escalate', async () => {

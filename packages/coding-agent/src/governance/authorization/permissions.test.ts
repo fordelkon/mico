@@ -24,8 +24,7 @@ import {
 import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../ports/approval-grants'
 import type { SandboxPosture } from '../sandbox/sandbox-posture'
 import { getShellAnalysisCacheStats, resetShellAnalysisCache } from '../shell/analyzed-command'
-import { analyzeShellCommand, defaultShellAnalyzer } from '../shell'
-import { isVerificationInput } from '../../extensions/builtin/verification-command'
+import { analyzeShellCommand, defaultShellAnalyzer, isVerificationInput } from '../shell'
 import {
   createSessionTaintSync,
   evaluateTaintBeforeToolCall,

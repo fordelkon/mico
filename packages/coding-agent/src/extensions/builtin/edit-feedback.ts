@@ -1,6 +1,6 @@
 import { defineExtension, type Extension } from '../types'
 import { resolveSessionKey } from './session-key'
-import { FilePathInputSchema, canonicalizeTrackedPath } from './tracked-path'
+import { FilePathArgumentSchema, canonicalizeTrackedPath } from '../../workspace/fs/tracked-path'
 import * as z from 'zod'
 
 const EditResultDetailsSchema = z.object({
@@ -51,7 +51,7 @@ export function createEditFeedbackAndBreakerExtension(
 
       api.onToolCall((event) => {
         if (event.toolName !== 'Edit') return { action: 'allow' }
-        const parsed = FilePathInputSchema.safeParse(event.input)
+        const parsed = FilePathArgumentSchema.safeParse(event.input)
         if (!parsed.success) return { action: 'allow' }
         const key = canonicalizeTrackedPath(event.cwd, parsed.data.file_path)
         const failures = getFailureMap(event.sessionId).get(key) ?? 0
@@ -65,7 +65,7 @@ export function createEditFeedbackAndBreakerExtension(
       })
 
       api.onToolResult((event) => {
-        const parsedInput = FilePathInputSchema.safeParse(event.input)
+        const parsedInput = FilePathArgumentSchema.safeParse(event.input)
         const pathKey = parsedInput.success
           ? canonicalizeTrackedPath(event.cwd, parsedInput.data.file_path)
           : null

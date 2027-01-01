@@ -12,8 +12,11 @@ import {
 } from '@mico/protocol'
 import * as z from 'zod'
 import type { TurnObservations } from '../../../context/observations/projection-state'
-import { isVerificationInput } from '../../../extensions/builtin/verification-command'
-import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../../governance/shell'
+import {
+  extractBashNetworkDirection,
+  isVerificationInput,
+  isZeroLocalReadBashCommand
+} from '../../../governance/shell'
 import type { McpTool } from '../../../ports/mcp'
 import type { ToolInterceptors } from '../../../ports/tool-contract'
 import { createCodeModeBinding } from '../../../tools/code-mode/binding'
