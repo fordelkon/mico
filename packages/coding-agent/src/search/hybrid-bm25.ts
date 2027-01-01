@@ -22,12 +22,11 @@ import {
   damerauLevenshteinAtMostOne,
   extractHanBigramSpans,
   FUZZY_MIN_TOKEN_LENGTH,
-  HAN_RUN_PATTERN,
   hasProximityCooccurrence,
   normalizeNfkc,
   PROXIMITY_BOOST_MULTIPLIER,
-  PROXIMITY_WINDOW_CHARS,
-  splitCamelAndCaseSegments
+  splitCamelAndCaseSegments,
+  type TokenSpan
 } from './text-primitives'
 
 const TECH_TWO_CHAR_ALLOWLIST = new Set([
@@ -95,7 +94,10 @@ const PROTECTED_STEM_TOKENS = new Set([
   'focus',
   'nexus',
   'canvas',
-  'alias',
+  'alias'
+])
+
+const SIMPLE_PLURALS = new Set([
   'bytes',
   'types',
   'files',
@@ -240,13 +242,6 @@ interface NegativeClauseSplit {
   readonly siblingHints: readonly string[]
 }
 
-interface IndexedTokenSpan {
-  readonly token: string
-  readonly raw: string
-  readonly start: number
-  readonly end: number
-}
-
 interface HybridBm25Document<T> {
   readonly item: T
   readonly id: string
@@ -307,48 +302,23 @@ function dedupTrailingDoubleConsonant(stem: string): string {
 }
 
 /** Deterministic English suffix stemmer tailored for software & operational terms. */
-function stemEnglishToken(raw: string): string {
-  const token = raw.toLowerCase()
+function stemEnglishToken(token: string): string {
   if (token.length < 4 || !ASCII_ALPHA_PATTERN.test(token)) return token
-  if (PROTECTED_STEM_TOKENS.has(token)) {
-    if (
-      token === 'bytes' ||
-      token === 'types' ||
-      token === 'files' ||
-      token === 'rules' ||
-      token === 'notes' ||
-      token === 'issues' ||
-      token === 'routes' ||
-      token === 'pages' ||
-      token === 'nodes' ||
-      token === 'lines' ||
-      token === 'codes'
-    ) {
-      return token.slice(0, -1)
-    }
-    return token
-  }
+  if (SIMPLE_PLURALS.has(token)) return token.slice(0, -1)
+  if (PROTECTED_STEM_TOKENS.has(token)) return token
 
   let stem = token
   if (stem.endsWith('ments') && stem.length >= 9) {
     stem = stem.slice(0, -5)
   } else if (stem.endsWith('ment') && stem.length >= 8) {
     stem = stem.slice(0, -4)
-  } else if (stem.endsWith('ations') && stem.length >= 8) {
-    stem = stem.slice(0, -4)
-  } else if (stem.endsWith('ation') && stem.length >= 7) {
-    stem = stem.slice(0, -3)
   } else if (stem.endsWith('tions') && stem.length >= 7) {
     stem = stem.slice(0, -4)
   } else if (stem.endsWith('tion') && stem.length >= 6) {
     stem = stem.slice(0, -3)
-  } else if (stem.endsWith('ies') && stem.length >= 5) {
+  } else if (/ie[sd]$/.test(stem) && stem.length >= 5) {
     stem = `${stem.slice(0, -3)}y`
-  } else if (stem.endsWith('ied') && stem.length >= 5) {
-    stem = `${stem.slice(0, -3)}y`
-  } else if (stem.endsWith('sses') && stem.length >= 6) {
-    stem = stem.slice(0, -2)
-  } else if (/(?:shes|ches|xes|zes)$/.test(stem) && stem.length >= 6) {
+  } else if (/(?:sses|shes|ches|xes|zes)$/.test(stem) && stem.length >= 6) {
     stem = stem.slice(0, -2)
   } else if (stem.endsWith('ing') && stem.length >= 6) {
     const base = stem.slice(0, -3)
@@ -380,21 +350,17 @@ function keepSegment(lower: string): boolean {
   return lower.length >= 3
 }
 
-function tokenizeWithSpans(text: string, isQuery: boolean): IndexedTokenSpan[] {
-  const normalized = normalizeNfkc(text)
-  const working = isQuery ? normalized.replace(CHINESE_QUERY_STOPWORD_PATTERN, ' ') : normalized
-  const spans: IndexedTokenSpan[] = []
+function tokenizeNormalized(text: string, isQuery = false): TokenSpan[] {
+  const working = isQuery ? text.replace(CHINESE_QUERY_STOPWORD_PATTERN, ' ') : text
+  const spans: TokenSpan[] = []
 
   for (const match of working.matchAll(WORD_OR_HAN_PATTERN)) {
     const raw = match[0]
     const start = match.index ?? 0
-    HAN_RUN_PATTERN.lastIndex = 0
-    if (HAN_RUN_PATTERN.test(raw)) {
-      HAN_RUN_PATTERN.lastIndex = 0
+    if (/\p{Script=Han}/u.test(raw)) {
       spans.push(...extractHanBigramSpans(raw, start))
       continue
     }
-    HAN_RUN_PATTERN.lastIndex = 0
     const segments = splitCamelAndCaseSegments(raw)
     let cursor = start
     for (const segment of segments) {
@@ -411,43 +377,28 @@ function tokenizeWithSpans(text: string, isQuery: boolean): IndexedTokenSpan[] {
   return spans
 }
 
-type QueryTermEntry = {
-  readonly stem: string
-  readonly raw: string
-}
-
-function tokenizeQueryEntries(query: string): QueryTermEntry[] {
-  const spans = tokenizeWithSpans(query, true)
-  const source = spans.length > 0 ? spans : tokenizeWithSpans(query, false)
+function tokenizeQueryEntries(normalized: string): TokenSpan[] {
+  const spans = tokenizeNormalized(normalized, true)
+  // Keep explicit searches for stopwords, and score each stem only once.
+  const source = spans.length > 0 ? spans : tokenizeNormalized(normalized)
   const seen = new Set<string>()
-  const entries: QueryTermEntry[] = []
+  const entries: TokenSpan[] = []
   for (const span of source) {
     if (seen.has(span.token)) continue
     seen.add(span.token)
-    entries.push({ stem: span.token, raw: span.raw })
+    entries.push(span)
   }
   return entries
 }
 
 /** Tokenize document text into normalized stems, technical 2-char tokens, and CJK bigrams. */
 function tokenizeDocument(text: string): string[] {
-  return tokenizeWithSpans(text, false).map((span) => span.token)
-}
-
-/** Asymmetric narrow query tokenizer: strips EN/ZH stopwords and question words. */
-function tokenizeQuery(query: string): string[] {
-  const narrow = tokenizeWithSpans(query, true).map((span) => span.token)
-  if (narrow.length > 0) return [...new Set(narrow)]
-  // Fallback when query consists solely of stopwords so explicit searches still run.
-  const fallback = tokenizeWithSpans(query, false).map((span) => span.token)
-  return [...new Set(fallback)]
+  return tokenizeNormalized(normalizeNfkc(text)).map((span) => span.token)
 }
 
 function extractSiblingHints(negativeText: string): string[] {
   const hints = new Set<string>()
-  SIBLING_HINT_PATTERN.lastIndex = 0
-  let match = SIBLING_HINT_PATTERN.exec(negativeText)
-  while (match !== null) {
+  for (const match of negativeText.matchAll(SIBLING_HINT_PATTERN)) {
     const candidate = (match[1] ?? match[2] ?? match[3] ?? '').toLowerCase().replace(/\.+$/, '')
     if (
       candidate.length >= 2 &&
@@ -456,7 +407,6 @@ function extractSiblingHints(negativeText: string): string[] {
     ) {
       hints.add(candidate)
     }
-    match = SIBLING_HINT_PATTERN.exec(negativeText)
   }
   return [...hints]
 }
@@ -516,23 +466,9 @@ type PreparedDoc<T> = {
   readonly posLen: number
   readonly negLen: number
   readonly positiveSpans: Map<string, readonly number[]>
-  readonly positiveVocab: Set<string>
   readonly positiveRawToStem: Map<string, string>
-  readonly negOnlyVocab: Set<string>
   readonly negOnlyRawToStem: Map<string, string>
   readonly siblingHints: readonly string[]
-}
-
-function countTokens(tokens: readonly string[]): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const token of tokens) {
-    counts.set(token, (counts.get(token) ?? 0) + 1)
-  }
-  return counts
-}
-
-function isReadonlyStringArray(value: string | readonly string[]): value is readonly string[] {
-  return Array.isArray(value)
 }
 
 function prepareDocument<T>(doc: HybridBm25Document<T>, index: number): PreparedDoc<T> {
@@ -540,12 +476,7 @@ function prepareDocument<T>(doc: HybridBm25Document<T>, index: number): Prepared
   const lowerName = normalizeNfkc(doc.name).toLowerCase().trim()
   const split = splitNegativeClauses(doc.description ?? '')
   const explicitPositive = [split.positive, doc.whenToUse ?? ''].filter(Boolean).join(' ').trim()
-  const explicitNotToUse =
-    doc.whenNotToUse === undefined
-      ? ''
-      : isReadonlyStringArray(doc.whenNotToUse)
-        ? doc.whenNotToUse.join(' ')
-        : doc.whenNotToUse
+  const explicitNotToUse = [doc.whenNotToUse].flat().join(' ')
   const explicitExcludes = doc.excludes?.join(' ') ?? ''
   const combinedNegative = [split.negative, explicitNotToUse, explicitExcludes]
     .filter(Boolean)
@@ -559,47 +490,36 @@ function prepareDocument<T>(doc: HybridBm25Document<T>, index: number): Prepared
     ])
   ]
 
-  const nameSpans = tokenizeWithSpans(doc.name, false)
-  const identifierText = (doc.identifiers ?? []).filter(Boolean).join(' ')
-  const idSpans = tokenizeWithSpans(identifierText, false)
-  const posSpans = tokenizeWithSpans(explicitPositive, false)
-
-  const nameTokens = nameSpans.map((span) => span.token)
-  const idTokens = idSpans.map((span) => span.token)
-  const posTokens = posSpans.map((span) => span.token)
-
-  const nameCounts = countTokens(nameTokens)
-  const idCounts = countTokens(idTokens)
-  const posCounts = countTokens(posTokens)
-
-  const positiveVocab = new Set<string>([
-    ...nameCounts.keys(),
-    ...idCounts.keys(),
-    ...posCounts.keys()
-  ])
+  const positiveSpans = new Map<string, number[]>()
   const positiveRawToStem = new Map<string, string>()
-  for (const span of [...nameSpans, ...idSpans, ...posSpans]) {
-    if (!positiveRawToStem.has(span.raw)) positiveRawToStem.set(span.raw, span.token)
+  // Measure proximity as if nonempty fields were joined by one space after NFKC.
+  let fieldOffset = 0
+  function indexField(text: string) {
+    const normalized = normalizeNfkc(text)
+    const spans = tokenizeNormalized(normalized)
+    const counts = new Map<string, number>()
+    for (const { token, raw, start } of spans) {
+      counts.set(token, (counts.get(token) ?? 0) + 1)
+      positiveRawToStem.set(raw, token)
+      const positions = positiveSpans.get(token)
+      if (positions) positions.push(fieldOffset + start)
+      else positiveSpans.set(token, [fieldOffset + start])
+    }
+    if (text) fieldOffset += normalized.length + 1
+    return { counts, length: Math.max(1, spans.length) }
   }
+  const name = indexField(doc.name)
+  const identifiers = indexField((doc.identifiers ?? []).filter(Boolean).join(' '))
+  const description = indexField(explicitPositive)
 
   // Build negative-ONLY counts: tokens that also appear in positive fields do NOT trigger penalty.
-  const negSpans = tokenizeWithSpans(combinedNegative, false)
+  const negSpans = tokenizeNormalized(normalizeNfkc(combinedNegative))
   const negOnlyCounts = new Map<string, number>()
   const negOnlyRawToStem = new Map<string, string>()
   for (const span of negSpans) {
-    if (positiveVocab.has(span.token)) continue
+    if (positiveSpans.has(span.token)) continue
     negOnlyCounts.set(span.token, (negOnlyCounts.get(span.token) ?? 0) + 1)
-    if (!negOnlyRawToStem.has(span.raw)) negOnlyRawToStem.set(span.raw, span.token)
-  }
-
-  // Record token positions in combined positive text for 40-char proximity check.
-  const combinedPosText = [doc.name, identifierText, explicitPositive].filter(Boolean).join(' ')
-  const combinedSpans = tokenizeWithSpans(combinedPosText, false)
-  const positiveSpans = new Map<string, number[]>()
-  for (const span of combinedSpans) {
-    const existing = positiveSpans.get(span.token)
-    if (existing) existing.push(span.start)
-    else positiveSpans.set(span.token, [span.start])
+    negOnlyRawToStem.set(span.raw, span.token)
   }
 
   return {
@@ -607,18 +527,16 @@ function prepareDocument<T>(doc: HybridBm25Document<T>, index: number): Prepared
     index,
     lowerId,
     lowerName,
-    nameCounts,
-    idCounts,
-    posCounts,
+    nameCounts: name.counts,
+    idCounts: identifiers.counts,
+    posCounts: description.counts,
     negOnlyCounts,
-    nameLen: Math.max(1, nameTokens.length),
-    idLen: Math.max(1, idTokens.length),
-    posLen: Math.max(1, posTokens.length),
+    nameLen: name.length,
+    idLen: identifiers.length,
+    posLen: description.length,
     negLen: Math.max(1, negSpans.length),
     positiveSpans,
-    positiveVocab,
     positiveRawToStem,
-    negOnlyVocab: new Set(negOnlyCounts.keys()),
     negOnlyRawToStem,
     siblingHints
   }
@@ -636,7 +554,7 @@ function hasMatchedTokenProximity(
     const positions = spansByToken.get(token)
     if (positions && positions.length > 0) positionLists.push(positions)
   }
-  return hasProximityCooccurrence(positionLists, PROXIMITY_WINDOW_CHARS)
+  return hasProximityCooccurrence(positionLists)
 }
 
 function isFuzzyCandidate(term: string): boolean {
@@ -644,38 +562,26 @@ function isFuzzyCandidate(term: string): boolean {
 }
 
 function resolveMatchingTerm(
-  queryTerm: QueryTermEntry,
-  vocab: Set<string>,
-  rawToStem: Map<string, string>,
-  fuzzyCache: Map<string, string | null>
+  { token, raw }: TokenSpan,
+  vocab: ReadonlyMap<string, unknown>,
+  rawToStem: ReadonlyMap<string, string>
 ): { matchedToken: string; weight: number } | undefined {
-  if (vocab.has(queryTerm.stem)) return { matchedToken: queryTerm.stem, weight: 1 }
-  if (!isFuzzyCandidate(queryTerm.stem) && !isFuzzyCandidate(queryTerm.raw)) return undefined
-  let cached = fuzzyCache.get(queryTerm.stem)
-  if (cached === undefined) {
-    cached = null
-    if (isFuzzyCandidate(queryTerm.stem)) {
-      for (const candidate of vocab) {
-        if (!isFuzzyCandidate(candidate)) continue
-        if (damerauLevenshteinAtMostOne(queryTerm.stem, candidate)) {
-          cached = candidate
-          break
-        }
+  if (vocab.has(token)) return { matchedToken: token, weight: 1 }
+  if (isFuzzyCandidate(token)) {
+    for (const candidate of vocab.keys()) {
+      if (isFuzzyCandidate(candidate) && damerauLevenshteinAtMostOne(token, candidate)) {
+        return { matchedToken: candidate, weight: FUZZY_MATCH_WEIGHT }
       }
     }
-    if (cached === null && isFuzzyCandidate(queryTerm.raw)) {
-      for (const [rawCandidate, stemCandidate] of rawToStem.entries()) {
-        if (!isFuzzyCandidate(rawCandidate)) continue
-        if (damerauLevenshteinAtMostOne(queryTerm.raw, rawCandidate)) {
-          cached = stemCandidate
-          break
-        }
-      }
-    }
-    fuzzyCache.set(queryTerm.stem, cached)
   }
-  if (cached === null) return undefined
-  return { matchedToken: cached, weight: FUZZY_MATCH_WEIGHT }
+  if (isFuzzyCandidate(raw)) {
+    for (const [candidate, stem] of rawToStem) {
+      if (isFuzzyCandidate(candidate) && damerauLevenshteinAtMostOne(raw, candidate)) {
+        return { matchedToken: stem, weight: FUZZY_MATCH_WEIGHT }
+      }
+    }
+  }
+  return undefined
 }
 
 /**
@@ -690,7 +596,7 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
       docs,
       search(query: string): HybridBm25Result<T> {
         const trimmed = normalizeNfkc(query).trim()
-        const terms = trimmed ? tokenizeQuery(trimmed) : []
+        const terms = tokenizeQueryEntries(trimmed).map((entry) => entry.token)
         return {
           ranked: [],
           abstained: trimmed.length > 0,
@@ -770,7 +676,7 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
       const dollarMentionMatch = /\$([a-z0-9][a-z0-9._-]{0,63})/i.exec(lowerQuery)
       const mentionedName = dollarMentionMatch?.[1]
       const queryEntries = tokenizeQueryEntries(trimmed)
-      const queryTerms = queryEntries.map((entry) => entry.stem)
+      const queryTerms = queryEntries.map((entry) => entry.token)
 
       const matchedCorpusTerms = new Set<string>()
       const disambiguationHintSet = new Set<string>()
@@ -784,8 +690,6 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
       const candidates: ScoredCandidate[] = []
 
       for (const p of prepared) {
-        const fuzzyPosCache = new Map<string, string | null>()
-        const fuzzyNegCache = new Map<string, string | null>()
         const exactMatch =
           p.lowerName === lowerQuery ||
           p.lowerId === lowerQuery ||
@@ -804,13 +708,8 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
         let matchedNegativeTerm = false
 
         for (const qEntry of queryEntries) {
-          const qTerm = qEntry.stem
-          const posHit = resolveMatchingTerm(
-            qEntry,
-            p.positiveVocab,
-            p.positiveRawToStem,
-            fuzzyPosCache
-          )
+          const qTerm = qEntry.token
+          const posHit = resolveMatchingTerm(qEntry, p.positiveSpans, p.positiveRawToStem)
           if (posHit) {
             matchedCorpusTerms.add(qTerm)
             matchedQueryTerms.push(qTerm)
@@ -859,12 +758,7 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
             continue
           }
 
-          const negHit = resolveMatchingTerm(
-            qEntry,
-            p.negOnlyVocab,
-            p.negOnlyRawToStem,
-            fuzzyNegCache
-          )
+          const negHit = resolveMatchingTerm(qEntry, p.negOnlyCounts, p.negOnlyRawToStem)
           if (negHit) {
             matchedNegativeTerm = true
             const negTf = p.negOnlyCounts.get(negHit.matchedToken) ?? 0
@@ -971,24 +865,5 @@ function searchHybridBm25<T>(
   return createHybridBm25Index(docs).search(query, options)
 }
 
-export type {
-  HybridBm25Document,
-  HybridBm25Hit,
-  HybridBm25Options,
-  HybridBm25Result,
-  NegativeClauseSplit,
-  PreparedBm25Index
-}
-export {
-  createHybridBm25Index,
-  DEFAULT_NEGATIVE_PENALTY_LAMBDA,
-  damerauLevenshteinAtMostOne,
-  PROXIMITY_BOOST_MULTIPLIER,
-  PROXIMITY_WINDOW_CHARS,
-  searchHybridBm25,
-  splitNegativeClauses,
-  stemEnglishToken,
-  TECH_TWO_CHAR_ALLOWLIST,
-  tokenizeDocument,
-  tokenizeQuery
-}
+export type { HybridBm25Document, PreparedBm25Index }
+export { createHybridBm25Index, searchHybridBm25, splitNegativeClauses, tokenizeDocument }

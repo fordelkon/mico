@@ -11,10 +11,9 @@ const FUZZY_MIN_TOKEN_LENGTH = 5
 
 const ASCII_ALPHA_PATTERN = /^[a-z]+$/
 const ASCII_ALNUM_PATTERN = /^[a-z0-9]+$/
-const HAN_RUN_PATTERN = /\p{Script=Han}+/gu
 const HAN_BIGRAM_PATTERN = /^\p{Script=Han}{2}$/u
 
-interface HanBigramSpan {
+interface TokenSpan {
   readonly token: string
   readonly raw: string
   readonly start: number
@@ -53,17 +52,16 @@ function splitCamelAndCaseSegments(rawIdentifier: string): string[] {
 }
 
 function extractHanRuns(text: string): string[] {
-  HAN_RUN_PATTERN.lastIndex = 0
-  return [...text.matchAll(HAN_RUN_PATTERN)].map((match) => match[0])
+  return text.match(/\p{Script=Han}+/gu) ?? []
 }
 
-function extractHanBigramSpans(run: string, baseStart: number): HanBigramSpan[] {
+function extractHanBigramSpans(run: string, baseStart: number): TokenSpan[] {
   const chars = Array.from(run)
   if (chars.length === 0) return []
   if (chars.length === 1) {
     return [{ token: chars[0], raw: chars[0], start: baseStart, end: baseStart + chars[0].length }]
   }
-  const spans: HanBigramSpan[] = []
+  const spans: TokenSpan[] = []
   let offset = baseStart
   for (let i = 0; i < chars.length - 1; i++) {
     const a = chars[i]
@@ -188,7 +186,7 @@ function hasProximityCooccurrence(
   return false
 }
 
-export type { HanBigramSpan }
+export type { TokenSpan }
 export {
   ASCII_ALNUM_PATTERN,
   ASCII_ALPHA_PATTERN,
@@ -202,7 +200,6 @@ export {
   extractHanRuns,
   FUZZY_MIN_TOKEN_LENGTH,
   HAN_BIGRAM_PATTERN,
-  HAN_RUN_PATTERN,
   hasProximityCooccurrence,
   normalizeNfkc,
   PROXIMITY_BOOST_MULTIPLIER,

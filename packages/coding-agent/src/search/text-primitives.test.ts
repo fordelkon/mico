@@ -13,7 +13,6 @@ import {
   extractHanRuns,
   FUZZY_MIN_TOKEN_LENGTH,
   HAN_BIGRAM_PATTERN,
-  HAN_RUN_PATTERN,
   hasProximityCooccurrence,
   normalizeNfkc,
   PROXIMITY_BOOST_MULTIPLIER,
@@ -54,9 +53,8 @@ describe('search text primitives', () => {
   })
 
   it('user extracts Han runs and bigrams when tokenizing CJK text, then spans track exact UTF-16 offsets', () => {
-    // Verify extractHanRuns resets regex state even if HAN_RUN_PATTERN.lastIndex was modified externally.
-    HAN_RUN_PATTERN.lastIndex = 5
     expect(extractHanRuns('check 数据库迁移 and 索引优化!')).toEqual(['数据库迁移', '索引优化'])
+    expect(extractHanRuns('数据')).toEqual(['数据'])
     expect(extractHanRuns('ascii only 123')).toEqual([])
 
     expect(HAN_BIGRAM_PATTERN.test('数据')).toBe(true)

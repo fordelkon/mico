@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  damerauLevenshteinAtMostOne,
+  createHybridBm25Index,
   searchHybridBm25,
   splitNegativeClauses,
-  stemEnglishToken,
-  TECH_TWO_CHAR_ALLOWLIST,
-  tokenizeDocument,
-  tokenizeQuery
+  tokenizeDocument
 } from './hybrid-bm25'
 
 describe('hybrid-bm25 search engine', () => {
@@ -34,8 +31,7 @@ describe('hybrid-bm25 search engine', () => {
       'rs',
       'io'
     ]) {
-      expect(TECH_TWO_CHAR_ALLOWLIST.has(token)).toBe(true)
-      expect(tokenizeQuery(token)).toContain(token)
+      expect(searchHybridBm25([], token).unmatchedTerms).toEqual([token])
     }
 
     const docs = [
@@ -91,19 +87,14 @@ describe('hybrid-bm25 search engine', () => {
     const result = searchHybridBm25(docs, '请问如何帮我检查数据库迁移是否安全吗')
     expect(result.abstained).toBe(false)
     expect(result.ranked[0]?.id).toBe('db-migrate')
-    expect(tokenizeQuery('请问如何检查数据库迁移')).not.toContain('请问')
-    expect(tokenizeQuery('请问如何检查数据库迁移')).toContain('数据')
+    expect(result.ranked[0]?.matchedTerms).not.toContain('请问')
+    expect(result.ranked[0]?.matchedTerms).toContain('数据')
   })
 
   it('user types a 1-edit typo on longer tokens when searching, then Damerau-Levenshtein matches the target', () => {
-    expect(damerauLevenshteinAtMostOne('migration', 'migartion')).toBe(true)
-    expect(damerauLevenshteinAtMostOne('database', 'databse')).toBe(true)
-    expect(damerauLevenshteinAtMostOne('invoice', 'invoicex')).toBe(true)
-    expect(damerauLevenshteinAtMostOne('invoice', 'xyz')).toBe(false)
-
-    expect(stemEnglishToken('migrations')).toBe(stemEnglishToken('migrate'))
-    expect(stemEnglishToken('deployments')).toBe(stemEnglishToken('deploying'))
-    expect(stemEnglishToken('caching')).toBe(stemEnglishToken('cached'))
+    expect(tokenizeDocument('migrations deployments caching')).toEqual(
+      tokenizeDocument('migrate deploying cached')
+    )
     expect(tokenizeDocument('getInvoiceStatus')).toEqual(['get', 'invoic', 'status'])
 
     const docs = [
@@ -124,6 +115,25 @@ describe('hybrid-bm25 search engine', () => {
     const result = searchHybridBm25(docs, 'invocie')
     expect(result.abstained).toBe(false)
     expect(result.ranked[0]?.id).toBe('billing')
+  })
+
+  it('user searches across fields when normalization changes length, then proximity counts one space per nonempty field', () => {
+    const index = createHybridBm25Index([
+      { item: 1, id: 'near', name: 'schema', description: `${'ﬀ'.repeat(16)} rollback` },
+      {
+        item: 2,
+        id: 'far',
+        name: 'schema',
+        identifiers: ['ﬀ'.repeat(16) + 'x'],
+        description: 'rollback'
+      }
+    ])
+    const result = index.search('schema rollback')
+    expect(result.ranked.map(({ id, proximityBoosted }) => [id, proximityBoosted])).toEqual([
+      ['near', true],
+      ['far', false]
+    ])
+    expect(index.search('schema schema rollback')).toEqual(result)
   })
 
   it('user searches terms appearing close together when ranking, then 40-char proximity boosts the tighter match', () => {
