@@ -1,3 +1,5 @@
+import { diffLineSlice } from '@mico/protocol'
+
 type EditRange = { oldText: string; newText: string }
 
 type EditDiffCodeLine = {
@@ -60,87 +62,6 @@ function writeCachedPreview(key: string, preview: EditPreview): void {
 function textLines(text: string): string[] {
   if (!text) return []
   return text.replaceAll('\r\n', '\n').split('\n')
-}
-
-function backtrackMyers(
-  before: readonly string[],
-  after: readonly string[],
-  trace: readonly Int32Array[],
-  offset: number,
-  finalDistance: number
-): EditDiffCodeLine[] {
-  const reversed: EditDiffCodeLine[] = []
-  let x = before.length
-  let y = after.length
-
-  for (let d = finalDistance; d > 0; d -= 1) {
-    const prevV = trace[d]
-    const k = x - y
-    const prevK =
-      k === -d || (k !== d && prevV[offset + k - 1] < prevV[offset + k + 1]) ? k + 1 : k - 1
-    const prevX = prevV[offset + prevK]
-    const prevY = prevX - prevK
-
-    while (x > prevX && y > prevY) {
-      reversed.push({ kind: 'context', text: before[x - 1] })
-      x -= 1
-      y -= 1
-    }
-
-    if (x === prevX) {
-      reversed.push({ kind: 'added', text: after[y - 1] })
-      y -= 1
-    } else {
-      reversed.push({ kind: 'removed', text: before[x - 1] })
-      x -= 1
-    }
-  }
-
-  while (x > 0 && y > 0) {
-    reversed.push({ kind: 'context', text: before[x - 1] })
-    x -= 1
-    y -= 1
-  }
-
-  reversed.reverse()
-  return reversed
-}
-
-function diffLinesMyers(
-  before: readonly string[],
-  after: readonly string[]
-): EditDiffCodeLine[] | null {
-  const n = before.length
-  const m = after.length
-  if (n === 0 && m === 0) return []
-
-  const maxD = Math.min(n + m, MAX_MYERS_EDIT_DISTANCE)
-  const offset = maxD
-  const v = new Int32Array(2 * maxD + 1)
-  const trace: Int32Array[] = []
-
-  for (let d = 0; d <= maxD; d += 1) {
-    trace.push(v.slice())
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
-          ? v[offset + k + 1]
-          : v[offset + k - 1] + 1
-      let y = x - k
-
-      while (x < n && y < m && before[x] === after[y]) {
-        x += 1
-        y += 1
-      }
-
-      v[offset + k] = x
-      if (x >= n && y >= m) {
-        return backtrackMyers(before, after, trace, offset, d)
-      }
-    }
-  }
-
-  return null
 }
 
 /** Order removals before additions within each contiguous changed block for unified readability. */
@@ -259,9 +180,19 @@ function editPreview(range: EditRange): EditPreview {
   } else if (midAfter.length === 0) {
     middleRaw = midBefore.map((text) => ({ kind: 'removed', text }))
   } else {
-    const myers = diffLinesMyers(midBefore, midAfter)
+    const myers = diffLineSlice(midBefore, midAfter, 0, 0, {
+      maxDistance: MAX_MYERS_EDIT_DISTANCE,
+      onDistanceExceeded: 'null'
+    })
     middleRaw = myers
-      ? normalizeChangeRuns(myers)
+      ? normalizeChangeRuns(
+          myers.map(
+            (op): EditDiffCodeLine => ({
+              kind: op.kind === 'equal' ? 'context' : op.kind === 'add' ? 'added' : 'removed',
+              text: op.line
+            })
+          )
+        )
       : [
           ...midBefore.map((text): EditDiffCodeLine => ({ kind: 'removed', text })),
           ...midAfter.map((text): EditDiffCodeLine => ({ kind: 'added', text }))
