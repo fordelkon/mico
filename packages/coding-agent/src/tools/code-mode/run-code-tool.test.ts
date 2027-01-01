@@ -8,18 +8,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
-import { createBashTool } from '../bash-tool'
-import { registerTool } from '../contract'
+import { createBashTool } from '../shell/bash-tool'
+import { registerTool } from '../core/contract'
 import { createReadTool } from '../filesystem/read-tool'
 import { createWriteTool } from '../filesystem/write-tool'
 import type { CodeModeStoreMutation, CodeModeStorePort } from '@mico/code-mode'
 import { TurnObservations } from '../../context/observations/projection-state'
 import { defaultShellAnalyzer } from '../../governance/shell'
-import { ToolRegistry } from '../registry'
+import { ToolRegistry } from '../core/registry'
 import type { McpTool } from '../../ports/mcp'
 import { createMcpTools } from '../mcp/mcp-tools'
 import { createRunCodeTool } from './run-code-tool'
-import { createEditPlanTools } from '../edit-plan/edit-plan-tools'
+import { createEditPlanTools } from '../filesystem/edit-plan/edit-plan-tools'
 import { createCodeModeBinding } from './binding'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
@@ -632,6 +632,7 @@ describe('RunCode unified Code Mode tool', () => {
     expect(approvalReasons).toHaveLength(2)
     expect(approvalReasons[0]).not.toMatch(/IFC sink guard/i)
     expect(approvalReasons[1]).toMatch(/IFC sink guard/i)
+    expect(approvalReasons[1]).toContain(approvalReasons[0])
     expect(exec.structuredContent).toMatchObject({
       value: {
         local: 'private project note',
@@ -822,7 +823,7 @@ describe('RunCode unified Code Mode tool', () => {
           code: `
             const storeByQuery = await searchTools('store');
             const storeByNs = await searchTools('', { namespace: 'store' });
-            const storeObjFirst = await searchTools({ namespace: 'store', page: true });
+            const storePage = await searchTools({ namespace: 'store', page: true, offset: 1, limit: 1 });
             const agentHits = await searchTools({ namespace: 'agents' });
             const descStoreNs = await describe('store');
             const descStoreSet = await describe('store.set');
@@ -831,14 +832,17 @@ describe('RunCode unified Code Mode tool', () => {
             const descMcpNs = await describe('mcp.tracker');
             const descBatch = await describe(['tools.planEdits', 'tools.applyEditPlan', 'store']);
             const apiStore = await api('store');
-            const apiPair = await api('plan_edits', 'applyEditPlan');
+            const apiPair = await api(['plan_edits', 'applyEditPlan'], 'tools.planEdits');
             const apiMcp = await api('mcp.tracker');
             const apiQuery = await api({ query: 'ticket', namespace: 'mcp', limit: 2 });
             return {
               storeByQueryPaths: storeByQuery.map((h) => h.path),
               storeByNsCount: storeByNs.length,
               storeSetSig: storeByNs.find((h) => h.path === 'store.set')?.signature,
-              storeObjTotal: storeObjFirst.total,
+              storePageTotal: storePage.total,
+              storePageNext: storePage.nextOffset,
+              storePagePaths: storePage.results.map((hit) => hit.path),
+              secondStorePath: storeByNs[1].path,
               agentPaths: agentHits.map((h) => h.path),
               descStoreKind: descStoreNs?.kind,
               descStoreDts: descStoreNs?.dts,
@@ -865,7 +869,9 @@ describe('RunCode unified Code Mode tool', () => {
     )
     expect(parsed.storeByNsCount).toBe(4)
     expect(parsed.storeSetSig).toBe('store.set(key: string, value: JsonValue): Promise<void>')
-    expect(parsed.storeObjTotal).toBe(4)
+    expect(parsed.storePageTotal).toBe(4)
+    expect(parsed.storePageNext).toBe(2)
+    expect(parsed.storePagePaths).toEqual([parsed.secondStorePath])
     expect(parsed.agentPaths).toContain('agents.list')
     expect(parsed.descStoreKind).toBe('namespace')
     expect(parsed.descStoreDts).toContain('declare namespace store {')
@@ -878,7 +884,7 @@ describe('RunCode unified Code Mode tool', () => {
     expect(parsed.descBatchPaths).toEqual(['tools.planEdits', 'tools.applyEditPlan', 'store'])
     expect(parsed.apiStore).toContain('declare namespace store {')
     expect(parsed.apiStore).not.toContain('declare namespace tools {')
-    expect(parsed.apiPair).toContain('function planEdits(')
+    expect(parsed.apiPair.match(/function planEdits\(/g)).toHaveLength(1)
     expect(parsed.apiPair).toContain('function applyEditPlan(')
     expect(parsed.apiPair).not.toContain('function read(')
     expect(parsed.apiMcp).toContain('namespace tracker {')

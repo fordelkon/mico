@@ -66,12 +66,12 @@ import type {
 } from '../../ports/subagent-run-store'
 import type { ToolOperation } from '../../ports/tool-contract'
 import { redactSecrets } from '../../security/secret-redactor'
-import { type RegisteredAgentTool, ToolValidationError } from '../../tools/contract'
+import { type RegisteredAgentTool, ToolValidationError } from '../../tools/core/contract'
 import {
   composeRegistryInterceptors,
   resolveChildApprovalMode,
   ToolInterceptorBlockedError
-} from '../../tools/registry'
+} from '../../tools/core/registry'
 import {
   type CompiledLeasePattern,
   compileLeasePattern,

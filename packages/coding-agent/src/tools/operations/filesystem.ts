@@ -3,9 +3,9 @@ import { constants } from 'node:fs'
 import { access, lstat, mkdir, open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { rgPath } from '@vscode/ripgrep'
 
-import { MAX_READ_BYTES, MAX_WRITE_BYTES } from '../contract'
+import { MAX_READ_BYTES, MAX_WRITE_BYTES } from '../core/contract'
 import { assertEditSize } from '../filesystem/edit-size'
-import { scrubbedParentEnv } from './process'
+import { scrubbedParentEnv } from './process/child'
 import type {
   EditOperations,
   ReadOperations,
@@ -42,20 +42,31 @@ async function openNoFollow(targetPath: string, flags: number, mode?: number): P
   }
 }
 
+/** Check the opened handle before reading or truncating, including on platforms without O_NOFOLLOW. */
+async function verifyRegularFile(
+  handle: FileHandle,
+  targetPath: string,
+  operation: 'Read' | 'Edit' | 'Write' | 'Rollback'
+): Promise<number> {
+  const info = await handle.stat({ bigint: true })
+  if (!info.isFile()) {
+    const kind = operation === 'Read' || operation === 'Edit' ? 'UTF-8 text file' : 'file target'
+    throw new Error(`${operation} requires a regular ${kind}.`)
+  }
+  const pathStat = await lstat(targetPath, { bigint: true })
+  if (info.dev !== pathStat.dev || info.ino !== pathStat.ino) {
+    const suffix = operation === 'Rollback' ? '' : ' The operation was not executed.'
+    throw new Error(
+      `The file target changed while opening for ${operation.toLowerCase()}.${suffix}`
+    )
+  }
+  return Number(info.size)
+}
+
 async function readRegularFileNoFollow(targetPath: string): Promise<string> {
   const handle = await openNoFollow(targetPath, constants.O_RDONLY | O_NONBLOCK_FLAG)
   try {
-    const handleStat = await handle.stat({ bigint: true })
-    if (!handleStat.isFile()) {
-      throw new Error('Edit requires a regular UTF-8 text file.')
-    }
-    const pathStat = await lstat(targetPath, { bigint: true })
-    if (handleStat.dev !== pathStat.dev || handleStat.ino !== pathStat.ino) {
-      throw new Error(
-        'The file target changed while opening for edit. The operation was not executed.'
-      )
-    }
-    const size = Number(handleStat.size)
+    const size = await verifyRegularFile(handle, targetPath, 'Edit')
     assertEditSize(size, 'File', 'inspection')
     // The extra byte detects growth without letting a growing file bypass the allocation cap.
     const buffer = Buffer.alloc(size + 1)
@@ -79,30 +90,25 @@ async function readRegularFileNoFollow(targetPath: string): Promise<string> {
   }
 }
 
-async function writeRegularFileNoFollow(targetPath: string, content: string): Promise<void> {
+async function writeRegularFileBytes(
+  targetPath: string,
+  buffer: Buffer,
+  operation: 'Write' | 'Rollback'
+): Promise<void> {
   const handle = await openNoFollow(
     targetPath,
     constants.O_WRONLY | constants.O_CREAT | O_NONBLOCK_FLAG,
     0o666
   )
   try {
-    const handleStat = await handle.stat({ bigint: true })
-    if (!handleStat.isFile()) {
-      throw new Error('Write requires a regular file target.')
-    }
-    const pathStat = await lstat(targetPath, { bigint: true })
-    if (handleStat.dev !== pathStat.dev || handleStat.ino !== pathStat.ino) {
-      throw new Error(
-        'The file target changed while opening for write. The operation was not executed.'
-      )
-    }
+    await verifyRegularFile(handle, targetPath, operation)
     await handle.truncate(0)
-    const buffer = Buffer.from(content, 'utf8')
     let offset = 0
     while (offset < buffer.length) {
       const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset, offset)
       if (bytesWritten === 0) {
-        throw new Error('Write failed to make progress on target file.')
+        const action = operation === 'Rollback' ? 'Rollback write' : 'Write'
+        throw new Error(`${action} failed to make progress on target file.`)
       }
       offset += bytesWritten
     }
@@ -154,20 +160,19 @@ function decodeWindow(
 /** Scan for the requested offset without retaining skipped bytes or decoding partial lines. */
 async function readFileHandleWindow(
   file: FileHandle,
+  size: number,
   offset: number,
   limit: number,
   signal: AbortSignal
 ): Promise<ReadWindowResult> {
-  const stats = await file.stat()
-  if (!stats.isFile()) throw new Error('Read requires a regular UTF-8 text file.')
-  const buffer = Buffer.alloc(Math.min(stats.size, MAX_READ_BYTES + 1))
+  const buffer = Buffer.alloc(Math.min(size, MAX_READ_BYTES + 1))
   let position = 0
   let line = 1
   let used = 0
   let lastBreak = -1
-  while (position < stats.size && used < buffer.length) {
+  while (position < size && used < buffer.length) {
     if (position) signal.throwIfAborted()
-    const length = Math.min(stats.size - position, buffer.length - used)
+    const length = Math.min(size - position, buffer.length - used)
     const { bytesRead } = await file.read(buffer, used, length, position)
     if (!bytesRead) break
     position += bytesRead
@@ -201,7 +206,7 @@ async function readFileHandleWindow(
   if (line < offset) throw new Error(`Offset ${offset} is beyond the end of the file.`)
   if (used <= MAX_READ_BYTES) {
     const result = decodeWindow(buffer, used, offset)
-    if (offset === 1 && used === stats.size && stats.size <= MAX_WRITE_BYTES) {
+    if (offset === 1 && used === size && size <= MAX_WRITE_BYTES) {
       const hasUtf8Bom = used >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf
       localReadFullBaselines.set(result, hasUtf8Bom ? `\uFEFF${result.text}` : result.text)
     }
@@ -221,19 +226,16 @@ const defaultReadOperations: ReadOperations = {
     const file = await openNoFollow(canonical, constants.O_RDONLY | O_NONBLOCK_FLAG)
     try {
       await revalidate?.()
-      const handleStat = await file.stat({ bigint: true })
-      if (!handleStat.isFile()) throw new Error('Read requires a regular UTF-8 text file.')
-      const pathStat = await lstat(canonical, { bigint: true })
-      if (handleStat.dev !== pathStat.dev || handleStat.ino !== pathStat.ino) {
-        throw new Error(
-          'The file target changed while opening for read. The operation was not executed.'
-        )
-      }
-      return await readFileHandleWindow(file, offset, limit, signal)
+      const size = await verifyRegularFile(file, canonical, 'Read')
+      return await readFileHandleWindow(file, size, offset, limit, signal)
     } finally {
       await file.close()
     }
   }
+}
+
+function writeRegularFile(targetPath: string, content: string): Promise<void> {
+  return writeRegularFileBytes(targetPath, Buffer.from(content, 'utf8'), 'Write')
 }
 
 const defaultWriteOperations: WriteOperations = {
@@ -248,14 +250,12 @@ const defaultWriteOperations: WriteOperations = {
   async mkdir(dirPath) {
     await mkdir(dirPath, { recursive: true })
   },
-  async writeFile(targetPath, content) {
-    await writeRegularFileNoFollow(targetPath, content)
-  }
+  writeFile: writeRegularFile
 }
 
 const defaultEditOperations: EditOperations = {
-  readFile: (targetPath) => readRegularFileNoFollow(targetPath),
-  writeFile: (targetPath, content) => writeRegularFileNoFollow(targetPath, content)
+  readFile: readRegularFileNoFollow,
+  writeFile: writeRegularFile
 }
 
 interface LocalSearchOperationsOptions {
@@ -309,5 +309,6 @@ export {
   defaultSearchOperations,
   defaultWriteOperations,
   getLocalReadFullBaseline,
+  writeRegularFileBytes,
   type LocalSearchOperationsOptions
 }

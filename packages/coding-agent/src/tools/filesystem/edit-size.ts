@@ -1,4 +1,4 @@
-import { MAX_WRITE_BYTES } from '../contract'
+import { MAX_WRITE_BYTES } from '../core/contract'
 
 class EditSizeLimitError extends Error {}
 

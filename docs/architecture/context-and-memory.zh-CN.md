@@ -18,7 +18,7 @@
 ### Ring-1 静态工作区上下文
 
 1. 系统消息在前。[项目指导](../../packages/coding-agent/src/workspace/project-guidance.ts)依次查找 `AGENTS.override.md`、`AGENTS.md` 和 `CLAUDE.md`。选中的根文件以标明来源的用户上下文加入。加载器核对真实路径与文件身份，根文件上限 64 KiB，超过 32 KiB 产生大小诊断。
-2. [MCP 元数据](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts)和可选项目引用进入静态工作区上下文。[技能目录](../../packages/coding-agent/src/prompt/agent-instructions.ts)在此前缀末尾按剩余预算加入。临时目录错误只进入当前回合。
+2. [MCP 元数据](../../packages/coding-agent/src/tools/mcp/server-map.ts)和可选项目引用进入静态工作区上下文。[技能目录](../../packages/coding-agent/src/prompt/agent-instructions.ts)在此前缀末尾按剩余预算加入。临时目录错误只进入当前回合。
 3. 活跃分支约束通过独立的 `<session-constraints>` 用户消息置于历史之前。[检查点重放](../../packages/coding-agent/src/context/assembly/provider-messages.ts)把固定约束保留在历史摘要包装之外。可识别的更正仅在同一分支、作用域、优先级和字段内比较。
 4. [记忆引用](../../packages/coding-agent/src/memory/reference.ts)在本次尝试内冻结。回合内成功保存或删除的记录会取代同键召回项。第一步先为目录分配可选空间，再考虑未完成的任务交接，最后考虑技能匹配。实际消息中，入选的技能匹配置于交接之前。显式调用技能时跳过建议。
 5. [文件活动](../../packages/coding-agent/src/workspace/file-activity.ts)在 `Read`、`Write`、`Edit` 时发现局部指导。子目录指令上限 16 KiB，前端文件还可触发加载最多 4 KiB 的 `DESIGN.md` 选段。新指导固定在安全位置，避免插入工具调用及其结果之间。
@@ -68,11 +68,11 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ## 观察生命周期、确定性压缩与上下文折叠
 
-同一个工具结果可以有留存副本、供模型使用的简短预览及独立展示形式。[`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) 依据 [`INDEXABLE_OBSERVATIONS`](../../packages/protocol/src/tool-capabilities.ts) 索引 `Read`、`Glob`、`Grep`、`Bash`、`RunCode`（并兼容旧版 `RunToolProgram`）与 `CallMcpTool`，包括错误日志。接入[持久化后端](storage-and-durability.zh-CN.md#cas-blob-存储与产物句柄)后，[`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 可在重启后找回留存文本。上游已丢弃或脱敏的字节无法找回。
+同一个工具结果可以有留存副本、供模型使用的简短预览及独立展示形式。[`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) 依据 [`INDEXABLE_OBSERVATIONS`](../../packages/protocol/src/tool-capabilities.ts) 索引 `Read`、`Glob`、`Grep`、`Bash`、`RunCode`（并兼容旧版 `RunToolProgram`）与 `CallMcpTool`，包括错误日志。接入[持久化后端](storage-and-durability.zh-CN.md#cas-blob-存储与产物句柄)后，[`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) 可在重启后找回留存文本。上游已丢弃或脱敏的字节无法找回。
 
 [`prepareTurnInput`](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts) 在不改写持久化会话历史的前提下，按 4 阶段工作视图流水线将已接纳历史投影为一次服务商请求（协议轨迹枚举保留 `'stage4_fold'`、`'stage3_snip'`、`'sawtooth_phase1'` 与 `'sawtooth_phase2'` 以保持线协议兼容）：
 
-1. **摄取、按调用 ID 折叠与空闲 TTL**（[`ingest-projection.ts`](../../packages/coding-agent/src/context/pipeline/ingest-projection.ts)、[`folding.ts`](../../packages/coding-agent/src/context/pipeline/folding.ts)）：对可索引观察应用 32 KiB 上限、合并后续重复项、将活跃的按调用 ID [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 覆盖（摘要及已知片段键或显式调用 ID；键未知且未指定 ID 时返回可用片段；轨迹枚举 `'stage4_fold'`）投影到副本同时保持工具调用/结果配对与原始日志可查，并在缓存过期后缩短旧证据（短、长缓存空闲阈值分别为 5.5 和 55 分钟）。[缩短结果](../../packages/coding-agent/src/context/pipeline/rendering/tool-shortener.ts)依次尝试专用预览、[结构化 JSON](../../packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts) 与[日志或差异压缩](../../packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts)，最后按 UTF-8 边界保留首尾；Bash 优先保留尾部错误信息。
+1. **摄取、按调用 ID 折叠与空闲 TTL**（[`ingest-projection.ts`](../../packages/coding-agent/src/context/pipeline/ingest-projection.ts)、[`folding.ts`](../../packages/coding-agent/src/context/pipeline/folding.ts)）：对可索引观察应用 32 KiB 上限、合并后续重复项、将活跃的按调用 ID [`FoldContext`](../../packages/coding-agent/src/tools/context/fold-context-tool.ts) 覆盖（摘要及已知片段键或显式调用 ID；键未知且未指定 ID 时返回可用片段；轨迹枚举 `'stage4_fold'`）投影到副本同时保持工具调用/结果配对与原始日志可查，并在缓存过期后缩短旧证据（短、长缓存空闲阈值分别为 5.5 和 55 分钟）。[缩短结果](../../packages/coding-agent/src/context/pipeline/rendering/tool-shortener.ts)依次尝试专用预览、[结构化 JSON](../../packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts) 与[日志或差异压缩](../../packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts)，最后按 UTF-8 边界保留首尾；Bash 优先保留尾部错误信息。
 2. **过期探索裁剪**（[`snip.ts`](../../packages/coding-agent/src/context/pipeline/snip.ts)）在显式请求、缓存过期或超出预算时执行一次，将已被取代的读取和搜索结果换成回执（`'stage3_snip'`）。搜索选项须一致，包括分页和过滤条件。即使摄取阶段缩短了内容，句柄和回放决定仍以留存的原始结果为准，节省的 Token 则按当前预览计算。
 3. **预算回收与写入归档**（[`budget-enforcer.ts`](../../packages/coding-agent/src/context/pipeline/budget-enforcer.ts)）保护折叠摘要和裁剪回执。若仍超出预算，两轮[锯齿回收](../../packages/coding-agent/src/context/pipeline/eviction.ts)缩短其他结果，目标分别为预算的 75% 和 85%（`'sawtooth_phase1'` 和 `'sawtooth_phase2'`）。如有需要，[写入归档](../../packages/coding-agent/src/context/pipeline/write-archival.ts)将成功写入的参数替换为句柄，重新计量请求并保留已生成的工具结果。
 4. **Responses 锚点清洗**（[`budget-enforcer.ts`](../../packages/coding-agent/src/context/pipeline/budget-enforcer.ts)、[`replay-anchors.ts`](../../packages/coding-agent/src/context/replay/replay-anchors.ts)）：`ReplayAnchors` 作为失效 Responses `responseId` 锚点的唯一归属者，在先前投影内容发生变化时使不兼容的 Responses 续接 ID 失效。[会话重置](../../packages/coding-agent/src/runtime/session/runtime.ts)在压缩时清除临时投影状态，最多可保留 16 个关键句柄。
@@ -197,12 +197,12 @@ modelInputLimit = max(1, contextWindow - reserve)
 ### 记忆来源与复核
 
 - **保存。** 用户偏好可跨项目使用，项目规则只在对应工作区生效。你批准保存后，Mico 会关联原始消息。模型提供的引文必须与原话逐字匹配。
-- **召回。** 每轮对话按需选取摘要，保留适用条件和例外。优先规则过长时，Mico 会提示模型查阅完整记录。[SearchMemory](../../packages/coding-agent/src/tools/memory-tools.ts) 不返回引文字段和会话标识。
+- **召回。** 每轮对话按需选取摘要，保留适用条件和例外。优先规则过长时，Mico 会提示模型查阅完整记录。[SearchMemory](../../packages/coding-agent/src/tools/knowledge/memory-tools.ts) 不返回引文字段和会话标识。
 - **复核。** 在 **Settings → Memory** 编辑记忆，点击 **View original message** 可查看仍可访问的脱敏原文片段。恢复旧版本会保留后续修改记录。忘记一条记忆后，新对话不再召回它，已有聊天仍保留。
 
 ## PlanFence 任务交接
 
-[任务交接](../../packages/coding-agent/src/tools/task-progress-tool.ts)把保存的进度绑定到文件、符号、Git HEAD 和记忆版本。字段限制见[协议模式](../../packages/protocol/src/schemas/task-progress.ts)。[PlanFence](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) 在两个时点检查依赖。
+[任务交接](../../packages/coding-agent/src/tools/tasks/task-progress-tool.ts)把保存的进度绑定到文件、符号、Git HEAD 和记忆版本。字段限制见[协议模式](../../packages/protocol/src/schemas/task-progress.ts)。[PlanFence](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) 在两个时点检查依赖。
 
-1. 准入时检查文件元数据，并异步深入检查文件、符号和记忆。存在待办或阻塞项且有剩余空间时可加入交接提醒。`ReadTaskProgress` 显式返回变化。
-2. 在 `Edit`、`Write`、`ApplyEditPlan`、非只读 MCP 调用以及只读和验证以外的 Shell 命令执行前，检查可阻止基于过期依赖的操作。再次通过 `RecordTaskProgress` 刷新计划后，若依赖再次变化，则需要确认。已记录且哈希匹配的自身修改会被计入判断。
+1. 准入时检查文件元数据，并异步深入[检查文件、符号和记忆](../../packages/coding-agent/src/tools/tasks/dependencies.ts)。存在待办或阻塞项且有剩余空间时可加入交接提醒。`ReadTaskProgress` 显式返回变化。
+2. 在 `Edit`、`Write`、`ApplyEditPlan`、非只读 MCP 调用以及只读和验证以外的 Shell 命令执行前，[操作前检查](../../packages/coding-agent/src/tools/tasks/plan-fence.ts)可阻止基于过期依赖的操作。再次通过 `RecordTaskProgress` 刷新计划后，若依赖再次变化，则需要确认。已记录且哈希匹配的自身修改会被计入判断。

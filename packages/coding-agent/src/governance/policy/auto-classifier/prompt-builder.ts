@@ -77,6 +77,9 @@ function formatOperationSummary(operation: ToolOperation): string {
     case 'file-read':
       return `file-read (path=${operation.path})`
     case 'file-write':
+      if (operation.additionalTargets?.length) {
+        return `file-write ${JSON.stringify([operation, ...operation.additionalTargets].map(({ path, allowMissing }) => ({ path, allowMissing })))}`
+      }
       return `file-write (path=${operation.path}, allowMissing=${String(operation.allowMissing)})`
     case 'command': {
       const details: string[] = []

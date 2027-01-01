@@ -222,19 +222,19 @@
       "explanation": "SearchMcpTools in @mico/coding-agent pages through the local catalog. A broad search can defer schemas. Inspect the exact schema or TypeScript stub before proposing CallMcpTool with the server ID and tool name.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1192,
-          "end_line": 1222
+          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
+          "line": 448,
+          "end_line": 472
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1233,
-          "end_line": 1251
+          "line": 35,
+          "end_line": 49
         },
         {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 713,
-          "end_line": 750
+          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
+          "line": 411,
+          "end_line": 445
         }
       ],
       "icon": "search"
@@ -248,14 +248,14 @@
       "explanation": "@mico/coding-agent resolves exactly one tool by server ID and name. Before prompting, the Electron host checks the saved revision and validates a copy of the arguments against the input schema.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1222,
-          "end_line": 1231
+          "path": "packages/coding-agent/src/tools/mcp/catalog.ts",
+          "line": 467,
+          "end_line": 486
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1267,
-          "end_line": 1289
+          "line": 62,
+          "end_line": 80
         },
         {
           "path": "src/main/ai/mcp/revalidation.ts",
@@ -274,13 +274,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 405,
-          "end_line": 445
+          "line": 428,
+          "end_line": 469
         },
         {
           "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 545,
-          "end_line": 577
+          "line": 571,
+          "end_line": 603
         },
         {
           "path": "src/main/ai/session/approvals.ts",
@@ -309,8 +309,8 @@
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1290,
-          "end_line": 1312
+          "line": 81,
+          "end_line": 106
         }
       ],
       "icon": "server"
@@ -350,13 +350,13 @@
       "sources": [
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1267,
-          "end_line": 1280
+          "line": 62,
+          "end_line": 72
         },
         {
           "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 611,
-          "end_line": 628
+          "line": 637,
+          "end_line": 655
         },
         {
           "path": "src/main/ai/mcp/revalidation.ts",
@@ -563,8 +563,8 @@
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1233,
-          "end_line": 1251
+          "line": 35,
+          "end_line": 49
         }
       ]
     },
@@ -577,13 +577,13 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1233,
-          "end_line": 1251
+          "line": 35,
+          "end_line": 49
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1267,
-          "end_line": 1280
+          "line": 62,
+          "end_line": 72
         }
       ]
     },
@@ -595,19 +595,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/contract.ts",
-          "line": 408,
-          "end_line": 428
+          "path": "packages/coding-agent/src/tools/core/contract.ts",
+          "line": 296,
+          "end_line": 317
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 991,
-          "end_line": 1018
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 401,
+          "end_line": 431
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1281,
-          "end_line": 1289
+          "line": 73,
+          "end_line": 80
         }
       ]
     },
@@ -630,9 +630,9 @@
           "end_line": 168
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1076,
-          "end_line": 1087
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 219,
+          "end_line": 241
         }
       ]
     },
@@ -644,14 +644,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1105,
-          "end_line": 1114
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 41,
+          "end_line": 50
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1290,
-          "end_line": 1305
+          "line": 81,
+          "end_line": 96
         },
         {
           "path": "src/main/ai/mcp/revalidation.ts",
@@ -670,8 +670,8 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 611,
-          "end_line": 628
+          "line": 637,
+          "end_line": 655
         },
         {
           "path": "src/main/ai/mcp/revalidation.ts",

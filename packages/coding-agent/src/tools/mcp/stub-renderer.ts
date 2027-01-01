@@ -5,7 +5,7 @@ import {
 } from '@mico/code-mode'
 import type { JsonObject } from '@mico/ai-providers'
 import { CallMcpToolOutputSchema } from '@mico/protocol/schemas'
-import { toToolOutputJsonSchema } from '../contract'
+import { toToolOutputJsonSchema } from '../core/contract'
 
 const MAX_DOC_SUMMARY_CHARS = 200
 

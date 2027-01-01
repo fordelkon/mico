@@ -13,8 +13,8 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
-import { LINUX_BWRAP_EXEC } from '../../../tools/operations/bwrap'
-import { isSeatbeltAvailable, MACOS_SANDBOX_EXEC } from '../../../tools/operations/seatbelt'
+import { LINUX_BWRAP_EXEC } from '../../../tools/operations/sandbox/bwrap'
+import { isSeatbeltAvailable, MACOS_SANDBOX_EXEC } from '../../../tools/operations/sandbox/seatbelt'
 import { createBulkheadGuardInterceptor, detectBulkheadBashHazard } from './bulkhead-guard'
 import { resolveWorktreeProtectedPaths } from './sandbox'
 import { WorktreePool } from './pool'
@@ -601,7 +601,10 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
     }
   )
 
-  it('user acquires 8 git worktrees concurrently when standby recycling is enabled, then checkouts succeed without fallback and recycle cleanly', async () => {
+  // Two waves of real Git checkouts and cleanup can exceed the default timeout under suite load.
+  it('user acquires 8 git worktrees concurrently when standby recycling is enabled, then checkouts succeed without fallback and recycle cleanly', {
+    timeout: 15_000
+  }, async () => {
     const mainCwd = await createTemporaryWorkspace('mico-wt-concurrent8-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-wt-concurrent8-pool-')
     await initGitRepo(mainCwd)

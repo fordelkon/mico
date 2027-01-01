@@ -4,7 +4,7 @@ export {
   resolveActiveBashSandbox,
   resolveSandboxPosture,
   type HardenedLocalBashOperationsOptions
-} from './bash'
+} from './process/bash'
 export {
   buildBwrapArgs,
   buildBwrapEgressEnv,
@@ -20,16 +20,16 @@ export {
   MAX_NESTED_SCAN_NODES,
   type BwrapInvocation,
   type HardenedBwrapArgsOptions
-} from './bwrap'
-export { clearMacToolsCache, discoverMacTools, macToolPath } from './macos-tools'
+} from './sandbox/bwrap'
+export { clearMacToolsCache, discoverMacTools, macToolPath } from './toolchains/macos'
 export {
   isMxcAvailable,
   resolveMxcGitFilesystemPlan,
   runMxc,
   type MxcExecutionPolicy,
   type MxcGitFilesystemPlan
-} from './mxc'
-export { clearMxcToolsCache, resolveMxcTools } from './mxc-tools'
+} from './sandbox/mxc'
+export { clearMxcToolsCache, resolveMxcTools } from './toolchains/windows'
 export {
   canonicalizePath,
   filterWorkspaceGitTargetsByDenied,
@@ -42,16 +42,16 @@ export {
   resolveWorkspaceGitTargets,
   type ResolveWorkspaceGitTargetsOptions,
   type WorkspaceGitTargets
-} from './sandbox'
+} from './sandbox/paths'
 export {
   buildSeatbeltProfile,
   clearSeatbeltProfileCache,
   isSeatbeltAvailable,
   MACOS_SANDBOX_EXEC,
   type HardenedSeatbeltProfileOptions
-} from './seatbelt'
-export { clearToolCandidatesCache, toolCandidates } from './toolchain-candidates'
-export { discoverLocalToolchains } from './toolchains'
+} from './sandbox/seatbelt'
+export { clearToolCandidatesCache, toolCandidates } from './toolchains/candidates'
+export { discoverLocalToolchains } from './toolchains/discovery'
 export type { ActiveBashSandbox } from '../../ports/tool-contract'
 export type {
   BashExecOptions,

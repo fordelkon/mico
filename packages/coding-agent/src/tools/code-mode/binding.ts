@@ -1,7 +1,7 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import { buildMcpCodeModeDescriptors, type McpCodeModeToolInput } from '@mico/code-mode'
 import { createNestedToolCallRunner } from '../execution/nested-runner'
-import type { ToolRegistry } from '../registry'
+import type { ToolRegistry } from '../core/registry'
 import { createStepApprovalBridge } from './run-code-tool'
 
 interface CodeModeBindingOptions {
@@ -22,7 +22,6 @@ function createCodeModeBinding(registry: ToolRegistry, options: CodeModeBindingO
     telemetry: options.telemetry,
     dispatch: {
       listDescriptors: () => descriptors,
-      isConcurrencySafe: (toolName, input) => registry.isConcurrencySafe({ toolName, input }),
       async preflight(call, signal) {
         const result = await registry.preflight(call, signal)
         if (result.status === 'allow') return { status: 'allow', decision: result.decision }
@@ -38,7 +37,7 @@ function createCodeModeBinding(registry: ToolRegistry, options: CodeModeBindingO
         }
       },
       execute: (call, signal, onOutputDelta, preApproved) =>
-        registry.execute(call, signal, onOutputDelta, undefined, { preApproved })
+        registry.executeNested(call, signal, onOutputDelta, preApproved)
     }
   })
   const requestStepApproval = !options.dontAsk

@@ -1,15 +1,13 @@
 import { dirname } from 'node:path'
 
-import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
 import {
   defineAgentTool,
   emitToolOutputDelta,
-  MAX_WRITE_BYTES,
   ToolExecutionFailureError,
   type AgentTool
-} from '../contract'
+} from '../core/contract'
 import {
   computeContentHash,
   shortContentHash,
@@ -18,37 +16,22 @@ import {
 } from './file-content-tracker'
 import { withFileMutationQueue } from './file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
+import { ExpectedHashSchema, filePathSchema, writeContentSchema } from './schemas'
 import { checkWrittenFileSyntax } from './syntax-check'
 import { defaultEditOperations, defaultWriteOperations } from '../operations/filesystem'
 import type { WriteOperations } from '../operations/types'
 import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
 
 const WriteInputSchema = z.strictObject({
-  file_path: z
-    .string()
-    .min(1)
-    .max(4_096)
-    .refine((value) => !value.includes('\0'))
-    .describe(
-      'Path of the file to create or overwrite inside the workspace; prefer an absolute path.'
-    ),
-  content: z
-    .string()
-    .refine(
-      (value) =>
-        value.length * 3 <= MAX_WRITE_BYTES || Buffer.byteLength(value, 'utf8') <= MAX_WRITE_BYTES
-    )
-    .describe('Complete UTF-8 file content. An empty string creates or clears an empty file.'),
-  expected_hash: z
-    .string()
-    .regex(
-      /^[a-fA-F0-9]{16,64}$/,
-      'expected_hash must be a 16-64 character hexadecimal SHA-256 prefix or digest.'
-    )
-    .optional()
-    .describe(
-      'Optional 16-64 hex SHA-256 prefix or full digest of the expected existing file contents for optimistic compare-and-swap.'
-    )
+  file_path: filePathSchema().describe(
+    'Path of the file to create or overwrite inside the workspace; prefer an absolute path.'
+  ),
+  content: writeContentSchema().describe(
+    'Complete UTF-8 file content. An empty string creates or clears an empty file.'
+  ),
+  expected_hash: ExpectedHashSchema.describe(
+    'Optional 16-64 hex SHA-256 prefix or full digest of the expected existing file contents for optimistic compare-and-swap.'
+  )
 })
 type WriteInput = z.infer<typeof WriteInputSchema>
 
@@ -184,24 +167,16 @@ function createWriteTool(options: WriteToolOptions = {}): AgentTool<WriteInput, 
             ? await checkWrittenFileSyntax(target.path, content, context.signal)
             : null
           const baseOutput = `${existed ? 'Replaced' : 'Created'} ${file_path}.`
-          const details: JsonObject = {
-            path: file_path,
-            subject: { path: file_path },
-            operation: existed ? 'replaced' : 'created',
-            bytesWritten,
-            contentHash
-          }
-          const structuredContent: JsonObject = {
-            path: file_path,
-            operation: existed ? 'replaced' : 'created',
-            bytesWritten,
-            contentHash
-          }
-          if (syntaxError !== null) structuredContent.syntaxError = syntaxError
-          return {
-            ...fileMutationResult(file_path, baseOutput, details, syntaxError),
-            structuredContent
-          }
+          return fileMutationResult(
+            file_path,
+            baseOutput,
+            {
+              operation: existed ? 'replaced' : 'created',
+              bytesWritten,
+              contentHash
+            },
+            syntaxError
+          )
         },
         { canonicalPath: target.canonical }
       )

@@ -322,14 +322,14 @@
       "explanation": "@mico/coding-agent 的工具注册表准备操作并检查授权。真正执行前，注册表调用启动回调，让宿主写入启动记录。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 986,
-          "end_line": 1019
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 401,
+          "end_line": 432
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1090,
-          "end_line": 1114
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 30,
+          "end_line": 50
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
@@ -737,9 +737,9 @@
           "end_line": 201
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1007,
-          "end_line": 1019
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 432
         }
       ]
     },
@@ -751,9 +751,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1105,
-          "end_line": 1128
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 41,
+          "end_line": 65
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
@@ -776,9 +776,9 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1129,
-          "end_line": 1132
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 65,
+          "end_line": 72
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",

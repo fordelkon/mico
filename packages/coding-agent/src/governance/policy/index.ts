@@ -10,6 +10,7 @@ export {
   authorizeTool,
   buildToolApprovalRequest,
   matchToolPolicy,
+  resolveToolTarget,
   reviewToolPermission,
   rememberDenials,
   validateModifiedToolOperation

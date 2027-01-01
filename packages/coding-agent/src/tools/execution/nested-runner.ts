@@ -27,9 +27,7 @@ import {
   type PreparedBm25Index,
   searchHybridBm25
 } from '../../search/hybrid-bm25'
-import { AsyncRwLock } from '../async-rw-lock'
-import type { ToolExecutionContext } from '../contract'
-import { MAX_PARALLEL_CALLS } from './batch'
+import type { ToolExecutionContext } from '../core/contract'
 
 /** Structural host interface matching `ToolRegistry.promptApproval`. */
 interface CodeModeApprovalPromptHost {
@@ -118,7 +116,6 @@ type NestedToolCallDispatch = {
   readonly listDescriptors: () =>
     | readonly CodeModeToolDescriptor[]
     | Promise<readonly CodeModeToolDescriptor[]>
-  readonly isConcurrencySafe: (toolName: string, input: ToolInput) => boolean
   readonly preflight: (call: ToolCall, signal: AbortSignal) => Promise<CodeModeApprovalPreflight>
   readonly execute: (
     call: ToolCall,
@@ -130,7 +127,6 @@ type NestedToolCallDispatch = {
 
 type NestedToolCallRunnerOptions = {
   readonly dispatch: NestedToolCallDispatch
-  readonly maxConcurrentReads?: number
   readonly onOutputDelta?: (delta: ToolOutputDelta) => void
   readonly telemetry?: TelemetryContext
 }
@@ -328,10 +324,8 @@ function matchDescriptorRefLoose(descriptor: CodeModeToolDescriptor, ref: string
 }
 
 /**
- * Concurrency-bounded nested tool runner decoupled from concrete `ToolRegistry` internals.
+ * The registry schedules each nested invocation against its reviewed input.
  *
- * - Reuses `AsyncRwLock` from `../../governance/async-rw-lock` (max 6 concurrent reads,
- *   exclusive barrier for writes).
  * - Stamps `parentToolCallId` and `nestedCall` (`start | delta | end | paused_approval`) onto
  *   live `ToolOutputDelta` frames so the renderer can display nested progress under `RunCode`.
  * - Tracks cumulative `innerRawBytes` for Code Mode token-savings telemetry.
@@ -340,7 +334,6 @@ function matchDescriptorRefLoose(descriptor: CodeModeToolDescriptor, ref: string
 function createNestedToolCallRunner(
   options: NestedToolCallRunnerOptions
 ): ManagedNestedToolCallRunner {
-  const rwLock = new AsyncRwLock(options.maxConcurrentReads ?? MAX_PARALLEL_CALLS)
   let innerRawBytes = 0
   let lastRawDescriptors: readonly CodeModeToolDescriptor[] | undefined
   let lastBoundDescriptors: readonly CodeModeToolDescriptor[] | undefined
@@ -472,28 +465,63 @@ function createNestedToolCallRunner(
         toolName: request.toolName,
         input: request.input
       }
-      const parallel = options.dispatch.isConcurrencySafe(request.toolName, request.input)
       const deltaSink = request.onOutputDelta ?? options.onOutputDelta
       const telemetry = request.telemetry ?? options.telemetry
 
-      const runLocked = async (): Promise<NestedToolCallResult> => {
-        request.signal.throwIfAborted()
-        const startedPerf = telemetryNowMs()
-        const spanId = telemetry !== undefined ? createTelemetryId('tool') : undefined
-        if (telemetry !== undefined && spanId !== undefined) {
-          const spanStart: TelemetrySpanStart = {
-            traceId: telemetry.traceId,
-            spanId,
-            kind: 'tool_execution',
-            name: request.toolName,
-            startedAtMs: startedPerf,
-            toolName: request.toolName
-          }
-          if (telemetry.parentSpanId !== undefined) {
-            spanStart.parentSpanId = telemetry.parentSpanId
-          }
-          safeEmitSpanStart(telemetry, spanStart)
+      const startedPerf = telemetryNowMs()
+      const spanId = telemetry !== undefined ? createTelemetryId('tool') : undefined
+      if (telemetry !== undefined && spanId !== undefined) {
+        const spanStart: TelemetrySpanStart = {
+          traceId: telemetry.traceId,
+          spanId,
+          kind: 'tool_execution',
+          name: request.toolName,
+          startedAtMs: startedPerf,
+          toolName: request.toolName
         }
+        if (telemetry.parentSpanId !== undefined) {
+          spanStart.parentSpanId = telemetry.parentSpanId
+        }
+        safeEmitSpanStart(telemetry, spanStart)
+      }
+
+      safeEmitDelta(deltaSink, {
+        toolCallId,
+        toolName: request.toolName,
+        stream: 'preview',
+        delta: '',
+        parentToolCallId: request.parentToolCallId,
+        nestedCall: {
+          toolCallId,
+          toolName: request.toolName,
+          phase: 'start'
+        }
+      })
+
+      const forwardDelta = (delta: ToolOutputDelta): void => {
+        safeEmitDelta(deltaSink, {
+          ...delta,
+          parentToolCallId: request.parentToolCallId,
+          nestedCall: {
+            toolCallId,
+            toolName: request.toolName,
+            phase: 'delta'
+          }
+        })
+      }
+
+      try {
+        const execution = await options.dispatch.execute(
+          call,
+          request.signal,
+          deltaSink ? forwardDelta : undefined,
+          request.preApproved
+        )
+        const finishedPerf = telemetryNowMs()
+        const durationMs =
+          execution.trace.durationMs ?? Math.max(0, Math.round(finishedPerf - startedPerf))
+        const rawBytes = measureExecutionRawBytes(execution)
+        innerRawBytes += rawBytes
 
         safeEmitDelta(deltaSink, {
           toolCallId,
@@ -504,132 +532,91 @@ function createNestedToolCallRunner(
           nestedCall: {
             toolCallId,
             toolName: request.toolName,
-            phase: 'start'
+            phase: 'end',
+            isError: execution.result.isError,
+            durationMs,
+            summary: summarizeOutput(execution.result.output)
           }
         })
 
-        const forwardDelta = (delta: ToolOutputDelta): void => {
-          safeEmitDelta(deltaSink, {
-            ...delta,
-            parentToolCallId: request.parentToolCallId,
-            nestedCall: {
-              toolCallId,
-              toolName: request.toolName,
-              phase: 'delta'
-            }
-          })
-        }
-
-        try {
-          const execution = await options.dispatch.execute(
-            call,
-            request.signal,
-            deltaSink ? forwardDelta : undefined,
-            request.preApproved
-          )
-          const finishedPerf = telemetryNowMs()
-          const durationMs =
-            execution.trace.durationMs ?? Math.max(0, Math.round(finishedPerf - startedPerf))
-          const rawBytes = measureExecutionRawBytes(execution)
-          innerRawBytes += rawBytes
-
-          safeEmitDelta(deltaSink, {
-            toolCallId,
-            toolName: request.toolName,
-            stream: 'preview',
-            delta: '',
-            parentToolCallId: request.parentToolCallId,
-            nestedCall: {
-              toolCallId,
-              toolName: request.toolName,
-              phase: 'end',
-              isError: execution.result.isError,
-              durationMs,
-              summary: summarizeOutput(execution.result.output)
-            }
-          })
-
-          if (telemetry !== undefined && spanId !== undefined) {
-            const spanEnd: TelemetrySpanEnd = {
-              traceId: telemetry.traceId,
-              spanId,
-              kind: 'tool_execution',
-              name: request.toolName,
-              startedAtMs: startedPerf,
-              finishedAtMs: finishedPerf,
-              durationMs,
-              status: execution.result.isError ? 'error' : 'ok',
-              toolName: request.toolName
-            }
-            if (telemetry.parentSpanId !== undefined) {
-              spanEnd.parentSpanId = telemetry.parentSpanId
-            }
-            if (execution.trace.errorKind !== undefined) {
-              spanEnd.errorKind = execution.trace.errorKind
-            }
-            safeEmitSpanEnd(telemetry, spanEnd)
-          }
-
-          const nestedResult: MutableNestedToolCallResult = {
-            toolCallId,
-            toolName: request.toolName,
-            output: execution.result.output,
-            isError: execution.result.isError,
+        if (telemetry !== undefined && spanId !== undefined) {
+          const spanEnd: TelemetrySpanEnd = {
+            traceId: telemetry.traceId,
+            spanId,
+            kind: 'tool_execution',
+            name: request.toolName,
+            startedAtMs: startedPerf,
+            finishedAtMs: finishedPerf,
             durationMs,
-            rawBytes,
-            effectiveInput: execution.trace.input
+            status: execution.result.isError ? 'error' : 'ok',
+            toolName: request.toolName
           }
-          if (execution.structuredContent !== undefined) {
-            nestedResult.structuredContent = execution.structuredContent
-          }
-          if (execution.trace.details !== undefined) {
-            nestedResult.details = execution.trace.details
+          if (telemetry.parentSpanId !== undefined) {
+            spanEnd.parentSpanId = telemetry.parentSpanId
           }
           if (execution.trace.errorKind !== undefined) {
-            nestedResult.errorKind = execution.trace.errorKind
+            spanEnd.errorKind = execution.trace.errorKind
           }
-          return nestedResult
-        } catch (error) {
-          const finishedPerf = telemetryNowMs()
-          const durationMs = Math.max(0, Math.round(finishedPerf - startedPerf))
-          if (telemetry !== undefined && spanId !== undefined) {
-            const spanEnd: TelemetrySpanEnd = {
-              traceId: telemetry.traceId,
-              spanId,
-              kind: 'tool_execution',
-              name: request.toolName,
-              startedAtMs: startedPerf,
-              finishedAtMs: finishedPerf,
-              durationMs,
-              status: request.signal.aborted ? 'aborted' : 'error',
-              toolName: request.toolName,
-              errorKind: request.signal.aborted ? 'aborted' : 'execution'
-            }
-            if (telemetry.parentSpanId !== undefined) {
-              spanEnd.parentSpanId = telemetry.parentSpanId
-            }
-            safeEmitSpanEnd(telemetry, spanEnd)
+          safeEmitSpanEnd(telemetry, spanEnd)
+        }
+
+        const nestedResult: MutableNestedToolCallResult = {
+          toolCallId,
+          toolName: request.toolName,
+          output: execution.result.output,
+          isError: execution.result.isError,
+          durationMs,
+          rawBytes,
+          effectiveInput: execution.trace.input
+        }
+        if (execution.structuredContent !== undefined) {
+          nestedResult.structuredContent = execution.structuredContent
+        }
+        if (execution.trace.details !== undefined) {
+          nestedResult.details = execution.trace.details
+        }
+        if (execution.trace.errorKind !== undefined) {
+          nestedResult.errorKind = execution.trace.errorKind
+        }
+        return nestedResult
+      } catch (error) {
+        const finishedPerf = telemetryNowMs()
+        const durationMs = Math.max(0, Math.round(finishedPerf - startedPerf))
+        if (telemetry !== undefined && spanId !== undefined) {
+          const spanEnd: TelemetrySpanEnd = {
+            traceId: telemetry.traceId,
+            spanId,
+            kind: 'tool_execution',
+            name: request.toolName,
+            startedAtMs: startedPerf,
+            finishedAtMs: finishedPerf,
+            durationMs,
+            status: request.signal.aborted ? 'aborted' : 'error',
+            toolName: request.toolName,
+            errorKind: request.signal.aborted ? 'aborted' : 'execution'
           }
-          safeEmitDelta(deltaSink, {
+          if (telemetry.parentSpanId !== undefined) {
+            spanEnd.parentSpanId = telemetry.parentSpanId
+          }
+          safeEmitSpanEnd(telemetry, spanEnd)
+        }
+        safeEmitDelta(deltaSink, {
+          toolCallId,
+          toolName: request.toolName,
+          stream: 'preview',
+          delta: '',
+          parentToolCallId: request.parentToolCallId,
+          nestedCall: {
             toolCallId,
             toolName: request.toolName,
-            stream: 'preview',
-            delta: '',
-            parentToolCallId: request.parentToolCallId,
-            nestedCall: {
-              toolCallId,
-              toolName: request.toolName,
-              phase: 'end',
-              isError: true,
-              durationMs,
-              summary: error instanceof Error ? summarizeOutput(error.message) : 'Execution failed.'
-            }
-          })
-          throw error
-        }
+            phase: 'end',
+            isError: true,
+            durationMs,
+            summary: error instanceof Error ? summarizeOutput(error.message) : 'Execution failed.'
+          }
+        })
+        throw error
       }
-
-      return parallel ? rwLock.withReadLock(runLocked) : rwLock.withWriteLock(runLocked)
     }
   }
 }

@@ -1,6 +1,6 @@
 import type { ApprovalMode, SandboxMode, TurnStartRequest } from '@mico/protocol'
 import type { TurnExecutionPolicy } from '../../ports'
-import { resolveSandboxPosture } from '../../tools/operations/bash'
+import { resolveSandboxPosture } from '../../tools/operations/process/bash'
 import { validateApplicationInputBudget } from '../compaction/automatic'
 import {
   resolveTurnLoopSettings,

@@ -8,7 +8,7 @@ import type {
 } from '@mico/ai-providers'
 
 import type { PromptSection } from '../prompt/system-prompt'
-import type { RegisteredAgentTool } from '../tools/contract'
+import type { RegisteredAgentTool } from '../tools/core/contract'
 
 type ToolCallHookEvent = {
   sessionId?: string

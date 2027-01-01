@@ -1,6 +1,6 @@
 import * as z from 'zod'
 import type { ActiveBashSandbox } from '../../../ports/tool-contract'
-import type { HardenedLocalBashOperationsOptions } from '../../../tools/operations/bash'
+import type { HardenedLocalBashOperationsOptions } from '../../../tools/operations/process/bash'
 import type { LocalBashSandboxMode } from '../../../tools/operations/types'
 import type { FileLeaseRegistry } from '../file-leases'
 import type { ExecutePatchTransactionInput } from '../patch-transaction/types'

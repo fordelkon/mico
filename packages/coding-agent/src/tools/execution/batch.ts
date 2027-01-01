@@ -1,5 +1,5 @@
 import type { ToolCall, ToolExecution } from '@mico/agent-core'
-import { AsyncRwLock, MAX_PARALLEL_CALLS } from '../async-rw-lock'
+import { AsyncRwLock, MAX_PARALLEL_CALLS } from './async-rw-lock'
 import { snapshotToolCall, type ResolvedBeforeToolCall } from './interceptors'
 
 type ScheduledCall = {
@@ -16,6 +16,18 @@ type ToolBatchDispatch = {
 
 type ToolBatchSchedulerOptions = {
   readonly maxParallelCalls?: number
+}
+
+async function reviewParallelCall(
+  item: ScheduledCall,
+  resolveBefore: NonNullable<ToolBatchDispatch['resolveBefore']>,
+  isConcurrencySafe: ToolBatchDispatch['isConcurrencySafe']
+): Promise<void> {
+  const decision = await resolveBefore(item.call)
+  item.decision = decision
+  if (decision.kind === 'modify') {
+    item.parallel = isConcurrencySafe({ ...item.call, input: decision.input })
+  }
 }
 
 /** Only adjacent safe calls can overlap before hook review. Every other call is a serial barrier. */
@@ -35,9 +47,41 @@ function partitionResolvedCalls(calls: readonly ScheduledCall[]): ScheduledCall[
  */
 class ToolBatchScheduler {
   readonly #rwLock: AsyncRwLock
+  #admission = Promise.resolve()
 
   constructor(options: ToolBatchSchedulerOptions = {}) {
     this.#rwLock = new AsyncRwLock(options.maxParallelCalls ?? MAX_PARALLEL_CALLS)
+  }
+
+  /** Nested calls arrive individually. Queue asynchronous reviews in submission order
+   * so a later reader cannot overtake a pending rewrite into an exclusive call. */
+  async executeNext(
+    original: ToolCall,
+    signal: AbortSignal,
+    { isConcurrencySafe, resolveBefore, execute }: ToolBatchDispatch
+  ): Promise<ToolExecution> {
+    const call = snapshotToolCall(original)
+    const item: ScheduledCall = { call, parallel: isConcurrencySafe(call) }
+    const previous = this.#admission
+    const admitted = Promise.withResolvers<void>()
+    this.#admission = admitted.promise
+    await previous
+    let read: Promise<ToolExecution>
+    try {
+      signal.throwIfAborted()
+      if (item.parallel && resolveBefore)
+        await reviewParallelCall(item, resolveBefore, isConcurrencySafe)
+      const run = () => {
+        signal.throwIfAborted()
+        return execute(call, item.decision)
+      }
+      // Hold admission through a write so later hooks observe its effects.
+      if (!item.parallel) return await this.#rwLock.withWriteLock(run)
+      read = this.#rwLock.withReadLock(run)
+    } finally {
+      admitted.resolve()
+    }
+    return read
   }
 
   async execute(
@@ -64,11 +108,7 @@ class ToolBatchScheduler {
         // to an exclusive write lock, but hooks never run across an earlier serial barrier.
         for (const item of batch) {
           signal.throwIfAborted()
-          const decision = await resolveBefore(item.call)
-          item.decision = decision
-          if (decision.kind === 'modify') {
-            item.parallel = isConcurrencySafe({ ...item.call, input: decision.input })
-          }
+          await reviewParallelCall(item, resolveBefore, isConcurrencySafe)
         }
       }
 

@@ -293,7 +293,7 @@ const internalPackageGuards = [
     target: /^packages\/coding-agent\/src(?:\/(?:index|knowledge|sandbox)(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/coding-agent/src modules must not import package entry barrels',
     remediation:
-      'Import sibling modules directly (e.g., ../ports/tool-contract, ../tools/contract, ../context/assembly/provider-messages) instead of package entry barrels.'
+      'Import sibling modules directly (e.g., ../ports/tool-contract, ../tools/core/contract, ../context/assembly/provider-messages) instead of package entry barrels.'
   },
   {
     source: /^packages\/eval\/src\//,

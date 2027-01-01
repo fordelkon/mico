@@ -18,7 +18,7 @@ import {
 } from '@mico/protocol/schemas'
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
-import { defineAgentTool, registerTool } from '../../tools/contract'
+import { defineAgentTool, registerTool } from '../../tools/core/contract'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import type { StoredSessionTaint, TurnRunHandle } from '../../ports'

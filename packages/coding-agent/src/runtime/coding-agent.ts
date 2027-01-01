@@ -30,7 +30,7 @@ import type {
   McpToolAnnotationLookup,
   SetActiveToolsOptions,
   ToolCallPredicate
-} from '../tools/active-tools'
+} from '../tools/core/active-tools'
 import {
   type CompactionOptions,
   type SessionCompactionOutcome,

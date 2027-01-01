@@ -23,37 +23,43 @@ import type { McpTool } from '../../ports/mcp'
 import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
 import type { ToolInterceptors } from '../../ports/tool-contract'
 import type { SkillSnapshot } from '../../skills/snapshot'
-import { createBashTool } from '../../tools/bash-tool'
+import { createBashTool } from '../../tools/shell/bash-tool'
 import { createCodeModeBinding } from '../../tools/code-mode/binding'
 import { createRunCodeTool, type RunCodeToolOptions } from '../../tools/code-mode/run-code-tool'
-import { type RegisteredAgentTool, registerTool } from '../../tools/contract'
+import { type RegisteredAgentTool, registerTool } from '../../tools/core/contract'
 import {
   createEditPlanTools,
   type EditPlanToolsOptions
-} from '../../tools/edit-plan/edit-plan-tools'
+} from '../../tools/filesystem/edit-plan/edit-plan-tools'
 import { createEditTool } from '../../tools/filesystem/edit-tool'
 import { FileContentTracker } from '../../tools/filesystem/file-content-tracker'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
-import { createFoldContextTool, type FoldContextOptions } from '../../tools/fold-context-tool'
+import {
+  createFoldContextTool,
+  type FoldContextOptions
+} from '../../tools/context/fold-context-tool'
 import { createMcpTools, type McpSpillObservationHook } from '../../tools/mcp/mcp-tools'
-import { createMemoryTools } from '../../tools/memory-tools'
-import { createLocalBashOperations, resolveSandboxPosture } from '../../tools/operations/bash'
+import { createMemoryTools } from '../../tools/knowledge/memory-tools'
+import {
+  createLocalBashOperations,
+  resolveSandboxPosture
+} from '../../tools/operations/process/bash'
 import type { WorkspaceOperations } from '../../tools/operations/types'
-import { createReadToolResult } from '../../tools/read-tool-result'
-import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
+import { createReadToolResult } from '../../tools/context/read-tool-result'
+import { ToolRegistry, type ToolRegistryOptions } from '../../tools/core/registry'
 import {
   createLoadSkillTool,
   createReadSkillResourceTool,
   createSearchSkillsTool
-} from '../../tools/skill-tools'
+} from '../../tools/knowledge/skill-tools'
 import {
   createTaskGraphTools,
   type TaskGraphEvidenceVerifier,
   type TaskGraphStore
-} from '../../tools/task-graph-tool'
-import { createTaskProgressTools, type TaskProgress } from '../../tools/task-progress-tool'
+} from '../../tools/tasks/task-graph-tool'
+import { createTaskProgressTools, type TaskProgress } from '../../tools/tasks/task-progress-tool'
 import { createInMemoryCodeModeStore } from '../session/code-mode-state'
 import { hasWritableSubagentProfile, type SubagentWiringOptions } from './subagent-options'
 
@@ -359,12 +365,14 @@ function createWorkspaceRegistry(
       baseTools.push(readTool, writeTool, editTool, bashTool, globTool, grepTool)
     } else {
       baseTools.push(readTool, globTool, grepTool, editTool, writeTool, bashTool)
-      if (options.codeMode?.editPlan?.enabled !== false) {
+      // The legacy option lives under codeMode, but direct tools share the same plan store.
+      const editPlan = options.codeMode?.editPlan
+      if (editPlan?.enabled !== false) {
         const [planEditsTool, applyEditPlanTool] = createEditPlanTools({
-          store: options.codeMode?.editPlan?.store,
-          contentTracker: options.codeMode?.editPlan?.contentTracker ?? contentTracker,
-          allowProtectedPaths: options.codeMode?.editPlan?.allowProtectedPaths,
-          useGitSnapshotBackup: options.codeMode?.editPlan?.useGitSnapshotBackup
+          store: editPlan?.store,
+          contentTracker: editPlan?.contentTracker ?? contentTracker,
+          allowProtectedPaths: editPlan?.allowProtectedPaths,
+          useGitSnapshotBackup: editPlan?.useGitSnapshotBackup
         })
         baseTools.push(registerTool(planEditsTool), registerTool(applyEditPlanTool))
       }

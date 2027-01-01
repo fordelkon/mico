@@ -14,10 +14,11 @@ import {
   computeMcpToolSchemaDigest,
   createMcpTools,
   MAX_MCP_INLINE_BYTES,
+  type McpSpillObservationHook,
   presentMcpCallOutput,
   shouldDeferMcpSchemas
 } from './mcp-tools'
-import { ToolRegistry } from '../registry'
+import { ToolRegistry } from '../core/registry'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 
 const entry = {
@@ -257,6 +258,46 @@ describe('MCP tools', () => {
     )
     expect(requestApproval).not.toHaveBeenCalled()
     expect(entry.call).not.toHaveBeenCalled()
+  })
+
+  it('user calls a duplicate server/tool pair when another server has the same name, then only the unique target can execute', async () => {
+    const read = {
+      ...entry,
+      annotations: {
+        readOnlyHint: true,
+        idempotentHint: true,
+        destructiveHint: false,
+        openWorldHint: false
+      }
+    }
+    const unique = {
+      ...read,
+      serverId: crypto.randomUUID(),
+      call: vi.fn<McpTool['call']>().mockResolvedValue('Done')
+    }
+    const requestApproval = vi
+      .fn<NonNullable<ToolPermissionOptions['requestApproval']>>()
+      .mockResolvedValue(true)
+    const registry = new ToolRegistry('/project', createMcpTools([read, read, read, unique]), {
+      requestApproval
+    })
+    const signal = new AbortController().signal
+    expect(registry.isConcurrencySafe(comment)).toBe(false)
+    expect((await registry.execute(comment, signal)).result.output).toContain(
+      'unavailable or ambiguous'
+    )
+    expect(requestApproval).not.toHaveBeenCalled()
+    expect(entry.call).not.toHaveBeenCalled()
+
+    const call = {
+      ...comment,
+      toolCallId: 'unique',
+      input: { ...comment.input, serverId: unique.serverId }
+    }
+    expect(registry.isConcurrencySafe(call)).toBe(true)
+    expect((await registry.execute(call, signal)).result.isError).toBe(false)
+    expect(unique.call).toHaveBeenCalledOnce()
+    expect(requestApproval).toHaveBeenCalledOnce()
   })
 
   it('user stops an approved call when a late response arrives, then the result remains unsettled', async () => {
@@ -688,6 +729,28 @@ describe('MCP tools', () => {
     expect(tight.text).toBe('OK😀😀')
     expect(Buffer.byteLength(tight.text)).toBe(10)
     expect(tight.text.isWellFormed()).toBe(true)
+  })
+
+  it('user receives a result when escaping alone exceeds the envelope budget, then the full text remains recoverable', async () => {
+    const text = '\u0001'.repeat(8_000)
+    const handle = '0123456789abcdef01234567'
+    const onSpillObservation = vi.fn<McpSpillObservationHook>(() => handle)
+    entry.call.mockResolvedValue(text)
+    const registry = new ToolRegistry('/project', createMcpTools([entry], { onSpillObservation }), {
+      requestApproval: async () => true
+    })
+    const { result, structuredContent } = await registry.execute(
+      comment,
+      new AbortController().signal
+    )
+    expect(result.isError).toBe(false)
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(32 * 1024)
+    expect(JSON.parse(result.output)).toEqual(structuredContent)
+    expect(structuredContent).toMatchObject({ handle, isTruncated: true })
+    expect(onSpillObservation).toHaveBeenCalledExactlyOnceWith(text, {
+      serverName: entry.serverName,
+      toolName: entry.name
+    })
   })
 
   it('user receives nested MCP arrays when results overflow, then both ends retain context', () => {

@@ -10,7 +10,7 @@ import type { SessionSensitivityTier } from '../../governance/ports/session-tain
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { ActiveContextFold } from '../../context/pipeline/folding'
 import { ReplayAnchors } from '../../context/replay/replay-anchors'
-import { ActiveToolController } from '../../tools/active-tools'
+import { ActiveToolController } from '../../tools/core/active-tools'
 import {
   clearSessionCodeModeState,
   createSessionCodeModeState,

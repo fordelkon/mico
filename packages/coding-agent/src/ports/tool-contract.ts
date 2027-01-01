@@ -84,11 +84,16 @@ type ToolExecutionGrant = {
   readonly gitWriteAccess?: GitWriteScope
 }
 
-/** Effects derived from schema-validated input, independent of provider tool names. */
+type FileWriteTarget = { readonly path: string; readonly allowMissing: boolean }
+
+/** Permission effects of a call. Internal session updates can still require exclusive scheduling. */
 type ToolOperation =
   | { kind: 'read-only' }
   | { kind: 'file-read'; path: string }
-  | { kind: 'file-write'; path: string; allowMissing: boolean }
+  | (FileWriteTarget & {
+      kind: 'file-write'
+      readonly additionalTargets?: readonly FileWriteTarget[]
+    })
   | {
       kind: 'command'
       intent?: BashCommandIntent

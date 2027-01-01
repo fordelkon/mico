@@ -1,7 +1,8 @@
 ---- MODULE DurableJournal ----
 \* Maps to: src/main/ai/session/journal/{tool-journal,tool-journal-reconcile}.ts,
 \*          src/main/ai/session/runs.ts (SessionRuns),
-\*          packages/coding-agent/src/tools/registry.ts (ToolRegistry)
+\*          packages/coding-agent/src/tools/core/registry.ts (ToolRegistry),
+\*          packages/coding-agent/src/tools/execution/settlement.ts (executePrepared, settleExecution)
 EXTENDS Integers, FiniteSets, TLC
 
 CONSTANT MaxAttempts, MaxCalls

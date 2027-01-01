@@ -1,5 +1,5 @@
 import type { SubagentSendResult } from '../../ports/subagent-orchestrator'
-import { registerTool } from '../../tools/contract'
+import { registerTool } from '../../tools/core/contract'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
@@ -13,7 +13,7 @@ import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpe
 import { WorktreePool } from '../isolation/worktree-pool'
 import { SubagentCoordinator } from './coordinator'
 import { InMemorySubagentRunStore } from './memory-store'
-import { ToolRegistry } from '../../tools/registry'
+import { ToolRegistry } from '../../tools/core/registry'
 
 afterEach(removeTemporaryPaths)
 

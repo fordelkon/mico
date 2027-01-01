@@ -10,7 +10,7 @@ import {
   type AgentTool,
   type ToolExecutionContext,
   type ToolExecutionResult
-} from '../contract'
+} from '../core/contract'
 import { defaultSearchOperations } from '../operations/filesystem'
 import type { SearchOperations } from '../operations/types'
 import {
@@ -20,7 +20,7 @@ import {
   SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS,
   type WorkspaceReadDenialMatcher
 } from '../../workspace/fs/path-policy'
-import { truncateLine } from '../truncate'
+import { truncateLine } from '../output/truncate'
 
 const MAX_GREP_LINE_CHARS = 500
 const MAX_CONCURRENT_PATH_CHECKS = 32

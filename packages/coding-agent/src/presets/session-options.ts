@@ -14,7 +14,7 @@ import type {
 } from '@mico/protocol'
 import type { Extension, ExtensionErrorEvent } from '../extensions/types'
 import type { PromptPreset } from '../prompt/system-prompt'
-import type { RegisteredAgentTool } from '../tools/contract'
+import type { RegisteredAgentTool } from '../tools/core/contract'
 import type { WorkspaceOperations } from '../tools/operations/types'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../governance/policy/types'
 import type { TurnMemory } from '../memory/reference'

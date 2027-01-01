@@ -10,19 +10,19 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type { CodeModeExecutionEvent } from '@mico/protocol'
-import { defineAgentTool, registerTool } from '../../tools/contract'
+import { defineAgentTool, registerTool } from '../../tools/core/contract'
 import {
   computeContentHash,
   FileContentTracker,
   shortContentHash
 } from '../../tools/filesystem/file-content-tracker'
 import { TurnObservations } from '../../context/observations/projection-state'
-import type { FoldContextOutcome, FoldContextRequest } from '../../tools/fold-context-tool'
+import type { FoldContextOutcome, FoldContextRequest } from '../../tools/context/fold-context-tool'
 import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
 import type { ClassifyPermissionFn, ToolApprovalRequest } from '../../governance/policy/types'
-import { resolveSandboxPosture } from '../../tools/operations/bash'
+import { resolveSandboxPosture } from '../../tools/operations/process/bash'
 import type { McpTool } from '../../ports/mcp'
-import { createInMemoryTaskGraphStore } from '../../tools/task-graph-tool'
+import { createInMemoryTaskGraphStore } from '../../tools/tasks/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createInMemoryCodeModeStore } from '../session/code-mode-state'
 import { createSessionRuntimeState } from '../session/runtime'

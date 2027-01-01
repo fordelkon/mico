@@ -6,7 +6,7 @@ import { delimiter, extname, isAbsolute, join, resolve as resolvePath } from 'no
 import * as vmModule from 'node:vm'
 import { Script } from 'node:vm'
 import { parseAllDocuments } from 'yaml'
-import { scrubbedParentEnv } from '../operations/process'
+import { scrubbedParentEnv } from '../operations/process/child'
 
 const SYNTAX_CHECK_TIMEOUT_MS = 1_500
 const MAX_SYNTAX_ERROR_CHARS = 500

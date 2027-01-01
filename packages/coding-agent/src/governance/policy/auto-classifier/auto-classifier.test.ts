@@ -13,7 +13,7 @@ import {
 } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { registerTool } from '../../../tools/contract'
+import { registerTool } from '../../../tools/core/contract'
 import { createWriteTool } from '../../../tools/filesystem/write-tool'
 import { AutoClassifierCircuitBreaker } from './circuit-breaker'
 import { createAutoPermissionClassifier } from './classifier'
@@ -33,7 +33,7 @@ import {
 } from '../types'
 import type { SandboxPosture } from '../../sandbox/sandbox-posture'
 import { createWorkspaceTools } from '../../../runtime/tools/workspace-tools'
-import { ToolRegistry } from '../../../tools/registry'
+import { ToolRegistry } from '../../../tools/core/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 
 function makeRequest(

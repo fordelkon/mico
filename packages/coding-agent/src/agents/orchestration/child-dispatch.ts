@@ -18,13 +18,13 @@ import type { McpTool } from '../../ports/mcp'
 import type { ToolInterceptors } from '../../ports/tool-contract'
 import { createCodeModeBinding } from '../../tools/code-mode/binding'
 import { createRunCodeTool } from '../../tools/code-mode/run-code-tool'
-import { type RegisteredAgentTool, registerTool } from '../../tools/contract'
-import { createReadToolResult } from '../../tools/read-tool-result'
+import { type RegisteredAgentTool, registerTool } from '../../tools/core/contract'
+import { createReadToolResult } from '../../tools/context/read-tool-result'
 import {
   composeRegistryInterceptors,
   resolveChildApprovalMode,
   type ToolRegistry
-} from '../../tools/registry'
+} from '../../tools/core/registry'
 import { spillOversizedTextToCas } from './budget-guard'
 import type {
   ChildRegistryBuildRequest,

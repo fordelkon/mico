@@ -20,6 +20,7 @@ import { analyzeShellCommand } from '../shell'
 import {
   buildAuditRecord,
   computeToolInputSha256,
+  describeWriteScope,
   emitAuthorizationDecision,
   isApprovalGranted
 } from './approval-format'
@@ -275,7 +276,7 @@ function buildToolApprovalRequest({
   const request: ToolApprovalRequest = {
     ...call,
     cwd,
-    reason,
+    reason: describeWriteScope(operation, reason),
     approvalMode: resolveApprovalMode(options)
   }
   if (target) {
@@ -313,6 +314,39 @@ function buildToolApprovalRequest({
   return request
 }
 
+type ToolTarget = WorkspacePath & { readonly writeTargets?: readonly WorkspacePath[] }
+
+/** Resolve every file once per review, including each file's own creation policy. */
+async function resolveToolTarget(
+  cwd: string,
+  operation: ToolOperation,
+  options: ToolPermissionOptions
+): Promise<ToolTarget | undefined> {
+  if (operation.kind === 'file-read') {
+    return resolveWorkspacePath(cwd, operation.path, { deniedReadPaths: options.deniedReadPaths })
+  }
+  if (operation.kind !== 'file-write') return undefined
+  const first = await resolveWorkspacePath(cwd, operation.path, {
+    allowMissing: operation.allowMissing
+  })
+  if (!operation.additionalTargets?.length) return first
+  const targets = [first]
+  for (const { path, allowMissing } of operation.additionalTargets) {
+    targets.push(await resolveWorkspacePath(cwd, path, { allowMissing }))
+  }
+  // Use the strictest restrictions for the whole call. Never reuse a single path's grant.
+  const strictest = targets.reduce((a, b) => (a.protectionTier <= b.protectionTier ? a : b))
+  return {
+    ...strictest,
+    writeTargets: targets,
+    isSensitiveCredential: targets.some((target) => target.isSensitiveCredential),
+    isDeniedRead: targets.some((target) => target.isDeniedRead),
+    async revalidate() {
+      for (const target of targets) await target.revalidate()
+    }
+  }
+}
+
 /**
  * Re-validates a user-modified tool call after `tool.prepare()` parses the new input.
  * Fails closed when modified paths escape workspace, hit `deniedReadPaths`, or turn
@@ -324,25 +358,17 @@ async function validateModifiedToolOperation(
   operation: ToolOperation,
   options: ToolPermissionOptions
 ): Promise<WorkspacePath | undefined> {
-  const fileOperation =
-    operation.kind === 'file-read' || operation.kind === 'file-write' ? operation : undefined
-  const allowMissing = operation.kind === 'file-write' && operation.allowMissing
   let target: WorkspacePath | undefined
-  if (fileOperation) {
-    try {
-      target = await resolveWorkspacePath(cwd, fileOperation.path, {
-        allowMissing,
-        deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
-      })
-    } catch (error) {
-      const reason =
-        error instanceof Error ? error.message : `Blocked modified target path in ${call.toolName}.`
-      emitAuthorizationDecision(
-        options,
-        buildAuditRecord(call, operation, options, { decision: 'policy_blocked', reason })
-      )
-      throw new ToolPermissionDeniedError(reason)
-    }
+  try {
+    target = await resolveToolTarget(cwd, operation, options)
+  } catch (error) {
+    const reason =
+      error instanceof Error ? error.message : `Blocked modified target path in ${call.toolName}.`
+    emitAuthorizationDecision(
+      options,
+      buildAuditRecord(call, operation, options, { decision: 'policy_blocked', reason })
+    )
+    throw new ToolPermissionDeniedError(reason)
   }
   let effectiveOperation = operation
   if (operation.kind === 'command') {
@@ -403,7 +429,7 @@ async function matchToolPolicy(
   call: ToolCall,
   cwd: string,
   operation: ToolOperation,
-  target: WorkspacePath | undefined,
+  target: ToolTarget | undefined,
   options: ToolPermissionOptions,
   hookAskReason?: string
 ): Promise<ToolPolicyMatch> {
@@ -419,16 +445,28 @@ async function matchToolPolicy(
   if (requiresPerCallApproval(operation, options, hookAskReason)) {
     return { kind: 'review', canReuse: false }
   }
-  const rule = await options.sessionRules?.matches(call, cwd, operation, target)
-  if (rule) {
+  // One approval decision can consume only one rule or grant. It must cover every file.
+  const targets = target?.writeTargets ?? [target]
+  const rule = await options.sessionRules?.matches(call, cwd, operation, targets[0])
+  if (rule && options.sessionRules) {
+    for (const file of targets.slice(1)) {
+      const other = await options.sessionRules.matches(call, cwd, operation, file)
+      if (other?.scope !== rule.scope || other.value !== rule.value) {
+        return { kind: 'review', canReuse: false }
+      }
+    }
     return {
       kind: 'allow',
       authorization: { decision: 'session_rule_approved', sessionRule: rule },
       reason: `Approved ${call.toolName} via session rule (${rule.scope}: ${rule.value}).`
     }
   }
-  const grant = await findMatchingDurableGrant(call, cwd, operation, target, options)
-  if (!grant) return { kind: 'review', canReuse: true }
+  const grant = await findMatchingDurableGrant(call, cwd, operation, targets[0], options)
+  if (!grant) return { kind: 'review', canReuse: targets.length === 1 }
+  for (const file of targets.slice(1)) {
+    const other = await findMatchingDurableGrant(call, cwd, operation, file, options)
+    if (other?.id !== grant.id) return { kind: 'review', canReuse: false }
+  }
   const authorization: ToolAuthorizationResult = {
     decision: 'session_rule_approved',
     grantId: grant.id
@@ -480,16 +518,7 @@ async function authorizeTool(
   signal.throwIfAborted()
   const argsSha256 = computeToolInputSha256(call.input)
   const effectiveApprovalMode = resolveApprovalMode(options)
-  const fileOperation =
-    operation.kind === 'file-read' || operation.kind === 'file-write' ? operation : undefined
-  const allowMissing = operation.kind === 'file-write' && operation.allowMissing
-  let target = preResolvedTarget
-  if (fileOperation && target === undefined) {
-    target = await resolveWorkspacePath(cwd, fileOperation.path, {
-      allowMissing,
-      deniedReadPaths: operation.kind === 'file-read' ? options.deniedReadPaths : undefined
-    })
-  }
+  const target = preResolvedTarget ?? (await resolveToolTarget(cwd, operation, options))
   let match = await matchToolPolicy(call, cwd, operation, target, options, hookAskReason)
   signal.throwIfAborted()
   if (match.kind === 'allow' && match.authorization.grantId !== undefined) {
@@ -709,6 +738,7 @@ export {
   buildToolApprovalRequest,
   matchToolPolicy,
   rememberDenials,
+  resolveToolTarget,
   reviewToolPermission,
   validateModifiedToolOperation
 }

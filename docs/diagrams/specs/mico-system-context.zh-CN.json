@@ -218,14 +218,14 @@
       "explanation": "策略检查文件目标和命令意图。实际隔离效果取决于沙箱模式与可用的强制措施。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1005,
-          "end_line": 1024
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 409,
+          "end_line": 432
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1106,
-          "end_line": 1123
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 64
         },
         {
           "path": "src/main/ai/session/agent-policy.ts",
@@ -286,8 +286,8 @@
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1290,
-          "end_line": 1324
+          "line": 81,
+          "end_line": 108
         }
       ],
       "icon": "tool"
@@ -544,14 +544,14 @@
           "end_line": 534
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1005,
-          "end_line": 1024
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 409,
+          "end_line": 432
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1106,
-          "end_line": 1123
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 64
         }
       ]
     },

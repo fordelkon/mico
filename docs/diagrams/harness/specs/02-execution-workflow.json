@@ -303,7 +303,9 @@
       "sources": [
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
-        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/core/registry.ts",
+        "packages/coding-agent/src/tools/core/input-snapshot.ts",
+        "packages/coding-agent/src/tools/execution/preparation.ts",
         "packages/coding-agent/src/tools/execution/interceptors.ts",
         "packages/coding-agent/src/runtime/tools/tool-wiring.ts"
       ],
@@ -350,18 +352,27 @@
       "code": "ToolBatchScheduler / isConcurrencySafe",
       "sources": [
         "packages/coding-agent/src/tools/execution/batch.ts",
-        "packages/coding-agent/src/tools/registry.ts",
-        "packages/coding-agent/src/tools/bash-tool.ts",
+        "packages/coding-agent/src/tools/execution/nested-runner.ts",
+        "packages/coding-agent/src/tools/execution/async-rw-lock.ts",
+        "packages/coding-agent/src/tools/core/registry.ts",
+        "packages/coding-agent/src/tools/shell/bash-tool.ts",
         "packages/coding-agent/src/governance/shell/analyzed-command.ts"
       ],
-      "symbols": ["ToolRegistry", "executeBatch", "isConcurrencySafe", "isReadOnlyBashCommand"],
+      "symbols": [
+        "ToolRegistry",
+        "executeBatch",
+        "executeNested",
+        "ToolBatchScheduler",
+        "isConcurrencySafe",
+        "isReadOnlyBashCommand"
+      ],
       "invariants": {
         "en": [
-          "If beforeToolCall modifies a read into an unsafe call, it breaks out to serial.",
+          "Direct batches and nested calls both recheck concurrency after a hook rewrites an input. A write runs exclusively.",
           "Results always return indexed strictly in original model submission order."
         ],
         "zh": [
-          "若前置钩子将安全调用改写为危险调用，立即降级为串行批次。",
+          "钩子改写参数后，批量调用和嵌套调用都会重新判断能否并发。写操作独占执行。",
           "无论并发完成先后，结果严格按模型提交顺序回传。"
         ]
       },
@@ -390,7 +401,7 @@
       "code": "authorizeTool / revalidateToolCatalog",
       "sources": [
         "packages/coding-agent/src/workspace/fs/path-policy.ts",
-        "packages/coding-agent/src/tools/bash-tool.ts",
+        "packages/coding-agent/src/tools/shell/bash-tool.ts",
         "packages/coding-agent/src/governance/policy/evaluator.ts",
         "packages/coding-agent/src/runtime/context/turn-capture.ts",
         "packages/coding-agent/src/runtime/session/runtime.ts",
@@ -398,6 +409,8 @@
         "src/renderer/hooks/chat/conversation-transcript.ts",
         "src/renderer/hooks/chat/pending-approvals.ts",
         "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
+        "packages/coding-agent/src/tools/mcp/presenter.ts",
+        "packages/coding-agent/src/tools/filesystem/edit-plan/edit-plan-tools.ts",
         "src/main/ai/mcp/servers.ts",
         "src/main/ai/mcp/models/McpCallRevalidation.tla",
         "packages/coding-agent/src/governance/shell/analyzed-command.ts",
@@ -425,12 +438,12 @@
       ],
       "invariants": {
         "en": [
-          "Revalidate a file target after approval. A changed canonical target blocks the operation.",
+          "Revalidate file targets after approval. A multi-file edit plan requires authorization for every listed target.",
           "The runtime uses the current registry for both direct and nested RunCode calls. A worker receives its own restricted registry.",
           "After private reads and untrusted input, an external write can require human approval. Destructive MCP calls always check a fresh catalog. Eligible calls can reuse a matching clean catalog for up to 60 seconds by default."
         ],
         "zh": [
-          "审批后复核文件目标。规范路径指向的目标发生变化时阻断操作。",
+          "审批后复核文件目标。多文件编辑计划需要所有列出的目标均获得授权。",
           "直接调用与 RunCode 内部调用均按当前权限范围检查。子代理使用独立的受限注册表。",
           "读取私有数据并接收不可信输入后，对外写入可能需要人工审批。破坏性 MCP 调用必须重新读取目录。符合条件的调用默认可在 60 秒内复用一致且未失效的目录。"
         ]
@@ -460,12 +473,14 @@
       "code": "withFileMutationQueue / terminateProcessTree",
       "sources": [
         "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
+        "packages/coding-agent/src/tools/filesystem/edit-plan/applier.ts",
+        "packages/coding-agent/src/tools/filesystem/edit-plan/rollback.ts",
         "packages/coding-agent/src/tools/operations/index.ts",
-        "packages/coding-agent/src/tools/operations/bash.ts",
-        "packages/coding-agent/src/tools/operations/sandbox.ts",
-        "packages/coding-agent/src/tools/operations/process.ts",
-        "packages/coding-agent/src/tools/bash-tool.ts",
-        "packages/coding-agent/src/tools/operations/seatbelt.ts"
+        "packages/coding-agent/src/tools/operations/process/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox/paths.ts",
+        "packages/coding-agent/src/tools/operations/process/child.ts",
+        "packages/coding-agent/src/tools/shell/bash-tool.ts",
+        "packages/coding-agent/src/tools/operations/sandbox/seatbelt.ts"
       ],
       "symbols": [
         "withFileMutationQueue",
@@ -508,11 +523,12 @@
       "code": "runToolResult / log-crusher / ReadToolResult",
       "sources": [
         "packages/agent-core/src/loop/tool-batch.ts",
-        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/core/registry.ts",
+        "packages/coding-agent/src/tools/execution/settlement.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts",
         "packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts",
-        "packages/coding-agent/src/tools/read-tool-result.ts",
+        "packages/coding-agent/src/tools/context/read-tool-result.ts",
         "src/main/data/cas-blob-store.ts",
         "packages/coding-agent/src/workspace/file-activity.ts",
         "packages/coding-agent/src/extensions/builtin/verification-command.ts",
@@ -521,6 +537,7 @@
       ],
       "symbols": [
         "runToolResult",
+        "settleExecution",
         "crushLogOrDiffObservation",
         "crushStructuredJsonObservation",
         "createReadToolResult",
@@ -664,7 +681,7 @@
         "packages/coding-agent/src/context/pipeline/snip.ts",
         "packages/coding-agent/src/context/pipeline/folding.ts",
         "packages/coding-agent/src/context/pipeline/write-archival.ts",
-        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/tools/context/fold-context-tool.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/builtin/reasoning-sandwich.ts",
         "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts"

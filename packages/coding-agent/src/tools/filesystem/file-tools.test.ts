@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { MAX_WRITE_BYTES, registerTool } from '../contract'
+import { MAX_WRITE_BYTES, registerTool } from '../core/contract'
 import { createEditTool, prepareEditArguments } from './edit-tool'
 import { FileContentTracker, computeContentHash, shortContentHash } from './file-content-tracker'
 import { createReadTool } from './read-tool'

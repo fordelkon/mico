@@ -323,7 +323,7 @@ describe('Process imports', () => {
       "import '../runtime/coding-agent'",
       ['../runtime/coding-agent', 'leaf port interfaces']
     ],
-    ['packages/coding-agent/src/ports/tool-contract.ts', "import '../tools/contract'"],
+    ['packages/coding-agent/src/ports/tool-contract.ts', "import '../tools/core/contract'"],
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '../security/secret-redactor'"],
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '../search/hybrid-bm25'"],
     ['packages/coding-agent/src/ports/task-progress-store.ts', "import '../workspace/snapshot'"],
@@ -334,14 +334,14 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/ports/thread-store.ts', "import '../presets/create-agent-session'"],
     [
       'packages/coding-agent/src/search/hybrid-bm25.ts',
-      "import '../tools/bash-tool'",
+      "import '../tools/shell/bash-tool'",
       ['search', 'independent of its consumers']
     ],
     ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../workspace/snapshot'"],
-    ['packages/coding-agent/src/security/secret-redactor.ts', "import '../tools/contract'"],
+    ['packages/coding-agent/src/security/secret-redactor.ts', "import '../tools/core/contract'"],
     [
       'packages/coding-agent/src/memory/policy.ts',
-      "import '../tools/memory-tools'",
+      "import '../tools/knowledge/memory-tools'",
       ['packages/coding-agent/src/memory', 'low-level knowledge slice']
     ],
     [
@@ -350,11 +350,14 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/memory/governance.ts', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/workspace/outline/index.ts', "import '../snapshot'"],
-    ['packages/coding-agent/src/skills/snapshot.ts', "import '../tools/skill-tools'"],
-    ['packages/coding-agent/src/workspace/snapshot.ts', "import '../tools/bash-tool'"],
+    ['packages/coding-agent/src/skills/snapshot.ts', "import '../tools/knowledge/skill-tools'"],
+    ['packages/coding-agent/src/workspace/snapshot.ts', "import '../tools/shell/bash-tool'"],
     ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../presets'"],
-    ['packages/coding-agent/src/governance/policy/evaluator.ts', "import '../../tools/registry'"],
+    [
+      'packages/coding-agent/src/governance/policy/evaluator.ts',
+      "import '../../tools/core/registry'"
+    ],
     [
       'packages/coding-agent/src/governance/verification/expected-checks.ts',
       "import '../../context/assembly/context-builder'",
@@ -362,7 +365,7 @@ describe('Process imports', () => {
     ],
     [
       'packages/coding-agent/src/governance/verification/receipt.ts',
-      "import '../../tools/registry'"
+      "import '../../tools/core/registry'"
     ],
     [
       'packages/coding-agent/src/governance/verification/young-daly.ts',
@@ -374,7 +377,7 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/presentation/display.ts', "import '../presets'"],
     [
       'packages/coding-agent/src/context/assembly/context-builder.ts',
-      "import '../../tools/registry'"
+      "import '../../tools/core/registry'"
     ],
     [
       'packages/coding-agent/src/context/assembly/context-builder.ts',
@@ -420,8 +423,8 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/session/memory-session-store.ts', "import '../presets'"],
     ['packages/coding-agent/src/tools/execution/batch.ts', "import '../../runtime/coding-agent'"],
-    ['packages/coding-agent/src/tools/bash-tool.ts', "import '../extensions/runner'"],
-    ['packages/coding-agent/src/tools/bash-tool.ts', "import '../agents/orchestration'"],
+    ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '../../extensions/runner'"],
+    ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '../../agents/orchestration'"],
     [
       'packages/coding-agent/src/extensions/builtin/frontier.ts',
       "import '../../agents/orchestration'"
@@ -448,7 +451,7 @@ describe('Process imports', () => {
       "import './runtime/coding-agent'",
       ['knowledge.ts', 'pure leaf export']
     ],
-    ['packages/coding-agent/src/knowledge.ts', "import './tools/registry'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './tools/core/registry'"],
     ['packages/coding-agent/src/knowledge.ts', "import './agents/orchestration'"],
     [
       'packages/coding-agent/src/sandbox.ts',
@@ -465,8 +468,8 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import '..'"],
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import '@mico/coding-agent'"],
-    ['packages/coding-agent/src/tools/bash-tool.ts', "import '@mico/coding-agent/knowledge'"],
-    ['packages/coding-agent/src/tools/bash-tool.ts', "import '@mico/coding-agent/sandbox'"],
+    ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '@mico/coding-agent/knowledge'"],
+    ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '@mico/coding-agent/sandbox'"],
     // Other package internal guards
     ['packages/ai-providers/src/provider/contracts.ts', "import '../adapters/ollama'"],
     ['packages/eval/src/scenarios/fault-injection.ts', "import '../fault-probe'"],
@@ -591,7 +594,7 @@ describe('Process imports', () => {
       'packages/coding-agent/src/governance/verification/workspace-hash.ts',
       "import '../../workspace/fs/tracked-path'"
     ],
-    ['packages/coding-agent/src/tools/contract.ts', "import '../ports/tool-contract'"],
+    ['packages/coding-agent/src/tools/core/contract.ts', "import '../../ports/tool-contract'"],
     [
       'packages/coding-agent/src/context/compaction/history-extractors.ts',
       "import '../observations/handle-codec'"
@@ -623,12 +626,12 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/knowledge.ts', "import './memory/governance'"],
     ['packages/coding-agent/src/knowledge.ts', "import './memory/recall'"],
     ['packages/coding-agent/src/knowledge.ts', "import './ports/mcp'"],
-    ['packages/coding-agent/src/sandbox.ts', "import './tools/operations/bash'"],
+    ['packages/coding-agent/src/sandbox.ts', "import './tools/operations/process/bash'"],
     ['packages/coding-agent/src/sandbox.ts', "import './security/secret-redactor'"],
     ['packages/coding-agent/src/testing.ts', "import './presets'"],
     ['packages/coding-agent/src/index.ts', "import './presets'"],
     ['packages/coding-agent/src/index.ts', "import './ports'"],
-    ['packages/coding-agent/src/tools/bash-tool.test.js', "import '../index'"],
+    ['packages/coding-agent/src/tools/shell/bash-tool.test.js', "import '../../index'"],
     ['packages/protocol/src/types/example.js', "export * from './skills'"],
     ['packages/protocol/src/schemas/example.js', "import 'zod'"],
     ['packages/protocol/src/schemas/example.js', "import '../types/skills'"],

@@ -1,12 +1,11 @@
-import {
-  createTelemetryCollector,
-  type ToolExecution,
-  type ToolOutputDelta
-} from '@mico/agent-core'
-import { describe, expect, it } from 'vitest'
+import { createTelemetryCollector, type ToolOutputDelta } from '@mico/agent-core'
+import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type { CodeModeToolDescriptor } from '@mico/code-mode'
+import { createCodeModeBinding } from '../code-mode/binding'
+import { defineAgentTool, registerTool } from '../core/contract'
+import { ToolRegistry } from '../core/registry'
 import { createNestedToolCallRunner } from './nested-runner'
 
 const DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
@@ -45,6 +44,58 @@ const DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
 ]
 
 describe('NestedToolCallRunner', () => {
+  it('user schedules nested reads when a hook rewrites one into an exclusive call, then later reads observe its changes', async () => {
+    const events: string[] = []
+    const tool = registerTool(
+      defineAgentTool({
+        name: 'Access',
+        description: 'Inspect or change a value.',
+        inputSchema: z.strictObject({ change: z.boolean() }),
+        isConcurrencySafe: ({ change }) => !change,
+        operation: () => ({ kind: 'read-only' }),
+        async execute({ change }) {
+          events.push(change ? 'changing' : 'reading')
+          await new Promise<void>((resolve) => setImmediate(resolve))
+          events.push(change ? 'changed' : 'read')
+          return { output: 'ok' }
+        }
+      })
+    )
+    const reviews: string[] = []
+    const registry = new ToolRegistry(process.cwd(), [tool], {
+      interceptors: {
+        async beforeToolCall({ toolCallId }) {
+          reviews.push(toolCallId)
+          if (toolCallId === 'change') {
+            await new Promise<void>((resolve) => setImmediate(resolve))
+            return { action: 'modify', input: { change: true } }
+          }
+          return { action: 'allow' }
+        }
+      }
+    })
+    const { runner } = createCodeModeBinding(registry).toolOptions
+    const signal = new AbortController().signal
+    const results = await Promise.all(
+      ['first', 'change', 'last'].map((toolCallId) =>
+        runner.invoke({
+          parentToolCallId: 'parent',
+          toolCallId,
+          toolName: 'Access',
+          input: { change: false },
+          signal
+        })
+      )
+    )
+    expect(results.map((result) => result.effectiveInput)).toEqual([
+      { change: false },
+      { change: true },
+      { change: false }
+    ])
+    expect(reviews).toEqual(['first', 'change', 'last'])
+    expect(events).toEqual(['reading', 'read', 'changing', 'changed', 'reading', 'read'])
+  })
+
   it('user dispatches concurrent reads and exclusive writes when running nested calls, then AsyncRwLock bounds reads to 6 and serializes writes', async () => {
     let activeReads = 0
     let maxConcurrentReads = 0
@@ -52,55 +103,41 @@ describe('NestedToolCallRunner', () => {
     const gates: Array<() => void> = []
     const order: string[] = []
 
-    const runner = createNestedToolCallRunner({
-      dispatch: {
-        listDescriptors: () => DESCRIPTORS,
-        isConcurrencySafe: (toolName) => toolName === 'Read',
-        preflight: async (call) =>
-          call.toolName === 'Read'
-            ? { status: 'allow', decision: 'auto_approved' }
-            : {
-                status: 'needs_approval',
-                reason: 'Write requires consent',
-                toolName: call.toolName,
-                input: call.input
-              },
-        async execute(call) {
-          if (call.toolName === 'Read') {
+    const registry = new ToolRegistry(process.cwd(), [
+      registerTool(
+        defineAgentTool({
+          name: 'Read',
+          description: 'Inspect a value.',
+          inputSchema: z.strictObject({ file_path: z.string() }),
+          isConcurrencySafe: () => true,
+          operation: () => ({ kind: 'read-only' }),
+          async execute({ file_path }) {
             activeReads += 1
             maxConcurrentReads = Math.max(maxConcurrentReads, activeReads)
             const deferred = Promise.withResolvers<void>()
             gates.push(deferred.resolve)
             await deferred.promise
             activeReads -= 1
-            order.push(`read:${z.string().parse(call.input.file_path)}`)
-          } else {
+            order.push(`read:${file_path}`)
+            return { output: 'ok' }
+          }
+        })
+      ),
+      registerTool(
+        defineAgentTool({
+          name: 'Write',
+          description: 'Change a value.',
+          inputSchema: z.strictObject({ file_path: z.string(), content: z.string() }),
+          operation: () => ({ kind: 'read-only' }),
+          async execute({ file_path }) {
             if (activeReads > 0) writeRanDuringRead = true
-            order.push(`write:${z.string().parse(call.input.file_path)}`)
+            order.push(`write:${file_path}`)
+            return { output: 'ok' }
           }
-          const exec: ToolExecution = {
-            result: {
-              type: 'tool-result',
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              output: 'ok',
-              isError: false
-            },
-            trace: {
-              toolCallId: call.toolCallId,
-              toolName: call.toolName,
-              input: call.input,
-              output: 'ok',
-              isError: false,
-              startedAt: 1,
-              finishedAt: 2,
-              durationMs: 1
-            }
-          }
-          return exec
-        }
-      }
-    })
+        })
+      )
+    ])
+    const { runner } = createCodeModeBinding(registry).toolOptions
 
     const signal = new AbortController().signal
     const promises = [
@@ -121,17 +158,12 @@ describe('NestedToolCallRunner', () => {
     ]
 
     // Wait for first batch of 6 reads to enter lock.
-    while (gates.length < 6) {
-      await Promise.resolve()
-    }
+    await vi.waitFor(() => expect(gates).toHaveLength(6))
     expect(maxConcurrentReads).toBe(6)
-    expect(gates).toHaveLength(6)
 
     // Release first 6 reads so remaining 2 reads enter, then release them so Write runs exclusively.
     for (const release of gates.splice(0, 6)) release()
-    while (gates.length < 2) {
-      await Promise.resolve()
-    }
+    await vi.waitFor(() => expect(gates).toHaveLength(2))
     for (const release of gates.splice(0, 2)) release()
 
     await Promise.all(promises)
@@ -149,7 +181,6 @@ describe('NestedToolCallRunner', () => {
       onOutputDelta: (delta) => deltas.push(delta),
       dispatch: {
         listDescriptors: () => DESCRIPTORS,
-        isConcurrencySafe: (toolName) => toolName === 'Read',
         preflight: async (call) =>
           call.toolName === 'Write'
             ? {
@@ -266,7 +297,6 @@ describe('NestedToolCallRunner', () => {
     const runner = createNestedToolCallRunner({
       dispatch: {
         listDescriptors: () => catalog,
-        isConcurrencySafe: () => true,
         preflight: async () => ({ status: 'allow' }),
         execute: async () => {
           throw new Error('unused')

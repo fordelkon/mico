@@ -56,14 +56,14 @@ Mico caps catalog descriptions at 1,024 UTF-16 units while preserving the full `
 
 1. The [snapshot](../../packages/coding-agent/src/skills/snapshot.ts) resolves duplicate names and grades the winning skill. Project skills take precedence over user copies. A rejected skill cannot be invoked automatically.
 2. A compact [catalog](../../packages/coding-agent/src/skills/catalog-builder.ts) helps the model find available skills. A request without explicit invocation can receive relevant suggestions within the input budget. Suggestions grant no permissions.
-3. [`SearchSkills`](../../packages/coding-agent/src/tools/skill-tools.ts) ranks matches, `LoadSkill` reads instructions and `ReadSkillResource` reads resources relative to that skill. These tools read content without running scripts.
+3. [`SearchSkills`](../../packages/coding-agent/src/tools/knowledge/skill-tools.ts) ranks matches, `LoadSkill` reads instructions and `ReadSkillResource` reads resources relative to that skill. These tools read content without running scripts.
 4. **Explicit `$` invocation.** Selecting a user-invocable skill with **$** attaches its instructions directly and authorizes manual-only access for that exact ID on this request. Retries reuse accepted instructions; start a new turn to pick up edits.
 
 ### Save a reusable workflow
 
 To receive proposals after fixing a subtle issue (such as a Windows path-separator mismatch), enable **Settings → Skills → Suggest reusable skills** (off by default) and keep **Workspace · .agents** enabled.
 
-In the full desktop workspace, a successful `Edit` or `Write` followed by a recognized passing `Bash` check (such as `pnpm test`, excluding masked exits like `pnpm test || true`) triggers one reminder; another successful edit before saving closes the window. Review the proposal before approving [`SaveSkill`](../../packages/coding-agent/src/tools/save-skill.ts) (approval is mandatory even under `accept-edits`). Before prompting, `SaveSkill` runs a **4-gate validation pipeline**:
+In the full desktop workspace, a successful `Edit` or `Write` followed by a recognized passing `Bash` check (such as `pnpm test`, excluding masked exits like `pnpm test || true`) triggers one reminder; another successful edit before saving closes the window. Review the proposal before approving [`SaveSkill`](../../packages/coding-agent/src/tools/knowledge/save-skill.ts) (approval is mandatory even under `accept-edits`). Before prompting, `SaveSkill` runs a **4-gate validation pipeline**:
 
 1. Knowledge-safety scan (`unsafeKnowledgeReason`) and canonical protected-path verification.
 2. Static trust grading (`gradeSkillTrust`) — blocks `REJECT`.
@@ -77,10 +77,10 @@ Approved saves create `.agents/skills/learned-<name>/SKILL.md` exclusively (`wx`
 | What you know | How the agent can proceed |
 | --- | --- |
 | You know the file or search pattern | [`Read`](../../packages/coding-agent/src/tools/filesystem/read-tool.ts) takes a 1-based `offset`. An unbounded read of a large [supported file](../../packages/coding-agent/src/workspace/outline/types.ts) can return a header and symbol ranges. Use a specific `offset` and `limit` to read the relevant lines. For generated lockfiles, use a limit of 200 or less, or search with `Grep`. |
-| You need to run checks or inspect command output | [`Bash`](../../packages/coding-agent/src/tools/bash-tool.ts) streams foreground output. A truncated result can carry a `ReadToolResult` handle to a larger capture, itself bounded at 512 KiB. A handle cannot recover bytes beyond that capture. |
+| You need to run checks or inspect command output | [`Bash`](../../packages/coding-agent/src/tools/shell/bash-tool.ts) streams foreground output. A truncated result can carry a `ReadToolResult` handle to a larger capture, itself bounded at 512 KiB. A handle cannot recover bytes beyond that capture. |
 | The next path depends on an earlier result | [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) runs a short program in an isolated QuickJS-WASM worker. Each nested tool still passes through the registry. |
 | Questions can be answered independently | [`SpawnAgent`](../../packages/coding-agent/src/agents/orchestration/tools.ts) assigns work to one or several workers. Track them in the [Agents tab](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx). |
-| You need a previous observation after changes or truncation | [`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) searches or slices durable CAS observations without re-running the tool. Use `Read` for current file contents. |
+| You need a previous observation after changes or truncation | [`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) searches or slices durable CAS observations without re-running the tool. Use `Read` for current file contents. |
 | The user authorized a fix | [`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) tries exact text then conservative fuzzy match, preserving UTF-8 BOM and line endings; [`Write`](../../packages/coding-agent/src/tools/filesystem/write-tool.ts) creates or replaces files. Same-path mutations serialize via [`FileMutationQueue`](../../packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts). Syntax checks cannot prove behavior; inspect the diff and run tests via `Bash`. |
 
 ### A dependent read
@@ -113,7 +113,7 @@ The [desktop policy](../../src/main/ai/session/agent-policy.ts) can offer a code
 
 ## 5. Authorization and external tools
 
-The desktop host records tool intent before dispatch. The [batch scheduler](../../packages/coding-agent/src/tools/execution/batch.ts) snapshots inputs and rechecks parallel eligibility whenever a [beforeToolCall hook](../../packages/coding-agent/src/tools/execution/interceptors.ts) rewrites arguments; hook errors or timeouts fail closed. The [registry](../../packages/coding-agent/src/tools/registry.ts) prepares final inputs, checks permissions, and records execution start immediately before side effects. [ToolApprovals](../../src/main/ai/session/approvals.ts) accepts decisions only from the requesting window (verified by [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)); the [renderer queue](../../src/renderer/hooks/chat/pending-approvals.ts) tracks pending cards separately from the transcript.
+The desktop host records tool intent before dispatch. The [batch scheduler](../../packages/coding-agent/src/tools/execution/batch.ts) snapshots inputs and rechecks parallel eligibility whenever a [beforeToolCall hook](../../packages/coding-agent/src/tools/execution/interceptors.ts) rewrites arguments; hook errors or timeouts fail closed. The [registry](../../packages/coding-agent/src/tools/core/registry.ts) delegates [input validation and authorization](../../packages/coding-agent/src/tools/execution/preparation.ts) to `ToolCallPreparer`. The [execution callbacks](../../packages/coding-agent/src/tools/execution/settlement.ts) record the start immediately before side effects and the outcome once known. [ToolApprovals](../../src/main/ai/session/approvals.ts) accepts decisions only from the requesting window (verified by [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)); the [renderer queue](../../src/renderer/hooks/chat/pending-approvals.ts) tracks pending cards separately from the transcript.
 
 The [composer](../../src/renderer/components/chat/composer/composer-permission-selector.tsx) separates **Access** (Workspace, Read-only, Full) from **Approval** (Request, Auto, Turbo, Plan). [Defaults](../../packages/protocol/src/types/agent-defaults.ts) are `workspace-write` and `ask`. Inspect the actual sandbox backend and network policy when checking containment. Scheduled read-only turns use the additional protocol mode `dont-ask`, which denies calls that would require a prompt.
 
@@ -137,7 +137,7 @@ Mico exposes selected MCP tools in project conversations. Review the server befo
 
 1. Open **Settings → MCP servers → Add server**. Use HTTPS or loopback HTTP, or choose a trusted local executable for stdio. A local server runs outside the workspace tool sandbox.
 2. For **Import JSON → Preview servers**, the [importer](../../src/renderer/components/settings/mcp/mcp-import-parser.ts) accepts `mcpServers`, `servers` or a single server. Drafts start disabled with no selected tools. Review dropped fields and quarantined credential names. Bind credentials through **Secrets** for HTTP headers or process environment variables. Keep tokens out of URLs, arguments and plain settings.
-3. Discover the catalog, inspect the tools, select the ones you need and save. [`SearchMcpTools`](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts) can return summaries, full schemas or `format: 'ts_stub'`. Page through results with `nextOffset` and request a complete schema with `serverId`, `exactTool` and `includeSchema: true`.
+3. Discover the catalog, inspect the tools, select the ones you need and save. [`SearchMcpTools`](../../packages/coding-agent/src/tools/mcp/catalog.ts) can return summaries, full schemas or `format: 'ts_stub'`. Page through results with `nextOffset` and request a complete schema with `serverId`, `exactTool` and `includeSchema: true`.
 
 #### Before and after dispatch
 
@@ -159,7 +159,7 @@ The [context estimator](../../packages/coding-agent/src/context/budget/estimator
 
 **Before a turn**, Mico reserves output space in the [model window](../../packages/protocol/src/context-budget.ts). Without a known window the default desktop allowance is 48,000 estimated input tokens. [Admission](../../packages/coding-agent/src/runtime/compaction/automatic.ts) can summarize a completed prefix and remeasure before recording the new user turn.
 
-**During a turn**, [request projection](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts) shortens a copy of the history. The [context pipeline](../../packages/coding-agent/src/context/pipeline/) bounds individual observations, reduces repeated or superseded reads and can replace settled write arguments with a reference. [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) can summarize a completed exploration span. The journal retains the original execution facts.
+**During a turn**, [request projection](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts) shortens a copy of the history. The [context pipeline](../../packages/coding-agent/src/context/pipeline/) bounds individual observations, reduces repeated or superseded reads and can replace settled write arguments with a reference. [`FoldContext`](../../packages/coding-agent/src/tools/context/fold-context-tool.ts) can summarize a completed exploration span. The journal retains the original execution facts.
 
 **Between steps**, the [mid-turn compaction controller](../../packages/coding-agent/src/runtime/compaction/mid-turn.ts) can try mid-turn compaction once if enabled, tool history is present, no outcomes are unresolved and the estimated request exceeds its budget. It preserves trailing steering text. If required input still cannot fit, dispatch stops. Inspect completed actions, then compact or narrow the next request. See [context and memory](context-and-memory.md#observations-crushing-and-folding).
 
@@ -167,7 +167,7 @@ The [context estimator](../../packages/coding-agent/src/context/budget/estimator
 
 Shortened previews, pre-spilled `Bash` outputs (512 KiB capture), spilled `CallMcpTool` results, archived edit inputs, and folded spans carry a 24-hex CAS handle (`ReadToolResult handle=…`). On desktop, [`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) is backed by the **durable SQLite CAS + FTS5 store** (`blobs`, `artifact_handles`, `artifact_chunks`, `artifact_chunks_fts` in `sessions.db`), so handles survive restarts and cover `Read`, `Glob`, `Grep`, `Bash`, `RunCode`, archived edits, and spilled `CallMcpTool` outputs.
 
-[`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) never re-executes the original tool and supports **4 retrieval modes**:
+[`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) never re-executes the original tool and supports **4 retrieval modes**:
 
 | Mode | Parameters | Behavior and limits |
 | --- | --- | --- |
@@ -202,7 +202,7 @@ For the CI investigation, "the path assertion failed on Windows" belongs in the 
 | Record | Scope and update rule |
 | --- | --- |
 | Tool journal & CAS | [Execution facts](../../src/main/ai/session/journal/tool-journal.ts) belong to their attempt; shortened model views never mutate stored records or blobs. |
-| **PlanFence v3** task handoff | [`RecordTaskProgress`](../../packages/coding-agent/src/tools/task-progress-tool.ts) records the goal, progress, next steps and blockers with file or symbol fingerprints, Git HEAD and memory revisions where available. `ReadTaskProgress` reads the handoff. |
+| **PlanFence v3** task handoff | [`RecordTaskProgress`](../../packages/coding-agent/src/tools/tasks/task-progress-tool.ts) records the goal, progress, next steps and blockers with file or symbol fingerprints, Git HEAD and memory revisions where available. `ReadTaskProgress` reads the handoff. |
 | Bi-temporal MVCC memory | Stored in SQLite [`memory.db`](../../src/main/data/memory/migrations.ts) (`0001_memory_mvcc_bitemporal`) outside the workspace: up to **10,000 active records** and 1,000 tombstones per scope (`user` or `project`), up to 4 KiB per body. Every write allocates a monotonic `commit_seq` and appends an immutable `memory_versions` row (`getVersionHistory`, `asOf`, non-destructive `rollback`), verified by [`MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla). |
 | Checkpoint | Lossy summary over a completed prefix of one session; never stores preferences or authorizes commands. |
 

@@ -326,7 +326,8 @@ describe('WorktreePool, .worktreeinclude, diff, bulkhead guard, and worker sandb
         sandbox: 'none'
       })
       const stdout: string[] = []
-      const res = await workerOps.exec('pwd', lease.worktreePath, {
+      // Git Bash prints MSYS paths for pwd. Ask Node for the native path on every platform.
+      const res = await workerOps.exec('node -p "process.cwd()"', lease.worktreePath, {
         timeoutMs: 5_000,
         signal: new AbortController().signal,
         gitWriteAccess: 'metadata',

@@ -4,7 +4,7 @@ import {
   type AntiCheatViolation,
   scanAddedAntiCheatViolations
 } from '../../../governance/verification/anti-cheat'
-import { createLocalBashOperations } from '../../../tools/operations/bash'
+import { createLocalBashOperations } from '../../../tools/operations/process/bash'
 import type { BashOperations, LocalBashSandboxMode } from '../../../tools/operations/types'
 import {
   getPathProtectionTier,

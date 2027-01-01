@@ -241,7 +241,7 @@
       },
       "code": "ReadToolResult / ObservationBackingStore",
       "sources": [
-        "packages/coding-agent/src/tools/read-tool-result.ts",
+        "packages/coding-agent/src/tools/context/read-tool-result.ts",
         "packages/coding-agent/src/context/observations/projection-state.ts",
         "packages/coding-agent/src/context/observations/observation-store.ts",
         "src/main/data/cas-blob-store.ts",
@@ -299,7 +299,7 @@
         "packages/protocol/src/types/context-measurement.ts",
         "packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts",
         "packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts",
-        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/tools/context/fold-context-tool.ts",
         "packages/coding-agent/src/runtime/context/turn-capture.ts",
         "packages/coding-agent/src/memory/reference.ts",
         "packages/coding-agent/src/context/assembly/optional-input.ts",

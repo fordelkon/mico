@@ -1,6 +1,6 @@
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 
-import type { RegisteredAgentTool } from '../tools/contract'
+import type { RegisteredAgentTool } from '../tools/core/contract'
 import { composeToolInterceptors } from '../tools/execution/compose'
 import { jsonValuesEqual, type ToolInterceptors } from '../tools/execution/interceptors'
 import type {

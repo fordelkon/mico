@@ -22,7 +22,7 @@ import type {
   StoredSessionTaintUpdate,
   TurnRunHandle
 } from '../../ports'
-import type { ToolRegistry } from '../../tools/registry'
+import type { ToolRegistry } from '../../tools/core/registry'
 import type { WorkspaceToolOptions } from '../tools/workspace-tools'
 
 type TurnContextOptions = Omit<

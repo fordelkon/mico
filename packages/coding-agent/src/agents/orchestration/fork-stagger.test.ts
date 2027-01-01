@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defineAgentTool, registerTool } from '../../tools/contract'
+import { defineAgentTool, registerTool } from '../../tools/core/contract'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
 import {
@@ -19,7 +19,7 @@ import {
   DEFAULT_FORK_STAGGER_MS,
   SubagentCoordinator
 } from './index'
-import { ToolRegistry } from '../../tools/registry'
+import { ToolRegistry } from '../../tools/core/registry'
 
 afterEach(() => {
   vi.useRealTimers()

@@ -87,32 +87,26 @@ type EgressProxyChildEnv = {
   MICO_EGRESS_PROXY_SOCKET?: string
 }
 
-type SeatbeltProfileOptions = {
-  /** Additional files or directories that the sandboxed process must not read. */
-  deniedReadPaths?: readonly string[]
-  /** Legacy boolean toggle: when true (and `networkPolicy` is omitted), denies all network access. */
-  denyNetwork?: boolean
-  /** Filesystem containment tier (`'read-only'` or `'workspace-write'`). Defaults to `'workspace-write'`. */
-  sandboxMode?: SandboxMode
-  /** Network isolation policy (`'deny'`, `'allowlist-proxy'`, or `'unrestricted'`). */
-  networkPolicy?: SandboxNetworkPolicy
-  /** Host egress proxy endpoints used when `networkPolicy === 'allowlist-proxy'`. */
-  egressProxy?: EgressProxyEndpoint
-  /** Scoped `.git` write grant authorized for a verified pure-Git command in `workspace-write` mode. */
+type SandboxProfileOptions = Pick<
+  LocalBashSandboxOptions,
+  'denyNetwork' | 'sandboxMode' | 'networkPolicy' | 'egressProxy'
+> & {
+  /** Scoped grant for an authorized Git command in a writable workspace. */
   gitWriteAccess?: GitWriteScope
 }
 
-type BwrapArgsOptions = {
-  /** Legacy boolean toggle: when true (and `networkPolicy` is omitted), isolates network (`--unshare-net`). */
-  denyNetwork?: boolean
-  /** Filesystem containment tier (`'read-only'` or `'workspace-write'`). Defaults to `'workspace-write'`. */
-  sandboxMode?: SandboxMode
-  /** Network isolation policy (`'deny'`, `'allowlist-proxy'`, or `'unrestricted'`). */
-  networkPolicy?: SandboxNetworkPolicy
-  /** Host egress proxy endpoints used when `networkPolicy === 'allowlist-proxy'`. */
-  egressProxy?: EgressProxyEndpoint
-  /** Scoped `.git` write grant authorized for a verified pure-Git command in `workspace-write` mode. */
-  gitWriteAccess?: GitWriteScope
+type SeatbeltProfileOptions = SandboxProfileOptions & {
+  deniedReadPaths?: readonly string[]
+}
+
+type BwrapArgsOptions = SandboxProfileOptions
+
+type SandboxReadOptions = {
+  /** Include standard host credential locations unless explicitly disabled. */
+  denyHostCredentialReads?: boolean
+  /** Reuse paths already resolved for the same shell invocation. */
+  preCanonicalCwd?: string
+  preResolvedDeniedReadTargets?: readonly string[]
 }
 
 type LocalBashProcessSpawner = (
@@ -205,6 +199,7 @@ export {
   type ReadOperations,
   type ReadWindowResult,
   type SearchOperations,
+  type SandboxReadOptions,
   type SeatbeltProfileOptions,
   type ShellConfig,
   type WorkspaceOperations,

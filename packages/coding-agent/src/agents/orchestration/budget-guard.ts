@@ -10,7 +10,7 @@ import {
 } from '@mico/protocol'
 import { formatObservationHandleRef } from '../../context/observations/handle-codec'
 import type { TurnObservations } from '../../context/observations/projection-state'
-import { ToolValidationError } from '../../tools/contract'
+import { ToolValidationError } from '../../tools/core/contract'
 import {
   type ActiveWorkerSemaphore,
   DEFAULT_SOFT_WARNING_RATIO,

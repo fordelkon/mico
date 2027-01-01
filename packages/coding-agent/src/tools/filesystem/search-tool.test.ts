@@ -2,9 +2,9 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { registerTool } from '../contract'
+import { registerTool } from '../core/contract'
 import { createGlobTool, createGrepTool } from './search-tool'
-import { ToolRegistry } from '../registry'
+import { ToolRegistry } from '../core/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 

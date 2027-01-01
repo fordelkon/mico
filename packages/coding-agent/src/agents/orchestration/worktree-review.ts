@@ -8,7 +8,7 @@ import type {
   SubagentRunStorePort,
   SubagentWorktreeStateUpdate
 } from '../../ports/subagent-run-store'
-import { ToolValidationError } from '../../tools/contract'
+import { ToolValidationError } from '../../tools/core/contract'
 import { getPathProtectionTier } from '../../workspace/fs/path-policy'
 import { inspectWorktreeDiff, type WorktreePool } from '../isolation/worktree-pool'
 import { isSettledSubagentState, type SubagentCoordinatorOptions } from './types'

@@ -499,15 +499,15 @@
       },
       "code": "createWorkspaceTools / ToolRegistry",
       "sources": [
-        "packages/coding-agent/src/tools/contract.ts",
+        "packages/coding-agent/src/tools/core/contract.ts",
         "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
-        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/core/registry.ts",
         "packages/coding-agent/src/workspace/fs/path-policy.ts",
-        "packages/coding-agent/src/tools/bash-tool.ts",
+        "packages/coding-agent/src/tools/shell/bash-tool.ts",
         "packages/coding-agent/src/tools/operations/index.ts",
-        "packages/coding-agent/src/tools/operations/bash.ts",
-        "packages/coding-agent/src/tools/operations/sandbox.ts",
-        "packages/coding-agent/src/tools/operations/process.ts",
+        "packages/coding-agent/src/tools/operations/process/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox/paths.ts",
+        "packages/coding-agent/src/tools/operations/process/child.ts",
         "packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts",
         "packages/coding-agent/src/governance/shell/analyzed-command.ts",
         "packages/coding-agent/src/runtime/tools/tool-wiring.ts"
@@ -769,13 +769,16 @@
         "packages/coding-agent/src/runtime/compaction/compactor.ts",
         "packages/coding-agent/src/context/compaction/summarizer.ts",
         "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
-        "packages/coding-agent/src/tools/task-progress-tool.ts",
-        "packages/coding-agent/src/tools/fold-context-tool.ts",
+        "packages/coding-agent/src/tools/tasks/task-progress-tool.ts",
+        "packages/coding-agent/src/tools/tasks/dependencies.ts",
+        "packages/coding-agent/src/tools/tasks/plan-fence.ts",
+        "packages/coding-agent/src/tools/tasks/task-graph-tool.ts",
+        "packages/coding-agent/src/tools/context/fold-context-tool.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
         "packages/coding-agent/src/skills/lint.ts",
         "packages/coding-agent/src/skills/trust.ts",
         "packages/coding-agent/src/runtime/context/turn-capture.ts",
-        "packages/coding-agent/src/tools/save-skill.ts",
+        "packages/coding-agent/src/tools/knowledge/save-skill.ts",
         "packages/coding-agent/src/memory/recall/index.ts",
         "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
         "packages/coding-agent/src/agents/orchestration/tools.ts",
@@ -790,16 +793,20 @@
         "createWorkspaceTools",
         "createRunCodeTool",
         "SubagentCoordinator",
-        "createPlanFenceGate"
+        "createPlanFenceGate",
+        "evaluatePlanFenceBeforeAction",
+        "createTaskGraphTools"
       ],
       "invariants": {
         "en": [
           "Turn admission checks the projected input. PlanFence checks for changed task dependencies before mutations.",
+          "A handoff records goals and blockers. The branch task graph tracks node status, dependencies and verification evidence.",
           "RunCode executes in a QuickJS worker. Its nested tools still use the host registry and approval policy.",
           "SpawnAgent requires an eligible workspace and profile. The coordinator limits depth and permissions."
         ],
         "zh": [
           "回合准入时检查预计输入。PlanFence 在变更操作前检查任务依赖是否已变化。",
+          "交接记录保存目标和阻塞项。分支任务图跟踪节点状态、依赖关系和验证证据。",
           "RunCode 在 QuickJS 工作线程中执行。嵌套调用仍受宿主注册表与审批策略约束。",
           "SpawnAgent 要求符合条件的工作区与工具配置。协调器限制委派深度和权限。"
         ]
@@ -1056,9 +1063,9 @@
       "code": "tools.operations",
       "sources": [
         "packages/coding-agent/src/tools/operations/index.ts",
-        "packages/coding-agent/src/tools/operations/bash.ts",
-        "packages/coding-agent/src/tools/operations/sandbox.ts",
-        "packages/coding-agent/src/tools/operations/process.ts",
+        "packages/coding-agent/src/tools/operations/process/bash.ts",
+        "packages/coding-agent/src/tools/operations/sandbox/paths.ts",
+        "packages/coding-agent/src/tools/operations/process/child.ts",
         "packages/coding-agent/src/governance/policy/evaluator.ts",
         "packages/coding-agent/src/tools/operations/types.ts",
         "packages/coding-agent/src/runtime/tools/workspace-tools.ts"

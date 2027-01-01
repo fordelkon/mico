@@ -1,4 +1,4 @@
-import { registerTool } from '../../tools/contract'
+import { registerTool } from '../../tools/core/contract'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { DEFAULT_SUBAGENT_PROFILES } from '@mico/protocol'
@@ -12,7 +12,7 @@ import {
   type SharedOrchestrationTreeState,
   SubagentCoordinator
 } from './index'
-import { ToolRegistry } from '../../tools/registry'
+import { ToolRegistry } from '../../tools/core/registry'
 
 afterEach(removeTemporaryPaths)
 

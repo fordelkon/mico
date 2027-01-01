@@ -8,7 +8,7 @@ import {
   type ToolTraceSourceInput
 } from '../types/tool-trace'
 import { ChatToolTraceInputSchema, ChatToolTracePresentationSchema } from './chat'
-import { prepareEditArguments, SingleEditHunkSchema } from './edit-arguments'
+import { MAX_EDITS_PER_FILE, prepareEditArguments, SingleEditHunkSchema } from './edit-arguments'
 import { mcpTraceFields } from './mcp'
 
 const ToolErrorKindSchema = z.enum(TOOL_ERROR_KINDS)
@@ -40,7 +40,10 @@ const SourceInputSchema = z.object({
   old_string: z.string().optional(),
   new_string: z.string().optional(),
   replace_all: z.boolean().optional(),
-  additional_edits: z.array(SingleEditHunkSchema).max(19).optional(),
+  additional_edits: z
+    .array(SingleEditHunkSchema)
+    .max(MAX_EDITS_PER_FILE - 1)
+    .optional(),
   path: z.string().optional(),
   skill_id: z.string().optional(),
   relative_path: z.string().optional()

@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defineAgentTool, emitToolOutputDelta, registerTool } from '../../tools/contract'
+import { defineAgentTool, emitToolOutputDelta, registerTool } from '../../tools/core/contract'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import {
@@ -20,7 +20,7 @@ import * as z from 'zod'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { WorktreePool } from '../isolation/worktree-pool'
 import { SubagentCoordinator } from './coordinator'
-import { ToolRegistry } from '../../tools/registry'
+import { ToolRegistry } from '../../tools/core/registry'
 
 afterEach(() => {
   vi.useRealTimers()

@@ -378,19 +378,19 @@
       "explanation": "The tool registry checks the prepared operation against policy. Code Mode and delegation are subject to the enabled profiles and host settings.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1005,
-          "end_line": 1026
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 409,
+          "end_line": 432
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1106,
-          "end_line": 1123
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 45,
+          "end_line": 64
         },
         {
           "path": "packages/coding-agent/src/governance/policy/evaluator.ts",
-          "line": 471,
-          "end_line": 510
+          "line": 506,
+          "end_line": 535
         }
       ],
       "drilldowns": [
@@ -440,12 +440,12 @@
         {
           "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
           "line": 15,
-          "end_line": 54
+          "end_line": 53
         },
         {
           "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
-          "line": 1299,
-          "end_line": 1326
+          "line": 416,
+          "end_line": 451
         },
         {
           "path": "packages/code-mode/src/sandbox/replay-runner.ts",
@@ -736,9 +736,9 @@
           "end_line": 201
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1195,
-          "end_line": 1226
+          "path": "packages/coding-agent/src/tools/core/registry.ts",
+          "line": 635,
+          "end_line": 654
         }
       ]
     },
@@ -799,7 +799,7 @@
         {
           "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
           "line": 15,
-          "end_line": 54
+          "end_line": 53
         }
       ]
     },

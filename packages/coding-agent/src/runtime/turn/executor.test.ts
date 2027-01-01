@@ -9,7 +9,7 @@ import type { ContextProjectionSnapshot, TurnStartRequest, TurnStreamEvent } fro
 import { createReasoningSandwichExtension } from '../../extensions/builtin/reasoning-sandwich'
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
-import { defineAgentTool, registerTool } from '../../tools/contract'
+import { defineAgentTool, registerTool } from '../../tools/core/contract'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { CodingAgent } from '../coding-agent'

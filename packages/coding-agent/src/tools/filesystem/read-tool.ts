@@ -14,7 +14,7 @@ import {
   MAX_READ_LINES,
   MAX_WRITE_BYTES,
   type AgentTool
-} from '../contract'
+} from '../core/contract'
 import {
   defaultEditOperations,
   defaultReadOperations,
@@ -22,6 +22,7 @@ import {
 } from '../operations/filesystem'
 import type { ReadOperations, ReadWindowResult } from '../operations/types'
 import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { filePathSchema } from './schemas'
 import type { FileContentTracker } from './file-content-tracker'
 
 /**
@@ -77,12 +78,9 @@ const AUTO_OUTLINE_MAX_HEADER_BYTES = 8 * 1024
 const AUTO_OUTLINE_MAX_SYMBOLS = 80
 
 const ReadInputSchema = z.strictObject({
-  file_path: z
-    .string()
-    .min(1)
-    .max(4_096)
-    .refine((value) => !value.includes('\0'))
-    .describe('Path of the UTF-8 text file inside the workspace; prefer an absolute path.'),
+  file_path: filePathSchema().describe(
+    'Path of the UTF-8 text file inside the workspace; prefer an absolute path.'
+  ),
   offset: z.number().int().min(1).optional(),
   limit: z.number().int().min(1).max(MAX_READ_LINES).optional()
 })

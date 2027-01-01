@@ -4,7 +4,7 @@ import { normalizeMutationKey } from './file-mutation-queue'
 
 const DEFAULT_MAX_TRACKED_FILES = 2_048
 const SHORT_HASH_LENGTH = 16
-const EXPECTED_HASH_PATTERN = /^[a-f0-9]{16,64}$/i
+const EXPECTED_HASH_PATTERN = /^[a-fA-F0-9]{16,64}$/
 
 type FileContentRecord = {
   readonly sha256: string
@@ -56,9 +56,6 @@ function verifyFileContent(
   currentContent: string,
   expectedHash?: string
 ): FileContentVerifyResult {
-  if (tracker) {
-    return tracker.verify(canonicalPath, currentContent, expectedHash)
-  }
   const currentHash = computeContentHash(currentContent)
   if (expectedHash !== undefined) {
     const normalizedExpected = expectedHash.trim().toLowerCase()
@@ -67,6 +64,16 @@ function verifyFileContent(
         ok: false,
         reason: 'expected_hash_mismatch',
         expectedHash: normalizedExpected,
+        actualHash: currentHash
+      }
+    }
+  } else {
+    const tracked = tracker?.get(canonicalPath)
+    if (tracked !== undefined && tracked.sha256 !== currentHash) {
+      return {
+        ok: false,
+        reason: 'stale_since_read',
+        expectedHash: tracked.sha256,
         actualHash: currentHash
       }
     }
@@ -126,30 +133,7 @@ class FileContentTracker {
     currentContent: string,
     expectedHash?: string
   ): FileContentVerifyResult {
-    const currentHash = computeContentHash(currentContent)
-    if (expectedHash !== undefined) {
-      const normalizedExpected = expectedHash.trim().toLowerCase()
-      if (!matchesContentHashPrefix(currentHash, normalizedExpected)) {
-        return {
-          ok: false,
-          reason: 'expected_hash_mismatch',
-          expectedHash: normalizedExpected,
-          actualHash: currentHash
-        }
-      }
-      return { ok: true, currentHash }
-    }
-
-    const tracked = this.get(canonicalPath)
-    if (tracked !== undefined && tracked.sha256 !== currentHash) {
-      return {
-        ok: false,
-        reason: 'stale_since_read',
-        expectedHash: tracked.sha256,
-        actualHash: currentHash
-      }
-    }
-    return { ok: true, currentHash }
+    return verifyFileContent(this, canonicalPath, currentContent, expectedHash)
   }
 
   delete(canonicalPath: string): boolean {

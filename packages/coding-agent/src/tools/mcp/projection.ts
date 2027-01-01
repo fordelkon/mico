@@ -1,4 +1,4 @@
-import { isJsonObject, parseStructuredJson } from '../projection-core'
+import { isJsonObject, parseStructuredJson } from '../output/structured-json'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 
 const MAX_JSON_TRAVERSAL_DEPTH = 32

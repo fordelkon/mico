@@ -12,13 +12,13 @@ import {
   type RegisteredAgentTool,
   registerTool,
   toProviderInputSchema
-} from '../../tools/contract'
+} from '../../tools/core/contract'
 import {
   prepareSendArguments,
   prepareSpawnArguments,
   prepareStopArguments,
   prepareWaitArguments
-} from '../../tools/subagent-arguments'
+} from '../../tools/core/subagent-arguments'
 import type { JsonObject } from '@mico/ai-providers'
 import {
   buildSpawnAgentDeclarationSchema,

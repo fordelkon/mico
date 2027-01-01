@@ -1,6 +1,3 @@
-import { createHash } from 'node:crypto'
-import { readFile, stat } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import * as z from 'zod'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionPlanFence, MemoryContext } from '@mico/protocol'
@@ -15,15 +12,14 @@ import {
 import type { BeforeToolCallContext, BeforeToolCallDecision } from '../../ports/tool-contract'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/protocol/schemas'
 import {
-  checkTaskMemoryDependencies,
-  evaluatePlanFenceBeforeAction,
+  checkHandoffDependencies,
   findStaleTaskDependencies,
-  findStaleTaskDependenciesAsync
-} from '../../tools/task-progress-tool'
+  readSelfModifiedHash
+} from '../../tools/tasks/dependencies'
+import { evaluatePlanFenceBeforeAction } from '../../tools/tasks/plan-fence'
 import { BashCommandInputSchema, lookupMcpTarget } from './taint-trifecta'
 
 const MAX_SELF_MODIFIED_HASH_ENTRIES = 128
-const MAX_SELF_HASH_FILE_BYTES = 1024 * 1024
 const FileTargetInputSchema = z.object({ file_path: z.string().trim().min(1) })
 
 function recordBoundedSelfHash(map: Map<string, string>, relativePath: string, hash: string): void {
@@ -169,15 +165,9 @@ function createPlanFenceGate({
     async captureSelfModifiedHash(relativePath: string): Promise<void> {
       if (!cwd) return
       try {
-        const info = await stat(resolve(cwd, relativePath))
-        if (info.isFile() && info.size <= MAX_SELF_HASH_FILE_BYTES) {
-          const bytes = await readFile(resolve(cwd, relativePath))
-          recordBoundedSelfHash(
-            sessionState.planFence.knownSelfModifiedHashes,
-            relativePath,
-            createHash('sha256').update(bytes).digest('hex')
-          )
-        }
+        const hash = await readSelfModifiedHash(cwd, relativePath)
+        if (hash)
+          recordBoundedSelfHash(sessionState.planFence.knownSelfModifiedHashes, relativePath, hash)
       } catch {
         // Best-effort hash capture for PlanFence self-edit filtering.
       }
@@ -193,24 +183,23 @@ function createPlanFenceGate({
       pendingAsyncHandoffNotice = undefined
       if (cwd && checkpointTaskProgress) {
         const progress = checkpointTaskProgress
-        void Promise.all([
-          findStaleTaskDependenciesAsync(progress, cwd),
-          memory ? checkTaskMemoryDependencies(progress, memory) : Promise.resolve([])
-        ]).then(([nextStaleFiles, nextStaleMemories]) => {
-          if (epoch !== checkpointEpoch) return
-          staleFiles = [...nextStaleFiles]
-          staleMemories = [...nextStaleMemories]
-          const notices: string[] = []
-          if (nextStaleFiles.length > 0) {
-            notices.push(`workspace files changed (${nextStaleFiles.join(', ')})`)
+        void checkHandoffDependencies(progress, cwd, memory).then(
+          ([nextStaleFiles, nextStaleMemories]) => {
+            if (epoch !== checkpointEpoch) return
+            staleFiles = [...nextStaleFiles]
+            staleMemories = [...nextStaleMemories]
+            const notices: string[] = []
+            if (nextStaleFiles.length > 0) {
+              notices.push(`workspace files changed (${nextStaleFiles.join(', ')})`)
+            }
+            if (nextStaleMemories.length > 0) {
+              notices.push(`referenced memories changed (${nextStaleMemories.join(', ')})`)
+            }
+            if (notices.length > 0) {
+              pendingAsyncHandoffNotice = `[Derivation currency warning: ${notices.join('; ')}; re-check before executing next steps.]`
+            }
           }
-          if (nextStaleMemories.length > 0) {
-            notices.push(`referenced memories changed (${nextStaleMemories.join(', ')})`)
-          }
-          if (notices.length > 0) {
-            pendingAsyncHandoffNotice = `[Derivation currency warning: ${notices.join('; ')}; re-check before executing next steps.]`
-          }
-        })
+        )
         return prepareHandoff(progress, staleFiles)
       }
       return null

@@ -29,6 +29,13 @@ function emitAuthorizationDecision(
   options.onAuthorizationDecision?.(record)
 }
 
+/** A plan's model input contains only a hash. Include the write scope in the human record. */
+function describeWriteScope(operation: ToolOperation, reason: string): string {
+  if (operation.kind !== 'file-write' || !operation.additionalTargets?.length) return reason
+  const paths = [operation, ...operation.additionalTargets].map(({ path }) => JSON.stringify(path))
+  return `${reason} Target files (${paths.length}): ${paths.join(', ')}.`
+}
+
 function buildAuditRecord(
   call: ToolCall,
   operation: ToolOperation,
@@ -49,7 +56,7 @@ function buildAuditRecord(
     toolName: call.toolName,
     argsSha256: input.argsSha256 ?? computeToolInputSha256(call.input),
     decision: input.decision,
-    reason: input.reason
+    reason: describeWriteScope(operation, input.reason)
   }
   if (operation.kind === 'command') {
     if (operation.intent !== undefined) record.intent = operation.intent
@@ -79,6 +86,7 @@ export {
   buildAuditRecord,
   canonicalizeJson,
   computeToolInputSha256,
+  describeWriteScope,
   emitAuthorizationDecision,
   isApprovalGranted
 }

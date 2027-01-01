@@ -9,7 +9,7 @@
 | 需求 | 公开入口 | 归属与宿主职责 |
 | --- | --- | --- |
 | 无头会话 | [`@mico/coding-agent`](src/index.ts) 的 [`createAgentSession`](src/presets/create-agent-session.ts) | 传入 `provider` 与 `cwd`（可为 `null`），按需开启发现、自动压缩、子代理与持久化，结束时调用 `dispose()`。 |
-| 桌面或多会话宿主 | [`@mico/coding-agent`](src/index.ts) 的 [`CodingAgent`](src/runtime/coding-agent.ts) | 提供 [`SessionStore`](src/ports/index.ts)、模型、审批与生命周期管理。桌面 [`SessionHost`](../../src/main/ai/session/session-host.ts) 在此接入 SQLite 存储与回合策略。根入口同时导出 [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`ToolRegistry`](src/tools/registry.ts)、[`ExtensionRunner`](src/extensions/runner.ts)、[`WorktreePool`](src/agents/isolation/worktree-pool/index.ts) 以及治理/上下文 API。 |
+| 桌面或多会话宿主 | [`@mico/coding-agent`](src/index.ts) 的 [`CodingAgent`](src/runtime/coding-agent.ts) | 提供 [`SessionStore`](src/ports/index.ts)、模型、审批与生命周期管理。桌面 [`SessionHost`](../../src/main/ai/session/session-host.ts) 在此接入 SQLite 存储与回合策略。根入口同时导出 [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`ToolRegistry`](src/tools/core/registry.ts)、[`ExtensionRunner`](src/extensions/runner.ts)、[`WorktreePool`](src/agents/isolation/worktree-pool/index.ts) 以及治理/上下文 API。 |
 | 叶子知识契约与工具函数 | [`@mico/coding-agent/knowledge`](src/knowledge.ts) | 低层知识导出：技能（`skills/*`）、记忆写入治理、证据校验和召回（`memory/*`）、MCP 类型（`ports/mcp.ts`）、符号大纲（`workspace/outline/`）、混合 BM25（`search/hybrid-bm25.ts`）与密钥安全（`security/secret-redactor.ts`）。记忆契约和校验规则直接从 `@mico/protocol` 和 `@mico/protocol/schemas` 引入。此入口供 `src/main/ai/{memory,workspace,mcp}` 直接使用，不加载回合运行时或 `@mico/code-mode`。 |
 | 叶子操作系统沙箱与工具链发现 | [`@mico/coding-agent/sandbox`](src/sandbox.ts) | 窄叶子导出（`resolveActiveBashSandbox`、`resolveSandboxPosture`、`discoverLocalToolchains`、`SandboxPosture`、`redactSecrets`）。供 [`system-settings.ts`](../../src/main/desktop/system-settings.ts) 与 [`agents.ts`](../../src/main/ipc/handlers/agents.ts) 使用，不加载回合运行时。 |
 | 脚本化测试工作区 | `@mico/coding-agent/testing` 的 [`createTestHarness`](src/testing.ts) | 提供可信测试夹具与来自 `@mico/ai-providers/testing` 的脚本化响应。默认 `'auto-approve'`，结束时调用 `cleanup()`。 |
@@ -24,8 +24,18 @@
 | --- | --- | --- |
 | 严格叶子与一级知识切片 | 严格叶子：`ports/`、`governance/ports/`、`search/`、`security/`、`workspace/outline/`；一级切片：`skills/`、`memory/`、`workspace/`、`prompt/` | 纯叶子与低层知识/提示词切片（`memory/` 可导入 `search/`、`security/` 与 `workspace/outline/`，与 `skills/` 依赖 `search/` 平行），严格独立于 `governance/`、`context/`、`tools/`、`extensions/`、`agents/`、`runtime/` 与 `presets/`；通过 [`knowledge.ts`](src/knowledge.ts) 对外暴露。 |
 | 治理、上下文与会话存储 | `governance/`、`context/`、`session/`、`models/`、`presentation/` | Shell 解析、沙箱态势、策略/IFC/验证门禁（`governance/`）、[`ContextBuilder`](src/context/assembly/context-builder.ts)、上下文组装、预算、观察、工具历史投影、压缩、回放与诊断（`context/`）与会话存储；独立于 `tools/`、`extensions/`、`agents/` 与 `runtime/`。 |
-| 执行与编排 | `tools/`、`extensions/`、`agents/` | 内置工作区工具、[`ToolRegistry`](src/tools/registry.ts)、基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts) 接入、[`ExtensionRunner`](src/extensions/runner.ts)、[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；独立于 `runtime/` 与 `presets/`。 |
+| 执行与编排 | `tools/`、`extensions/`、`agents/` | 内置工作区工具、[`ToolRegistry`](src/tools/core/registry.ts)、基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts) 接入、[`ExtensionRunner`](src/extensions/runner.ts)、[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；独立于 `runtime/` 与 `presets/`。 |
 | 装配与公开入口 | `runtime/`、`presets/`、`testing.ts`、`index.ts`、`knowledge.ts`、`sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts)、[`AgentSession`](src/runtime/agent-session.ts)、[`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`createAgentSession`](src/presets/create-agent-session.ts) 及窄叶子导出入口。 |
+
+### 工具职责
+
+[回合装配](src/runtime/tools/tool-wiring.ts)选择工具并绑定会话服务。跟踪一次调用时，可以从[注册](src/tools/core/contract.ts)、[派发](src/tools/core/registry.ts)、[调度与钩子](src/tools/execution/)和[权限检查](src/governance/policy/)入手。[工作区工具指南](../../docs/architecture/tools-skills-mcp.zh-CN.md)说明审批与沙箱行为。
+
+| 改动范围 | 源码入口 |
+| --- | --- |
+| 文件读写与命令执行 | [filesystem](src/tools/filesystem/) 和 [shell](src/tools/shell/) 定义模型可调用的操作。[operations](src/tools/operations/) 负责本地读写、子进程、系统沙箱和工具链发现。 |
+| 外部工具与程序 | [mcp](src/tools/mcp/) 负责外部调用。[code-mode](src/tools/code-mode/) 将嵌套调用绑定到宿主注册表。 |
+| 代理状态与结果 | [knowledge](src/tools/knowledge/) 提供记忆与技能工具。[tasks](src/tools/tasks/) 管理任务交接与任务图。[context](src/tools/context/) 读取观察记录并折叠探索片段。[output](src/tools/output/) 负责文本长度限制与结构化 JSON 处理。 |
 
 ### 运行时职责
 
@@ -71,7 +81,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 
 - 有工作区时，默认的 `minimal` 提供 Read、Write、Edit 和 Bash，`read-only` 提供 Read、Glob 和 Grep，`standard` 合并两组工具，`full` 在所需服务可用时添加更多工具。
 - `context.promptPreset` 默认为 `minimal`。`context.discoverGuidance` 与 `context.discoverSkills` 均默认为 `false`，独立于工具配置。`full` 默认启用观察结果句柄。自动摘要需要显式配置 `context.autoCompaction`。
-- `tools.includeTools` 在按名称合并自定义工具之前筛选内置工具，`tools.excludeTools` 也会筛选合并后的工具。[`tools.setActive()`](src/tools/active-tools.ts) 可以在保留缓存声明的同时限制执行。限制权限时还要检查扩展与自定义工具。
+- `tools.includeTools` 在按名称合并自定义工具之前筛选内置工具，`tools.excludeTools` 也会筛选合并后的工具。[`tools.setActive()`](src/tools/core/active-tools.ts) 可以在保留缓存声明的同时限制执行。限制权限时还要检查扩展与自定义工具。
 
 ## 代码执行与子代理
 

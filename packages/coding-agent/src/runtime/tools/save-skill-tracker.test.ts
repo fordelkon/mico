@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createSessionRuntimeState } from '../session/runtime'
-import { SKILL_EXTRACTION_REMINDER } from '../../tools/save-skill'
+import { SKILL_EXTRACTION_REMINDER } from '../../tools/knowledge/save-skill'
 import { createSaveSkillTracker } from './save-skill-tracker'
 
 const ENABLED_PREFS = {

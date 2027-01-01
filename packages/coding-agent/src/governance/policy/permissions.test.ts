@@ -4,8 +4,8 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolOperation } from '../../ports/tool-contract'
-import { createBashTool } from '../../tools/bash-tool'
-import { defineAgentTool, registerTool } from '../../tools/contract'
+import { createBashTool } from '../../tools/shell/bash-tool'
+import { defineAgentTool, registerTool } from '../../tools/core/contract'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import type { BashOperations } from '../../tools/operations/types'
 import { authorizeTool, rememberDenials } from './evaluator'
@@ -37,7 +37,7 @@ import {
   observeTaintAfterToolCall
 } from '../../runtime/guards/taint-trifecta'
 import { createSessionRuntimeState } from '../../runtime/session/runtime'
-import { ToolRegistry } from '../../tools/registry'
+import { ToolRegistry } from '../../tools/core/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 const writeCall = {

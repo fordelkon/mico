@@ -341,7 +341,7 @@
       },
       "code": "authorizeTool",
       "sources": [
-        "packages/coding-agent/src/tools/registry.ts",
+        "packages/coding-agent/src/tools/core/registry.ts",
         "packages/coding-agent/src/governance/policy/evaluator.ts",
         "packages/coding-agent/src/presets/create-agent-session.ts"
       ],
@@ -510,7 +510,7 @@
       "sources": [
         "packages/agent-core/src/loop/tool-batch.ts",
         "packages/coding-agent/src/governance/policy/evaluator.ts",
-        "packages/coding-agent/src/tools/registry.ts"
+        "packages/coding-agent/src/tools/core/registry.ts"
       ],
       "symbols": ["prepareToolBatch"],
       "invariants": {

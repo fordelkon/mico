@@ -2,7 +2,7 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
-import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../tools/contract'
+import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../tools/core/contract'
 import { createExtensionRunner, ExtensionRunner } from './runner'
 import { defineExtension, type ExtensionAPI, type ExtensionErrorEvent } from './types'
 

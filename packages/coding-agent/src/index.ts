@@ -171,7 +171,7 @@ export {
   skillSettingsCatalog
 } from './skills/snapshot'
 export { gradeSkillTrust } from './skills/trust'
-export { defineAgentTool, registerTool } from './tools/contract'
+export { defineAgentTool, registerTool } from './tools/core/contract'
 export {
   createMcpAnnotationPredicate,
   type McpAnnotationGate
@@ -186,7 +186,7 @@ export {
   createLocalBashOperations,
   resolveActiveBashSandbox,
   resolveSandboxPosture
-} from './tools/operations/bash'
+} from './tools/operations/process/bash'
 export {
   createLocalSearchOperations,
   defaultEditOperations,
@@ -195,7 +195,7 @@ export {
   defaultWriteOperations,
   type LocalSearchOperationsOptions
 } from './tools/operations/filesystem'
-export { discoverLocalToolchains } from './tools/operations/toolchains'
+export { discoverLocalToolchains } from './tools/operations/toolchains/discovery'
 export type {
   BashOperations,
   EditOperations,
@@ -206,13 +206,13 @@ export type {
   WorkspaceOperations,
   WriteOperations
 } from './tools/operations/types'
-export { ToolRegistry } from './tools/registry'
-export { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from './tools/save-skill'
+export { ToolRegistry } from './tools/core/registry'
+export { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from './tools/knowledge/save-skill'
 export {
   RECORD_TASK_PROGRESS,
   type TaskProgress,
   TaskProgressSchema
-} from './tools/task-progress-tool'
+} from './tools/tasks/task-progress-tool'
 export {
   extractSymbolOutline,
   extractSymbolSourceBlock,

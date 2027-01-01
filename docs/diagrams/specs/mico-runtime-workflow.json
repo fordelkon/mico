@@ -292,9 +292,9 @@
       ],
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1105,
-          "end_line": 1114
+          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "line": 41,
+          "end_line": 50
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
@@ -654,9 +654,9 @@
           "end_line": 201
         },
         {
-          "path": "packages/coding-agent/src/tools/registry.ts",
-          "line": 1007,
-          "end_line": 1019
+          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "line": 420,
+          "end_line": 432
         }
       ]
     },

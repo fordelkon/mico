@@ -2,7 +2,8 @@ import * as z from 'zod'
 import type { SingleEditHunk } from '../types/edit-arguments'
 import type { JsonObject, JsonValue } from '../types/json'
 
-const SingleEditHunkSchema = z.strictObject({
+const MAX_EDITS_PER_FILE = 20
+const editHunkFields = {
   old_string: z
     .string()
     .min(1)
@@ -18,7 +19,8 @@ const SingleEditHunkSchema = z.strictObject({
     .boolean()
     .optional()
     .describe('Replace every occurrence of old_string. Defaults to false.')
-}) satisfies z.ZodType<SingleEditHunk>
+}
+const SingleEditHunkSchema = z.strictObject(editHunkFields) satisfies z.ZodType<SingleEditHunk>
 
 const JsonObjectSchema = z.record(z.string(), z.json())
 const JsonStringSchema = z.string()
@@ -88,4 +90,4 @@ function prepareEditArguments(raw: JsonObject): JsonObject {
   return copy
 }
 
-export { prepareEditArguments, SingleEditHunkSchema }
+export { editHunkFields, MAX_EDITS_PER_FILE, prepareEditArguments, SingleEditHunkSchema }
