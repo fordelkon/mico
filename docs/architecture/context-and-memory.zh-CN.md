@@ -18,7 +18,7 @@
 ### Ring-1 静态工作区上下文
 
 1. 系统消息在前。[项目指导](../../packages/coding-agent/src/workspace/project-guidance.ts)依次查找 `AGENTS.override.md`、`AGENTS.md` 和 `CLAUDE.md`。选中的根文件以标明来源的用户上下文加入。加载器核对真实路径与文件身份，根文件上限 64 KiB，超过 32 KiB 产生大小诊断。
-2. [MCP 元数据](../../packages/coding-agent/src/tools/mcp/server-map.ts)和可选项目引用进入静态工作区上下文。[技能目录](../../packages/coding-agent/src/prompt/agent-instructions.ts)在此前缀末尾按剩余预算加入。临时目录错误只进入当前回合。
+2. [MCP 元数据](../../packages/coding-agent/src/tools/mcp/server-map.ts)和可选项目引用进入静态工作区上下文。[技能目录](../../packages/coding-agent/src/prompt/skill-discovery.ts)在此前缀末尾按剩余预算加入。临时目录错误只进入当前回合。
 3. 活跃分支约束通过独立的 `<session-constraints>` 用户消息置于历史之前。[检查点重放](../../packages/coding-agent/src/context/assembly/provider-messages.ts)把固定约束保留在历史摘要包装之外。可识别的更正仅在同一分支、作用域、优先级和字段内比较。
 4. [记忆引用](../../packages/coding-agent/src/memory/reference.ts)在本次尝试内冻结。回合内成功保存或删除的记录会取代同键召回项。第一步先为目录分配可选空间，再考虑未完成的任务交接，最后考虑技能匹配。实际消息中，入选的技能匹配置于交接之前。显式调用技能时跳过建议。
 5. [文件活动](../../packages/coding-agent/src/workspace/file-activity.ts)在 `Read`、`Write`、`Edit` 时发现局部指导。子目录指令上限 16 KiB，前端文件还可触发加载最多 4 KiB 的 `DESIGN.md` 选段。新指导固定在安全位置，避免插入工具调用及其结果之间。
@@ -29,7 +29,7 @@
 
 ## 输入预算与校准
 
-预算计算、近似 token 估算、基于服务商上报用量的 EMA 校准与瀑布式分桶归因定义于 [`context-budget.ts`](../../packages/protocol/src/context-budget.ts)、[`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts)、[`model-profile.ts`](../../packages/coding-agent/src/models/model-profile.ts)、[`estimator.ts`](../../packages/coding-agent/src/context/budget/estimator.ts)、[`calibration.ts`](../../packages/coding-agent/src/context/budget/calibration.ts) 与 [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts)。
+预算计算、近似 token 估算、基于服务商上报用量的 EMA 校准与瀑布式分桶归因定义于 [`context-budget.ts`](../../packages/protocol/src/context-budget.ts)、[`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts)、[`model-profile.ts`](../../packages/coding-agent/src/runtime/session/model-profile.ts)、[`estimator.ts`](../../packages/coding-agent/src/context/budget/estimator.ts)、[`calibration.ts`](../../packages/coding-agent/src/context/budget/calibration.ts) 与 [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts)。
 
 ### 输入预算公式
 

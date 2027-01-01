@@ -2,7 +2,7 @@
 
 [English](layered-harness.md) · [架构总览](README.zh-CN.md) · [会话执行](session-runtime.zh-CN.md) · [交互式架构浏览器](../diagrams/harness-explorer.html) · [ADR-003](../adr/003-layered-agent-host.zh-CN.md) · [ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)
 
-桌面端的 [SessionHost](../../src/main/ai/session/session-host.ts) 使用 SQLite 持久化并按窗口审批。无头工厂 [createAgentSession](../../packages/coding-agent/src/presets/create-agent-session.ts) 使用内存存储，可选 JSONL 历史。两者都创建 `@mico/coding-agent` 的 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts)，共用[回合执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)。
+桌面端的 [SessionHost](../../src/main/ai/session/session-host.ts) 使用 SQLite 持久化并按窗口审批。无头工厂 [createAgentSession](../../packages/coding-agent/src/create-agent-session.ts) 使用内存存储，可选 JSONL 历史。两者都创建 `@mico/coding-agent` 的 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts)，共用[回合执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)。
 
 ![桌面和无头调用方共用 CodingAgent 与模型循环](../diagrams/mico-coding-agent.zh-CN.svg)
 
@@ -15,14 +15,14 @@
 | Provider 请求、模型发现或流格式 | [协议注册表](../../packages/ai-providers/src/provider-registry.ts)与[适配器](../../packages/ai-providers/src/adapters/) | [重放规整](../../packages/ai-providers/src/replay/transform-messages.ts)在切换模型时保持调用 ID 成对。 |
 | 重试、续写或工具结算顺序 | [模型循环](../../packages/agent-core/src/loop/model-loop.ts)与[工具批次](../../packages/agent-core/src/loop/tool-batch.ts) | 相关事实先写入 [ExecutionJournal](../../packages/agent-core/src/execution/contracts.ts) 再发布。 |
 | 非会话桌面叶子契约 | [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 与 [`@mico/coding-agent/sandbox`](../../packages/coding-agent/src/sandbox.ts) | 按[导入检查](../../scripts/lint/architecture.mjs)保持两处叶子入口独立于 `runtime/`、`session/`、`agents/` 与 `context/`。 |
-| 无头默认配置、发起请求或取消 | [工厂](../../packages/coding-agent/src/presets/create-agent-session.ts)与[会话适配器](../../packages/coding-agent/src/runtime/agent-session.ts) | [宿主测试](../../packages/coding-agent/src/runtime/agent-session.test.ts)覆盖审批、排队和清理。 |
-| 模型选择、重试或待发送输入 | [准入](../../packages/coding-agent/src/runtime/turn/admission.ts)与[模型配置](../../packages/coding-agent/src/models/model-profile.ts) | [ThreadStore](../../packages/coding-agent/src/ports/thread-store.ts) 将预览与 `beginTurn` 分开。 |
+| 无头默认配置、发起请求或取消 | [工厂](../../packages/coding-agent/src/create-agent-session.ts)与[会话适配器](../../packages/coding-agent/src/runtime/agent-session.ts) | [宿主测试](../../packages/coding-agent/src/runtime/agent-session.test.ts)覆盖审批、排队和清理。 |
+| 模型选择、重试或待发送输入 | [准入](../../packages/coding-agent/src/runtime/turn/admission.ts)与[模型配置](../../packages/coding-agent/src/runtime/session/model-profile.ts) | [ThreadStore](../../packages/coding-agent/src/ports/thread-store.ts) 将预览与 `beginTurn` 分开。 |
 | 指令、观察结果压力或检查点 | [上下文采集](../../packages/coding-agent/src/runtime/context/turn-capture.ts)、[步骤准备](../../packages/coding-agent/src/runtime/step/preparer.ts)与[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | 移动重放边界附近的内容前，检查[上下文与记忆](context-and-memory.zh-CN.md)。 |
 | 工具可用性、审批或路径安全 | [工具组合](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)、[注册表](../../packages/coding-agent/src/tools/core/registry.ts)、[授权策略](../../packages/coding-agent/src/governance/authorization/evaluator.ts)与[路径检查](../../packages/coding-agent/src/workspace/fs/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
 | 代码执行与嵌套调用 | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts)、[工作线程](../../packages/code-mode/src/sandbox/worker-host.ts)与[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts) | 检查工具筛选、暂停审批和[重放](../../packages/code-mode/src/sandbox/replay-runner.ts)。 |
 | 子代理范围与委托修改 | [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)、[执行器](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)与[工作树隔离](../../packages/coding-agent/src/agents/isolation/) | 根据[宿主策略](../../src/main/ai/session/agent-policy.ts)、角色与租约判断是否可写。 |
 | 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/stores/approval-grants-repo.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
-| 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/index.ts)、[内存存储](../../packages/coding-agent/src/session/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
+| 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/session-store.ts)、[内存存储](../../packages/coding-agent/src/session/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
 | 桌面请求或事件 | [协议类型](../../packages/protocol/src/types/)、[运行时校验](../../packages/protocol/src/schemas/)与 [IPC 契约](../../src/shared/ipc/contracts.ts) | [桌面宿主](desktop-host.zh-CN.md)负责校验、发送方身份与窗口投递。 |
 | 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/coding-agent/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
 
@@ -126,7 +126,7 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
 
 ### Level 4 · 桌面组合
 
-[SessionHost](../../src/main/ai/session/session-host.ts) 为 `CodingAgent` 装配 `SqliteSessionStore`、`ToolApprovals`、回合策略与遥测。[存储契约](../../packages/coding-agent/src/ports/index.ts)组合对话、观察结果、治理与任务进度端口。桌面实现提供租约与日志，无头实现使用内存会话树。存储实现细节留在各自的端口后面。
+[SessionHost](../../src/main/ai/session/session-host.ts) 为 `CodingAgent` 装配 `SqliteSessionStore`、`ToolApprovals`、回合策略与遥测。[存储契约](../../packages/coding-agent/src/ports/session-store.ts)组合对话、观察结果与任务进度操作，并支持按需持久化治理、子代理、Code Mode 与上下文折叠状态。桌面实现提供租约与日志，无头实现使用内存会话树。存储实现细节留在各自的端口后面。
 
 [桌面策略](../../src/main/ai/session/agent-policy.ts)分别解析文件系统范围 `sandboxMode` 和审批方式 `approvalMode`。审批请求返回发起窗口，子代理只能收窄继承的权限。定时任务和只读研究目标固定使用 `read-only` 和 `dont-ask`，关闭自动分类与代码模式。定时任务和 Run once 禁用委派。Auto run 在设置允许且剩余预算充足时，最多可使用两个前台只读助手。详见[桌面宿主](desktop-host.zh-CN.md)和[会话执行](session-runtime.zh-CN.md)。
 

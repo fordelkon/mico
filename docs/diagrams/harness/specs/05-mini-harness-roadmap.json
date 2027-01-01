@@ -157,7 +157,7 @@
       },
       "code": "createAgentSession",
       "sources": [
-        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/create-agent-session.ts",
         "packages/coding-agent/src/runtime/agent-session.ts",
         "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
@@ -194,8 +194,7 @@
       },
       "code": "createAgentSession / SessionOptions",
       "sources": [
-        "packages/coding-agent/src/presets/session-options.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/create-agent-session.ts",
         "packages/coding-agent/src/runtime/tools/workspace-tools.ts"
       ],
       "symbols": ["SessionOptions", "createAgentSession"],
@@ -343,7 +342,7 @@
       "sources": [
         "packages/coding-agent/src/tools/core/registry.ts",
         "packages/coding-agent/src/governance/authorization/evaluator.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts"
+        "packages/coding-agent/src/create-agent-session.ts"
       ],
       "symbols": ["authorizeTool"],
       "invariants": {
@@ -376,7 +375,7 @@
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
         "packages/coding-agent/src/session/memory-session-store.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts"
+        "packages/coding-agent/src/create-agent-session.ts"
       ],
       "symbols": ["SessionTree"],
       "invariants": {
@@ -441,7 +440,7 @@
       "code": "createAgentSession",
       "sources": [
         "packages/coding-agent/src/testing.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/create-agent-session.ts",
         "packages/coding-agent/src/runtime/agent-session.ts"
       ],
       "symbols": ["createTestHarness", "createAgentSession", "openAgentSession"],

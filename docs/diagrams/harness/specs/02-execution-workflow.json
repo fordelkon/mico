@@ -531,7 +531,7 @@
         "packages/coding-agent/src/tools/context/read-tool-result.ts",
         "src/main/data/cas-blob-store.ts",
         "packages/coding-agent/src/workspace/file-activity.ts",
-        "packages/coding-agent/src/extensions/builtin/verification-command.ts",
+        "packages/coding-agent/src/governance/shell/index.ts",
         "src/main/data/artifact-handle-store.ts",
         "packages/coding-agent/src/runtime/tools/tool-wiring.ts"
       ],
@@ -727,7 +727,7 @@
       "sources": [
         "packages/coding-agent/src/runtime/turn/executor.ts",
         "packages/coding-agent/src/presentation/display.ts",
-        "packages/coding-agent/src/presentation/tool-trace-presentation.ts",
+        "packages/coding-agent/src/presentation/tool-trace.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "src/renderer/hooks/chat/use-chat-sessions.ts",
         "src/renderer/hooks/chat/follow-up-queue.ts",

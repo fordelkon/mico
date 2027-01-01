@@ -2,19 +2,19 @@
 
 [English](README.md) · [分层架构](../../docs/architecture/layered-harness.zh-CN.md) · [会话运行时](../../docs/architecture/session-runtime.zh-CN.md) · [ADR-011](../../docs/adr/011-unified-coding-agent-and-code-mode.zh-CN.md) · [交互图](../../docs/diagrams/mico-coding-agent.zh-CN.html)
 
-单一内聚的 Node 编程代理框架，基于[模型循环](../agent-core/README.zh-CN.md)协调会话生命周期、工作区工具、治理策略、Ring-1 上下文装配、子代理编排与扩展系统。本包直接持有 `CodingAgent`、`AgentSession`、`createAgentSession`、`ToolRegistry`、`ContextBuilder`、`SubagentCoordinator`、`ExtensionRunner`、`WorktreePool`、`governance/*`、`context/*`、`agents/*`、`skills/*`、`memory/*`、`tools/*`、`runtime/*`、`presets/*` 以及 [`models/`](models/) 下的 12 个 TLA+ 协议模型。本包不直接依赖 `quickjs-emscripten`：独立的 QuickJS-WASM 沙箱、工作线程池、审批重放引擎与 SDK 生成器严格下沉至 [`@mico/code-mode`](../code-mode/README.zh-CN.md)（参见 [ADR-011](../../docs/adr/011-unified-coding-agent-and-code-mode.zh-CN.md)）。渲染与预加载进程通过 [`@mico/protocol`](../protocol/src/index.ts) 获取共享类型和值。
+Node 编程代理框架基于[模型循环](../agent-core/README.zh-CN.md)协调会话、工作区工具、策略检查、上下文装配、子代理与扩展。[`@mico/code-mode`](../code-mode/README.zh-CN.md) 负责 QuickJS-WASM 沙箱、工作线程池、重放引擎与 SDK 生成器。渲染与预加载进程通过 [`@mico/protocol`](../protocol/src/index.ts) 获取共享类型和值。
 
 ## 入口选型
 
 | 需求 | 公开入口 | 归属与宿主职责 |
 | --- | --- | --- |
-| 无头会话 | [`@mico/coding-agent`](src/index.ts) 的 [`createAgentSession`](src/presets/create-agent-session.ts) | 传入 `provider` 与 `cwd`（可为 `null`），按需开启发现、自动压缩、子代理与持久化，结束时调用 `dispose()`。 |
-| 桌面或多会话宿主 | [`@mico/coding-agent`](src/index.ts) 的 [`CodingAgent`](src/runtime/coding-agent.ts) | 提供 [`SessionStore`](src/ports/index.ts)、模型、审批与生命周期管理。桌面 [`SessionHost`](../../src/main/ai/session/session-host.ts) 在此接入 SQLite 存储与回合策略。根入口同时导出 [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`ToolRegistry`](src/tools/core/registry.ts)、[`ExtensionRunner`](src/extensions/runner.ts)、[`WorktreePool`](src/agents/isolation/worktree-pool/index.ts) 以及治理/上下文 API。 |
+| 无头会话 | [`@mico/coding-agent`](src/index.ts) 的 [`createAgentSession`](src/create-agent-session.ts) | 传入 `provider` 与 `cwd`（可为 `null`），按需开启发现、自动压缩、子代理与持久化，结束时调用 `dispose()`。 |
+| 桌面或多会话宿主 | [`@mico/coding-agent`](src/index.ts) 的 [`CodingAgent`](src/runtime/coding-agent.ts) | 提供 [`SessionStore`](src/ports/session-store.ts)、模型、审批与生命周期管理。桌面 [`SessionHost`](../../src/main/ai/session/session-host.ts) 在此接入 SQLite 存储与回合策略。根入口同时导出 [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`ToolRegistry`](src/tools/core/registry.ts)、[`ExtensionRunner`](src/extensions/runner.ts)、[`WorktreePool`](src/agents/isolation/worktree-pool/index.ts) 以及治理/上下文 API。 |
 | 叶子知识契约与工具函数 | [`@mico/coding-agent/knowledge`](src/knowledge.ts) | 低层知识导出：技能（`skills/*`）、记忆写入治理、证据校验和召回（`memory/*`）、MCP 类型（`ports/mcp.ts`）、符号大纲（`workspace/outline/`）、混合 BM25（`search/hybrid-bm25.ts`）与密钥安全（`security/secret-redactor.ts`）。记忆契约和校验规则直接从 `@mico/protocol` 和 `@mico/protocol/schemas` 引入。此入口供 `src/main/ai/{memory,workspace,mcp}` 直接使用，不加载回合运行时或 `@mico/code-mode`。 |
 | 叶子操作系统沙箱与工具链发现 | [`@mico/coding-agent/sandbox`](src/sandbox.ts) | 窄叶子导出（`resolveActiveBashSandbox`、`resolveSandboxPosture`、`discoverLocalToolchains`、`SandboxPosture`、`redactSecrets`）。供 [`system-settings.ts`](../../src/main/desktop/system-settings.ts) 与 [`agents.ts`](../../src/main/ipc/handlers/agents.ts) 使用，不加载回合运行时。 |
 | 脚本化测试工作区 | `@mico/coding-agent/testing` 的 [`createTestHarness`](src/testing.ts) | 提供可信测试夹具与来自 `@mico/ai-providers/testing` 的脚本化响应。默认 `'auto-approve'`，结束时调用 `cleanup()`。 |
 
-[会话工厂](src/presets/create-agent-session.ts)将 `CodingAgent` 与内存存储装配为 [`AgentSession`](src/runtime/agent-session.ts)。
+[会话工厂](src/create-agent-session.ts)将 `CodingAgent` 与内存存储装配为 [`AgentSession`](src/runtime/agent-session.ts)。
 
 ## 内部有向分层架构
 
@@ -22,10 +22,10 @@
 
 | 层级 | 模块 | 依赖边界 |
 | --- | --- | --- |
-| 严格叶子与一级知识切片 | 严格叶子：`ports/`、`governance/ports/`、`search/`、`security/`、`workspace/outline/`；一级切片：`skills/`、`memory/`、`workspace/`、`prompt/` | 纯叶子与低层知识/提示词切片（`memory/` 可导入 `search/`、`security/` 与 `workspace/outline/`，与 `skills/` 依赖 `search/` 平行），严格独立于 `governance/`、`context/`、`tools/`、`extensions/`、`agents/`、`runtime/` 与 `presets/`；通过 [`knowledge.ts`](src/knowledge.ts) 对外暴露。 |
-| 治理、上下文与会话存储 | `governance/`、`context/`、`session/`、`models/`、`presentation/` | Shell 解析、沙箱态势、策略/IFC/验证门禁（`governance/`）、[`ContextBuilder`](src/context/assembly/context-builder.ts)、上下文组装、预算、观察、工具历史投影、压缩、回放与诊断（`context/`）与会话存储；独立于 `tools/`、`extensions/`、`agents/` 与 `runtime/`。 |
-| 执行与编排 | `tools/`、`extensions/`、`agents/` | 内置工作区工具、[`ToolRegistry`](src/tools/core/registry.ts)、基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts) 接入、[`ExtensionRunner`](src/extensions/runner.ts)、[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；独立于 `runtime/` 与 `presets/`。 |
-| 装配与公开入口 | `runtime/`、`presets/`、`testing.ts`、`index.ts`、`knowledge.ts`、`sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts)、[`AgentSession`](src/runtime/agent-session.ts)、[`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`createAgentSession`](src/presets/create-agent-session.ts) 及窄叶子导出入口。 |
+| 契约与共享能力 | `ports/`、`governance/ports/`、`search/`、`security/`、`skills/`、`memory/`、`workspace/`、`prompt/` | 从定义契约的文件直接导入。[记忆](src/memory/)可使用检索、安全与[符号大纲](src/workspace/outline/)。[提示词中的技能发现](src/prompt/skill-discovery.ts)依赖技能与检索。[`knowledge.ts`](src/knowledge.ts) 提供部分能力，无需加载运行时。 |
+| 治理、上下文与会话存储 | `governance/`、`context/`、`session/`、`presentation/` | Shell 解析、沙箱态势、策略/IFC/验证门禁（`governance/`）、[`ContextBuilder`](src/context/assembly/context-builder.ts)、上下文组装、预算、观察、工具历史投影、压缩、回放与诊断（`context/`）、会话存储与[回复装配](src/presentation/display.ts)。这些模块独立于 `tools/`、`extensions/`、`agents/` 与 `runtime/`。 |
+| 执行与编排 | `tools/`、`extensions/`、`agents/` | 内置工作区工具、[`ToolRegistry`](src/tools/core/registry.ts)、基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts) 接入、[`ExtensionRunner`](src/extensions/runner.ts)、[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；独立于 `runtime/` 与 `create-agent-session.ts`。 |
+| 装配与公开入口 | `runtime/`、`create-agent-session.ts`、`testing.ts`、`index.ts`、`knowledge.ts`、`sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts)、[`AgentSession`](src/runtime/agent-session.ts)、[会话模型选择](src/runtime/session/model-profile.ts)、[`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`createAgentSession`](src/create-agent-session.ts) 及窄叶子导出入口。 |
 
 ### 治理
 
@@ -84,7 +84,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 }
 ```
 
-[`SessionOptions`](src/presets/session-options.ts) 只要求传入 `provider` 与 `cwd`。按需设置 `tools`、`policy`、`limits`、`context`、`storage` 和 `subagents`。`limits.maxDurationMs` 只计算活动时间，重叠的审批等待只扣除一次。
+[`SessionOptions`](src/create-agent-session.ts) 只要求传入 `provider` 与 `cwd`。按需设置 `tools`、`policy`、`limits`、`context`、`storage` 和 `subagents`。`limits.maxDurationMs` 只计算活动时间，重叠的审批等待只扣除一次。
 
 `createAgentSession` 默认使用 `policy.approval` = `'deny-all'`，会拒绝进入审批回调的请求。普通读取仍可执行。可以通过[工具配置](src/runtime/tools/workspace-tools.ts)进一步限制可用的内置工具。
 

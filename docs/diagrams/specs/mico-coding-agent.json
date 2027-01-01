@@ -110,18 +110,18 @@
       "type": "backend",
       "label": "L2 · Minimal",
       "sublabel": "minimal · deny-all",
-      "tag": "coding-agent/presets",
+      "tag": "createAgentSession",
       "explanation": "createAgentSession defaults to the minimal tool and prompt profiles. An approval request is denied unless the caller supplies another policy.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 162,
-          "end_line": 179
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 212,
+          "end_line": 229
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 31,
-          "end_line": 37
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 121,
+          "end_line": 127
         }
       ],
       "icon": "doc"
@@ -131,18 +131,18 @@
       "type": "backend",
       "label": "L3 · Workspace",
       "sublabel": "full · sessionFile",
-      "tag": "coding-agent/presets",
+      "tag": "createAgentSession",
       "explanation": "Choose full tools and opt into project guidance or skill discovery separately. A sessionFile can persist the tree as JSONL.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 162,
-          "end_line": 179
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 212,
+          "end_line": 229
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 236,
-          "end_line": 257
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 307
         }
       ],
       "icon": "briefcase"
@@ -189,14 +189,14 @@
       "explanation": "The factory builds CodingAgent with an in-memory store. Each prompt starts a turn. The session can also save its tree to a JSONL file.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 236,
-          "end_line": 257
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 307
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 269,
-          "end_line": 281
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 319,
+          "end_line": 331
         },
         {
           "path": "packages/coding-agent/src/runtime/agent-session.ts",
@@ -215,9 +215,9 @@
       "explanation": "SessionStore.beginTurn returns a TurnRunHandle. The executor uses it to record model steps, tool starts and settlements.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/ports/index.ts",
-          "line": 96,
-          "end_line": 111
+          "path": "packages/coding-agent/src/ports/session-store.ts",
+          "line": 28,
+          "end_line": 37
         },
         {
           "path": "packages/coding-agent/src/ports/thread-store.ts",
@@ -547,9 +547,9 @@
           "end_line": 70
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 236,
-          "end_line": 257
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 307
         }
       ]
     },
@@ -598,14 +598,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 162,
-          "end_line": 179
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 212,
+          "end_line": 229
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 236,
-          "end_line": 257
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 307
         }
       ]
     },
@@ -617,14 +617,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 162,
-          "end_line": 179
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 212,
+          "end_line": 229
         },
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 236,
-          "end_line": 257
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 307
         }
       ]
     },
@@ -750,9 +750,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 236,
-          "end_line": 250
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 300
         },
         {
           "path": "packages/coding-agent/src/runtime/agent-session.ts",
@@ -769,9 +769,9 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/coding-agent/src/presets/create-agent-session.ts",
-          "line": 236,
-          "end_line": 257
+          "path": "packages/coding-agent/src/create-agent-session.ts",
+          "line": 286,
+          "end_line": 307
         },
         {
           "path": "packages/coding-agent/src/session/memory-session-store.ts",

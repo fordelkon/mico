@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-评测使用产品的[会话工厂](../coding-agent/src/presets/create-agent-session.ts)。评测场景、评分、故障注入和报告对比由本包维护。产品代码须能脱离评测包运行。通过[公共入口](src/index.ts)导入辅助函数。
+评测使用产品的[会话工厂](../coding-agent/src/create-agent-session.ts)。评测场景、评分、故障注入和报告对比由本包维护。产品代码须能脱离评测包运行。通过[公共入口](src/index.ts)导入辅助函数。
 
 ## 选择检查方式
 

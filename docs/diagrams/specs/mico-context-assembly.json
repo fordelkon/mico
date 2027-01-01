@@ -125,9 +125,9 @@
           "end_line": 21
         },
         {
-          "path": "packages/coding-agent/src/models/model-profile.ts",
-          "line": 113,
-          "end_line": 117
+          "path": "packages/coding-agent/src/runtime/session/model-profile.ts",
+          "line": 118,
+          "end_line": 122
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",

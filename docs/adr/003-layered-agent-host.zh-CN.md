@@ -24,4 +24,4 @@ Provider 适配器和无策略模型循环保持独立于 Node 与 Electron。�
 
 ## 源码依据
 
-[`SessionHost`](../../src/main/ai/session/session-host.ts) · [`CodingAgent`](../../packages/coding-agent/src/runtime/coding-agent.ts) · [`createAgentSession`](../../packages/coding-agent/src/presets/create-agent-session.ts) · [`AgentSession`](../../packages/coding-agent/src/runtime/agent-session.ts) · [`SessionStore`](../../packages/coding-agent/src/ports/index.ts) · [`createTestHarness`](../../packages/coding-agent/src/testing.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)
+[`SessionHost`](../../src/main/ai/session/session-host.ts) · [`CodingAgent`](../../packages/coding-agent/src/runtime/coding-agent.ts) · [`createAgentSession`](../../packages/coding-agent/src/create-agent-session.ts) · [`AgentSession`](../../packages/coding-agent/src/runtime/agent-session.ts) · [`SessionStore`](../../packages/coding-agent/src/ports/session-store.ts) · [`createTestHarness`](../../packages/coding-agent/src/testing.ts) · [`architecture/process-imports`](../../scripts/lint/architecture.mjs)

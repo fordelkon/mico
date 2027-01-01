@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-This package exercises the production [session factory](../coding-agent/src/presets/create-agent-session.ts). Keep evaluation scenarios, grading, fault injection and report comparison here. Product code must run without the evaluator. Import helpers through the [public entry](src/index.ts).
+This package exercises the production [session factory](../coding-agent/src/create-agent-session.ts). Keep evaluation scenarios, grading, fault injection and report comparison here. Product code must run without the evaluator. Import helpers through the [public entry](src/index.ts).
 
 ## Choose a check
 

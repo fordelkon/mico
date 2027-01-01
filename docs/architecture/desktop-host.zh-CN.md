@@ -165,7 +165,7 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 ### 显示与上下文检查
 
-[TurnDisplayAssembler](../../packages/coding-agent/src/presentation/display.ts) 在实时和恢复的回复中保留文本、推理、工具与纠偏的顺序。助手文本默认显示上限为 262,144 个字符。[工具摘要](../../packages/coding-agent/src/presentation/tool-trace-presentation.ts)对预览单独限长，不影响 Provider 重放。若工具结果未知，先检查脱敏后的调用，独立核实结果并记录证据。重试需单独操作。
+[TurnDisplayAssembler](../../packages/coding-agent/src/presentation/display.ts) 在实时和恢复的回复中保留文本、推理、工具与纠偏的顺序。助手文本默认显示上限为 262,144 个字符。[工具摘要](../../packages/coding-agent/src/presentation/tool-trace.ts)对预览单独限长，不影响 Provider 重放。若工具结果未知，先检查脱敏后的调用，独立核实结果并记录证据。重试需单独操作。
 
 [`/context`](../../src/renderer/components/chat/conversation/context-report.tsx) 优先读取最新的[实时估算](../../packages/protocol/src/types/context-measurement.ts)。已保存的空闲会话若无实时估算，会请求 `sessions.contextProjections`，采用最新步骤中可用的估算。[明细](../../src/renderer/components/chat/conversation/context-report-breakdown.tsx)按可用数据展示八类用量、预留输出和剩余输入空间。数据缺失时可能只显示模型限制与历史计数。[检查器](../../src/renderer/components/chat/conversation/use-context-projections.ts)按需读取步骤详情，切换会话时重置缓存。估算不含 Provider 隐藏状态。
 

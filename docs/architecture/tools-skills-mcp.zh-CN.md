@@ -23,7 +23,7 @@
 | `'standard'` | `Read`、`Write`、`Edit`、`Bash`、`Glob`、`Grep` |
 | `'full'` | `standard` 加上满足条件的编辑计划、结果读取、技能、记忆、折叠、MCP、任务工具、`RunCode` 和子代理编排。 |
 
-`createWorkspaceTools` 默认使用 `full`。无头工厂 [createAgentSession](../../packages/coding-agent/src/presets/create-agent-session.ts) 在调用方未指定 `tools.profile` 时选择 `minimal`。工厂先用 `includeTools` 筛选内置工具，再按名称合并自定义工具并应用 `excludeTools`。注册 `RunCode` 和编排工具前还要满足额外条件。受限回合可使用 `onlyBuiltInTools` 禁用自定义工具。没有工作区时仍可能提供已注入的记忆、技能与折叠工具。
+`createWorkspaceTools` 默认使用 `full`。无头工厂 [createAgentSession](../../packages/coding-agent/src/create-agent-session.ts) 在调用方未指定 `tools.profile` 时选择 `minimal`。工厂先用 `includeTools` 筛选内置工具，再按名称合并自定义工具并应用 `excludeTools`。注册 `RunCode` 和编排工具前还要满足额外条件。受限回合可使用 `onlyBuiltInTools` 禁用自定义工具。没有工作区时仍可能提供已注入的记忆、技能与折叠工具。
 
 - **`ToolInterceptors`**（[`execution/interceptors.ts`](../../packages/coding-agent/src/tools/execution/interceptors.ts)）：`beforeToolCall` 接收深度冻结的输入快照（`snapshotToolCall`），可返回 `'allow'`、`'ask'`、`'block'` 或 `'modify'`（可附带 `askReason`）；抛出异常或触发超时（`hookTimeoutMs`，默认 `10,000 ms`）时均失败关闭为 `'block'`。`afterToolCall` 可修订 `output`、`details` 或 `isError`。
 - **扩展适配**：[`ExtensionRunner.toToolInterceptors`](../../packages/coding-agent/src/extensions/runner.ts) 将已注册的 `onToolCall` 与 `onToolResult` 处理器适配为 `ToolInterceptors` 并继承 `hookTimeoutMs`；仅在存在实际处理器时挂载对应钩子，避免只读扩展引入工具批处理串行化开销。
@@ -223,7 +223,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。若 fork 继承了成功的工作区工具结果且具备检查工具，任务说明会要求子代理使用已授权的工具独立核验所分派的目标，并说明受阻的检查。仅需汇总的任务可注明继承结论的来源。提示追加在共享前缀之后，不增加权限。任一限额用到 80%，或只剩一步或一次工具调用时，[预算追踪](../../packages/coding-agent/src/agents/orchestration/policies/budget-guard.ts)会在每个仍可使用工具的步骤刷新剩余额度。提醒不会写入保存的历史。达到活动时间上限或收到明确的收尾请求后，系统会阻止启动新调用，包括队列中的调用和 `RunCode` 内部调用。子代理可在剩余宽限时间内完成已经开始的调用并提交一次无工具报告。
 
-父代理需要检查每个已结算任务的 `state`，包括 `WaitAgents.completed` 中的条目。`partial_budget` 表示工作尚未完成，`error` 会标明触发的限额或明确的收尾请求。[子代理工具调度器](../../packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts)分别记录每项任务成功执行的文件编辑，并提醒有 Bash 工具的子代理进行验证。若最后一次编辑后未观察到成功的[可识别验证命令](../../packages/coding-agent/src/extensions/builtin/verification-command.ts)，中断详情会指出这一缺口。命令成功本身无法证明测试覆盖范围。应尊重明确的停止要求。对仍获授权的未完工作，先核对当前文件，再由父代理补验或通过 `SendAgent` 续派给原子代理。
+父代理需要检查每个已结算任务的 `state`，包括 `WaitAgents.completed` 中的条目。`partial_budget` 表示工作尚未完成，`error` 会标明触发的限额或明确的收尾请求。[子代理工具调度器](../../packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts)分别记录每项任务成功执行的文件编辑，并提醒有 Bash 工具的子代理进行验证。若最后一次编辑后未观察到成功的[可识别验证命令](../../packages/coding-agent/src/governance/shell/index.ts)，中断详情会指出这一缺口。命令成功本身无法证明测试覆盖范围。应尊重明确的停止要求。对仍获授权的未完工作，先核对当前文件，再由父代理补验或通过 `SendAgent` 续派给原子代理。
 
 只读角色包括 explorer、planner、verifier 和 adversary。如果子代理实际可用的工具仍允许写入，指定 `isolationMode: "shared-readonly"` 会阻止启动。可写的 coder 通常直接编辑共享工作区。给并发写入者指定互不重叠的 `ownedPaths`，为各自的范围获取文件租约。启用工作树池后，写入范围冲突的任务可转入隔离工作树，等待手动审查。
 
@@ -278,7 +278,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ### 技能发现与保存
 
-- [提示词选择](../../packages/coding-agent/src/prompt/agent-instructions.ts)使用[目录构建器](../../packages/coding-agent/src/skills/catalog-builder.ts)生成不超过 4 KiB 的完整或分组目录。当完整目录超限且没有项目技能或项目技能也超限时，保留 1 KiB 精简目录。最多三条排序建议另有 2 KiB 预算。
+- [提示词选择](../../packages/coding-agent/src/prompt/skill-discovery.ts)使用[目录构建器](../../packages/coding-agent/src/skills/catalog-builder.ts)生成不超过 4 KiB 的完整或分组目录。当完整目录超限且没有项目技能或项目技能也超限时，保留 1 KiB 精简目录。最多三条排序建议另有 2 KiB 预算。
 - [技能工具](../../packages/coding-agent/src/tools/knowledge/skill-tools.ts)按范围、领域和信任等级搜索。手动调用允许访问指定技能的资源。设置 `disableModelInvocation` 的技能不进入自动发现。
 - [`SaveSkill`](../../packages/coding-agent/src/tools/knowledge/save-skill.ts) 需要启用建议且存在[已验证的工作区改动](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts)。审批前检查知识安全、信任等级、静态错误与冲突。获批后以独占创建方式写入 `.agents/skills/learned-<name>/SKILL.md` 并设置 `disable-model-invocation: true`。
 

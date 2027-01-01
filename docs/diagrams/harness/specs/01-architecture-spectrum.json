@@ -457,7 +457,7 @@
       },
       "code": "@mico/coding-agent",
       "sources": [
-        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/create-agent-session.ts",
         "packages/coding-agent/src/runtime/agent-session.ts",
         "packages/coding-agent/src/runtime/coding-agent.ts"
       ],
@@ -560,7 +560,7 @@
         "packages/coding-agent/src/knowledge.ts",
         "packages/coding-agent/src/sandbox.ts",
         "packages/coding-agent/src/prompt/system-prompt.ts",
-        "packages/coding-agent/src/prompt/agent-instructions.ts",
+        "packages/coding-agent/src/prompt/skill-discovery.ts",
         "packages/coding-agent/src/search/text-primitives.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
         "packages/coding-agent/src/memory/governance.ts",
@@ -614,12 +614,11 @@
       },
       "code": "SessionOptions / ExtensionRunner",
       "sources": [
-        "packages/coding-agent/src/presets/session-options.ts",
-        "packages/coding-agent/src/presets/create-agent-session.ts",
+        "packages/coding-agent/src/create-agent-session.ts",
         "packages/coding-agent/src/session/memory-session-store.ts",
         "packages/coding-agent/src/session/jsonl-session-store.ts",
         "packages/coding-agent/src/prompt/system-prompt.ts",
-        "packages/coding-agent/src/prompt/agent-instructions.ts",
+        "packages/coding-agent/src/prompt/skill-discovery.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/types.ts",
         "packages/coding-agent/src/runtime/context/turn-capture.ts"
