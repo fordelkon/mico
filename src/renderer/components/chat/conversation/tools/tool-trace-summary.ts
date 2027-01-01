@@ -282,7 +282,6 @@ function getRunningSummary(toolName: string): string {
       SendAgent: 'Messaging agent…',
       WaitAgents: 'Waiting for agents…',
       StopAgent: 'Stopping agent…',
-      DelegateTask: 'Delegating task…',
       Write: 'Writing file…'
     }[toolName] ?? 'Running…'
   )

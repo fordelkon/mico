@@ -1,14 +1,11 @@
 import type { SubagentRunRecord, SubagentStreamEvent } from '@mico/protocol'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
-import { FileLeaseRegistry } from '../../agents/isolation/file-leases/registry'
+import type { FileLeaseRegistry } from '../../agents/isolation/file-leases/registry'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
-import { InMemorySubagentRunStore } from '../../agents/orchestration/memory-store'
-import {
-  createActiveWorkerSemaphore,
-  DEFAULT_MAX_ACTIVE_WORKERS,
-  type SharedOrchestrationTreeState
-} from '../../agents/orchestration/types'
+import { InMemorySubagentRunStore } from '../../agents/orchestration/state/in-memory-run-store'
+import type { SharedOrchestrationTreeState } from '../../agents/orchestration/types'
+import { createWorkerTree, drainWorkerTree } from '../../agents/orchestration/state/worker-tree'
 
 interface SessionSubagentState {
   /**
@@ -88,13 +85,7 @@ function ensureSubagentTreeState(
   if (state.subagentTreeState && !state.subagentTreeState.sessionAbortController.signal.aborted) {
     return state.subagentTreeState
   }
-  const treeState: SharedOrchestrationTreeState = {
-    semaphore: createActiveWorkerSemaphore(options?.maxActiveWorkers ?? DEFAULT_MAX_ACTIVE_WORKERS),
-    liveHandles: new Map(),
-    workerObservationsByRunId: new Map(),
-    sessionAbortController: new AbortController(),
-    fileLeases: options?.fileLeases ?? new FileLeaseRegistry()
-  }
+  const treeState = createWorkerTree(options)
   state.subagentTreeState = treeState
   return treeState
 }
@@ -116,11 +107,7 @@ async function drainSessionSubagents(state: SessionSubagentState, reason: string
   const tree = state.subagentTreeState
   if (!tree) return
 
-  const abortError = new Error(reason)
-  const handles = [...tree.liveHandles.values()]
-  tree.sessionAbortController.abort(abortError)
-  for (const handle of handles) handle.abortController.abort(abortError)
-  await Promise.allSettled(handles.map((handle) => handle.promise))
+  await drainWorkerTree(tree, reason)
 }
 
 function clearSessionSubagentState(state: SessionSubagentState, reason: string): void {

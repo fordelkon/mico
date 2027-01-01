@@ -487,9 +487,7 @@ describe('persisted tool previews', () => {
       label: 'SpawnAgent single settled run',
       toolName: 'SpawnAgent',
       details: {
-        runs: [
-          { runId: 'r1', workerId: 'w1', role: 'explorer', state: 'completed', status: 'settled' }
-        ]
+        runs: [{ runId: 'r1', role: 'explorer', state: 'completed', status: 'settled' }]
       },
       output: '{}',
       summary: 'Spawned explorer agent · completed.'
@@ -501,7 +499,6 @@ describe('persisted tool previews', () => {
         runs: [
           {
             runId: 'r1',
-            workerId: 'w1',
             role: 'coder',
             state: 'running',
             status: 'running_in_background'
@@ -518,7 +515,6 @@ describe('persisted tool previews', () => {
         runs: [
           {
             runId: 'r1',
-            workerId: 'w1',
             role: 'verifier',
             state: 'running',
             status: 'running_in_background',
@@ -580,21 +576,21 @@ describe('persisted tool previews', () => {
     {
       label: 'StopAgent wrap_up',
       toolName: 'StopAgent',
-      details: { workerId: 'wrk_exp_1', mode: 'wrap_up', state: 'partial_budget' },
+      details: { runId: 'run_exp_1', mode: 'wrap_up', state: 'partial_budget' },
       output: '{}',
-      summary: 'Wrapped up agent (wrk_exp_1) · partial_budget.'
+      summary: 'Wrapped up agent (run_exp_1) · partial_budget.'
     },
     {
       label: 'StopAgent abort with worktree discard',
       toolName: 'StopAgent',
       details: {
-        workerId: 'wrk_cod_1',
+        runId: 'run_cod_1',
         mode: 'abort',
         state: 'discarded',
         worktreeDiscarded: true
       },
       output: '{}',
-      summary: 'Stopped agent (wrk_cod_1) · discarded (worktree discarded).'
+      summary: 'Stopped agent (run_cod_1) · discarded (worktree discarded).'
     }
   ])(
     'user reviews $label when subagent tool finishes, then trace summary is crisp and structured',

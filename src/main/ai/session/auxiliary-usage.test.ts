@@ -31,9 +31,9 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
       sourceKind: 'subagent_step',
       traceId: 'trace-1',
       spanId: 'step-sub-1',
-      parentSpanId: 'delegate-task:explorer:wrk-1',
+      parentSpanId: 'subagent:explorer:run-1',
       role: 'explorer',
-      workerId: 'wrk-1',
+      workerId: 'run-1',
       providerId: 'anthropic-compatible',
       modelId: 'claude-haiku',
       usage: {
@@ -78,7 +78,7 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
 
     expect(subRecord.createdTx).toBeGreaterThan(0)
     expect(subRecord.role).toBe('explorer')
-    expect(subRecord.workerId).toBe('wrk-1')
+    expect(subRecord.workerId).toBe('run-1')
 
     const runSummary = store.summarizeByRun(run.runId)
     expect(runSummary.total).toEqual({
@@ -150,11 +150,11 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
       usage: { inputTokens: 1_000, outputTokens: 200, totalTokens: 1_200 }
     })
 
-    // 2. Nested subagent turn spawned from DelegateTask (`delegate-task:verifier:wrk_v1`).
+    // 2. A nested subagent records its run ID separately from the parent turn.
     sink.onSpanStart?.({
       traceId: 'trace-sink',
       spanId: 'turn-sub-1',
-      parentSpanId: 'delegate-task:verifier:wrk_v1',
+      parentSpanId: 'subagent:verifier:run_v1',
       kind: 'turn',
       name: 'model_loop',
       startedAtMs: 60
@@ -209,7 +209,8 @@ describe('AuxiliaryUsageStore and TelemetryUsageSink', () => {
     expect(recorded[0]).toMatchObject({
       sourceKind: 'subagent_step',
       role: 'verifier',
-      workerId: 'wrk_v1',
+      runId: run.runId,
+      workerId: 'run_v1',
       totalTokens: 300
     })
     expect(recorded[1]).toMatchObject({

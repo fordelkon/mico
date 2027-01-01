@@ -1,6 +1,7 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import {
+  isContainedWithinPath,
   isTier0ProtectedRelativePath,
   normalizePolicySegment,
   resolveWorkspacePath
@@ -204,16 +205,6 @@ function rulesReferenceNodeModules(rules: readonly WorktreeIncludeRule[]): boole
   return rules.some((rule) => !rule.negated && rule.raw.toLowerCase().includes('node_modules'))
 }
 
-function isContainedInDirectory(baseDir: string, candidate: string): boolean {
-  const rel = relative(baseDir, candidate)
-  return (
-    rel === '' ||
-    (!rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
-      rel !== '..' &&
-      !isAbsolute(rel))
-  )
-}
-
 async function walkCandidateDirectory(
   rootDir: string,
   currentDir: string,
@@ -414,7 +405,7 @@ async function applyWorktreeInclude(
 
       const srcFull = join(mainCwd, normalizedRel)
       const destFull = resolve(worktreePath, normalizedRel)
-      if (!isContainedInDirectory(worktreePath, destFull)) {
+      if (!isContainedWithinPath(worktreePath, destFull)) {
         return {
           skipped: { path: normalizedRel, reason: 'Destination escape blocked.' }
         }

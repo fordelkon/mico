@@ -28,21 +28,21 @@ function checkBatch(criteria: Criteria, workers: Worker[]): Batch {
     (code) => !workers.some((worker) => worker.reportCode === code)
   )
   const hasFork = workers.some((worker) => worker.effectiveContextMode === 'fork')
-  // Fresh requests and failed forks both run isolated. Only the former meet the fresh requirement.
-  const hasFresh = workers.some(
-    (worker) => worker.contextMode === 'fresh' && worker.effectiveContextMode === 'isolated'
+  // A fork fallback does not count as an independent assignment.
+  const hasIsolated = workers.some(
+    (worker) => worker.contextMode === 'isolated' && worker.effectiveContextMode === 'isolated'
   )
   return {
     workers: workers.length,
     missingRoles,
     missingReportCodes,
     hasFork,
-    hasFresh,
+    hasIsolated,
     passed:
       workers.length >= (criteria.requiredParallelWorkers ?? 0) &&
       !missingRoles.length &&
       !missingReportCodes.length &&
-      (!criteria.requireMixedContext || (hasFork && hasFresh))
+      (!criteria.requireMixedContext || (hasFork && hasIsolated))
   }
 }
 

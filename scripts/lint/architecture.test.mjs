@@ -434,10 +434,13 @@ describe('Process imports', () => {
       "import '../../runtime/coding-agent'"
     ],
     [
-      'packages/coding-agent/src/agents/orchestration/runner.ts',
-      "import '../../runtime/coding-agent'"
+      'packages/coding-agent/src/agents/orchestration/execution/runner.ts',
+      "import '../../../runtime/coding-agent'"
     ],
-    ['packages/coding-agent/src/agents/orchestration/runner.ts', "import '../../presets'"],
+    [
+      'packages/coding-agent/src/agents/orchestration/execution/runner.ts',
+      "import '../../../presets'"
+    ],
     [
       'packages/coding-agent/src/runtime/turn/executor.ts',
       "import '../../presets/create-agent-session'",

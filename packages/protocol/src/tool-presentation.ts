@@ -66,12 +66,6 @@ const TOOL_PRESENTATIONS = {
     activityLabel: 'Researching',
     completedSummary: { group: 'research', unit: 'research request', verb: 'Ran' }
   },
-  DelegateTask: {
-    label: 'Delegate task',
-    iconKind: 'research',
-    activityLabel: 'Delegating task',
-    completedSummary: { group: 'delegate-task', unit: 'subagent task', verb: 'Delegated' }
-  },
   SpawnAgent: {
     label: 'Spawn agent',
     iconKind: 'research',

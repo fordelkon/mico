@@ -5,7 +5,7 @@ import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { WorktreePool } from '../isolation/worktree-pool/pool'
 import type { SubagentCoordinator } from './coordinator'
-import { InMemorySubagentRunStore } from './memory-store'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
 
 afterEach(removeTemporaryPaths)
 
@@ -133,7 +133,7 @@ describe('Subagent tool arguments', () => {
     ])
     expect(result.result.output).toContain('background')
     expect(result.result.output).toContain('detached')
-    expect(result.result.output).not.toMatch(/maxSteps|timeoutMs|runInBackground/)
+    expect(result.result.output).not.toMatch(/maxSteps|timeoutMs/)
   })
 
   it('user asks for an early reply when delegating, then work can finish later', async () => {

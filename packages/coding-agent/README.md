@@ -100,6 +100,8 @@ The [coordinator](src/agents/orchestration/coordinator.ts) provides `SpawnAgent`
 
 Writable workers can edit the shared workspace. Isolated execution requires a worktree pool and a supported sandbox. Desktop [turn policy](../../src/main/ai/session/agent-policy.ts) resolves `sandboxMode` and `approvalMode` independently. The headless `policy.approval` option determines how the host answers approval requests.
 
+To trace a delegation, start with [planning](src/agents/orchestration/planning/) for the launch context and workspace choice, then follow [execution](src/agents/orchestration/execution/) through the worker loop. [Policies](src/agents/orchestration/policies/) govern budget, compaction and evidence requirements. [Communication](src/agents/orchestration/communication/) routes live messages. [State](src/agents/orchestration/state/) tracks runs, task graph updates and worktree decisions. [Isolation](src/agents/isolation/) manages file leases, worktrees and patch transactions.
+
 ## Session lifecycle
 
 Each user input starts a turn. Retrying keeps the turn ID and creates a run with a new ID. Each step records one model response and its ordered tool calls. Use `session.history.messages()` for replay or initialize a new session with `storage: { messages }` to copy trusted history. `session.history.tree` exposes navigation, and `session.workspace` owns file checkpoints.

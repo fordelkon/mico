@@ -9,7 +9,7 @@ import { defineAgentTool, registerTool } from '../../tools/core/contract'
 import { TurnObservations } from '../../context/observations/projection-state'
 import { defaultShellAnalyzer } from '../../governance/shell'
 import { ToolRegistry } from '../../tools/core/registry'
-import { createParallelChildDispatcher } from './child-dispatch'
+import { createParallelChildDispatcher } from './execution/child-dispatch'
 import { SubagentCoordinator } from './coordinator'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
@@ -223,7 +223,6 @@ it.each(['default', 'custom'])(
               parentRegistry.createAttenuatedChild(allowedTools, { approvalMode })
           : undefined,
       runId: 'plan',
-      workerId: 'worker',
       profile: DEFAULT_SUBAGENT_PROFILES.coder,
       delegationDepth: 1,
       allowedTools: ['Bash'],
@@ -271,7 +270,7 @@ it.each(['direct', 'rewritten'])(
         }
       },
       requestApproval: async (request) => {
-        approvals.push(request.sourceSubagent?.workerId ?? 'parent')
+        approvals.push(request.sourceSubagent?.subagentRunId ?? 'parent')
         return true
       }
     })
@@ -288,7 +287,6 @@ it.each(['direct', 'rewritten'])(
     const dispatcher = createParallelChildDispatcher({
       parentRegistry,
       runId: 'build',
-      workerId: 'builder',
       profile: DEFAULT_SUBAGENT_PROFILES.coder,
       delegationDepth: 1,
       allowedTools: ['Bash', 'SpawnAgent'],
@@ -310,7 +308,7 @@ it.each(['direct', 'rewritten'])(
       ],
       signal: new AbortController().signal
     })
-    expect(approvals).toEqual(['builder'])
+    expect(approvals).toEqual(['build'])
     expect(results.map(({ result }) => result)).toMatchObject([
       { toolCallId: 'build', isError: false },
       { toolCallId: 'review', isError: false, output: build }
@@ -343,7 +341,6 @@ it.each(['approved', 'denied', 'interrupted'])(
     const dispatcher = createParallelChildDispatcher({
       parentRegistry,
       runId: 'run-code',
-      workerId: 'builder',
       profile: DEFAULT_SUBAGENT_PROFILES.coder,
       delegationDepth: 1,
       allowedTools: ['Bash', 'RunCode'],
@@ -417,7 +414,6 @@ it('user delegates RunCode when a custom child factory declines to bind it, then
   const workerObservations = new TurnObservations()
   const baseOptions = {
     runId: 'run-rc',
-    workerId: 'wrk-rc',
     profile: {
       ...DEFAULT_SUBAGENT_PROFILES.explorer,
       allowedTools: ['Read', 'RunCode']

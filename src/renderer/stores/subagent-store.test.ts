@@ -55,7 +55,6 @@ function createRun(overrides: Partial<SubagentRunRecord> & { runId: string }): S
   return {
     runId,
     sessionId: 'session-1',
-    workerId: `worker-${runId}`,
     role: 'explorer',
     title: `Task ${runId}`,
     task: `Investigate ${runId}`,
@@ -98,7 +97,6 @@ function createEventRecord(
     id,
     runId,
     sessionId: 'session-1',
-    workerId: `worker-${runId}`,
     role: 'explorer',
     kind: 'tool_call',
     toolName: 'Read',
@@ -449,7 +447,7 @@ describe('subagent-store', () => {
       runId,
       kind: 'progress',
       message: 'Which source?',
-      payload: { source: 'MessageParent', waitForReply: true }
+      payload: { source: 'MessageParent', kind: 'blocked' }
     })
     const getRunDetail = vi.fn<AgentsAPI['getRunDetail']>().mockResolvedValue({
       run,
@@ -494,7 +492,6 @@ describe('subagent-store', () => {
     const { sessionId, runId } = run
     const original: AgentsWorktreeDiffResponse = {
       runId,
-      workerId: run.workerId,
       files: [],
       diffStat: { filesChanged: 1, insertions: 1, deletions: 0, paths: ['a.ts'] },
       diffText: '+First'
@@ -528,7 +525,6 @@ describe('subagent-store', () => {
     })
     const sampleDiff: AgentsWorktreeDiffResponse = {
       runId: 'coder-1',
-      workerId: baseRun.workerId,
       files: [{ path: 'src/a.ts', status: 'modified', insertions: 2, deletions: 1, binary: false }],
       diffStat: { filesChanged: 1, insertions: 2, deletions: 1, paths: ['src/a.ts'] },
       diffText: 'diff --git a/src/a.ts b/src/a.ts\n@@ -1,1 +1,2 @@\n-a\n+a\n+b\n'
@@ -537,7 +533,6 @@ describe('subagent-store', () => {
     const listRuns = vi.fn<AgentsAPI['listRuns']>().mockResolvedValue([baseRun])
     const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: baseRun.workerId,
       role: 'coder',
       delivery: 'steered',
       state: 'running',
@@ -545,19 +540,16 @@ describe('subagent-store', () => {
     })
     const wrapUp = vi.fn<AgentsAPI['wrapUp']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: baseRun.workerId,
       mode: 'wrap_up',
       state: 'wrapping_up'
     })
     const abort = vi.fn<AgentsAPI['abort']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: baseRun.workerId,
       mode: 'abort',
       state: 'aborted'
     })
     const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: baseRun.workerId,
       role: 'coder',
       delivery: 'resumed',
       state: 'waiting_merge',
@@ -570,7 +562,6 @@ describe('subagent-store', () => {
     const worktreeDiff = vi.fn<AgentsAPI['worktreeDiff']>().mockResolvedValue(sampleDiff)
     const mergeWorktree = vi.fn<AgentsAPI['mergeWorktree']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: baseRun.workerId,
       committed: true,
       rolledBack: false,
       stage: 'committed',
@@ -583,7 +574,6 @@ describe('subagent-store', () => {
     })
     const discardWorktree = vi.fn<AgentsAPI['discardWorktree']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: baseRun.workerId,
       discarded: true,
       run: {
         ...baseRun,
@@ -652,7 +642,7 @@ describe('subagent-store', () => {
       cwd: '/workspace',
       reason: 'Run tests',
       input: { command: 'pnpm test' },
-      sourceSubagent: { subagentRunId: 'bg-run-1', workerId: 'worker-bg-1', role: 'coder' },
+      sourceSubagent: { subagentRunId: 'bg-run-1', role: 'coder' },
       state: 'pending'
     }
 

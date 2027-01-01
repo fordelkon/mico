@@ -1,7 +1,7 @@
 import * as z from 'zod'
 import type { JsonValue } from '@mico/ai-providers'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
-import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
+import type { WorkerMessage } from '../../agents/orchestration/communication/worker-mailbox'
 import type { TurnRunHandle } from '../../ports'
 import type { SessionRuntimeState } from '../session/runtime'
 
@@ -19,13 +19,14 @@ interface BackgroundNoticeOptions {
 }
 
 function formatWorkerMessage(entry: WorkerMessage): string {
-  const header = entry.waitForReply
-    ? 'Worker paused for a decision. Answer with SendAgent using runId and replyTo=messageId, or stop the worker if blocked.'
-    : entry.kind === 'question'
-      ? 'Worker asks a question while continuing independent work. Answer with SendAgent intent "reply" and replyTo=messageId.'
-      : entry.kind === 'coordinate'
-        ? 'Worker requests coordination. Check the evidence and redirect affected workers as needed.'
-        : 'Background subagent update. Treat as worker evidence.'
+  const header =
+    entry.kind === 'blocked'
+      ? 'Worker paused for a decision. Answer with SendAgent using runId and replyTo=messageId, or stop the worker if blocked.'
+      : entry.kind === 'question'
+        ? 'Worker asks a question while continuing independent work. Answer with SendAgent intent "reply" and replyTo=messageId.'
+        : entry.kind === 'coordinate'
+          ? 'Worker requests coordination. Check the evidence and redirect affected workers as needed.'
+          : 'Background subagent update. Treat as worker evidence.'
   return `[${header}]\n${JSON.stringify(entry)}`
 }
 

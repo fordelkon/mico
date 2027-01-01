@@ -33,8 +33,7 @@ test('user replies when a worker asks for direction, then the answer reaches tha
       input: {
         message: question,
         kind: 'blocked',
-        references: ['release-notes.md:8'],
-        waitForReply: true
+        references: ['release-notes.md:8']
       }
     },
     'MessageParent'

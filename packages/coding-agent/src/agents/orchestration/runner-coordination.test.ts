@@ -10,12 +10,12 @@ import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { TurnObservations } from '../../context/observations/projection-state'
 import { ToolRegistry } from '../../tools/core/registry'
-import { SubagentBudgetGuard } from './budget-guard'
-import { InMemorySubagentRunStore } from './memory-store'
-import { runUnifiedSubagent } from './runner'
+import { SubagentBudgetGuard } from './policies/budget-guard'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
+import { runUnifiedSubagent } from './execution/runner'
 import { emptySubagentUsage } from './types'
 import { WorktreePool } from '../isolation/worktree-pool/pool'
-import { createParallelChildDispatcher } from './child-dispatch'
+import { createParallelChildDispatcher } from './execution/child-dispatch'
 import { SubagentCoordinator } from './coordinator'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
@@ -25,7 +25,7 @@ it('user shares findings when a fork is near capacity, then only included eviden
   const cwd = await createTemporaryWorkspace('mico-peer-evidence-')
   const runStore = new InMemorySubagentRunStore()
   const profile = DEFAULT_SUBAGENT_PROFILES.explorer
-  const worker = { runId: 'review', sessionId: 'session', workerId: 'worker', delegationDepth: 1 }
+  const worker = { runId: 'review', sessionId: 'session', delegationDepth: 1 }
   const budget = { maxSteps: 3, maxToolCalls: 2, maxInputTokens: 1_600, timeoutMs: 0 }
   const timeoutController = new AbortController()
   const budgetGuard = new SubagentBudgetGuard({
@@ -179,7 +179,7 @@ it('user leaves a coder question open when edits exist, then the isolated draft 
     )
     const runIds = [run.runId]
     const pending = await coordinator.wait({ runIds }, { receiveMessages: true })
-    expect(pending.messages).toMatchObject([{ waitForReply: true }])
+    expect(pending.messages).toMatchObject([{ kind: 'blocked' }])
     await paused.promise
     coordinator.finishUnansweredQuestions()
     const { completed } = await coordinator.wait({ runIds })
@@ -224,7 +224,6 @@ it.each(['late steering', 'StopAgent wrap_up', 'active time limit'] as const)(
     const worker = {
       runId: 'json-repair-guard',
       sessionId: 'session',
-      workerId: 'worker',
       delegationDepth: 1
     }
     const budget = { maxSteps: 2, maxToolCalls: 2, maxInputTokens: 4_096, timeoutMs: 0 }
@@ -240,7 +239,7 @@ it.each(['late steering', 'StopAgent wrap_up', 'active time limit'] as const)(
       role: profile.id,
       task: 'Return JSON.',
       state: 'running',
-      contextMode: 'fresh',
+      contextMode: 'isolated',
       isolationMode: 'shared-readonly',
       budget: budgetGuard.snapshot(),
       usage: emptySubagentUsage(),
@@ -300,7 +299,7 @@ it.each(['late steering', 'StopAgent wrap_up', 'active time limit'] as const)(
       timeoutController,
       signal: new AbortController().signal,
       resumed: false,
-      effectiveContextMode: 'fresh',
+      effectiveContextMode: 'isolated',
       initialMessages: [{ role: 'user', parts: [{ type: 'text', text: 'Return JSON.' }] }],
       forkPrefix: [],
       forkPrefixTokens: 0,
@@ -339,7 +338,6 @@ it('user repairs missing premise verdicts when late steering arrives on step 2, 
   const worker = {
     runId: 'premise-repair-guard',
     sessionId: 'session',
-    workerId: 'worker',
     delegationDepth: 1
   }
   const budget = { maxSteps: 2, maxToolCalls: 2, maxInputTokens: 4_096, timeoutMs: 0 }
@@ -355,7 +353,7 @@ it('user repairs missing premise verdicts when late steering arrives on step 2, 
     role: profile.id,
     task: 'Verify [memory: project/auth] claim.',
     state: 'running',
-    contextMode: 'fresh',
+    contextMode: 'isolated',
     isolationMode: 'shared-readonly',
     budget: budgetGuard.snapshot(),
     usage: emptySubagentUsage(),
@@ -405,7 +403,7 @@ it('user repairs missing premise verdicts when late steering arrives on step 2, 
     timeoutController,
     signal: new AbortController().signal,
     resumed: false,
-    effectiveContextMode: 'fresh',
+    effectiveContextMode: 'isolated',
     initialMessages: [
       { role: 'user', parts: [{ type: 'text', text: 'Verify [memory: project/auth] claim.' }] }
     ],

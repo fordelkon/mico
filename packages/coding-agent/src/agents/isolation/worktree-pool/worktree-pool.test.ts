@@ -138,7 +138,6 @@ describe('WorktreePool, .worktreeinclude, diff, bulkhead guard, and worker sandb
     try {
       fileLeases.acquire('worker-m1', ['tracked.ts', 'added.ts', 'to-delete.ts'])
       const lease1 = await pool.acquire('worker-m1', {
-        keepAliveOnComplete: true,
         ownedPaths: ['tracked.ts', 'added.ts', 'to-delete.ts']
       })
       await writeFile(
@@ -171,7 +170,6 @@ describe('WorktreePool, .worktreeinclude, diff, bulkhead guard, and worker sandb
       const postMergeHash = await computeWorkspaceTreeHash(mainCwd)
       fileLeases.acquire('worker-m2', ['tracked.ts'])
       const lease2 = await pool.acquire('worker-m2', {
-        keepAliveOnComplete: true,
         ownedPaths: ['tracked.ts']
       })
       await writeFile(join(lease2.worktreePath, 'tracked.ts'), 'export const value = 999\n')
@@ -181,6 +179,43 @@ describe('WorktreePool, .worktreeinclude, diff, bulkhead guard, and worker sandb
       expect(await computeWorkspaceTreeHash(mainCwd)).toBe(postMergeHash)
       expect(fileLeases.getLeases('worker-m2')).toEqual([])
       expect(await pathExists(lease2.worktreeRoot)).toBe(false)
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user defers cleanup when merging, then competing writers wait for lease release', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-wt-deferred-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-deferred-pool-')
+    const fileLeases = new FileLeaseRegistry()
+    const pool = new WorktreePool({ mainCwd, poolRootDir, fileLeases })
+    try {
+      const ownedPaths = fileLeases.acquire('worker', ['app.ts'])
+      const lease = await pool.acquire('worker', { ownedPaths })
+      await writeFile(join(lease.worktreePath, 'app.ts'), 'export const value = 1\n')
+      const result = await pool.merge('worker', { cleanupOnCommit: false })
+      expect(result.committed).toBe(true)
+      expect(fileLeases.tryAcquire('peer', ownedPaths).acquired).toBe(false)
+      fileLeases.release('worker')
+      expect(fileLeases.tryAcquire('peer', ownedPaths).acquired).toBe(true)
+    } finally {
+      await pool.cleanupAll()
+    }
+  })
+
+  it('user reassigns a worker when discarding edits, then the new lease survives', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-wt-discard-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-discard-pool-')
+    const fileLeases = new FileLeaseRegistry()
+    const pool = new WorktreePool({ mainCwd, poolRootDir, fileLeases })
+    try {
+      const ownedPaths = fileLeases.acquire('worker', ['app.ts'])
+      await pool.acquire('worker', { ownedPaths })
+      await pool.discard('worker', () => {
+        fileLeases.release('worker')
+        fileLeases.acquire('worker', ['next.ts'])
+      })
+      expect(fileLeases.ownerOf('next.ts')).toBe('worker')
     } finally {
       await pool.cleanupAll()
     }

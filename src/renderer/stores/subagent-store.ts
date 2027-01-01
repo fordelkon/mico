@@ -172,7 +172,6 @@ type BubbledSubagentApproval = {
   readonly approvalId: string
   readonly sessionId: string
   readonly subagentRunId: string
-  readonly workerId: string
   readonly role: string
   readonly permission?: ToolPermissionData
 }
@@ -723,7 +722,6 @@ function areBubbledApprovalsEqual(
       a.approvalId !== b.approvalId ||
       a.sessionId !== b.sessionId ||
       a.subagentRunId !== b.subagentRunId ||
-      a.workerId !== b.workerId ||
       a.role !== b.role ||
       a.permission !== b.permission
     ) {
@@ -749,7 +747,6 @@ function rebuildBubbledApprovalsForSession(sessionId: string): void {
       approvalId: permission.approvalId,
       sessionId,
       subagentRunId: permission.sourceSubagent.subagentRunId,
-      workerId: permission.sourceSubagent.workerId,
       role: permission.sourceSubagent.role,
       permission
     })
@@ -767,7 +764,6 @@ function rebuildBubbledApprovalsForSession(sessionId: string): void {
         approvalId,
         sessionId,
         subagentRunId: run.runId,
-        workerId: run.workerId,
         role: run.role
       })
     }

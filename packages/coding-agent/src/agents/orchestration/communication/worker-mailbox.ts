@@ -1,14 +1,16 @@
-import type { SubagentWaitResult } from '../../ports/subagent-orchestrator'
-import { ToolValidationError } from '../../tools/core/contract'
+import type { SubagentWaitResult } from '../../../ports/subagent-orchestrator'
+import { ToolValidationError } from '../../../tools/core/contract'
 
 type WorkerMessage = NonNullable<SubagentWaitResult['messages']>[number]
 
 function wakesParent(entry: WorkerMessage): boolean {
+  // Basic updates wake the parent. Coordinated notes and unsolicited findings stay quiet.
+  if (!entry.assignmentId) return true
   return entry.kind !== 'note' && (entry.kind !== 'finding' || !!entry.replyTo)
 }
 
 function isDecision(entry: WorkerMessage): boolean {
-  return entry.waitForReply === true || entry.kind === 'question'
+  return entry.kind === 'blocked' || entry.kind === 'question'
 }
 
 type Question = {
@@ -79,7 +81,7 @@ class WorkerMailbox {
 
   get unanswered(): string[] {
     return [...this.#questions]
-      .filter(([, question]) => !question.claimed && question.message.waitForReply)
+      .filter(([, question]) => !question.claimed && question.message.kind === 'blocked')
       .map(([runId]) => runId)
   }
 
@@ -116,7 +118,7 @@ class WorkerMailbox {
     const onActivity = (event: WorkerMessage | undefined): void => {
       // Urgent signals wake in 0 ms without scheduling a timer:
       // - Last tracked background worker settled (`#background.size === 0`)
-      // - Worker paused on a `waitForReply: true` question
+      // - Worker paused for a decision
       // - Parent steering or cancellation
       if (
         quietMs === 0 ||
@@ -190,7 +192,8 @@ class WorkerMailbox {
     )
     if (runIds) {
       for (const { message, claimed } of this.#questions.values()) {
-        if (!claimed && message.waitForReply && !messages.includes(message)) messages.push(message)
+        if (!claimed && message.kind === 'blocked' && !messages.includes(message))
+          messages.push(message)
       }
     }
     this.acknowledge(messages)
@@ -238,7 +241,7 @@ class WorkerMailbox {
 
   reply(runId: string, signal: AbortSignal): Promise<void> | undefined {
     const question = this.#questions.get(runId)
-    if (!question?.message.waitForReply) return
+    if (question?.message.kind !== 'blocked') return
     const abort = () => this.release(runId)
     signal.addEventListener('abort', abort, { once: true })
     if (signal.aborted) abort()
@@ -256,7 +259,7 @@ class WorkerMailbox {
           if (
             !held ||
             held.claimed ||
-            held.message.waitForReply ||
+            held.message.kind === 'blocked' ||
             held.message.messageId !== entry.replyTo
           ) {
             throw new ToolValidationError('Only an open question can be escalated.')
@@ -278,7 +281,7 @@ class WorkerMailbox {
             item.runId === runId && !isDecision(item) && wakesParent(item) === wakesParent(entry)
         )
         if (unread.length >= MAX_PENDING_UPDATES_PER_WORKER) {
-          const oldest = unread.find((item) => !item.kind || item.kind === 'note')
+          const oldest = unread.find((item) => item.kind === 'note')
           if (oldest) return oldest
           if (entry.kind === 'note') return entry
           throw new ToolValidationError(

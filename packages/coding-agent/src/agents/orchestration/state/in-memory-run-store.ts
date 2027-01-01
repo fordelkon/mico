@@ -7,14 +7,14 @@ import type {
   SubagentSteeringEntry,
   SubagentWorkerHistorySnapshot,
   SubagentWorktreeStateUpdate
-} from '../../ports/subagent-run-store'
+} from '../../../ports/subagent-run-store'
 import {
   attenuateApprovalMode,
   attenuateSandboxMode,
   type SubagentEventRecord,
   type SubagentRunRecord
 } from '@mico/protocol'
-import { isActiveSubagentState } from './types'
+import { isActiveSubagentState } from '../types'
 
 /**
  * In-memory implementation of `SubagentRunStorePort` for headless `AgentSession`

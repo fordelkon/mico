@@ -23,9 +23,9 @@ import {
   redactSecrets,
   resolveSandboxPosture,
   type SubagentSendResult,
-  type SubagentStopResult,
   type SubagentWiringOptions,
-  type ToolPermissionOptions
+  type ToolPermissionOptions,
+  type WorktreeDiffResult
 } from '@mico/coding-agent'
 import {
   type ApprovalGrant,
@@ -858,11 +858,10 @@ class SessionHost {
       if (outcome.action !== 'wrap_up') {
         throw new IpcError('INTERNAL', 'Unexpected subagent wrap-up response.')
       }
-      return this.toStopResponse(outcome.result)
+      return outcome.result
     }
     const response: AgentsStopResponse = {
       runId: run.runId,
-      workerId: run.workerId,
       mode: 'wrap_up',
       state: run.state
     }
@@ -883,7 +882,7 @@ class SessionHost {
       if (outcome.action !== 'abort') {
         throw new IpcError('INTERNAL', 'Unexpected subagent abort response.')
       }
-      return this.toStopResponse(outcome.result)
+      return outcome.result
     }
     if (input.discardWorktree === true) {
       const discarded = await this.discardSubagentWorktree({
@@ -893,7 +892,6 @@ class SessionHost {
       })
       const response: AgentsStopResponse = {
         runId: run.runId,
-        workerId: run.workerId,
         mode: 'abort',
         state: discarded.run.state,
         worktreeDiscarded: discarded.discarded
@@ -903,7 +901,6 @@ class SessionHost {
     }
     const response: AgentsStopResponse = {
       runId: run.runId,
-      workerId: run.workerId,
       mode: 'abort',
       state: run.state
     }
@@ -932,46 +929,30 @@ class SessionHost {
     input: AgentsWorktreeDiffRequest
   ): Promise<AgentsWorktreeDiffResponse> {
     const run = await this.requireOwnedSubagentRun(input.sessionId, input.runId)
+    let diff: WorktreeDiffResult
     if (this.agent.getSubagentCoordinator(input.sessionId)) {
       const raw = await this.agent.inspectSubagentWorktreeDiff(input.sessionId, run.runId, {
         filePath: input.filePath,
         maxDiffBytes: input.maxDiffBytes
       })
-      return {
-        runId: raw.runId,
-        workerId: raw.workerId,
-        files: raw.files.map((file) => ({
-          path: file.path,
-          status: file.status,
-          insertions: file.insertions,
-          deletions: file.deletions,
-          binary: file.binary
-        })),
-        diffStat: {
-          filesChanged: raw.diffStat.filesChanged,
-          insertions: raw.diffStat.insertions,
-          deletions: raw.diffStat.deletions,
-          paths: [...raw.diffStat.paths]
-        },
-        diffText: redactSecrets(raw.diffText).text
+      diff = { ...raw, diffText: redactSecrets(raw.diffText).text }
+    } else {
+      const sessionMeta = this.readSessionMeta(input.sessionId)
+      if (!sessionMeta?.cwd) {
+        throw new IpcError(
+          'NOT_FOUND',
+          `No workspace directory found for session "${input.sessionId}".`
+        )
       }
-    }
-    const sessionMeta = this.readSessionMeta(input.sessionId)
-    if (!sessionMeta?.cwd) {
-      throw new IpcError(
-        'NOT_FOUND',
-        `No workspace directory found for session "${input.sessionId}".`
+      diff = await this.worktrees.diff(
+        sessionMeta.cwd,
+        run.runId,
+        input.filePath,
+        input.maxDiffBytes
       )
     }
-    const diff = await this.worktrees.diff(
-      sessionMeta.cwd,
-      run.workerId,
-      input.filePath,
-      input.maxDiffBytes
-    )
     return {
       runId: run.runId,
-      workerId: run.workerId,
       files: diff.files.map((file) => ({
         path: file.path,
         status: file.status,
@@ -1007,7 +988,6 @@ class SessionHost {
       const { result } = outcome
       const response: AgentsMergeWorktreeResponse = {
         runId: result.runId,
-        workerId: result.workerId,
         committed: result.committed,
         rolledBack: result.rolledBack,
         stage: result.stage,
@@ -1071,12 +1051,7 @@ class SessionHost {
       if (outcome.action !== 'discard_worktree') {
         throw new IpcError('INTERNAL', 'Unexpected subagent discard response.')
       }
-      return {
-        runId: outcome.result.runId,
-        workerId: outcome.result.workerId,
-        discarded: outcome.result.discarded,
-        run: outcome.result.run
-      }
+      return outcome.result
     }
 
     const sessionMeta = this.readSessionMeta(input.sessionId)
@@ -1524,7 +1499,7 @@ class SessionHost {
       (worktree?.state === 'ready_for_merge' || worktree?.state === 'conflict')
     ) {
       const cwd = this.readSessionMeta(sessionId)?.cwd
-      const lease = cwd && this.worktrees.forWorkspace(cwd).worktreePool.get(run.workerId)
+      const lease = cwd && this.worktrees.forWorkspace(cwd).worktreePool.get(run.runId)
       if (!lease || lease.worktreePath !== worktree.worktreePath) {
         return 'The original worktree for this draft is unavailable. Start a new agent to check the current files.'
       }
@@ -1543,7 +1518,6 @@ class SessionHost {
     const run = await this.runtime.subagentRuns.getRun(result.runId)
     const response: AgentsSteerResponse = {
       runId: result.runId,
-      workerId: result.workerId,
       role: result.role,
       delivery: result.delivery,
       state: result.state
@@ -1551,20 +1525,6 @@ class SessionHost {
     if (result.summary !== undefined) response.summary = result.summary
     if (result.error !== undefined) response.error = result.error
     if (run) response.run = run
-    return response
-  }
-
-  private toStopResponse(result: SubagentStopResult): AgentsStopResponse {
-    const response: AgentsStopResponse = {
-      runId: result.runId,
-      workerId: result.workerId,
-      mode: result.mode,
-      state: result.state
-    }
-    if (result.summary !== undefined) response.summary = result.summary
-    if (result.worktreeDiscarded !== undefined) {
-      response.worktreeDiscarded = result.worktreeDiscarded
-    }
     return response
   }
 
@@ -1629,7 +1589,6 @@ class SessionHost {
       id: `evt_${this.createId().slice(0, 12)}`,
       runId: run.runId,
       sessionId: run.sessionId,
-      workerId: run.workerId,
       role: run.role,
       kind: 'worktree_updated',
       state: details.state,

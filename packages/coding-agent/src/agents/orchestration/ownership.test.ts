@@ -119,7 +119,7 @@ it('user starts a new turn when a worker has a live update, then only the assign
       expect.objectContaining({
         kind: 'progress',
         message: 'Found a duplicate.',
-        payload: { source: 'MessageParent' },
+        payload: { source: 'MessageParent', kind: 'note' },
         toolCallId: 'update-1'
       })
     )
@@ -128,7 +128,7 @@ it('user starts a new turn when a worker has a live update, then only the assign
     expect(waiting.timedOut).toBe(true)
     await root.waitForWorkerActivity(new AbortController().signal)
     expect((await root.wait(request, { receiveMessages: true })).messages).toEqual([
-      { runId, message: 'Found a duplicate.' }
+      { runId, message: 'Found a duplicate.', kind: 'note' }
     ])
     expect(root.takeWorkerMessages()).toEqual([])
     release.resolve()
@@ -160,8 +160,10 @@ it('user collects updates when workers finish, then each message arrives once', 
   const first = await launch('Inspect')
   const second = await launch('Verify')
   const wait = (id: string) => root.wait({ runIds: [id] }, { receiveMessages: true })
-  expect((await wait(second)).messages).toEqual([{ runId: second, message: 'Second' }])
-  expect(root.takeWorkerMessages()).toEqual([{ runId: first, message: 'First' }])
+  expect((await wait(second)).messages).toEqual([
+    { runId: second, kind: 'note', message: 'Second' }
+  ])
+  expect(root.takeWorkerMessages()).toEqual([{ runId: first, kind: 'note', message: 'First' }])
   expect((await wait(first)).messages).toBeUndefined()
   expect(root.hasWorkerMessages()).toBe(false)
 })

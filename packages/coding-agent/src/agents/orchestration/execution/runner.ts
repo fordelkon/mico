@@ -31,28 +31,27 @@ import type {
   SubagentWorktreeInfo
 } from '@mico/protocol'
 import * as z from 'zod'
-import { estimateInputTokens } from '../../context/budget/estimator'
-import type { TurnObservations } from '../../context/observations/projection-state'
-import { prepareTurnInput } from '../../context/pipeline/prepare-turn-input'
-import type { SubagentEventSink } from '../../ports/subagent-events'
-import type {
-  SubagentRunStorePort,
-  SubagentWorkerHistorySnapshot
-} from '../../ports/subagent-run-store'
-import { redactSecrets } from '../../security/secret-redactor'
+import { estimateInputTokens } from '../../../context/budget/estimator'
+import type { TurnObservations } from '../../../context/observations/projection-state'
+import { prepareTurnInput } from '../../../context/pipeline/prepare-turn-input'
+import type { SubagentEventSink } from '../../../ports/subagent-events'
+import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
+import { snapshotWorkerHistory } from '../state/worker-history'
+import { emitEventSafe, publishActivity } from '../state/worker-events'
+import { redactSecrets } from '../../../security/secret-redactor'
 import {
   type SubagentBudgetGuard,
   truncateUtf16Safe,
   type WrapUpTriggerReason
-} from './budget-guard'
+} from '../policies/budget-guard'
 import type { ChildDispatcherHandle } from './child-dispatch'
-import { maybeCompactSubagentHistory } from './compaction'
+import { maybeCompactSubagentHistory } from '../policies/compaction'
 import {
   findMissingPremiseVerdicts,
   mergePremiseVerdictsFollowUp,
   type RequiredMemoryPremise,
   stripOptionalJsonFence
-} from './premise-guard'
+} from '../policies/premise-guard'
 import {
   extractToolTarget,
   sanitizeToolInputPreview,
@@ -71,7 +70,7 @@ import {
   toSubagentUsage,
   type WorkerCoordinationHandle,
   type WorkerFinding
-} from './types'
+} from '../types'
 
 const JsonValueSchema = z.json()
 const TOOL_UPDATE_FLUSH_INTERVAL_MS = 200
@@ -120,7 +119,6 @@ function createZodOutputValidator(
 interface SubagentRunnerInput {
   readonly runId: string
   readonly sessionId: string
-  readonly workerId: string
   readonly profile: SubagentProfile
   readonly delegationDepth: number
   readonly resumed: boolean
@@ -164,18 +162,6 @@ interface SubagentRunnerInput {
   readonly onFirstStepSettled?: () => void
   readonly onRecordUpdated?: (record: SubagentRunRecord) => void
   readonly now?: () => number
-}
-
-function emitSafe(
-  sink: SubagentEventSink | undefined,
-  event: Parameters<SubagentEventSink['emit']>[0]
-): void {
-  if (!sink) return
-  try {
-    sink.emit(event)
-  } catch {
-    // Live observers are best-effort and must never disrupt subagent execution.
-  }
 }
 
 function peerEvidenceMessage(finding: WorkerFinding): ChatProviderMessage {
@@ -257,10 +243,9 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
     if (!entry.buffer) return
     const redacted = redactSecrets(entry.buffer).text
     if (!redacted) return
-    emitSafe(input.eventSink, {
+    emitEventSafe(input.eventSink, {
       type: 'output_delta',
       runId: input.runId,
-      workerId: input.workerId,
       stream: entry.stream,
       toolCallId: entry.toolCallId,
       delta: redacted,
@@ -331,7 +316,6 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       id: `evt_${randomUUID().slice(0, 12)}`,
       runId: input.runId,
       sessionId: input.sessionId,
-      workerId: input.workerId,
       role: input.profile.id,
       kind,
       timestamp: now()
@@ -342,46 +326,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
     if (fields.toolName !== undefined) record.toolName = fields.toolName
     if (fields.payload !== undefined) record.payload = fields.payload
 
-    void Promise.resolve(input.runStore.appendEvent(record)).catch(() => {})
-    emitSafe(input.eventSink, { type: 'event', event: record })
-  }
-
-  const buildHistorySnapshot = (timestamp: number): SubagentWorkerHistorySnapshot => {
-    const snapshot: SubagentWorkerHistorySnapshot = {
-      runId: input.runId,
-      workerId: input.workerId,
-      role: input.profile.id,
-      outputFormat: input.outputFormat,
-      effectiveContextMode: input.effectiveContextMode,
-      forkPrefix: structuredClone([...input.forkPrefix]),
-      messages: structuredClone(latestHistory),
-      updatedAt: timestamp
-    }
-    if (input.forkTools !== undefined) {
-      return {
-        ...snapshot,
-        forkTools: input.forkTools,
-        forkSessionId: input.forkSessionId,
-        forkInputBudgetTokens: input.forkInputBudgetTokens,
-        ownedPaths: input.ownedPaths ? [...input.ownedPaths] : undefined,
-        verifyCommand: input.verifyCommand
-      }
-    }
-    if (
-      input.forkSessionId !== undefined ||
-      input.forkInputBudgetTokens !== undefined ||
-      input.ownedPaths !== undefined ||
-      input.verifyCommand !== undefined
-    ) {
-      return {
-        ...snapshot,
-        forkSessionId: input.forkSessionId,
-        forkInputBudgetTokens: input.forkInputBudgetTokens,
-        ownedPaths: input.ownedPaths ? [...input.ownedPaths] : undefined,
-        verifyCommand: input.verifyCommand
-      }
-    }
-    return snapshot
+    publishActivity(input.runStore, input.eventSink, record)
   }
 
   const pushProgress = (
@@ -398,7 +343,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       forkFallbackReason: input.forkFallbackReason,
       budget: budgetSnapshot,
       usage: cumulativeUsage,
-      history: extra.checkpoint ? buildHistorySnapshot(ts) : undefined,
+      history: extra.checkpoint ? snapshotWorkerHistory(input, latestHistory, ts) : undefined,
       worktree: input.worktreeInfo,
       startedAt: extra.startedAt,
       summary: extra.summary,
@@ -408,7 +353,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
       .then((rec) => {
         if (rec) {
           input.onRecordUpdated?.(rec)
-          emitSafe(input.eventSink, { type: 'run_snapshot', run: rec })
+          emitEventSafe(input.eventSink, { type: 'run_snapshot', run: rec })
         }
       })
       .catch((error: Error) => {
@@ -671,10 +616,9 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
             }
             return
           }
-          emitSafe(input.eventSink, {
+          emitEventSafe(input.eventSink, {
             type: 'output_delta',
             runId: input.runId,
-            workerId: input.workerId,
             stream: 'text',
             delta: event.delta,
             timestamp: now()
@@ -1049,7 +993,6 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   }
   return {
     runId: input.runId,
-    workerId: input.workerId,
     role: input.profile.id,
     state: terminalState,
     summary: finalReport,

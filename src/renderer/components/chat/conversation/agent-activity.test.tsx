@@ -1669,7 +1669,6 @@ describe('Tool row status words and failure disclosure', () => {
     const bgRun: SubagentRunRecord = {
       runId: 'bg-1',
       sessionId: 'session-bg',
-      workerId: 'worker-bg-1',
       role: 'explorer',
       title: 'Scan routes',
       task: 'Scan routes',
@@ -1732,7 +1731,7 @@ describe('Tool row status words and failure disclosure', () => {
       applySubagentEvent({
         type: 'subagent.upsert',
         sessionId: 'session-bg',
-        run: { ...bgRun, runId: 'bg-2', workerId: 'worker-bg-2', state: 'wrapping_up' }
+        run: { ...bgRun, runId: 'bg-2', state: 'wrapping_up' }
       })
     })
     expect(screen.getByRole('status')).toHaveTextContent('Waiting on 2 background agents')

@@ -482,17 +482,17 @@ class WorktreePool {
   }
 
   /**
-   * Acquires a fresh isolated writable worktree for `workerId`, syncing any dirty files
+   * Acquires a fresh isolated writable worktree for `runId`, syncing any dirty files
    * and `.worktreeinclude` matches from `mainCwd` and recording `baseFileHashes` for
    * Stage-2 PlanFence verification.
    */
-  async acquire(workerId: string, options: WorktreeAcquireOptions = {}): Promise<WorktreeLease> {
-    const trimmedWorkerId = workerId.trim()
-    if (!trimmedWorkerId) {
-      throw new Error('Worktree acquisition requires a non-empty workerId.')
+  async acquire(runId: string, options: WorktreeAcquireOptions = {}): Promise<WorktreeLease> {
+    const trimmedRunId = runId.trim()
+    if (!trimmedRunId) {
+      throw new Error('Worktree acquisition requires a non-empty runId.')
     }
-    if (this.#active.has(trimmedWorkerId) || this.isDeciding(trimmedWorkerId)) {
-      throw new Error(`Worker "${trimmedWorkerId}" already holds an active worktree.`)
+    if (this.#active.has(trimmedRunId) || this.isDeciding(trimmedRunId)) {
+      throw new Error(`Run "${trimmedRunId}" already holds an active worktree.`)
     }
     if (this.#active.size >= this.#maxActiveWorktrees) {
       throw new Error(
@@ -507,7 +507,7 @@ class WorktreePool {
       ? await prepareWorkspaceReadDenials(this.#mainCwd, deniedReadPaths)
       : undefined
     await mkdir(this.#poolRootDir, { recursive: true })
-    const entryId = `${sanitizeSegment(trimmedWorkerId)}-${randomUUID().slice(0, 8)}`
+    const entryId = `${sanitizeSegment(trimmedRunId)}-${randomUUID().slice(0, 8)}`
     const worktreeRoot = join(this.#poolRootDir, entryId)
     const createdAt = Math.max(0, Math.floor(this.#now()))
 
@@ -653,7 +653,7 @@ class WorktreePool {
 
     const metadata: WorktreeMetadata = {
       entryId,
-      workerId: trimmedWorkerId,
+      runId: trimmedRunId,
       backend,
       mainCwd: this.#mainCwd,
       repoRoot,
@@ -669,17 +669,8 @@ class WorktreePool {
     )
 
     const lease: WorktreeLease = {
-      workerId: trimmedWorkerId,
-      entryId,
-      backend,
-      mainCwd: this.#mainCwd,
-      repoRoot,
-      worktreeRoot,
-      worktreePath,
-      headSha,
-      createdAt,
+      ...metadata,
       baseFileHashes,
-      keepAliveOnComplete: options.keepAliveOnComplete === true,
       state: 'active',
       deniedReadPaths: [...new Set([...deniedReadPaths, ...(restrictions?.relativePaths ?? [])])],
       ownedPaths: options.ownedPaths !== undefined ? [...options.ownedPaths] : undefined,
@@ -687,29 +678,29 @@ class WorktreePool {
       overlayPaths,
       isRestrictedCopy
     }
-    this.#active.set(trimmedWorkerId, lease)
+    this.#active.set(trimmedRunId, lease)
     return lease
   }
 
-  get(workerId: string): WorktreeLease | undefined {
-    return this.#active.get(workerId.trim())
+  get(runId: string): WorktreeLease | undefined {
+    return this.#active.get(runId.trim())
   }
 
   listActive(): readonly WorktreeLease[] {
     return [...this.#active.values()]
   }
 
-  isDeciding(workerId: string): boolean {
-    return this.#decisions.has(workerId.trim())
+  isDeciding(runId: string): boolean {
+    return this.#decisions.has(runId.trim())
   }
 
   /** Reserve one lease across asynchronous review, persistence and cleanup.
    * A queued decision could otherwise act on a later generation of this worker. */
   async withDecision<T>(
-    workerId: string,
+    runId: string,
     decide: (decision: WorktreeDecision) => Promise<T>
   ): Promise<T> {
-    const id = workerId.trim()
+    const id = runId.trim()
     if (this.#cleaning || this.isDeciding(id)) {
       throw new Error('A worktree decision is in progress. Wait for it to finish.')
     }
@@ -734,8 +725,7 @@ class WorktreePool {
         discard: async (releaseLeases, persistDiscard) => {
           claim()
           await persistDiscard?.()
-          releaseLeases?.()
-          this.#fileLeases?.release(id)
+          this.releaseFileLeases(id, releaseLeases)
           return persistDiscard ? this.removeRecordedLease(lease) : this.removeLease(lease)
         }
       })
@@ -745,31 +735,39 @@ class WorktreePool {
     }
   }
 
+  private releaseFileLeases(runId: string, releaseExternal?: () => void): void {
+    // The host may share the pool's registry. Never release a new assignment's leases.
+    const held = this.#fileLeases?.getCompiledLeases(runId)
+    releaseExternal?.()
+    if (held?.length && this.#fileLeases?.getCompiledLeases(runId) === held) {
+      this.#fileLeases.release(runId)
+    }
+  }
+
   /**
    * Transitions an active worktree to `ready_for_merge` (keeping the worktree and leases alive
    * for manual review, diff inspection, explicit merge, or discard).
    */
-  markReadyForMerge(workerId: string): WorktreeLease | undefined {
-    const trimmedWorkerId = workerId.trim()
-    const existing = this.#active.get(trimmedWorkerId)
+  markReadyForMerge(runId: string): WorktreeLease | undefined {
+    const trimmedRunId = runId.trim()
+    const existing = this.#active.get(trimmedRunId)
     if (!existing) return undefined
     const updated: WorktreeLease = {
       ...existing,
-      keepAliveOnComplete: true,
       state: 'ready_for_merge'
     }
-    this.#active.set(trimmedWorkerId, updated)
+    this.#active.set(trimmedRunId, updated)
     return updated
   }
 
   /**
    * Non-mutating diff inspection against the worktree's `baseFileHashes` without touching `mainCwd`.
    */
-  async diff(workerId: string, filePath?: string): Promise<WorktreeDiffResult> {
-    const trimmedWorkerId = workerId.trim()
-    const lease = this.#active.get(trimmedWorkerId)
+  async diff(runId: string, filePath?: string): Promise<WorktreeDiffResult> {
+    const trimmedRunId = runId.trim()
+    const lease = this.#active.get(trimmedRunId)
     if (!lease) {
-      throw new Error(`No active worktree found for worker "${trimmedWorkerId}".`)
+      throw new Error(`No active worktree found for run "${trimmedRunId}".`)
     }
     return inspectWorktreeDiff(lease, filePath !== undefined ? { filePath } : undefined)
   }
@@ -780,10 +778,10 @@ class WorktreePool {
    * Preserves the worktree on rejection/rollback for post-mortem inspection or discard.
    */
   async merge(
-    workerId: string,
+    runId: string,
     patchOptions: WorktreeMergeOptions = {}
   ): Promise<PatchTransactionResult> {
-    return this.withDecision(workerId, (decision) => decision.merge(patchOptions))
+    return this.withDecision(runId, (decision) => decision.merge(patchOptions))
   }
 
   private async mergeLease(
@@ -802,9 +800,8 @@ class WorktreePool {
     const result = await executePatchTransaction(txInput)
     if (result.committed) {
       this.#inflightInspection = undefined
-      releaseLeases?.()
-      this.#fileLeases?.release(lease.workerId)
       if (cleanupOnCommit) {
+        this.releaseFileLeases(lease.runId, releaseLeases)
         if (patchOptions.persistMerge) await this.removeRecordedLease(lease)
         else await this.removeLease(lease)
       }
@@ -816,18 +813,18 @@ class WorktreePool {
    * Explicitly discards a worker's worktree without modifying `mainCwd`, releasing held leases
    * and removing the worktree from disk.
    */
-  async discard(workerId: string, releaseLeases?: () => void): Promise<boolean> {
-    if (!this.get(workerId)) return false
-    return this.withDecision(workerId, (decision) => decision.discard(releaseLeases))
+  async discard(runId: string, releaseLeases?: () => void): Promise<boolean> {
+    if (!this.get(runId)) return false
+    return this.withDecision(runId, (decision) => decision.discard(releaseLeases))
   }
 
-  /** Cleans up and unregisters the worktree belonging to `workerId`. */
-  async cleanup(workerId: string): Promise<boolean> {
-    const trimmedWorkerId = workerId.trim()
-    if (this.isDeciding(trimmedWorkerId)) {
+  /** Cleans up and unregisters the worktree belonging to `runId`. */
+  async cleanup(runId: string): Promise<boolean> {
+    const trimmedRunId = runId.trim()
+    if (this.isDeciding(trimmedRunId)) {
       throw new Error('A worktree decision is in progress. Wait for it to finish.')
     }
-    const lease = this.#active.get(trimmedWorkerId)
+    const lease = this.#active.get(trimmedRunId)
     if (!lease) return false
     return this.removeLease(lease)
   }
@@ -882,7 +879,7 @@ class WorktreePool {
       const createdAt = Math.max(0, Math.floor(this.#now()))
       const standbyMeta: WorktreeMetadata = {
         entryId: standbyId,
-        workerId: '__standby__',
+        runId: '__standby__',
         backend: 'git-worktree',
         mainCwd: this.#mainCwd,
         repoRoot,
@@ -907,7 +904,7 @@ class WorktreePool {
   }
 
   private async removeLease(lease: WorktreeLease): Promise<boolean> {
-    this.#active.delete(lease.workerId)
+    this.#active.delete(lease.runId)
     unregisterGitWorktreeMetadata(lease.worktreePath)
     if (await this.tryRecycleToStandby(lease)) {
       return true
@@ -939,10 +936,10 @@ class WorktreePool {
     this.#cleaning = true
     try {
       await Promise.all(this.#decisions.values())
-      const workers = [...this.#active.keys()]
+      const runIds = [...this.#active.keys()]
       let count = 0
-      for (const workerId of workers) {
-        if (await this.cleanup(workerId)) count += 1
+      for (const runId of runIds) {
+        if (await this.cleanup(runId)) count += 1
       }
       const standbyEntries = this.#standby.splice(0, this.#standby.length)
       for (const standby of standbyEntries) {
@@ -988,49 +985,31 @@ class WorktreePool {
     const handledDirs = new Set<string>()
     for (const entry of entries) {
       if (!entry.isFile()) continue
-      if (entry.name.endsWith(STANDBY_META_FILE_SUFFIX)) {
-        const standbyMetaPath = join(this.#poolRootDir, entry.name)
-        try {
-          const rawText = await readFile(standbyMetaPath, 'utf8')
-          const parsed = WorktreeMetadataSchema.safeParse(JSON.parse(rawText))
-          if (!parsed.success) {
-            await rm(standbyMetaPath, { force: true })
-            continue
-          }
-          const meta = parsed.data
-          handledDirs.add(meta.entryId)
-          const ageMs = currentNow - meta.createdAt
-          if (ageMs < threshold) continue
-          const memIdx = this.#standby.findIndex((item) => item.standbyId === meta.entryId)
-          if (memIdx >= 0) this.#standby.splice(memIdx, 1)
-          await removeWorktreeOnDisk(
-            this.#gitExecutable,
-            meta.backend,
-            meta.repoRoot,
-            meta.worktreeRoot
-          )
-          await rm(standbyMetaPath, { force: true })
-        } catch {
-          // Best-effort standby cache eviction.
-        }
-        continue
-      }
-      if (!entry.name.endsWith(META_FILE_SUFFIX)) continue
+      const standby = entry.name.endsWith(STANDBY_META_FILE_SUFFIX)
+      if (!standby && !entry.name.endsWith(META_FILE_SUFFIX)) continue
+      const suffix = standby ? STANDBY_META_FILE_SUFFIX : META_FILE_SUFFIX
+      const entryId = entry.name.slice(0, -suffix.length)
+      if (!entryId || entryId === '.' || entryId === '..') continue
+      // A directory with an unreadable or unknown sidecar must never be pruned as an orphan.
+      handledDirs.add(entryId)
       const metaPath = join(this.#poolRootDir, entry.name)
       try {
         const rawText = await readFile(metaPath, 'utf8')
         const parsed = WorktreeMetadataSchema.safeParse(JSON.parse(rawText))
-        if (!parsed.success) {
-          await rm(metaPath, { force: true })
-          continue
-        }
+        if (!parsed.success) continue
         const meta = parsed.data
-        handledDirs.add(meta.entryId)
-        if (this.isDeciding(meta.workerId)) continue
-        const ageMs = currentNow - meta.createdAt
-        if (ageMs < threshold) continue
+        if (meta.entryId !== entryId || meta.worktreeRoot !== join(this.#poolRootDir, entryId))
+          continue
+        if (currentNow - meta.createdAt < threshold) continue
 
-        unregisterGitWorktreeMetadata(meta.worktreePath)
+        if (standby) {
+          const memIdx = this.#standby.findIndex((item) => item.standbyId === entryId)
+          if (memIdx >= 0) this.#standby.splice(memIdx, 1)
+        } else {
+          if (this.isDeciding(meta.runId)) continue
+          unregisterGitWorktreeMetadata(meta.worktreePath)
+        }
+
         await removeWorktreeOnDisk(
           this.#gitExecutable,
           meta.backend,
@@ -1038,12 +1017,14 @@ class WorktreePool {
           meta.worktreeRoot
         )
         await rm(metaPath, { force: true })
-        const activeLease = this.#active.get(meta.workerId)
+        if (standby) continue
+        const activeLease = this.#active.get(meta.runId)
         if (activeLease?.entryId === meta.entryId) {
-          this.#active.delete(meta.workerId)
+          this.#active.delete(meta.runId)
         }
         prunedPaths.push(meta.worktreeRoot)
       } catch (error) {
+        if (standby) continue
         errors.push(
           error instanceof Error
             ? `Failed to prune ${entry.name}: ${error.message}`

@@ -84,11 +84,7 @@ export function createCoordinationTracker() {
         SUBAGENT_MESSAGE_KINDS.some((value) => value === payload.kind)
       ) {
         workerMessages.add(id)
-        if (
-          payload.kind === 'question' ||
-          payload.kind === 'blocked' ||
-          payload.waitForReply === true
-        ) {
+        if (payload.kind === 'question' || payload.kind === 'blocked') {
           questions.add(id)
         } else if (payload.kind === 'finding' && isId(payload.replyTo)) {
           responses.add(key(payload.replyTo))

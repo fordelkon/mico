@@ -12,7 +12,6 @@ function createRun(overrides: Partial<SubagentRunRecord> & { runId: string }): S
   return {
     runId,
     sessionId: 'session-bar',
-    workerId: `worker-${runId}`,
     role: 'coder',
     title: `Task ${runId}`,
     task: `Complete ${runId}`,
@@ -81,7 +80,6 @@ describe('SubagentsStatusBar', () => {
     })
     const abort = vi.fn<AgentsAPI['abort']>().mockResolvedValue({
       runId: runningRun.runId,
-      workerId: runningRun.workerId,
       mode: 'abort',
       state: 'aborted'
     })
@@ -95,7 +93,6 @@ describe('SubagentsStatusBar', () => {
         id: 'ev-edit',
         runId: runningRun.runId,
         sessionId: 'session-bar',
-        workerId: runningRun.workerId,
         role: runningRun.role,
         kind: 'tool_call',
         toolCallId: 'tc-1',

@@ -81,7 +81,7 @@ A tool result can have a retained copy, a shorter model-facing preview and a sep
 
 The [system prompt](../../packages/coding-agent/src/prompt/system-prompt.ts) receives the [Code Mode loadout](tools-skills-mcp.md#runcode) and the available MCP and agent capabilities. Nested reads send memory hints through a [separate channel](../../packages/coding-agent/src/runtime/tools/memory-hints.ts) so the program can consume structured results directly. [Foldable spans](../../packages/coding-agent/src/context/pipeline/folding.ts) exclude `RunCode` results marked `mutatedWorkspace`. The projection recorder can report RPCs, replays, blocks and estimated token savings in `pipeline.wireNotes`.
 
-[Subagent compaction](../../packages/coding-agent/src/agents/orchestration/compaction.ts) runs independently. By default it can summarize when the worker exceeds 85% of its input budget with at least three steps left. It preserves leading system messages and keeps recent tool exchanges paired. Two consecutive failures suppress further attempts.
+[Subagent compaction](../../packages/coding-agent/src/agents/orchestration/policies/compaction.ts) runs independently. By default it can summarize when the worker exceeds 85% of its input budget with at least three steps left. It preserves leading system messages and keeps recent tool exchanges paired. Two consecutive failures suppress further attempts.
 
 ## Compaction and Knowledge Triage
 

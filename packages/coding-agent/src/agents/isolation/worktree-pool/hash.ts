@@ -11,8 +11,9 @@ import {
   rm,
   symlink
 } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, relative, resolve } from 'node:path'
 import {
+  isContainedWithinPath,
   isSensitiveCredentialPath,
   isTier0ProtectedRelativePath
 } from '../../../workspace/fs/path-policy'
@@ -151,11 +152,6 @@ function isWorktreeSnapshotExcludedPath(fullPath: string, relPath: string): bool
   return Boolean(relPath && !relPath.startsWith('..') && isTier0ProtectedRelativePath(relPath))
 }
 
-function isOutsideCanonicalRoot(canonicalRoot: string, canonicalTarget: string): boolean {
-  const rel = relative(canonicalRoot, canonicalTarget)
-  return rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)
-}
-
 interface WalkWorkspaceOptions {
   readonly excludes?: (path: string, relPath: string) => boolean
   readonly canonicalRootDir?: string
@@ -197,7 +193,7 @@ async function walkWorkspaceFiles(
         if ((excludes || blockExternalSymlinks) && entry.isSymbolicLink()) {
           const canonical = await realpath(fullPath).catch(() => null)
           if (!canonical) continue
-          if (blockExternalSymlinks && isOutsideCanonicalRoot(canonicalRoot, canonical)) continue
+          if (blockExternalSymlinks && !isContainedWithinPath(canonicalRoot, canonical)) continue
           if (excludes) {
             const canonicalRel = relative(canonicalRoot, canonical).replaceAll('\\', '/')
             if (excludes(canonical, canonicalRel)) continue

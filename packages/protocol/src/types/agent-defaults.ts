@@ -19,7 +19,6 @@ const EXCLUDABLE_TOOL_NAMES = [
   'RunCode',
   'ReadToolResult',
   'DelegateResearch',
-  'DelegateTask',
   'SpawnAgent',
   'SendAgent',
   'WaitAgents',

@@ -70,7 +70,6 @@ function buildRunRecord(overrides: Partial<SubagentRunRecord> = {}): SubagentRun
     sessionId: 'session-1',
     parentRunId: 'run-parent-1',
     parentToolCallId: 'call-spawn-1',
-    workerId: 'worker-coder-1',
     role: 'coder',
     title: 'Implement parser',
     task: 'Refactor the parser module and verify unit tests.',
@@ -121,8 +120,8 @@ function buildHistorySnapshot(
 ): SubagentWorkerHistorySnapshot {
   return {
     runId: 'srun-1',
-    workerId: 'worker-coder-1',
     role: 'coder',
+    outputFormat: 'markdown',
     effectiveContextMode: 'isolated',
     forkPrefix: [],
     ownedPaths: ['src/parser.ts'],
@@ -156,7 +155,6 @@ describe('SubagentRunsRepo', () => {
     const nestedRun = buildRunRecord({
       runId: 'srun-child',
       parentRunId: 'srun-root',
-      workerId: 'worker-explorer-2',
       role: 'explorer',
       title: 'Inspect dependencies',
       state: 'running',
@@ -177,7 +175,6 @@ describe('SubagentRunsRepo', () => {
       runId: 'srun-other',
       sessionId: 'session-2',
       parentRunId: 'run-parent-2',
-      workerId: 'worker-other',
       createdAt: 10_200,
       updatedAt: 10_200
     })
@@ -439,7 +436,6 @@ describe('SubagentRunsRepo', () => {
       id: 'question',
       runId: run.runId,
       sessionId: run.sessionId,
-      workerId: run.workerId,
       role: run.role,
       kind: 'message_sent',
       state: 'needs_decision',
@@ -505,8 +501,8 @@ describe('SubagentRunsRepo', () => {
     seedSessionAndParentRun(database, 'session-1', 'run-parent-1')
     const { repo } = createRepoFixture(database)
 
-    repo.createRun(buildRunRecord({ runId: 'srun-merge', workerId: 'worker-merge' }))
-    repo.createRun(buildRunRecord({ runId: 'srun-discard', workerId: 'worker-discard' }))
+    repo.createRun(buildRunRecord({ runId: 'srun-merge' }))
+    repo.createRun(buildRunRecord({ runId: 'srun-discard' }))
 
     const conflicted = repo.updateWorktreeState('srun-merge', {
       state: 'waiting_merge',
@@ -602,7 +598,6 @@ describe('SubagentRunsRepo', () => {
       id: 'evt-1',
       runId: 'srun-events',
       sessionId: 'session-1',
-      workerId: 'worker-coder-1',
       role: 'coder',
       kind: 'tool_call',
       state: 'running',
@@ -616,7 +611,6 @@ describe('SubagentRunsRepo', () => {
       id: 'evt-2',
       runId: 'srun-events',
       sessionId: 'session-1',
-      workerId: 'worker-coder-1',
       role: 'coder',
       kind: 'progress',
       state: 'running',
@@ -946,17 +940,13 @@ describe('SubagentRunsRepo', () => {
 
     const sharedRun = buildRunRecord({
       runId: 'srun-shared-ws',
-      workerId: 'worker-coder-shared',
       role: 'coder',
       isolationMode: 'shared-workspace',
       sandboxMode: 'workspace-write',
       worktree: undefined
     })
 
-    repo.createRun(
-      sharedRun,
-      buildHistorySnapshot({ runId: 'srun-shared-ws', workerId: 'worker-coder-shared' })
-    )
+    repo.createRun(sharedRun, buildHistorySnapshot({ runId: 'srun-shared-ws' }))
 
     const loaded = repo.getRun('srun-shared-ws')
     expect(loaded).toBeDefined()
@@ -978,7 +968,6 @@ describe('SubagentRunsRepo', () => {
 
     const boundRun = buildRunRecord({
       runId: 'srun-dag-node',
-      workerId: 'worker-dag-1',
       role: 'coder',
       taskNodeId: 'node-impl-1',
       isolationMode: 'shared-workspace',
@@ -1025,9 +1014,26 @@ describe('SubagentRunsRepo', () => {
           timeout_ms, created_tx, updated_tx, created_at, updated_at
         ) VALUES (
           'srun-legacy', 'session-1', 'main', 'run-parent-1', 'worker-legacy', 'coder',
-          'Legacy worktree task', 'completed', 'isolated', 'worktree',
+          'Legacy worktree task', 'completed', 'fresh', 'worktree',
           8, 24, 48000, 120000, 1, 1, 1000, 1000
         );
+      `)
+      const legacyHistory = {
+        ...buildHistorySnapshot({ runId: 'srun-legacy' }),
+        workerId: 'worker-legacy',
+        outputFormat: undefined,
+        effectiveContextMode: 'fresh'
+      }
+      const blobs = new CasBlobStore(preUpgrade)
+      const history = blobs.putText(JSON.stringify(legacyHistory), { encoding: 'json', txId: 1 })
+      preUpgrade
+        .prepare(
+          "UPDATE subagent_runs SET effective_context_mode = 'fresh', history_blob_digest = ? WHERE id = 'srun-legacy'"
+        )
+        .run(history.digest)
+      preUpgrade.exec(`
+        INSERT INTO subagent_events (id, subagent_run_id, session_id, seq, kind, state, worker_id, role, created_at)
+        VALUES ('event-legacy', 'srun-legacy', 'session-1', 1, 'completed', 'completed', 'worker-legacy', 'coder', 1000);
       `)
     } finally {
       preUpgrade.close()
@@ -1035,17 +1041,29 @@ describe('SubagentRunsRepo', () => {
 
     const upgradedDb = await openSessionDatabase(dir)
     const { repo } = createRepoFixture(upgradedDb)
+    expect(repo.loadWorkerHistory('srun-legacy')).toStrictEqual(
+      buildHistorySnapshot({ runId: 'srun-legacy' })
+    )
+    expect(repo.listEvents('srun-legacy')).toEqual([
+      {
+        id: 'event-legacy',
+        runId: 'srun-legacy',
+        sessionId: 'session-1',
+        kind: 'completed',
+        state: 'completed',
+        role: 'coder',
+        timestamp: 1000
+      }
+    ])
     const newRun = buildRunRecord({
       runId: 'srun-post-upgrade',
-      workerId: 'worker-shared-1',
       role: 'coder',
       taskNodeId: 'task-node-1',
       isolationMode: 'shared-workspace',
       worktree: undefined
     })
     const history = buildHistorySnapshot({
-      runId: 'srun-post-upgrade',
-      workerId: 'worker-shared-1'
+      runId: 'srun-post-upgrade'
     })
 
     repo.createRun(newRun, history)
@@ -1054,6 +1072,8 @@ describe('SubagentRunsRepo', () => {
     expect(repo.loadWorkerHistory('srun-post-upgrade')).toEqual(history)
     expect(repo.getRun('srun-legacy')).toMatchObject({
       runId: 'srun-legacy',
+      contextMode: 'isolated',
+      effectiveContextMode: 'isolated',
       isolationMode: 'worktree'
     })
   })
@@ -1088,7 +1108,6 @@ describe('SubagentRunsRepo', () => {
 
     const firstHistory = buildHistorySnapshot({
       runId: 'srun-fork-1',
-      workerId: 'worker-fork-1',
       effectiveContextMode: 'fork',
       forkPrefix: sharedForkPrefix,
       forkTools: sharedForkTools,
@@ -1097,7 +1116,6 @@ describe('SubagentRunsRepo', () => {
     })
     const secondHistory = buildHistorySnapshot({
       runId: 'srun-fork-2',
-      workerId: 'worker-fork-2',
       effectiveContextMode: 'fork',
       forkPrefix: [...sharedForkPrefix],
       forkTools: [...sharedForkTools],
@@ -1105,14 +1123,8 @@ describe('SubagentRunsRepo', () => {
       forkInputBudgetTokens: 32_000
     })
 
-    repo.createRun(
-      buildRunRecord({ runId: 'srun-fork-1', workerId: 'worker-fork-1', contextMode: 'fork' }),
-      firstHistory
-    )
-    repo.createRun(
-      buildRunRecord({ runId: 'srun-fork-2', workerId: 'worker-fork-2', contextMode: 'fork' }),
-      secondHistory
-    )
+    repo.createRun(buildRunRecord({ runId: 'srun-fork-1', contextMode: 'fork' }), firstHistory)
+    repo.createRun(buildRunRecord({ runId: 'srun-fork-2', contextMode: 'fork' }), secondHistory)
 
     // Progress updates and settlement append worker messages without duplicating forkPrefix/forkTools blobs.
     const progressedMessages = [
@@ -1189,10 +1201,9 @@ describe('SubagentRunsRepo', () => {
     })
     expect(repo.loadWorkerHistory('srun-fork-2')).toEqual(secondHistory)
 
-    // Legacy v1 inline history blobs continue to hydrate cleanly.
-    const legacyV1Blob = eventLog.blobs.putJson({
+    // Reject unversioned histories outside the upgrade transaction.
+    const unversioned = eventLog.blobs.putJson({
       runId: 'srun-fork-2',
-      workerId: 'worker-fork-2',
       role: 'explorer',
       effectiveContextMode: 'fork',
       forkPrefix: [{ role: 'user', parts: [{ type: 'text', text: 'Legacy inline fork' }] }],
@@ -1201,11 +1212,8 @@ describe('SubagentRunsRepo', () => {
     })
     database.connection
       .prepare('UPDATE subagent_runs SET history_blob_digest = ? WHERE id = ?')
-      .run(legacyV1Blob.digest, 'srun-fork-2')
-    expect(repo.loadWorkerHistory('srun-fork-2')).toMatchObject({
-      forkPrefix: [{ role: 'user', parts: [{ type: 'text', text: 'Legacy inline fork' }] }],
-      messages: [{ role: 'user', parts: [{ type: 'text', text: 'Legacy task' }] }]
-    })
+      .run(unversioned.digest, 'srun-fork-2')
+    expect(() => repo.loadWorkerHistory('srun-fork-2')).toThrow(/historyFormatVersion/)
 
     // Cascading session deletion releases every envelope AND shared forkPrefix/forkTools pin cleanly.
     database.connection.prepare("DELETE FROM sessions WHERE id = 'session-1'").run()

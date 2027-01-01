@@ -229,7 +229,6 @@ describe('ElectronChatTransport', () => {
       event: {
         type: 'output_delta',
         runId: 'worker-run',
-        workerId: 'w1',
         delta: 'Working',
         timestamp: 1
       }
@@ -237,7 +236,7 @@ describe('ElectronChatTransport', () => {
     expect(api.unsubscribeCount).toBe(0)
     const richPermission = {
       approvalId,
-      sourceSubagent: { subagentRunId: 'worker-run', workerId: 'w1', role: 'coder' },
+      sourceSubagent: { subagentRunId: 'worker-run', role: 'coder' },
       toolCallId: 'bash-gov-1',
       toolName: 'Bash',
       cwd: '/project',

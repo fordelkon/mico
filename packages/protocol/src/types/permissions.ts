@@ -78,7 +78,6 @@ type SuggestedApprovalGrant = {
 
 type ToolPermissionSubagentOrigin = {
   subagentRunId: string
-  workerId: string
   role: string
 }
 

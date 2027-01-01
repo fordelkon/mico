@@ -1,10 +1,13 @@
 import type { TelemetryContext, TextGeneration } from '@mico/agent-core'
 import type { ChatProvider, ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
-import { findSafeCutPoint } from '../../context/compaction/cut-point'
-import { generateCompactionSummary } from '../../context/compaction/summarizer'
-import { estimatePreparedContextTokens } from '../../context/budget/estimator'
-import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
-import { DEFAULT_COMPACTION_MIN_REMAINING_STEPS, DEFAULT_COMPACTION_THRESHOLD_RATIO } from './types'
+import { findSafeCutPoint } from '../../../context/compaction/cut-point'
+import { generateCompactionSummary } from '../../../context/compaction/summarizer'
+import { estimatePreparedContextTokens } from '../../../context/budget/estimator'
+import { toProviderCheckpointContext } from '../../../context/assembly/provider-messages'
+import {
+  DEFAULT_COMPACTION_MIN_REMAINING_STEPS,
+  DEFAULT_COMPACTION_THRESHOLD_RATIO
+} from '../types'
 
 const SUBAGENT_KEEP_RECENT_RATIO = 0.3
 const SUBAGENT_MAX_SUMMARY_CHARS = 8_000

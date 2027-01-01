@@ -870,13 +870,13 @@ describe('ToolRegistry', () => {
 
     const childA = parent.createAttenuatedChild(['Read', 'Write', 'NonExistentTool'], {
       approvalMode: 'auto',
-      workerId: 'worker-a',
+      subagentRunId: 'worker-a',
       role: 'coder',
       parentToolCallId: 'parent-call-1'
     })
     const childB = parent.createAttenuatedChild(['Read', 'Write'], {
       approvalMode: 'auto',
-      workerId: 'worker-b',
+      subagentRunId: 'worker-b',
       role: 'coder',
       parentToolCallId: 'parent-call-1'
     })
@@ -935,9 +935,9 @@ describe('ToolRegistry', () => {
       'parent-call-1::worker:worker-b:w-b-1',
       'p-write'
     ])
-    expect(approvalCalls[0]?.reason).toContain('[subagent coder (worker-a)]')
+    expect(approvalCalls[0]?.sourceSubagent).toEqual({ subagentRunId: 'worker-a', role: 'coder' })
     expect(approvalCalls[0]?.suggestedGrant).toBeUndefined()
-    expect(approvalCalls[1]?.reason).toContain('[subagent coder (worker-b)]')
+    expect(approvalCalls[1]?.sourceSubagent).toEqual({ subagentRunId: 'worker-b', role: 'coder' })
   })
 
   it('user configures cwd, interceptors, and dontAsk on attenuated child when running tools, then parent blocks and fail-closed hold', async () => {
@@ -967,7 +967,7 @@ describe('ToolRegistry', () => {
     const child = parent.createAttenuatedChild(['Read', 'Write'], {
       cwd: worktreeCwd,
       approvalMode: 'auto',
-      workerId: 'wt-worker',
+      subagentRunId: 'wt-worker',
       parentToolCallId: 'p-wt',
       interceptors: {
         beforeToolCall({ input }) {
@@ -1020,7 +1020,7 @@ describe('ToolRegistry', () => {
     const headlessChild = parent.createAttenuatedChild(['Read', 'Write'], {
       cwd: worktreeCwd,
       approvalMode: 'ask',
-      workerId: 'headless-1',
+      subagentRunId: 'headless-1',
       parentToolCallId: 'p-headless',
       dontAsk: true
     })
@@ -1345,7 +1345,7 @@ describe('ToolRegistry', () => {
     const child = parent.createAttenuatedChild(['Read', 'Write', 'Bash'], {
       approvalMode: 'auto',
       sandboxMode: 'full-access',
-      workerId: 'w-narrow'
+      subagentRunId: 'w-narrow'
     })
     expect(child.approvalMode).toBe('ask')
     expect(child.sandboxPosture?.mode).toBe('workspace-write')
@@ -1366,7 +1366,7 @@ describe('ToolRegistry', () => {
     const readOnlyChild = parent.createAttenuatedChild(['Read', 'Write'], {
       approvalMode: 'plan',
       sandboxMode: 'read-only',
-      workerId: 'w-ro'
+      subagentRunId: 'w-ro'
     })
     expect(readOnlyChild.approvalMode).toBe('plan')
     expect(readOnlyChild.sandboxPosture?.mode).toBe('read-only')

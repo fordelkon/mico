@@ -86,7 +86,6 @@ const READ_PRESENTATION_TOOLS: readonly string[] = [
   'RunToolProgram',
   'RunCodeProgram',
   'DelegateResearch',
-  'DelegateTask',
   'SpawnAgent',
   'SendAgent',
   'WaitAgents',

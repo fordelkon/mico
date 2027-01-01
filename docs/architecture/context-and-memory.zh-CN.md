@@ -81,7 +81,7 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 [系统提示词](../../packages/coding-agent/src/prompt/system-prompt.ts)会收到[代码模式配置](tools-skills-mcp.zh-CN.md#runcode)及可用的 MCP 与子代理能力。嵌套读取将记忆提示送入[独立通道](../../packages/coding-agent/src/runtime/tools/memory-hints.ts)，程序可直接消费结构化结果。[可折叠片段](../../packages/coding-agent/src/context/pipeline/folding.ts)排除带有 `mutatedWorkspace` 标记的 `RunCode` 结果。投影记录器可在 `pipeline.wireNotes` 中报告 RPC、重放、阻止次数及预计节省的 Token。
 
-[子代理压缩](../../packages/coding-agent/src/agents/orchestration/compaction.ts)独立运行。默认情况下，当子代理输入超过预算的 85% 且至少还剩三步时，可尝试生成摘要。压缩保留开头的系统消息和近期成对的工具交互，连续失败两次后暂停尝试。
+[子代理压缩](../../packages/coding-agent/src/agents/orchestration/policies/compaction.ts)独立运行。默认情况下，当子代理输入超过预算的 85% 且至少还剩三步时，可尝试生成摘要。压缩保留开头的系统消息和近期成对的工具交互，连续失败两次后暂停尝试。
 
 ## 压缩与知识分级治理
 

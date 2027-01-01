@@ -22,7 +22,6 @@ describe('tool presentation', () => {
 
   it.each([
     { toolName: 'RunCodeProgram', label: 'Code sequence' },
-    { toolName: 'DelegateTask', label: 'Delegate task' },
     { toolName: 'SpawnAgent', label: 'Spawn agent' },
     { toolName: 'SendAgent', label: 'Message agent' },
     { toolName: 'WaitAgents', label: 'Wait for agents' },

@@ -41,7 +41,7 @@ function AgentsApprovalStrip({
           enableGlobalShortcuts={enableGlobalShortcuts}
           isActive
           originContext={{
-            workerLabel: run.title || run.workerId,
+            workerLabel: run.title || run.runId,
             role: formatRoleLabel(run.role)
           }}
           permission={permission}

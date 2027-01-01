@@ -589,7 +589,7 @@ describe('buildSystemPrompt', () => {
     expect(foreground).toContain('Resume a settled worker with SendAgent')
     expect(foreground).toContain('intent:"resume"')
     expect(foreground).not.toMatch(
-      /wait:false|waitForReply|followUp|shareFrom|replyTo|background:true/
+      /wait:false|kind:"blocked"|followUp|shareFrom|replyTo|background:true/
     )
 
     const withSummary = buildSystemPrompt({

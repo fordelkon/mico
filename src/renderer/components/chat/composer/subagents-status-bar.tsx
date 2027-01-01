@@ -100,7 +100,7 @@ function ActiveSubagentPopoverRow({
   const liveActivity = useSubagentLiveActivity(conversationId, run.runId)
   const rawTailPreview = useSubagentTailPreview(conversationId, run.runId)
   const [stopping, setStopping] = React.useState(false)
-  const headline = run.title?.trim() || run.task.trim() || run.workerId || run.runId
+  const headline = run.title?.trim() || run.task.trim() || run.runId
   const roleLabel = formatRoleLabel(run.role)
   const statusDetail = liveActivity.headline ?? fallbackHeadlineForState(run.state)
   const tailPreview =

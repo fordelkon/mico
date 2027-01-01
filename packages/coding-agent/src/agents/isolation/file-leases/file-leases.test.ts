@@ -32,7 +32,7 @@ describe('FileLeaseRegistry and fail-closed file lease interceptor', () => {
     expect(registry.canMutate('worker-2', 'src/beta/nested/README.md')).toBe(false)
     expect(registry.canMutate('worker-3', 'src/beta/nested/README.md')).toBe(true)
     expect(registry.ownerOf('docs/plan.md')).toBe('worker-1')
-    expect(registry.listActiveWorkers()).toEqual(['worker-1', 'worker-2', 'worker-3'])
+    expect(registry.listActiveRunIds()).toEqual(['worker-1', 'worker-2', 'worker-3'])
   })
 
   it('user requests overlapping leases when another worker already owns a path or prefix, then acquisition fails closed with conflict details', () => {
@@ -44,7 +44,12 @@ describe('FileLeaseRegistry and fail-closed file lease interceptor', () => {
     )
 
     const parentConflict = registry.tryAcquire('worker-2', ['src'])
-    expect(parentConflict.acquired).toBe(false)
+    expect(parentConflict).toMatchObject({
+      acquired: false,
+      conflicts: [
+        { requestedPath: 'src', conflictingPath: 'src/workspace', ownerRunId: 'worker-1' }
+      ]
+    })
 
     const globConflict = registry.tryAcquire('worker-2', ['packages/a/index.ts'])
     expect(globConflict.acquired).toBe(false)

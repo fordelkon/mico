@@ -48,7 +48,7 @@ function ChatApproval({
   const sourceSubagent = current.sourceSubagent
   const originContext: ToolPermissionOriginContext | undefined = sourceSubagent
     ? {
-        workerLabel: sourceSubagent.workerId,
+        workerLabel: sourceSubagent.subagentRunId,
         role: sourceSubagent.role,
         onJumpToWorker: onOpenAgent ? () => onOpenAgent(sourceSubagent.subagentRunId) : undefined
       }

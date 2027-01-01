@@ -74,7 +74,6 @@ const SuggestedApprovalGrantSchema = z.strictObject({
 
 const ToolPermissionSubagentOriginSchema = z.strictObject({
   subagentRunId: z.string().trim().min(1).max(128),
-  workerId: z.string().trim().min(1).max(128),
   role: z.string().trim().min(1).max(64)
 }) satisfies z.ZodType<ToolPermissionSubagentOrigin>
 

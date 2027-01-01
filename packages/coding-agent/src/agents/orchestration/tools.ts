@@ -61,7 +61,6 @@ function serializeWorktreeStatus(
 function serializeSpawnEntry(entry: SubagentSpawnEntryResult): JsonObject {
   const out: JsonObject = {
     runId: entry.runId,
-    workerId: entry.workerId,
     role: entry.role,
     state: entry.state,
     status: entry.status,
@@ -115,7 +114,6 @@ function serializeSpawnResult(result: SubagentSpawnResult): JsonObject {
 function serializeSendResult(result: SubagentSendResult): JsonObject {
   const out: JsonObject = {
     runId: result.runId,
-    workerId: result.workerId,
     role: result.role,
     delivery: result.delivery,
     state: result.state
@@ -147,7 +145,6 @@ function serializeWaitResult(result: SubagentWaitResult): JsonObject {
   const formatRun = (run: SubagentWaitResult['completed'][number]): JsonObject => {
     const entry: JsonObject = {
       runId: run.runId,
-      workerId: run.workerId,
       role: run.role,
       state: run.state,
       delegationDepth: run.delegationDepth,
@@ -175,7 +172,6 @@ function serializeWaitResult(result: SubagentWaitResult): JsonObject {
 function serializeStopResult(result: SubagentStopResult): JsonObject {
   const out: JsonObject = {
     runId: result.runId,
-    workerId: result.workerId,
     mode: result.mode,
     state: result.state
   }
@@ -381,9 +377,7 @@ function createSubagentTools(
       coordination
     )
   )
-  // Advertise a capability-pruned provider schema without root-vs-agents duplication.
-  // Runtime validation still uses SpawnAgentInputSchema after argument normalization,
-  // preserving compatibility with flat `{ task, ... }` calls and cached requests.
+  // Models see the batch form. Programmatic callers can also submit a single task.
   spawn.definition = {
     ...spawn.definition,
     inputSchema: toProviderInputSchema(

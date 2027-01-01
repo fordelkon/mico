@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { AgentCallContext } from '../../ports/subagent-orchestrator'
-import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
-import { redactSecrets } from '../../security/secret-redactor'
-import { defineAgentTool, registerTool, ToolValidationError } from '../../tools/core/contract'
+import type { AgentCallContext } from '../../../ports/subagent-orchestrator'
+import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
+import { redactSecrets } from '../../../security/secret-redactor'
+import { defineAgentTool, registerTool, ToolValidationError } from '../../../tools/core/contract'
 import {
   type IfcTaintFlags,
   type JsonObject,
@@ -18,19 +18,18 @@ import {
   MAX_PEER_FINDINGS,
   type WorkerCoordinationHandle,
   type WorkerFinding
-} from './types'
+} from '../types'
 import { WorkerMailbox, type WorkerMessage } from './worker-mailbox'
 
 const brief = z.string().trim().min(1).max(1024)
-const legacy = z.strictObject({ message: brief })
-const update = legacy.extend({
+const note = z.strictObject({ message: brief, kind: z.literal('note').optional() })
+const update = note.extend({
   kind: z.enum(['note', 'finding', 'coordinate']).optional(),
   references: z.array(z.string().trim().min(1).max(256)).max(8).optional(),
   replyTo: z.string().trim().min(1).max(128).optional()
 })
 const dialogue = update.extend({
-  kind: z.enum(SUBAGENT_MESSAGE_KINDS).optional(),
-  waitForReply: z.boolean().optional()
+  kind: z.enum(SUBAGENT_MESSAGE_KINDS).optional()
 })
 type Post = z.infer<typeof dialogue>
 
@@ -178,7 +177,6 @@ class AgentCoordination {
     return {
       id: 'evt_' + randomUUID(),
       runId: run.runId,
-      workerId: run.workerId,
       sessionId: run.sessionId,
       role: run.role,
       kind: 'progress',
@@ -269,10 +267,10 @@ class AgentCoordination {
       : [
           'Send a finding or blocker to the parent. Continue independent work without polling.',
           interactive &&
-            'If you cannot proceed without a decision, ask one specific question with waitForReply:true. You will pause after this step and receive the answer as an instruction.'
+            'If you cannot proceed without a decision, ask one specific question with kind:"blocked". You will pause after this step and receive the answer as an instruction.'
         ]
     return registerTool(
-      defineAgentTool({
+      defineAgentTool<Post>({
         name: 'MessageParent',
         description: description.filter(Boolean).join(' '),
         inputSchema: member
@@ -280,24 +278,25 @@ class AgentCoordination {
             ? dialogue
             : update
           : interactive
-            ? legacy.extend({ waitForReply: z.boolean().optional() })
-            : legacy,
+            ? note.extend({ kind: z.enum(['note', 'blocked']).optional() })
+            : note,
         isConcurrencySafe: () => !member,
         operation: () => ({ kind: 'read-only' }),
-        execute: async (input: Post, context) => {
+        execute: async (input, context) => {
           context.signal.throwIfAborted()
           const { runId } = run
           const message = redactSecrets(input.message).text
-          const waiting = input.waitForReply === true || input.kind === 'blocked'
-          const kind = waiting ? 'blocked' : (input.kind ?? 'note')
+          const waiting = input.kind === 'blocked'
+          const kind = input.kind ?? 'note'
           const { replyTo } = input
           const id = 'evt_' + randomUUID()
           const messageId = waiting && replyTo ? replyTo : id
           const entry: WorkerMessage = {
             runId,
             message,
-            ...(waiting && { waitForReply: true, messageId }),
-            ...(member && { messageId, assignmentId: member.id, kind }),
+            kind,
+            ...((waiting || member) && { messageId }),
+            ...(member && { assignmentId: member.id }),
             ...(replyTo && { replyTo }),
             ...(input.references && {
               references: input.references.map((text) => redactSecrets(text).text)
@@ -308,9 +307,8 @@ class AgentCoordination {
               'No matching open follow-up. Use its exact messageId with a finding.'
             )
           }
-          const payload: JsonObject = { source: 'MessageParent' }
-          if (member) Object.assign(payload, { kind, messageId })
-          if (waiting) payload.waitForReply = true
+          const payload: JsonObject = { source: 'MessageParent', kind }
+          if (member || waiting) payload.messageId = messageId
           if (entry.references) payload.references = entry.references
           if (replyTo) payload.replyTo = replyTo
           const event = { ...this.event(run, payload, message), id, toolCallId: context.toolCallId }

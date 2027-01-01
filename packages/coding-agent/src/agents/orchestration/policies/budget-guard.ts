@@ -8,16 +8,16 @@ import {
   type SubagentBudgetSnapshot,
   type SubagentRunState
 } from '@mico/protocol'
-import { formatObservationHandleRef } from '../../context/observations/handle-codec'
-import type { TurnObservations } from '../../context/observations/projection-state'
-import { ToolValidationError } from '../../tools/core/contract'
+import { formatObservationHandleRef } from '../../../context/observations/handle-codec'
+import type { TurnObservations } from '../../../context/observations/projection-state'
+import { ToolValidationError } from '../../../tools/core/contract'
 import {
   type ActiveWorkerSemaphore,
   DEFAULT_SOFT_WARNING_RATIO,
   HANDLE_PATTERN,
   type SubagentBudgetConfig,
   type SubagentCoordinatorOptions
-} from './types'
+} from '../types'
 
 type WrapUpTriggerReason =
   'step_limit' | 'tool_call_limit' | 'output_token_limit' | 'time_limit' | 'stop_wrap_up'

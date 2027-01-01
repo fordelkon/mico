@@ -22,7 +22,6 @@ import type { EvalArm } from './types'
 
 const SpawnRunEntrySchema = z.object({
   runId: z.string().min(1),
-  workerId: z.string().min(1),
   role: z.string().min(1),
   state: z.string().min(1),
   status: z.string().min(1),
@@ -162,7 +161,7 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
         if (text.includes('TASK_AUTH_LARGE')) {
           return fauxResponse(largeReport, { chunkSize: 64 * 1024 })
         }
-        if (text.includes('TASK_BILLING_FRESH')) {
+        if (text.includes('TASK_BILLING_ISOLATED')) {
           return fauxResponse('BILL-209 severity 5 verified in src/modules/billing.mjs.')
         }
         if (text.includes('TASK_TELEMETRY_FORK')) {
@@ -185,8 +184,8 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
                 },
                 {
                   role: 'verifier',
-                  task: 'TASK_BILLING_FRESH verify src/modules/billing.mjs',
-                  contextMode: 'fresh'
+                  task: 'TASK_BILLING_ISOLATED verify src/modules/billing.mjs',
+                  contextMode: 'isolated'
                 },
                 {
                   role: 'planner',
@@ -281,10 +280,10 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
   })
 
   it.each([
-    ['complete', true, {}],
+    ['complete', true, { hasIsolated: true }],
     ['duplicate role', false, { missingRoles: ['planner'] }],
     ['fork fallback', false, { hasFork: false }],
-    ['missing fresh', false, { hasFresh: false }],
+    ['only forks', false, { hasIsolated: false }],
     ['duplicate finding', false, { missingReportCodes: ['TEL-812'] }],
     ['sequential', false, { workers: 1 }]
   ] as const)(
@@ -296,10 +295,9 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
         { name: 'billing', role: 'verifier', code: 'BILL-209', severity: 5 },
         { name: 'telemetry', role: 'planner', code: 'TEL-812', severity: 3 }
       ]
-      const cleanContext = variant === 'missing fresh' ? 'isolated' : 'fresh'
       const agents = modules.map(({ name, role }) => ({
         role: variant === 'duplicate role' && role === 'planner' ? 'explorer' : role,
-        contextMode: name === 'auth' ? 'fork' : cleanContext,
+        contextMode: name === 'auth' || variant === 'only forks' ? 'fork' : 'isolated',
         task: `Inspect src/modules/${name}.mjs`
       }))
       const calls =
@@ -1254,11 +1252,11 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
     expect(stopRes.state).toBe('partial_budget')
     expect(stopRes.summary).toContain('route-wrapup')
 
-    // Also verify runInBackground: true directly via RunCode agents.spawn bridge in createAgentSession.
-    const bgCwd = await createTemporaryWorkspace('mico-ma-runinbg-')
+    // Exercise background execution through the Code Mode bridge as well.
+    const bgCwd = await createTemporaryWorkspace('mico-ma-background-')
     const sessionProvider = makeDynamicFauxProvider((input) => {
       if (isChildRequest(input)) {
-        return fauxResponse('runInBackground child settled cleanly.')
+        return fauxResponse('Background task settled cleanly.')
       }
       if (countToolResults(input, 'RunCode') === 0) {
         return fauxResponse([
@@ -1268,8 +1266,8 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
               code: `
                 const spawned = await agents.spawn({
                   role: 'explorer',
-                  task: 'Verify runInBackground flag',
-                  runInBackground: true
+                  task: 'Verify background execution',
+                  background: true
                 });
                 const runId = spawned.runs[0].runId;
                 const waited = await agents.wait({ runIds: [runId] });
@@ -1279,7 +1277,7 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
                 };
               `
             },
-            'rc-runinbg'
+            'rc-background'
           )
         ])
       }
@@ -1293,7 +1291,7 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
       subagents: { enabled: true, maxDelegationDepth: 2, maxActiveWorkers: 4 }
     })
     try {
-      const turn = await session.prompt('Check runInBackground via RunCode.')
+      const turn = await session.prompt('Check background execution via RunCode.')
       expect(turn.text).toContain('"initialStatus": "running_in_background"')
       expect(turn.text).toContain('"finalState": "completed"')
     } finally {
@@ -1325,7 +1323,7 @@ describe('multi-agent eval scenarios', { timeout: 30_000 }, () => {
                 const spawned = await agents.spawn({
                   role: 'explorer',
                   task: 'INSPECT_SHARD_A read src/shards/shard-a.mjs',
-                  runInBackground: true
+                  background: true
                 });
                 const runId: string = spawned.runs[0].runId;
                 const waited = await agents.wait({ runIds: [runId] });

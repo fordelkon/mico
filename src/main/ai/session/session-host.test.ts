@@ -3672,11 +3672,10 @@ describe('SessionHost', () => {
     })
     const { worktreePool } = host.worktrees.forWorkspace(cwd)
     try {
-      const lease = await worktreePool.acquire('worker-coder', { ownedPaths: ['app.ts'] })
+      const lease = await worktreePool.acquire('waiting', { ownedPaths: ['app.ts'] })
       await writeFile(join(lease.worktreePath, 'app.ts'), 'export const version = 2\n')
       await runtime.subagentRuns.createRun({
-        runId: 'waiting',
-        workerId: lease.workerId,
+        runId: lease.runId,
         sessionId: session.id,
         task: 'Change app',
         role: 'coder',
@@ -3813,8 +3812,8 @@ describe('SessionHost', () => {
           worktree: { state, worktreePath: lease.worktreePath, mergePolicy: 'manual' },
           history: {
             runId: target.runId,
-            workerId: lease.workerId,
             role: 'coder',
+            outputFormat: 'markdown',
             effectiveContextMode: 'isolated',
             forkPrefix: [],
             messages: [{ role: 'assistant', parts: [{ type: 'text', text: 'Keep version 2?' }] }],
@@ -3844,7 +3843,7 @@ describe('SessionHost', () => {
         })
         const replacement = await reopened.worktrees
           .forWorkspace(cwd)
-          .worktreePool.acquire(lease.workerId)
+          .worktreePool.acquire(lease.runId)
         expect(replacement.worktreePath).not.toBe(lease.worktreePath)
         expect((await reopened.getSubagentRunDetail(target)).resumeUnavailableReason).toBe(
           detail.resumeUnavailableReason
@@ -3872,7 +3871,7 @@ describe('SessionHost', () => {
         reopened.discardSubagentWorktree({ sessionId: session.id, runId: 'waiting' })
       ).rejects.toThrow(/worktree/i)
       const pool = reopened.worktrees.forWorkspace(cwd).worktreePool
-      const replacement = await pool.acquire(lease.workerId)
+      const replacement = await pool.acquire(lease.runId)
       await expect(
         reopened.discardSubagentWorktree({ sessionId: session.id, runId: 'waiting' })
       ).rejects.toThrow(/worktree/i)
@@ -4078,9 +4077,7 @@ describe('SessionHost', () => {
       expect(aborted.mode).toBe('abort')
 
       // Verify dispose cleans up any active worktrees held by WorktreeManager.
-      const lease = await host.worktrees
-        .forWorkspace(cwd)
-        .worktreePool.acquire('worker-dispose-check', { keepAliveOnComplete: true })
+      const lease = await host.worktrees.forWorkspace(cwd).worktreePool.acquire('run-dispose-check')
       await host.agent.drain()
       await host.dispose()
       await expect(access(lease.worktreeRoot)).rejects.toThrow(/ENOENT/i)

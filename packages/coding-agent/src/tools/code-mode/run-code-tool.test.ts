@@ -89,9 +89,9 @@ describe('RunCode unified Code Mode tool', () => {
             { task: 'Find the entry point' },
             { role: 'verifier', task: 'Review the tests' }
           ] })
-          const { runId, workerId } = runs[1]
+          const { runId } = runs[1]
           return {
-            runId, workerId,
+            runId,
             completed: await agents.list({ role: 'verifier', state: 'completed' }),
             running: await agents.list({ state: 'running' })
           }
@@ -101,9 +101,9 @@ describe('RunCode unified Code Mode tool', () => {
       new AbortController().signal
     )
     expect(result.result.isError).toBe(false)
-    const { runId, workerId, completed, running } = JSON.parse(result.result.output)
+    const { runId, completed, running } = JSON.parse(result.result.output)
     expect(running).toEqual([])
-    expect(completed).toEqual([{ runId, workerId, role: 'verifier', state: 'completed' }])
+    expect(completed).toEqual([{ runId, role: 'verifier', state: 'completed' }])
   })
 
   it('user requests a batch when using Code Mode, then the SDK covers spawning and waiting for any result', async () => {
@@ -124,9 +124,9 @@ describe('RunCode unified Code Mode tool', () => {
           code: `
           const declarations = (await api()).split('declare namespace agents {')[1]
           const { runs } = await agents.spawn({ agents: [
-            { task: 'Check first', contextMode: 'fresh' },
+            { task: 'Check first', contextMode: 'isolated' },
             { role: 'verifier', task: 'Check second' }
-          ], runInBackground: true })
+          ], background: true })
           const runIds = runs.map(run => run.runId)
           const first = await agents.wait({ runIds, mode: 'any' })
           const all = await agents.wait({ runIds })
@@ -139,7 +139,7 @@ describe('RunCode unified Code Mode tool', () => {
     expect(result.result.isError).toBe(false)
     const { declarations, first, reports } = JSON.parse(result.result.output)
     expect(declarations).toContain('agents:')
-    expect(declarations).toContain('runInBackground?')
+    expect(declarations).toContain('background?')
     expect(declarations).toContain('contextMode?')
     expect(declarations).toContain('mode?: "all" | "any"')
     expect(declarations).not.toContain('function stop(')
@@ -267,7 +267,6 @@ describe('RunCode unified Code Mode tool', () => {
         runs: (input.agents ?? []).map((spec, i) => ({
           role: spec.role ?? 'explorer',
           runId: 'r' + i,
-          workerId: 'w' + i,
           state: 'completed',
           status: 'settled',
           delegationDepth: 1
@@ -307,7 +306,6 @@ describe('RunCode unified Code Mode tool', () => {
         {
           role: 'custom-editor',
           runId: 'r0',
-          workerId: 'w0',
           state: 'completed',
           status: 'settled',
           delegationDepth: 1

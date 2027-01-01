@@ -452,7 +452,7 @@ const MAX_TRACKED_SUBAGENT_TURNS = 256
 
 function parseSubagentIdentity(token: string | undefined): SubagentIdentity {
   if (!token) return {}
-  if (token.startsWith('delegate-task:')) {
+  if (token.startsWith('subagent:') || token.startsWith('delegate-task:')) {
     const parts = token.split(':')
     const role = parts[1]?.trim() || undefined
     const workerId = parts.slice(2).join(':').trim() || undefined
@@ -466,16 +466,6 @@ function parseSubagentIdentity(token: string | undefined): SubagentIdentity {
     const parts = token.split(':')
     const workerId = parts.slice(1).join(':').trim() || undefined
     return workerId !== undefined ? { role: 'research', workerId } : { role: 'research' }
-  }
-  if (token.startsWith('subagent:')) {
-    const parts = token.split(':')
-    const role = parts[1]?.trim() || undefined
-    const workerId = parts.slice(2).join(':').trim() || undefined
-    return role !== undefined && workerId !== undefined
-      ? { role, workerId }
-      : role !== undefined
-        ? { role }
-        : {}
   }
   return {}
 }

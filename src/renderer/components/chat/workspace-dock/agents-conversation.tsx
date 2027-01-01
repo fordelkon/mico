@@ -15,7 +15,7 @@ import type { MicoUIMessage } from '@renderer/types/chat'
 import * as React from 'react'
 import { TranscriptSkeleton } from '../chat-status-rows'
 import { readString, readStringArray } from '../conversation/tools/json-decode'
-import { currentTools, isParentQuestion, transcriptToolPart } from '../subagent-tools'
+import { currentTools, transcriptToolPart } from '../subagent-tools'
 
 const STREAMING_DELTA_THROTTLE_MS = 50
 
@@ -183,7 +183,7 @@ function exchangeTitle(event: SubagentEventRecord): string {
     return `Finding from ${sender}`
   }
   if (payload?.kind === 'blocked') return 'Blocked on a decision'
-  if (payload?.kind === 'question' || isParentQuestion(event)) return 'Question for parent'
+  if (payload?.kind === 'question') return 'Question for parent'
   if (payload?.replyTo) return 'Follow-up to parent'
   if (payload?.kind === 'finding') return 'Finding for parent'
   if (payload?.kind === 'coordinate') return 'Coordination request'
@@ -334,20 +334,14 @@ function agentExchanges(
         )
     }
   }
-  let legacyCall: string | undefined
   for (const event of events) {
-    if (event.kind === 'tool_call' && event.toolName === 'MessageParent') {
-      legacyCall = event.payload?.phase === 'start' ? event.toolCallId : undefined
-    }
     const payload = event.payload
     const fromSibling =
       event.kind === 'progress' &&
       payload?.source === 'AgentCoordination' &&
       payload.kind === 'finding'
     const incoming = event.kind === 'message_sent' || fromSibling
-    const toParent =
-      event.kind === 'progress' &&
-      (event.payload?.source === 'MessageParent' || (legacyCall && !event.payload && !event.state))
+    const toParent = event.kind === 'progress' && payload?.source === 'MessageParent'
     if (!event.message || (!incoming && !toParent)) continue
     timelineLabels.set(event.id, exchangeTitle(event))
     const messageId = readString(payload?.messageId, { min: 1 })
@@ -360,7 +354,7 @@ function agentExchanges(
     // Peer findings stay outside history. Ask and inform use private wrappers.
     const transient = fromSibling || payload?.intent === 'ask' || payload?.intent === 'inform'
     if (transient) eventOnly.add(identity)
-    const key = transient ? undefined : incoming ? event.message : (event.toolCallId ?? legacyCall)
+    const key = transient ? undefined : incoming ? event.message : event.toolCallId
     if (key) {
       const ids = index.get(key) ?? []
       ids.push(identity)

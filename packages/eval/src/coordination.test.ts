@@ -18,7 +18,6 @@ function activity(
     event: {
       id: JSON.stringify([runId, kind, payload]),
       sessionId: 'trial',
-      workerId: runId,
       runId,
       role: 'explorer',
       timestamp: 1,
@@ -41,7 +40,6 @@ function snapshot(
       runId,
       assignmentId,
       state,
-      workerId: runId,
       sessionId: 'trial',
       role: 'explorer',
       task: 'Review',

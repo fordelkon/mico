@@ -11,26 +11,26 @@ import {
   type SubagentProfile
 } from '@mico/protocol'
 import * as z from 'zod'
-import type { TurnObservations } from '../../context/observations/projection-state'
-import { isVerificationInput } from '../../extensions/builtin/verification-command'
-import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../governance/shell'
-import type { McpTool } from '../../ports/mcp'
-import type { ToolInterceptors } from '../../ports/tool-contract'
-import { createCodeModeBinding } from '../../tools/code-mode/binding'
-import { createRunCodeTool } from '../../tools/code-mode/run-code-tool'
-import { type RegisteredAgentTool, registerTool } from '../../tools/core/contract'
-import { createReadToolResult } from '../../tools/context/read-tool-result'
+import type { TurnObservations } from '../../../context/observations/projection-state'
+import { isVerificationInput } from '../../../extensions/builtin/verification-command'
+import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../../governance/shell'
+import type { McpTool } from '../../../ports/mcp'
+import type { ToolInterceptors } from '../../../ports/tool-contract'
+import { createCodeModeBinding } from '../../../tools/code-mode/binding'
+import { createRunCodeTool } from '../../../tools/code-mode/run-code-tool'
+import { type RegisteredAgentTool, registerTool } from '../../../tools/core/contract'
+import { createReadToolResult } from '../../../tools/context/read-tool-result'
 import {
   composeRegistryInterceptors,
   resolveChildApprovalMode,
   type ToolRegistry
-} from '../../tools/core/registry'
-import { spillOversizedTextToCas } from './budget-guard'
+} from '../../../tools/core/registry'
+import { spillOversizedTextToCas } from '../policies/budget-guard'
 import type {
   ChildRegistryBuildRequest,
   SubagentChildRunCodeBuildContext,
   SubagentChildRunCodeToolFactory
-} from './types'
+} from '../types'
 
 const CHILD_READ_HISTORY_BYTES = 8_192
 const CHILD_EXTRA_TOOL_HISTORY_BYTES = 8_192
@@ -42,7 +42,6 @@ const McpCallArgsSchema = z.object({
 
 interface ChildDispatchOptions {
   readonly runId: string
-  readonly workerId: string
   readonly profile: SubagentProfile
   readonly parentToolCallId?: string
   readonly delegationDepth: number
@@ -335,7 +334,6 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
   const baseRegistry = options.createChildRegistry
     ? options.createChildRegistry({
         runId: options.runId,
-        workerId: options.workerId,
         role: options.profile.id,
         parentToolCallId: options.parentToolCallId,
         allowedTools: effectiveAllowedTools,
@@ -352,7 +350,6 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
         sandboxMode: effectiveSandboxMode,
         mcpGate: mcpGatePredicate,
         subagentRunId: options.runId,
-        workerId: options.workerId,
         role: options.profile.id,
         parentToolCallId: options.parentToolCallId,
         interceptors: composedChildInterceptors,

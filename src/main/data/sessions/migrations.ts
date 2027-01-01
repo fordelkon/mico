@@ -1,5 +1,8 @@
 import type Database from 'better-sqlite3'
+import * as z from 'zod'
 
+import { canonicalJsonFromUnknown } from '../canonical-json'
+import { CasBlobStore } from '../cas-blobs'
 import type { SqliteMigration } from '../sqlite-database'
 
 type SessionMigrationId =
@@ -18,6 +21,7 @@ type SessionMigrationId =
   | '0012_subagent_parent_wait'
   | '0013_subagent_workspace_and_task_nodes'
   | '0014_subagent_assignments'
+  | '0015_subagent_run_identity'
 
 interface SessionMigration extends SqliteMigration {
   id: SessionMigrationId
@@ -42,6 +46,49 @@ function addColumnsIfMissing(
   for (const { name, definition } of columns) {
     if (existing.has(name)) continue
     sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition};`)
+  }
+}
+
+// Both inline histories and fork envelopes carry the previous identity at the top level.
+// Replace their CAS references atomically, leaving shared fork payloads and audit records intact.
+function migrateSubagentHistories(sqlite: Database.Database): void {
+  const blobs = new CasBlobStore(sqlite)
+  const envelope = z.looseObject({
+    workerId: z.string().min(1),
+    effectiveContextMode: z.string().optional()
+  })
+  const histories = sqlite
+    .prepare<
+      [],
+      {
+        id: string
+        history_blob_digest: string
+        updated_tx: number
+        updated_at: number
+        has_json: number
+      }
+    >(
+      'SELECT id, history_blob_digest, updated_tx, updated_at, structured_output_json IS NOT NULL AS has_json FROM subagent_runs WHERE history_blob_digest IS NOT NULL'
+    )
+    .all()
+  const replace = sqlite.prepare('UPDATE subagent_runs SET history_blob_digest = ? WHERE id = ?')
+  for (const row of histories) {
+    const text = blobs.getVerifiedText(row.history_blob_digest)
+    if (!text) continue
+    // Leave opaque blobs alone unless they carry the old subagent identity.
+    const parsed = envelope.safeParse(JSON.parse(text))
+    if (!parsed.success) continue
+    const { workerId: _workerId, ...history } = parsed.data
+    history.historyFormatVersion = 2
+    history.outputFormat ??= row.has_json ? 'json' : 'markdown'
+    if (history.effectiveContextMode === 'fresh') history.effectiveContextMode = 'isolated'
+    const { digest } = blobs.putText(canonicalJsonFromUnknown(history), {
+      encoding: 'json',
+      txId: row.updated_tx,
+      now: row.updated_at
+    })
+    // subagent_runs_au_history releases this run's reference to the replaced blob.
+    replace.run(digest, row.id)
   }
 }
 
@@ -1492,6 +1539,27 @@ const sessionMigrations: readonly SessionMigration[] = [
           WHERE state NOT IN ('queued', 'running', 'waiting_approval', 'waiting_parent', 'wrapping_up')
         );
     `
+  },
+  {
+    id: '0015_subagent_run_identity',
+    sql: `
+      DROP INDEX subagent_runs_worker;
+      ALTER TABLE subagent_runs DROP COLUMN worker_id;
+      ALTER TABLE subagent_events DROP COLUMN worker_id;
+
+      ALTER TABLE subagent_runs RENAME COLUMN context_mode TO previous_context;
+      ALTER TABLE subagent_runs RENAME COLUMN effective_context_mode TO previous_effective_context;
+      ALTER TABLE subagent_runs ADD COLUMN context_mode TEXT NOT NULL DEFAULT 'isolated'
+        CHECK(context_mode IN ('isolated', 'fork'));
+      ALTER TABLE subagent_runs ADD COLUMN effective_context_mode TEXT
+        CHECK(effective_context_mode IS NULL OR effective_context_mode IN ('isolated', 'fork'));
+      UPDATE subagent_runs SET
+        context_mode = CASE WHEN previous_context = 'fresh' THEN 'isolated' ELSE previous_context END,
+        effective_context_mode = CASE WHEN previous_effective_context = 'fresh' THEN 'isolated' ELSE previous_effective_context END;
+      ALTER TABLE subagent_runs DROP COLUMN previous_context;
+      ALTER TABLE subagent_runs DROP COLUMN previous_effective_context;
+    `,
+    afterSql: migrateSubagentHistories
   }
 ]
 

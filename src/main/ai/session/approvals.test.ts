@@ -484,7 +484,7 @@ describe('permission requests', () => {
           active: true,
           networkPolicy: 'deny'
         },
-        sourceSubagent: { subagentRunId: 'run-1', workerId: 'worker-1', role: 'explorer' },
+        sourceSubagent: { subagentRunId: 'run-1', role: 'explorer' },
         classifierVerdict: {
           decision: 'escalate',
           rationale: 'External MCP write needs human review.'
@@ -505,7 +505,7 @@ describe('permission requests', () => {
       sandboxMode: 'workspace-write',
       approvalMode: 'ask',
       containment: { backend: 'seatbelt', active: true, networkPolicy: 'deny' },
-      sourceSubagent: { subagentRunId: 'run-1', workerId: 'worker-1', role: 'explorer' },
+      sourceSubagent: { subagentRunId: 'run-1', role: 'explorer' },
       classifierVerdict: {
         decision: 'escalate',
         rationale: 'External MCP write needs human review.'

@@ -70,7 +70,7 @@ const AgentTreeRow = React.memo(function AgentTreeRow({
     run.state === 'aborted' ||
     run.state === 'discarded'
   const hasWorktree = Boolean(run.worktree && run.worktree.state !== 'none')
-  const headline = run.title?.trim() || run.task.trim() || run.workerId
+  const headline = run.title?.trim() || run.task.trim() || run.runId
   const stateLabel = formatSubagentStateLabel(run.state, run.worktree?.state)
   const liveHeadline =
     liveActivity.headline && liveActivity.phase !== 'queued' ? liveActivity.headline : null

@@ -12,7 +12,6 @@ const timedOutRun: SubagentRunRecord = {
   summary: 'Subagent "coder" timed out after 120000ms of active execution.',
   runId: 'b',
   sessionId: 'session',
-  workerId: 'worker-b',
   role: 'coder',
   task: 'Apply changes',
   state: 'timeout',
@@ -55,7 +54,7 @@ describe('Subagent card', () => {
     const user = userEvent.setup()
     const open = vi.fn<(runId: string) => void>()
     const run = { ...timedOutRun, state: 'waiting_parent' } satisfies SubagentRunRecord
-    const { runId, sessionId, workerId, role } = run
+    const { runId, sessionId, role } = run
     const question = (id: string, message: string) => {
       applySubagentEvent({
         type: 'subagent.event',
@@ -64,12 +63,11 @@ describe('Subagent card', () => {
           id,
           runId,
           sessionId,
-          workerId,
           role,
           message,
           timestamp: run.updatedAt,
           kind: 'progress',
-          payload: { source: 'MessageParent', waitForReply: true }
+          payload: { source: 'MessageParent', kind: 'blocked' }
         }
       })
     }
@@ -104,7 +102,7 @@ describe('Subagent card', () => {
           input: { runIds: [runId] },
           output: {
             pending: [{ runId, state: 'waiting_parent' }],
-            messages: [{ runId, messageId: 'first', message: 'Which branch?', waitForReply: true }]
+            messages: [{ runId, messageId: 'first', message: 'Which branch?', kind: 'blocked' }]
           }
         }}
       />
@@ -119,7 +117,6 @@ describe('Subagent card', () => {
           id: 'late',
           runId,
           sessionId,
-          workerId,
           role,
           timestamp: run.updatedAt,
           kind: 'message_sent',
@@ -456,7 +453,6 @@ describe('Subagent card', () => {
           id: `${toolName}-${phase}`,
           kind: 'tool_call',
           runId: run.runId,
-          workerId: run.workerId,
           role: run.role,
           sessionId: run.sessionId,
           toolCallId: toolName,
@@ -703,7 +699,6 @@ describe('Subagent card', () => {
         id: 'ev-worktree',
         runId: 'run-worktree',
         sessionId: 'session',
-        workerId: queuedWorktreeRun.workerId,
         role: queuedWorktreeRun.role,
         kind: 'progress',
         payload: { phase: 'preparing_worktree' },
@@ -717,7 +712,6 @@ describe('Subagent card', () => {
         id: 'ev-bash-start',
         runId: 'run-live',
         sessionId: 'session',
-        workerId: runningRun.workerId,
         role: runningRun.role,
         kind: 'tool_call',
         toolCallId: 'tc-bash',
@@ -774,7 +768,6 @@ describe('Subagent card', () => {
           id: 'ev-bash-end',
           runId: 'run-live',
           sessionId: 'session',
-          workerId: runningRun.workerId,
           role: runningRun.role,
           kind: 'tool_call',
           toolCallId: 'tc-bash',
@@ -939,7 +932,6 @@ describe('Subagent card', () => {
     }
     const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
       runId: run.runId,
-      workerId: run.workerId,
       role: run.role,
       delivery: 'steered',
       state: 'running',
@@ -954,11 +946,10 @@ describe('Subagent card', () => {
         id: 'q-42',
         runId: run.runId,
         sessionId: run.sessionId,
-        workerId: run.workerId,
         role: run.role,
         kind: 'progress',
         message: 'Drop the legacy table too?',
-        payload: { source: 'MessageParent', waitForReply: true },
+        payload: { source: 'MessageParent', kind: 'blocked' },
         timestamp: run.updatedAt
       }
     })

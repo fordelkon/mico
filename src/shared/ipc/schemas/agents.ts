@@ -6,14 +6,12 @@ import {
   SubagentEventRecordSchema,
   SubagentOwnedPathSchema,
   SubagentRoleIdSchema,
+  SubagentRunIdSchema,
   SubagentRunRecordSchema,
   SubagentRunStateSchema,
   SubagentWorktreeDiffStatSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
-
-const SubagentRunIdSchema = z.string().trim().min(1).max(128)
-const SubagentWorkerIdSchema = z.string().trim().min(1).max(128)
 
 const MAX_AGENT_REASON_CHARS = 512
 const MAX_AGENT_EVENT_LIMIT = 500
@@ -59,7 +57,6 @@ const AgentsSteerRequestSchema = SteerAgentInputSchema.extend({ sessionId: Sessi
 
 const AgentsSteerResponseSchema = z.strictObject({
   runId: SubagentRunIdSchema,
-  workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
   delivery: z.enum(['steered', 'resumed']),
   state: SubagentRunStateSchema,
@@ -83,7 +80,6 @@ const AgentsAbortRequestSchema = z.strictObject({
 
 const AgentsStopResponseSchema = z.strictObject({
   runId: SubagentRunIdSchema,
-  workerId: SubagentWorkerIdSchema,
   mode: z.enum(['wrap_up', 'abort']),
   state: SubagentRunStateSchema,
   summary: z.string().optional(),
@@ -109,7 +105,6 @@ const AgentsWorktreeDiffFileSchema = z.strictObject({
 
 const AgentsWorktreeDiffResponseSchema = z.strictObject({
   runId: SubagentRunIdSchema,
-  workerId: SubagentWorkerIdSchema,
   files: z.array(AgentsWorktreeDiffFileSchema).max(1_000),
   diffStat: SubagentWorktreeDiffStatSchema,
   diffText: z.string()
@@ -124,7 +119,6 @@ const AgentsMergeWorktreeRequestSchema = z.strictObject({
 
 const AgentsMergeWorktreeResponseSchema = z.strictObject({
   runId: SubagentRunIdSchema,
-  workerId: SubagentWorkerIdSchema,
   committed: z.boolean(),
   rolledBack: z.boolean(),
   stage: z.string().trim().min(1).max(128),
@@ -142,7 +136,6 @@ const AgentsDiscardWorktreeRequestSchema = z.strictObject({
 
 const AgentsDiscardWorktreeResponseSchema = z.strictObject({
   runId: SubagentRunIdSchema,
-  workerId: SubagentWorkerIdSchema,
   discarded: z.boolean(),
   run: SubagentRunRecordSchema
 })
@@ -161,7 +154,6 @@ const SubagentDeltaFrameSchema = z.strictObject({
   type: z.literal('subagent.delta'),
   sessionId: SessionIdSchema,
   subagentRunId: SubagentRunIdSchema,
-  workerId: SubagentWorkerIdSchema.optional(),
   toolCallId: z.string().trim().min(1).max(200).optional(),
   stream: SubagentDeltaStreamSchema,
   step: z.number().int().nonnegative(),

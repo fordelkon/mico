@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { SubagentContextMode } from '@mico/protocol'
-import { DEFAULT_FORK_STAGGER_MS, type DelayFn } from './types'
+import { DEFAULT_FORK_STAGGER_MS, type DelayFn } from '../types'
 
 interface ForkStaggerEntryInput {
   readonly index: number
@@ -212,15 +212,7 @@ function createForkStaggerPlan(
     const leaderState = digest !== undefined ? leaderResolvers.get(digest) : undefined
 
     if (leaderIndex === undefined || leaderState === undefined) {
-      return {
-        index: entry.index,
-        isStaggerLeader: false,
-        isStaggerFollower: false,
-        waitBeforeStart: async (signal) => {
-          signal?.throwIfAborted()
-        },
-        markFirstStepSettled: () => {}
-      }
+      return immediateForkSlot(entry.index)
     }
 
     if (entry.index === leaderIndex) {
@@ -254,7 +246,18 @@ function createForkStaggerPlan(
   })
 }
 
+function immediateForkSlot(index: number): ForkStaggerSlot {
+  return {
+    index,
+    isStaggerLeader: false,
+    isStaggerFollower: false,
+    waitBeforeStart: async (signal) => signal?.throwIfAborted(),
+    markFirstStepSettled: () => {}
+  }
+}
+
 export {
+  immediateForkSlot,
   computeForkPrefixDigest,
   createForkStaggerPlan,
   defaultAbortableDelay,

@@ -57,8 +57,8 @@
 ### 模型的验证边界
 
 - [审批结算模型](../../src/main/ai/session/models/DurableApprovalExpiry.tla)覆盖带持久化审批和授权账本决策的顶层调用。批准和结算时分别检查到期时间。工具在返回结果之前就可能产生外部副作用。
-- 工作树模型覆盖同一运行池内每个工作者的一代工作树。[手动审查](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts)能在进程运行期间回滚写库失败的合并。进程突然退出时，文件系统更新和 SQLite 提交仍无法保证跨系统原子性。
-- 预算模型将 Token 耗尽和连续失败抽象为停止准入信号。计数逻辑由[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)负责。活性检查假定挂起的写入和运行中的工作者最终会结束。
+- 工作树模型覆盖同一运行池内每个工作者的一代工作树。[手动审查](../../packages/coding-agent/src/agents/orchestration/state/worktree-review.ts)能在进程运行期间回滚写库失败的合并。进程突然退出时，文件系统更新和 SQLite 提交仍无法保证跨系统原子性。
+- 预算模型将 Token 耗尽和连续失败抽象为停止准入信号。计数逻辑由[预算追踪](../../packages/coding-agent/src/agents/orchestration/policies/budget-guard.ts)负责。活性检查假定挂起的写入和运行中的工作者最终会结束。
 - MCP 缓存读取依赖变更通知或到期刷新。[stdio 测试](../../src/main/ai/mcp/servers.test.ts)检查收到变更通知后、派发前是否重新读取工具列表。服务端静默变更可能直到下次刷新才被发现。
 
 ## 离线上下文评测
@@ -253,7 +253,7 @@ pnpm eval --suite ptc --ablate batching --protocol openai --thinking low --repea
 
 单组套件 `baseline-diagnostic`、`multi-agent` 和 `code-mode` 均执行 `--repeats` 指定的轮数，试验失败时返回非零状态。在 `multi-agent-depth2-orchestration` 中，示例代码须通过 `depthVerified` 返回已完成任务的最深委派层级。[试验执行器](../../packages/eval/src/trial-execution.ts)依据宿主快照独立统计 `metrics.delegation.maxCompletedDepth`，只计入已完成且报告非空的工作者。根代理为第 0 层。即使生成的代码通过可见测试和隐藏测试，[轨迹检查](../../packages/eval/src/runner.ts)仍要求有第 2 层工作者完成任务。
 
-三人并行任务还要求 `collaboration.verifiedSuccess` 通过。[协作统计](../../packages/eval/src/collaboration.ts)仅计算最终完成、报告非空且成功使用过工作区工具的工作者在执行阶段的重叠。强制并行要求一次直接分派的三名工作者同时执行，覆盖 explorer、verifier、planner 三个角色，且有实际生效的 fork 和明确请求 fresh 的隔离工作者。报告须分别覆盖三个模块代码。可从 `collaboration.batch` 查看未满足的条件。工具事件无法证明具体读取了哪些文件。允许自动分派的任务可由单体独立完成并验证。PTC 对实际发生的嵌套编辑和验证计数，重放不重复计数，并核对工单服务实际收到的发布。配对编程报告的 `requestEvidence` 只记录本次实际执行的试验。单组编程和在线上下文试验在 `attempts` 中记录请求。
+三人并行任务还要求 `collaboration.verifiedSuccess` 通过。[协作统计](../../packages/eval/src/collaboration.ts)仅计算最终完成、报告非空且成功使用过工作区工具的工作者在执行阶段的重叠。强制并行要求一次直接分派的三名工作者同时执行，覆盖 explorer、verifier、planner 三个角色，报告须分别覆盖三个模块代码。其中一名工作者须实际使用 `fork`（`hasFork`），另一名须请求并实际使用 `isolated`（`hasIsolated`）。请求 `fork` 后回退到隔离上下文的工作者不满足这两项检查中的任何一项。可从 `collaboration.batch` 查看未满足的条件。工具事件无法证明具体读取了哪些文件。允许自动分派的任务可由单体独立完成并验证。PTC 对实际发生的嵌套编辑和验证计数，重放不重复计数，并核对工单服务实际收到的发布。配对编程报告的 `requestEvidence` 只记录本次实际执行的试验。单组编程和在线上下文试验在 `attempts` 中记录请求。
 
 `ptc` 默认对照两种工具接口。使用 `--suite ptc --ablate batching` 时，两组均用 `code-only`，只有 B 组额外收到合并查询、在代码中传递中间结果、重试前核对已完成写入的提示。报告为 `ptc-batching-<protocol>.json` 和 `.md`。两种实验使用同一任务，可比较多轮重复的步数、验证、耗时和未缓存输入。
 
@@ -452,6 +452,6 @@ L0–L5 全面升级后在 4 个专项套件上采集的真实 API 基线（**18
 | 功能 | 仍需验证的真实行为 |
 | --- | --- |
 | [回合内压缩](../../packages/coding-agent/src/runtime/compaction/mid-turn.ts) | 在压缩前后打断运行，验证恢复时不会重复执行工具。 |
-| [可写工作者](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts) | 先检查[宿主策略](../../src/main/ai/session/agent-policy.ts)是否允许。验证工作树隔离、补丁审阅、基线漂移与回滚。 |
+| [可写工作者](../../packages/coding-agent/src/agents/orchestration/execution/worktree-runner.ts) | 先检查[宿主策略](../../src/main/ai/session/agent-policy.ts)是否允许。验证工作树隔离、补丁审阅、基线漂移与回滚。 |
 | [记忆召回](../../packages/coding-agent/src/memory/recall/) | 新的语义整合方案需与 BM25 和 FTS5 基线对照准确率、遗漏率、删除效果与跨项目隔离。 |
 | [目标恢复](../../src/main/ai/session/goal-runner/) | 检查预算持久化、结果未知时禁止恢复，以及重启后失效的审批。 |

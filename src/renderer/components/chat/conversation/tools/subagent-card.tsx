@@ -507,8 +507,6 @@ function SubagentInlineRow({
     target?.task.trim() ||
     (failedOperation && runId) ||
     entry.task ||
-    target?.workerId ||
-    entry.workerId ||
     runId ||
     'Subagent'
   const state = run?.state ?? entry.state
@@ -579,7 +577,7 @@ function SubagentInlineRow({
           <SubagentStateGlyph
             drafting={isDrafting}
             phase={liveActivity.phase}
-            seed={runId ?? entry.workerId ?? headline}
+            seed={runId ?? headline}
             state={state}
             tone={statusInfo.tone}
           />
@@ -695,8 +693,6 @@ function SimpleAgentActionRow({
     target?.task.trim() ||
     (failedOperation && runId) ||
     entry.task ||
-    target?.workerId ||
-    entry.workerId ||
     runId ||
     ''
 
@@ -960,7 +956,7 @@ function WaitAgentsTrace({
             <SubagentInlineRow
               activityState={activityState}
               entry={entry}
-              key={entry.runId ?? entry.workerId ?? index}
+              key={entry.runId ?? index}
               nested
               sessionId={sessionId}
               toolName="WaitAgents"
@@ -983,7 +979,6 @@ function WaitAgentsTrace({
 
 function SpawnAgentBatchGroup({
   entries,
-  toolName,
   sessionId,
   activityState,
   failedOperation,
@@ -992,7 +987,6 @@ function SpawnAgentBatchGroup({
   onOpenAgent
 }: {
   entries: readonly DecodedSubagentEntry[]
-  toolName: 'SpawnAgent' | 'DelegateTask'
   sessionId?: string
   activityState: ToolActivityState
   failedOperation?: SubagentCardToolName
@@ -1099,10 +1093,10 @@ function SpawnAgentBatchGroup({
               activityState={activityState}
               entry={entry}
               failedOperation={failedOperation}
-              key={entry.runId ?? entry.workerId ?? index}
+              key={entry.runId ?? index}
               nested
               sessionId={sessionId}
-              toolName={toolName}
+              toolName="SpawnAgent"
               onOpenAgent={onOpenAgent}
             />
           ))}
@@ -1171,16 +1165,12 @@ const SubagentCard = React.memo(function SubagentCard({
     ) {
       return mergeSpawnEntriesWithRuns(decoded.entries, spawned)
     }
-    if (decoded.entries.length === 1 && !decoded.entries[0].runId && decoded.primaryRunId) {
-      return [{ ...decoded.entries[0], runId: decoded.primaryRunId }]
-    }
     if (decoded.entries.length > 0) return decoded.entries
     if (toolName === 'WaitAgents' && !failedOperation) {
       const awaited = sessionActiveRuns.filter((run) => isRunActive(run.state))
       if (awaited.length > 0) {
         return awaited.map((run) => ({
           runId: run.runId,
-          workerId: run.workerId,
           role: run.role,
           ...(run.title ? { title: run.title } : undefined),
           task: run.task,
@@ -1244,7 +1234,6 @@ const SubagentCard = React.memo(function SubagentCard({
           failureReason={failureReason}
           sessionId={sessionId}
           toolCallId={part.toolCallId}
-          toolName={toolName}
           onOpenAgent={onOpenAgent}
         />
       ) : (

@@ -659,7 +659,6 @@ describe('PlanTab', () => {
     const baseRun: SubagentRunRecord = {
       runId: 'run-coder-42',
       sessionId,
-      workerId: 'wrk-coder-42',
       role: 'coder',
       title: 'Implement DAG wiring',
       task: 'Implement DAG wiring',

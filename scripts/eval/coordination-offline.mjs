@@ -49,7 +49,7 @@ function scriptedProvider(
       })
     }
     const wait = JSON.parse(last('WaitAgents') ?? '{}')
-    const question = wait.messages?.find((item) => item.waitForReply)
+    const question = wait.messages?.find((item) => item.kind === 'blocked')
     if (question && !last('SendAgent')) {
       return call('SendAgent', {
         runId: question.runId,

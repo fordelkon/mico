@@ -15,7 +15,6 @@ function createToolEvent(
     id,
     runId: 'run-1',
     sessionId: 'session-1',
-    workerId: 'worker-1',
     role: 'coder',
     kind: 'tool_call',
     toolCallId,

@@ -1,10 +1,14 @@
+import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { SubagentSendResult } from '../../ports/subagent-orchestrator'
+import type { SubagentRunSettlement } from '../../ports/subagent-run-store'
 import { registerTool } from '../../tools/core/contract'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import {
   DEFAULT_SUBAGENT_PROFILES,
+  type SubagentEventRecord,
   type SubagentRunRecord,
   type SubagentStreamEvent
 } from '@mico/protocol'
@@ -12,7 +16,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { WorktreePool } from '../isolation/worktree-pool'
 import { SubagentCoordinator } from './coordinator'
-import { InMemorySubagentRunStore } from './memory-store'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
 import { ToolRegistry } from '../../tools/core/registry'
 
 afterEach(removeTemporaryPaths)
@@ -305,6 +309,91 @@ describe('Subagent settlement', () => {
     expect(completed[0].structuredOutput).toBeUndefined()
     expect(JSON.stringify(events)).not.toContain('unreviewed report')
   })
+
+  it.each([
+    { failure: 'review blocks the report', reason: 'Report rejected' },
+    { failure: 'saving fails', reason: 'Cannot save changes.' },
+    { failure: 'the worker disappears', reason: 'worker was removed' },
+    { failure: 'verification is cancelled', reason: 'Stopped during verification.' },
+    { failure: 'the activity log fails after commit', reason: undefined }
+  ])(
+    'user auto-merges when $failure, then the file matches the saved decision',
+    async ({ failure, reason }) => {
+      const mainCwd = await createTemporaryWorkspace('mico-rollback-main-')
+      const poolRootDir = await createTemporaryWorkspace('mico-rollback-pool-')
+      const draft = join(mainCwd, 'draft.txt')
+      await writeFile(draft, 'Original')
+      const pool = new WorktreePool({ mainCwd, poolRootDir })
+      class RunStore extends InMemorySubagentRunStore {
+        override appendEvent(event: SubagentEventRecord) {
+          if (
+            failure === 'the activity log fails after commit' &&
+            event.kind === 'worktree_updated' &&
+            event.state === 'completed'
+          ) {
+            throw new Error('Activity log unavailable.')
+          }
+          super.appendEvent(event)
+        }
+        override settleRun(runId: string, settlement: SubagentRunSettlement) {
+          if (settlement.state === 'completed') {
+            if (failure === 'saving fails') throw new Error('Cannot save changes.')
+            if (failure === 'the worker disappears') return null
+          }
+          return super.settleRun(runId, settlement)
+        }
+      }
+      const runStore = new RunStore()
+      const events: SubagentStreamEvent[] = []
+      const cancel = failure === 'verification is cancelled'
+      const coordinator: SubagentCoordinator = new SubagentCoordinator({
+        parentRegistry: new ToolRegistry(mainCwd, [registerTool(createWriteTool())], {
+          approvalMode: 'auto'
+        }),
+        runStore,
+        worktreePool: pool,
+        sessionId: 'rollback',
+        createRunId: () => 'draft-run',
+        patchTransaction: {
+          runVerifyCommand: async () => {
+            void coordinator.stop({ runId: 'draft-run', reason: 'Stopped during verification.' })
+            return { exitCode: 0, stdout: 'Verified', stderr: '' }
+          }
+        },
+        provider: createFauxChatProvider({
+          responses: [
+            fauxResponse([fauxToolCall('Write', { file_path: 'draft.txt', content: 'Changed' })]),
+            fauxResponse('Updated draft.')
+          ]
+        }),
+        eventSink: { emit: (event) => events.push(event) },
+        onAfterDelegate: () =>
+          failure === 'review blocks the report'
+            ? { action: 'block', reason: 'Report rejected' }
+            : undefined
+      })
+      try {
+        const [run] = (
+          await coordinator.spawn({
+            role: 'coder',
+            task: 'Write a draft',
+            isolationMode: 'worktree',
+            verifyCommand: cancel ? 'check' : undefined,
+            ownedPaths: ['draft.txt']
+          })
+        ).runs
+        const committed = reason === undefined
+        expect(await readFile(draft, 'utf8')).toBe(committed ? 'Changed' : 'Original')
+        expect(run.state).toBe(committed ? 'completed' : cancel ? 'aborted' : 'failed')
+        expect(runStore.getRun(run.runId)?.worktree?.state).toBe(committed ? 'merged' : 'discarded')
+        expect(run.error?.includes(reason ?? '')).toBe(committed ? undefined : true)
+        expect(JSON.stringify(events).includes('Committed 1 file')).toBe(committed)
+        expect(pool.listActive()).toEqual([])
+      } finally {
+        await pool.cleanupAll()
+      }
+    }
+  )
 
   it('user reviews a patch when its report is blocked, then only the isolated changes remain available', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-review-main-')

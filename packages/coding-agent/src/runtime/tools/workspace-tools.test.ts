@@ -631,7 +631,7 @@ describe('createWorkspaceTools', () => {
       nodes: [expect.objectContaining({ nodeId: 'n1', status: 'in_progress' })]
     })
 
-    // 4. SpawnAgent runs built-in explorer role with resumable runId/workerId.
+    // 4. SpawnAgent runs built-in explorer role with resumable runId.
     const spawnExec = await registry.execute(
       {
         toolName: 'SpawnAgent',
@@ -800,13 +800,12 @@ describe('createWorkspaceTools', () => {
       })
     )
     expect(approvals).toHaveLength(1)
-    expect(approvals[0]?.sourceSubagent).toMatchObject({
+    expect(approvals[0]?.sourceSubagent).toEqual({
       subagentRunId: expect.any(String),
-      role: 'explorer',
-      workerId: expect.any(String)
+      role: 'explorer'
     })
     expect(approvals[0]?.toolCallId).toContain(
-      `del-parent::worker:${approvals[0]?.sourceSubagent?.workerId}:`
+      `del-parent::worker:${approvals[0]?.sourceSubagent?.subagentRunId}:`
     )
 
     // Parent's own Read of note.txt is NOT blocked by the subagent worker's denial cache.

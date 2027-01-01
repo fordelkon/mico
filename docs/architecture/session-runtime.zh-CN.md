@@ -103,7 +103,7 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 - **调整方向。** 如果 Linux 问题已修复，可请父代理安排相关子代理专查 Windows。向子代理发送纠正意见不会解答它提出的问题。待审批的操作仍需单独允许或拒绝。
 - **解决阻塞。** 子代理提出问题后，可以继续独立检查。必须等待决定才能继续时，它会保存工具交互，进入 `waiting_parent`。父代理或用户可回答对应的问题。如果子代理收尾时仍未获得决定，请查看它的 `needs_decision` 报告，带上答复恢复任务。
 - **收集结果。** 父代理在剩余的回合预算内等待关联的子代理。明确要求提前返回时可用 `detached: true`。报告不会重启已经结束的父回合。取消回合也会停止正在等待答复的子代理。
-- **停止工作。** `StopAgent` 默认采用 `abort`。指定 `wrap_up` 可请求最后一次禁用工具的收尾。[预算检查](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)默认在用量达到 80% 时提醒一次，触限时可发起收尾。`partial_budget` 报告可能仍有未完成的检查。
+- **停止工作。** `StopAgent` 默认采用 `abort`。指定 `wrap_up` 可请求最后一次禁用工具的收尾。[预算检查](../../packages/coding-agent/src/agents/orchestration/policies/budget-guard.ts)默认在用量达到 80% 时提醒一次，触限时可发起收尾。`partial_budget` 报告可能仍有未完成的检查。
 
 打开 **Agents** 并选择子代理，即可[查看交接记录](../../src/renderer/components/chat/workspace-dock/agents-conversation.tsx)。**Queued** 表示消息正在等待纳入请求。**Included in model input** 表示运行时准备的模型请求中包含这条消息。子代理实际执行了什么仍需通过答复或测试核实。**Inclusion unconfirmed** 表示视图中没有本次分派对应的回执。
 
@@ -224,7 +224,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 | --- | --- |
 | 首个流分片前的临时服务商故障 | 在共享额度内[重试已准备步骤](../../packages/agent-core/src/execution/model-step-retry.ts)（默认每次尝试 4 次，保留已结算工具，由 [`ModelStepRetry.tla`](../../packages/agent-core/models/ModelStepRetry.tla) 验证）。流内 `overloaded_error` 归为可重试 `rate_limit`；HTTP 429 配额/计费耗尽为不可重试 `quota`；`maxRetryAfterMs` 拒绝过长等待。流开始后失败不自动重试。 |
 | 服务商报告输出长度上限 | 无工具调用时允许续写一次，再次触限则失败。截断的工具调用不执行，直接以错误结算供模型精简重试。 |
-| 回合达到 `maxSteps` 或 `maxDurationMs` | [模型循环](../../packages/agent-core/src/loop/model-loop.ts)统一执行 `maxSteps` 与活动时长 `maxDurationMs` 上限，超限时抛出 `StepLimitError`（`limit: 'steps'` 或 `'time'`，映射为 `step_limit`）。[子代理循环](../../packages/coding-agent/src/agents/orchestration/runner.ts)在触达步数/预算上限、格式修复或收到 `StopAgent` `wrap_up` 时，通过 `onAfterStep` 返回 `{ action: 'wrap_up', continuationPrompt, allowStepOverrun: true }` 申请一次禁用工具的宽限收尾步骤；循环以 `stopReason: 'wrapped_up'` 结束该步骤，模型擅自发起的工具调用会触发 `ToolLoopError`。 |
+| 回合达到 `maxSteps` 或 `maxDurationMs` | [模型循环](../../packages/agent-core/src/loop/model-loop.ts)统一执行 `maxSteps` 与活动时长 `maxDurationMs` 上限，超限时抛出 `StepLimitError`（`limit: 'steps'` 或 `'time'`，映射为 `step_limit`）。[子代理循环](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)在触达步数/预算上限、格式修复或收到 `StopAgent` `wrap_up` 时，通过 `onAfterStep` 返回 `{ action: 'wrap_up', continuationPrompt, allowStepOverrun: true }` 申请一次禁用工具的宽限收尾步骤；循环以 `stopReason: 'wrapped_up'` 结束该步骤，模型擅自发起的工具调用会触发 `ToolLoopError`。 |
 | 重复或交替工具失败 | [循环守卫](../../packages/agent-core/src/loop/repeated-tool-failures.ts)（由 [`RepeatedToolFailures.tla`](../../packages/agent-core/models/RepeatedToolFailures.tla) 验证）跟踪连续相同失败批次及 20 条失败滑动窗口：3 次警告、5 次禁用工具（仍保留工具声明维持缓存）并在 `maxSteps` 额度内进入单步无工具收尾（`stopReason: 'wrapped_up'`），成功后清理对应目标失败计数，撤回后继续调用工具会触发 `ToolLoopError`。 |
 | 连续三轮单操作修改同一路径 | 工具与预算允许时，提醒模型检查 diff 并验证行为。 |
 | 准备卡住或用户取消 | 释放只读等待并等待已启动工具结算；未知结果在核实对账前阻止不安全重试。 |

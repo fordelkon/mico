@@ -21,40 +21,14 @@ import {
   readStringArray
 } from './json-decode'
 
-type SubagentCardToolName = 'SpawnAgent' | 'SendAgent' | 'WaitAgents' | 'StopAgent' | 'DelegateTask'
+const subagentCardTools = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'] as const
+type SubagentCardToolName = (typeof subagentCardTools)[number]
+const SUBAGENT_CARD_TOOL_NAMES = new Set<string>(subagentCardTools)
 
-const SUBAGENT_CARD_TOOL_NAMES = new Set<string>([
-  'SpawnAgent',
-  'SendAgent',
-  'WaitAgents',
-  'StopAgent',
-  'DelegateTask'
-])
-
-type DecodedSubagentEntry = {
-  readonly runId?: string
-  readonly workerId?: string
-  readonly role: string
-  readonly roleInferred?: boolean
-  readonly drafting?: boolean
-  readonly title?: string
-  readonly task?: string
-  readonly state?: SubagentRunState
-  readonly status?: string
-  readonly summary?: string
-  readonly error?: string
-  readonly stepsUsed?: number
-  readonly totalTokens?: number
-  readonly filesChanged?: number
-  readonly worktreeState?: SubagentWorktreeState
-  readonly delivery?: string
-  readonly mode?: string
-  readonly messages?: readonly string[]
-}
+type DecodedSubagentEntry = Readonly<MutableSubagentEntry>
 
 type MutableSubagentEntry = {
   runId?: string
-  workerId?: string
   role: string
   roleInferred?: boolean
   drafting?: boolean
@@ -70,6 +44,7 @@ type MutableSubagentEntry = {
   worktreeState?: SubagentWorktreeState
   delivery?: string
   mode?: string
+  messages?: readonly string[]
 }
 
 type SpawnInputSpec = {
@@ -83,19 +58,11 @@ type SubagentInputDescription = {
   readonly fullDetail?: string
 }
 
-type DecodedSubagentTrace = {
-  readonly toolName: SubagentCardToolName
-  readonly entries: readonly DecodedSubagentEntry[]
-  readonly primaryRunId?: string
-  readonly targetRunIds: readonly string[]
-  readonly timedOut?: boolean
-  readonly isDraftingPlaceholder?: boolean
-}
+type DecodedSubagentTrace = Readonly<MutableSubagentTrace>
 
 type MutableSubagentTrace = {
   toolName: SubagentCardToolName
   entries: readonly DecodedSubagentEntry[]
-  primaryRunId?: string
   targetRunIds: readonly string[]
   timedOut?: boolean
   isDraftingPlaceholder?: boolean
@@ -173,9 +140,8 @@ function readFilesChanged(record: JsonObject): number | undefined {
 function decodeOutputRunEntry(
   record: JsonObject,
   fallback?: { readonly role?: string; readonly title?: string; readonly task?: string }
-): DecodedSubagentEntry {
+): MutableSubagentEntry {
   const runId = readString(record.runId, { trim: true, min: 1 })
-  const workerId = readString(record.workerId, { trim: true, min: 1 })
   const role = readString(record.role, { trim: true, min: 1 }) ?? fallback?.role ?? 'explorer'
   const title = readString(record.title, { trim: true, min: 1 }) ?? fallback?.title
   const task = readString(record.task, { trim: true, min: 1 }) ?? fallback?.task
@@ -193,7 +159,6 @@ function decodeOutputRunEntry(
   const mutable: MutableSubagentEntry = { role }
 
   if (runId !== undefined) mutable.runId = runId
-  if (workerId !== undefined) mutable.workerId = workerId
   if (title !== undefined) mutable.title = title
   if (task !== undefined) mutable.task = task
   if (state !== undefined) mutable.state = state
@@ -251,7 +216,7 @@ function readWorkerMessages(value: JsonValue | undefined): Map<string, Set<strin
   for (const item of value) {
     // The live assignment card owns actionable questions. A stored wait snapshot
     // would duplicate them and keep showing old questions after a reply.
-    if (!isJsonObject(item) || item.waitForReply === true) continue
+    if (!isJsonObject(item) || item.kind === 'blocked') continue
     const runId = readString(item.runId, { trim: true, min: 1 })
     const message = readString(item.message, { trim: true, min: 1 })
     if (!runId || !message) continue
@@ -500,7 +465,6 @@ function decodeStreamingSpawnEntries(input: JsonObject | undefined): StreamingSp
 function entryFromRunRecord(run: SubagentRunRecord): DecodedSubagentEntry {
   const entry: MutableSubagentEntry = {
     runId: run.runId,
-    workerId: run.workerId,
     role: run.role,
     state: run.state
   }
@@ -518,7 +482,6 @@ function mergeDecodedEntryWithRun(
   const merged: MutableSubagentEntry = {
     ...entry,
     runId: run.runId,
-    workerId: run.workerId,
     role: run.role || entry.role,
     state: run.state
   }
@@ -681,7 +644,7 @@ function decodeSubagentTraceUncached<TInput, TOutput>(
       ordered.forEach((rawRun, index) =>
         entries.push(decodeOutputRunEntry(rawRun, inputSpecs[index]))
       )
-    } else if (output && (readString(output.runId) || readString(output.workerId))) {
+    } else if (output && readString(output.runId)) {
       entries.push(decodeOutputRunEntry(output, inputSpecs[0]))
     } else {
       for (const spec of inputSpecs) {
@@ -694,123 +657,62 @@ function decodeSubagentTraceUncached<TInput, TOutput>(
 
     const targetRunIds = entries.map((item) => item.runId).filter((id): id is string => Boolean(id))
 
-    return {
-      toolName,
-      entries,
-      primaryRunId: targetRunIds[0],
-      targetRunIds
-    }
+    return { toolName, entries, targetRunIds }
   }
 
-  if (toolName === 'SendAgent') {
+  if (toolName === 'SendAgent' || toolName === 'StopAgent') {
     const runId =
       readString(output?.runId, { trim: true, min: 1 }) ??
       readString(input?.runId, { trim: true, min: 1 })
-    const message = readString(input?.message, { trim: true, min: 1 })
-    const entry = output
-      ? decodeOutputRunEntry(output, { task: message })
-      : (() => {
-          const fallback: MutableSubagentEntry = { role: 'agent' }
-          if (runId !== undefined) fallback.runId = runId
-          if (message !== undefined) fallback.task = message
-          return fallback
-        })()
-    return {
-      toolName,
-      entries: [entry],
-      primaryRunId: runId,
-      targetRunIds: runId ? [runId] : []
+    const task = readString(toolName === 'SendAgent' ? input?.message : input?.reason, {
+      trim: true,
+      min: 1
+    })
+    const entry: MutableSubagentEntry = output
+      ? decodeOutputRunEntry(output, { task })
+      : { role: 'agent' }
+    if (runId !== undefined) entry.runId = runId
+    if (!output && task !== undefined) entry.task = task
+    if (toolName === 'StopAgent' && entry.mode === undefined) {
+      const mode = readString(input?.mode, { trim: true, min: 1 })
+      if (mode !== undefined) entry.mode = mode
     }
+    return { toolName, entries: [entry], targetRunIds: runId ? [runId] : [] }
   }
 
-  if (toolName === 'StopAgent') {
-    const runId =
-      readString(output?.runId, { trim: true, min: 1 }) ??
-      readString(input?.runId, { trim: true, min: 1 })
-    const mode =
-      readString(output?.mode, { trim: true, min: 1 }) ??
-      readString(input?.mode, { trim: true, min: 1 })
-    const reason = readString(input?.reason, { trim: true, min: 1 })
-    const entry = output
-      ? decodeOutputRunEntry(output, { task: reason })
-      : (() => {
-          const fallback: MutableSubagentEntry = { role: 'agent' }
-          if (runId !== undefined) fallback.runId = runId
-          if (reason !== undefined) fallback.task = reason
-          if (mode !== undefined) fallback.mode = mode
-          return fallback
-        })()
-    return {
-      toolName,
-      entries: [entry],
-      primaryRunId: runId,
-      targetRunIds: runId ? [runId] : []
-    }
-  }
+  const inputRunIds = readStringArray(input?.runIds, { trim: true, min: 1 }) ?? []
+  const entries: DecodedSubagentEntry[] = []
+  const timedOut = readBoolean(output?.timedOut)
 
-  if (toolName === 'WaitAgents') {
-    const inputRunIds = readStringArray(input?.runIds, { trim: true, min: 1 }) ?? []
-    const entries: DecodedSubagentEntry[] = []
-    const timedOut = readBoolean(output?.timedOut)
-
-    if (output) {
-      if (isJsonArray(output.completed)) {
-        for (const item of output.completed) {
-          if (isJsonObject(item)) entries.push(decodeOutputRunEntry(item))
-        }
-      }
-      if (isJsonArray(output.pending)) {
-        const messages = readWorkerMessages(output.messages)
-        for (const item of output.pending) {
-          if (!isJsonObject(item)) continue
-          const entry = decodeOutputRunEntry(item)
-          const updates = entry.runId && messages.get(entry.runId)
-          entries.push(updates ? { ...entry, messages: [...updates] } : entry)
-        }
+  if (output) {
+    if (isJsonArray(output.completed)) {
+      for (const item of output.completed) {
+        if (isJsonObject(item)) entries.push(decodeOutputRunEntry(item))
       }
     }
-    if (entries.length === 0) {
-      for (const runId of inputRunIds) {
-        entries.push({ runId, role: 'agent' })
+    if (isJsonArray(output.pending)) {
+      const messages = readWorkerMessages(output.messages)
+      for (const item of output.pending) {
+        if (!isJsonObject(item)) continue
+        const entry = decodeOutputRunEntry(item)
+        const updates = entry.runId && messages.get(entry.runId)
+        entries.push(updates ? { ...entry, messages: [...updates] } : entry)
       }
     }
-
-    const targetRunIds =
-      entries.length > 0
-        ? entries.map((item) => item.runId).filter((id): id is string => Boolean(id))
-        : inputRunIds
-
-    const result: MutableSubagentTrace = {
-      toolName: 'WaitAgents',
-      entries,
-      targetRunIds
+  }
+  if (entries.length === 0) {
+    for (const runId of inputRunIds) {
+      entries.push({ runId, role: 'agent' })
     }
-    if (targetRunIds[0] !== undefined) result.primaryRunId = targetRunIds[0]
-    if (timedOut !== undefined) result.timedOut = timedOut
-    return result
   }
 
-  // Legacy DelegateTask fallback
-  const role = readString(input?.role, { trim: true, min: 1 }) ?? 'explorer'
-  const task =
-    readString(input?.task, { trim: true, min: 1 }) ??
-    readString(input?.followUp, { trim: true, min: 1 })
-  const entry: DecodedSubagentEntry = output
-    ? decodeOutputRunEntry(output, { role, task })
-    : (() => {
-        const fallback: MutableSubagentEntry = { role }
-        const resumeWorkerId = readString(input?.resumeWorkerId, { trim: true, min: 1 })
-        if (resumeWorkerId !== undefined) fallback.workerId = resumeWorkerId
-        if (task !== undefined) fallback.task = task
-        return fallback
-      })()
-  const primaryRunId = entry.runId ?? entry.workerId
-  return {
-    toolName: 'DelegateTask',
-    entries: [entry],
-    primaryRunId,
-    targetRunIds: primaryRunId ? [primaryRunId] : []
+  const result: MutableSubagentTrace = {
+    toolName,
+    entries,
+    targetRunIds: entries.flatMap((entry) => (entry.runId ? [entry.runId] : []))
   }
+  if (timedOut !== undefined) result.timedOut = timedOut
+  return result
 }
 
 function decodeSubagentTrace<TInput, TOutput>(
@@ -902,15 +804,6 @@ function describeSubagentToolInputUncached<TInput>(
     const mode = readString(input.mode, { trim: true, min: 1 })
     if (!runId) return { detail: null }
     const full = mode === 'wrap_up' ? `wrap up ${runId}` : runId
-    return { detail: truncateLine(full), fullDetail: full }
-  }
-
-  if (toolName === 'DelegateTask') {
-    const role = readString(input.role, { trim: true, min: 1 }) ?? 'explorer'
-    const task =
-      readString(input.task, { trim: true, min: 1 }) ??
-      readString(input.followUp, { trim: true, min: 1 })
-    const full = task ? `${role}: ${task}` : role
     return { detail: truncateLine(full), fullDetail: full }
   }
 

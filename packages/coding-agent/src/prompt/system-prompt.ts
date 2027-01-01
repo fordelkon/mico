@@ -300,7 +300,7 @@ function delegationGuidance(
       )
     } else {
       lines.push(
-        `Use ${send} with runId, message and wait:false to steer active workers, set replyTo for waitForReply questions (never invent user approval), or resume settled workers only for specific unfinished work.`
+        `Use ${send} with runId, message and wait:false to steer active workers. For kind:"blocked", set replyTo to the messageId and never invent user approval. Resume settled workers only for specific unfinished work.`
       )
     }
   }

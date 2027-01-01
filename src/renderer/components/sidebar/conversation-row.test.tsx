@@ -315,7 +315,6 @@ describe('ConversationRow', () => {
     const run: SubagentRunRecord = {
       sessionId: conversation.id,
       runId: 'run',
-      workerId: 'worker',
       role: 'explorer',
       task: 'Review notes',
       state: 'running',

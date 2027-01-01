@@ -161,7 +161,6 @@ function isValidProductionStreamingFrame<C extends EventChannel>(
     return (
       isNonEmptyString(candidate.sessionId) &&
       isNonEmptyString(candidate.subagentRunId) &&
-      (candidate.workerId === undefined || isNonEmptyString(candidate.workerId)) &&
       (candidate.toolCallId === undefined || isNonEmptyString(candidate.toolCallId)) &&
       (candidate.stream === 'text' ||
         candidate.stream === 'reasoning' ||
@@ -460,27 +459,19 @@ function matchesPendingSubagentDelta(
     pending.subagentRunId === next.subagentRunId &&
     pending.stream === next.stream &&
     pending.step === next.step &&
-    pending.workerId === next.workerId &&
     pending.toolCallId === next.toolCallId
   )
 }
 
-function resolveMilestoneTargetRunId(
-  event: Exclude<SubagentIpcEvent, SubagentDeltaFrame>
-): string | undefined {
+function resolveMilestoneTargetRunId(event: Exclude<SubagentIpcEvent, SubagentDeltaFrame>): string {
   if (event.type === 'subagent.upsert') return event.run.runId
   if (event.type === 'subagent.event') return event.event.runId
   return event.subagentRunId
 }
 
 /**
- * Coalesces `subagent.delta` frames in a per-`(sessionId, subagentRunId)` map
- * within a 16ms window or 2,048-character cap so concurrent subagents never
- * defeat each other's coalescing. Within the same run, changing `workerId`,
- * `toolCallId`, `stream`, or `step` flushes that run's buffered frame first,
- * and `subagent.upsert` / `subagent.event` / `subagent.removed` flush ONLY the
- * affected run's buffered output strictly beforehand without interrupting
- * sibling workers' coalescing windows.
+ * Coalesce deltas by session and run. A milestone or a change of tool, stream
+ * or step flushes only the affected run before the next frame.
  */
 function createCoalescedSubagentEventSender(
   sender: EventSender,
@@ -525,15 +516,6 @@ function createCoalescedSubagentEventSender(
     deliverFrame(frame)
   }
 
-  const flushSession = (sessionId: string): void => {
-    const prefix = `${sessionId}\0`
-    for (const key of Array.from(pending.keys())) {
-      if (key.startsWith(prefix)) {
-        flushKey(key)
-      }
-    }
-  }
-
   const flush = (): void => {
     clearTimer()
     if (pending.size === 0) return
@@ -558,12 +540,7 @@ function createCoalescedSubagentEventSender(
     }
 
     if (event.type !== 'subagent.delta') {
-      const targetRunId = resolveMilestoneTargetRunId(event)
-      if (targetRunId !== undefined) {
-        flushKey(subagentRunBucketKey(event.sessionId, targetRunId))
-      } else {
-        flushSession(event.sessionId)
-      }
+      flushKey(subagentRunBucketKey(event.sessionId, resolveMilestoneTargetRunId(event)))
       if (disposed || sender.isDestroyed()) return
       sendFn(event)
       return

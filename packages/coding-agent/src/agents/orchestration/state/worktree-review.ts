@@ -3,15 +3,15 @@ import type {
   DiscardWorktreeResult,
   MergeWorktreeRequest,
   MergeWorktreeResult
-} from '../../ports/subagent-orchestrator'
+} from '../../../ports/subagent-orchestrator'
 import type {
   SubagentRunStorePort,
   SubagentWorktreeStateUpdate
-} from '../../ports/subagent-run-store'
-import { ToolValidationError } from '../../tools/core/contract'
-import { getPathProtectionTier } from '../../workspace/fs/path-policy'
-import { inspectWorktreeDiff, type WorktreePool } from '../isolation/worktree-pool'
-import { isSettledSubagentState, type SubagentCoordinatorOptions } from './types'
+} from '../../../ports/subagent-run-store'
+import { ToolValidationError } from '../../../tools/core/contract'
+import { getPathProtectionTier } from '../../../workspace/fs/path-policy'
+import { inspectWorktreeDiff, type WorktreePool } from '../../isolation/worktree-pool'
+import { isSettledSubagentState, type SubagentCoordinatorOptions } from '../types'
 
 interface ReviewContext {
   run: SubagentRunRecord
@@ -31,7 +31,7 @@ interface MergeContext extends ReviewContext {
   redact?: (message: string) => string
 }
 
-// A resumed worker can reuse both IDs. Only the retained worktree path names this generation.
+// Resuming keeps the run ID. Only the retained worktree path names this generation.
 function requireReview(run: SubagentRunRecord, path: string) {
   const info = run.worktree
   if (
@@ -62,8 +62,8 @@ async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktr
       'Resolve the pending decision and resume the worker before merging.'
     )
   }
-  const { workerId, runId } = run
-  return pool.withDecision(workerId, async ({ lease, merge }) => {
+  const { runId } = run
+  return pool.withDecision(runId, async ({ lease, merge }) => {
     const info = requireReview(run, lease.worktreePath)
     const history = await store.loadWorkerHistory(runId)
     const ownedPaths = info.ownedPaths ?? lease.ownedPaths ?? history?.ownedPaths
@@ -87,7 +87,6 @@ async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktr
       })
       return {
         runId,
-        workerId,
         committed: false,
         rolledBack,
         stage,
@@ -106,7 +105,6 @@ async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktr
       if (tier1Paths.length) {
         const decision = await authorization.check({
           runId,
-          workerId,
           role: run.role,
           tier1Paths,
           ownedPaths: ownedPaths ?? [],
@@ -129,7 +127,7 @@ async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktr
       ownedPaths,
       verifyCommand: request?.verifyCommand ?? history?.verifyCommand,
       requiredChecks: request?.requiredChecks,
-      scenarioId: `subagent-merge:${run.role}:${workerId}`,
+      scenarioId: `subagent-merge:${run.role}:${runId}`,
       releaseLeases: context.releaseLeases,
       persistMerge: async () => {
         const ts = context.now()
@@ -147,7 +145,6 @@ async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktr
     if (!saved) throw new Error('Missing saved worktree decision.')
     return {
       runId,
-      workerId,
       committed: true,
       rolledBack: false,
       stage: result.stage,
@@ -163,8 +160,8 @@ async function discardRetainedWorktree(
   reason?: string
 ): Promise<DiscardWorktreeResult> {
   const { run, pool } = context
-  const { workerId, runId } = run
-  return pool.withDecision(workerId, async ({ lease, discard }) => {
+  const { runId } = run
+  return pool.withDecision(runId, async ({ lease, discard }) => {
     const info = requireReview(run, lease.worktreePath)
     let saved: SubagentRunRecord | undefined
     const discarded = await discard(context.releaseLeases, async () => {
@@ -179,7 +176,7 @@ async function discardRetainedWorktree(
       })
     })
     if (!saved) throw new Error('Missing saved worktree decision.')
-    return { runId, workerId, discarded, run: saved }
+    return { runId, discarded, run: saved }
   })
 }
 

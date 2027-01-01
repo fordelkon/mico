@@ -31,10 +31,10 @@ import { TurnObservations } from '../../context/observations/projection-state'
 import { createReadToolResult } from '../../tools/context/read-tool-result'
 import { defaultShellAnalyzer } from '../../governance/shell'
 import { ToolRegistry, type ToolRegistryOptions } from '../../tools/core/registry'
-import { SubagentBudgetGuard } from './budget-guard'
-import { maybeCompactSubagentHistory } from './compaction'
-import { InMemorySubagentRunStore } from './memory-store'
-import { createZodOutputValidator } from './runner'
+import { SubagentBudgetGuard } from './policies/budget-guard'
+import { maybeCompactSubagentHistory } from './policies/compaction'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
+import { createZodOutputValidator } from './execution/runner'
 import { SubagentCoordinator } from './coordinator'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
@@ -149,7 +149,7 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     })
   })
 
-  it('user resumes an older worker when its last result was JSON, then validation continues', async () => {
+  it('user resumes a JSON task when its last result was false, then validation continues', async () => {
     const cwd = await createTemporaryWorkspace('mico-legacy-json-')
     const runStore = new InMemorySubagentRunStore()
     const coordinator = new SubagentCoordinator({
@@ -164,7 +164,7 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     const [run] = await coordinator.list()
     const history = runStore.loadWorkerHistory(run.runId)
     if (!history) throw new Error('Expected a saved worker history')
-    runStore.createRun(run, { ...history, outputFormat: undefined })
+    expect(history.outputFormat).toBe('json')
     const result = await coordinator.send({ runId: run.runId, message: 'Check again.' })
     expect(result.structuredOutput).toBe(true)
   })

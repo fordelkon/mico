@@ -31,7 +31,7 @@ import { defaultShellAnalyzer } from '../../governance/shell'
 import { ToolRegistry, type ToolRegistryOptions } from '../../tools/core/registry'
 import { FileLeaseRegistry } from '../isolation/file-leases/registry'
 import { computeWorkspaceTreeHash } from '../isolation/worktree-pool/hash'
-import { InMemorySubagentRunStore } from './memory-store'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
 import { createSubagentTools } from './tools'
 import { createInMemoryTaskGraphStore } from '../../tools/tasks/task-graph-tool'
 import { WorktreePool } from '../isolation/worktree-pool/pool'
@@ -801,18 +801,18 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     })
     const task = 'Inspect input.txt.'
     await coordinator.spawn({ task, contextMode: 'fork' })
-    await coordinator.spawn({ task, contextMode: 'fresh' })
+    await coordinator.spawn({ task, contextMode: 'isolated' })
     parentMessages = prefix.slice(0, 1)
     await coordinator.spawn({ task, contextMode: 'fork' })
-    const [fork, fresh, plainFork] = provider.getState().requests
+    const [fork, isolated, plainFork] = provider.getState().requests
     expect(fork.messages.slice(0, prefix.length)).toEqual(prefix)
     const assignment = fork.messages.at(-1)?.parts[0]
     if (assignment?.type !== 'text') throw new Error('Missing fork assignment')
     expect(assignment.text).toContain('belong to the parent')
     expect(assignment.text).toContain('your own authorized tool')
     expect(assignment.text).toContain(task)
-    expect(collectTextFromRequest(fresh)).not.toContain('belong to the parent')
-    expect(fresh.messages).not.toContainEqual(prefix.at(-1))
+    expect(collectTextFromRequest(isolated)).not.toContain('belong to the parent')
+    expect(isolated.messages).not.toContainEqual(prefix.at(-1))
     expect(collectTextFromRequest(plainFork)).not.toContain('belong to the parent')
   })
 
@@ -1477,10 +1477,10 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
             timeoutMs: 5_000
           })
         ).runs
-        const { runId, workerId } = run
+        const { runId } = run
         const retained = { state: 'ready_for_merge', mergePolicy: 'manual' }
         expect(run).toMatchObject({ state, worktree: retained })
-        expect(fileLeases.ownerOf('draft.txt')).toBe(workerId)
+        expect(fileLeases.ownerOf('draft.txt')).toBe(runId)
         expect(await computeWorkspaceTreeHash(mainCwd)).toBe(before)
         expect((await coordinator.inspectWorktreeDiff(runId)).diffText).toContain('+draft')
         const tools = new ToolRegistry(mainCwd, createSubagentTools(coordinator), {
@@ -1516,7 +1516,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
           state: 'waiting_merge',
           worktree: retained
         })
-        const lease = pool.get(workerId)
+        const lease = pool.get(runId)
         if (!lease) throw new Error('Expected a retained worktree')
         expect(lease.worktreePath).toBe(run.worktree?.worktreePath)
         expect(await computeWorkspaceTreeHash(mainCwd)).toBe(before)
@@ -1529,8 +1529,8 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
         expect(await computeWorkspaceTreeHash(mainCwd)).toBe(
           mergePolicy === 'manual' ? before : after
         )
-        expect(pool.get(workerId)).toBeUndefined()
-        expect(fileLeases.getLeases(workerId)).toEqual([])
+        expect(pool.get(runId)).toBeUndefined()
+        expect(fileLeases.getLeases(runId)).toEqual([])
       } finally {
         await pool.cleanupAll()
       }
@@ -1582,7 +1582,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
         expect(run.state).toBe(scenario === 'denied manifest' ? 'failed' : 'partial_budget')
         expect(authorize).toHaveBeenCalledTimes(scenario === 'denied manifest' ? 1 : 0)
         expect(pool.listActive()).toEqual([])
-        expect(fileLeases.listActiveWorkers()).toEqual([])
+        expect(fileLeases.listActiveRunIds()).toEqual([])
         expect(await computeWorkspaceTreeHash(mainCwd)).toBe(before)
       } finally {
         await pool.cleanupAll()
@@ -1755,7 +1755,6 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     runStore.createRun({
       runId: 'run-crashed',
       sessionId: 'sess-tools',
-      workerId: 'wrk-crashed',
       role: 'explorer',
       task: 'In-flight before crash',
       state: 'running',
@@ -2213,7 +2212,48 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
           entry.startsWith('write-a-blocked:true:') && entry.includes('File lease violation')
       )
     ).toBe(true)
-    expect(fileLeases.listActiveWorkers()).toEqual([])
+    expect(fileLeases.listActiveRunIds()).toEqual([])
+  })
+
+  it('user requests shared-readonly when a role can write, then no worker starts', async () => {
+    const cwd = await createTemporaryWorkspace('mico-readonly-')
+    const { registry } = buildParentRegistry(cwd, true)
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'readonly-request',
+      parentRegistry: registry,
+      provider: createFauxChatProvider({ responses: [fauxResponse('Done')] })
+    })
+    await expect(
+      coordinator.spawn({ role: 'coder', task: 'Read only', isolationMode: 'shared-readonly' })
+    ).rejects.toThrow(/shared-readonly/)
+    expect(await coordinator.list()).toEqual([])
+  })
+
+  it('user selects a manual profile when delegating edits, then changes wait for review', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-profile-review-')
+    const poolRootDir = await createTemporaryWorkspace('mico-profile-pool-')
+    const pool = new WorktreePool({ mainCwd, poolRootDir })
+    const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
+    await writeFile(join(mainCwd, 'message.txt'), 'original')
+    const coordinator = new SubagentCoordinator({
+      sessionId: 'manual-profile',
+      parentRegistry: registry,
+      worktreePool: pool,
+      profiles: [{ ...DEFAULT_SUBAGENT_PROFILES.coder, mergePolicy: 'manual' }],
+      provider: createFauxChatProvider({
+        responses: [
+          fauxResponse([fauxToolCall('Write', { file_path: 'message.txt', content: 'new' })]),
+          fauxResponse('Updated message.')
+        ]
+      })
+    })
+    try {
+      const { runs } = await coordinator.spawn({ role: 'coder', task: 'Update the message' })
+      expect(runs[0].state).toBe('waiting_merge')
+      expect(await readFile(join(mainCwd, 'message.txt'), 'utf8')).toBe('original')
+    } finally {
+      await pool.cleanupAll()
+    }
   })
 
   it('user requests worktree isolation when spawning a coder, then patch transactions run and missing prerequisites reject', async () => {
@@ -2488,7 +2528,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       })
       expect(run.worktree?.worktreePath).toBeUndefined()
       expect(pool.listActive()).toEqual([])
-      expect(fileLeases.listActiveWorkers()).toEqual([])
+      expect(fileLeases.listActiveRunIds()).toEqual([])
     } finally {
       await pool.cleanupAll()
     }
@@ -2606,7 +2646,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
             return streamParts(
               toolCallChunk('ask-1', 'MessageParent', {
                 message: 'Need direction?',
-                waitForReply: true
+                kind: 'blocked'
               }),
               finishPart('tool-calls')
             )
@@ -2659,7 +2699,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       expect(pendingMsg).toMatchObject({
         runId: askRunId,
         message: 'Need direction?',
-        waitForReply: true
+        kind: 'blocked'
       })
       await coordinator.send(
         { runId: askRunId, message: 'Proceed.', replyTo: pendingMsg.messageId, wait: false },

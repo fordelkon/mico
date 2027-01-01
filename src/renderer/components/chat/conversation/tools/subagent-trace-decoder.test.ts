@@ -7,7 +7,6 @@ function createRun(overrides: Partial<SubagentRunRecord> & { runId: string }): S
   return {
     runId,
     sessionId: 'session-1',
-    workerId: `worker-${runId}`,
     role: 'explorer',
     title: `Title ${runId}`,
     task: `Task ${runId}`,
@@ -195,7 +194,6 @@ describe('mergeSpawnEntriesWithRuns', () => {
     expect(step1[1]).toEqual(planned[1])
     expect(step1[2]).toEqual({
       runId: 'run-c',
-      workerId: 'worker-run-c',
       role: 'verifier',
       title: 'Test C',
       task: 'Run C',

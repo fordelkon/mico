@@ -289,6 +289,9 @@ describe('1:1 Code Mode SDK generator', () => {
     const agentsList = synthetic.find((item) => item.name === 'agents.list')!
     expect(renderCompactToolSignature(agentsList)).toContain('agents.list(filter?:')
     expect(renderSingleToolDeclaration(agentsList)).toContain('declare namespace agents {')
+    expect(agentsList.outputSchema).toMatchObject({
+      items: { required: ['runId', 'role', 'state'] }
+    })
 
     const filtered = renderFilteredSdkDeclarations([SAMPLE_DESCRIPTORS[0], storeSet, agentsList])
     expect(filtered).toContain('declare namespace tools {')
@@ -322,6 +325,12 @@ describe('1:1 Code Mode SDK generator', () => {
     })
     const managedSpawn = managedDescriptors.find((item) => item.name === 'agents.spawn')!
     const managedWait = managedDescriptors.find((item) => item.name === 'agents.wait')!
+    expect(renderSingleToolDeclaration(managedWait, { coordination: false })).toContain(
+      'kind: "note" | "blocked"'
+    )
+    expect(renderSingleToolDeclaration(managedWait, { coordination: true })).toContain(
+      '"question" | "blocked"'
+    )
     expect(renderCompactToolSignature(managedSpawn, { managedDelegation: true })).toContain(
       'background?: boolean'
     )

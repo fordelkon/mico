@@ -19,7 +19,6 @@ function createRun(overrides: Partial<SubagentRunRecord> & { runId: string }): S
   return {
     runId,
     sessionId: 'session-1',
-    workerId: `worker-${runId}`,
     role: 'explorer',
     title: `Title ${runId}`,
     task: `Inspect module for ${runId}`,
@@ -62,7 +61,6 @@ function createEvent(
     id,
     runId,
     sessionId: 'session-1',
-    workerId: `worker-${runId}`,
     role: 'explorer',
     kind: 'tool_call',
     toolName: 'Read',
@@ -103,7 +101,6 @@ describe('AgentsTab', () => {
     const run = createRun({ runId: 'resume', state: 'completed' })
     const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
       runId: run.runId,
-      workerId: run.workerId,
       role: run.role,
       delivery: 'resumed',
       state: 'failed',
@@ -127,7 +124,7 @@ describe('AgentsTab', () => {
   it('user cancels when a resume acknowledgement is late, then the worker stays stopped', async () => {
     const user = userEvent.setup()
     const run = createRun({ runId: 'late', state: 'completed' })
-    const { sessionId, runId, workerId, role } = run
+    const { sessionId, runId, role } = run
     const running = createRun({ runId, state: 'running', updatedAt: 3000 })
     let current = run
     const pending = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['resume']>>>()
@@ -138,7 +135,7 @@ describe('AgentsTab', () => {
         resume: () => pending.promise,
         abort: async () => {
           current = createRun({ runId, state: 'aborted', updatedAt: 4000 })
-          return { runId, workerId, mode: 'abort', state: 'aborted' }
+          return { runId, mode: 'abort', state: 'aborted' }
         }
       }
     })
@@ -152,7 +149,6 @@ describe('AgentsTab', () => {
     await act(async () => {
       pending.resolve({
         runId,
-        workerId,
         role,
         delivery: 'resumed',
         state: 'running',
@@ -170,7 +166,7 @@ describe('AgentsTab', () => {
   it('user cancels during wrap-up when a report stalls, then a late receipt cannot restart the worker', async () => {
     const user = userEvent.setup()
     let run = createRun({ runId: 'slow', state: 'running' })
-    const { runId, sessionId, workerId } = run
+    const { runId, sessionId } = run
     const pending = Promise.withResolvers<Awaited<ReturnType<AgentsAPI['wrapUp']>>>()
     stubWindowApi({
       agents: {
@@ -179,7 +175,7 @@ describe('AgentsTab', () => {
         wrapUp: () => pending.promise,
         abort: async () => {
           run = { ...run, state: 'aborted', updatedAt: 3000 }
-          return { runId, workerId, mode: 'abort', state: 'aborted' }
+          return { runId, mode: 'abort', state: 'aborted' }
         }
       }
     })
@@ -192,7 +188,7 @@ describe('AgentsTab', () => {
     await user.click(cancel)
     expect(await screen.findByText('Agent cancelled.')).toBeVisible()
     await act(async () => {
-      pending.resolve({ runId, workerId, mode: 'wrap_up', state: 'wrapping_up' })
+      pending.resolve({ runId, mode: 'wrap_up', state: 'wrapping_up' })
       await pending.promise
     })
     expect(screen.getByRole('treeitem')).toHaveTextContent('Aborted')
@@ -203,14 +199,14 @@ describe('AgentsTab', () => {
   it('user resumes when a worker starts, then sees a later failure replace the launch notice', async () => {
     const user = userEvent.setup()
     let run = createRun({ runId: 'follow-up', state: 'completed' })
-    const { sessionId, runId, workerId, role } = run
+    const { sessionId, runId, role } = run
     stubWindowApi({
       agents: {
         listRuns: async () => [run],
         getRunDetail: async () => ({ run, events: [], hasHistory: true }),
         resume: async () => {
           run = { ...run, state: 'running', updatedAt: 3000 }
-          return { runId, workerId, role, delivery: 'resumed', state: run.state, run }
+          return { runId, role, delivery: 'resumed', state: run.state, run }
         }
       }
     })
@@ -283,14 +279,14 @@ describe('AgentsTab', () => {
   it('user replies when an agent asks a question, then the answer targets that question once', async () => {
     const user = userEvent.setup()
     let run = createRun({ runId: 'blocked', state: 'waiting_parent' })
-    const { runId, sessionId, workerId, role } = run
+    const { runId, sessionId, role } = run
     const question = createEvent({
       id: 'ask-1',
       runId,
       kind: 'progress',
       toolCallId: 'ask-tool',
       message: 'Which baseline?',
-      payload: { source: 'MessageParent', waitForReply: true }
+      payload: { source: 'MessageParent', kind: 'blocked' }
     })
     const reply = createEvent({
       id: 'answer-1',
@@ -302,7 +298,7 @@ describe('AgentsTab', () => {
     const steer = vi.fn<AgentsAPI['steer']>().mockImplementation(async () => {
       run = { ...run, state: 'running', updatedAt: 3000 }
       applySubagentEvent({ type: 'subagent.event', sessionId, event: reply })
-      return { runId, workerId, role, delivery: 'steered', state: run.state, run }
+      return { runId, role, delivery: 'steered', state: run.state, run }
     })
     stubWindowApi({
       agents: {
@@ -354,7 +350,7 @@ describe('AgentsTab', () => {
     await chat.findByText('Checked.')
     expect(chat.getAllByText('Use stable.')).toHaveLength(1)
     expect(chat.getByText('Reply')).toBeVisible()
-    expect(chat.getByText('Question for parent')).toBeVisible()
+    expect(chat.getByText('Blocked on a decision')).toBeVisible()
   })
 
   it('user replies when a worker blocks, then only the current assignment receives it', async () => {
@@ -372,11 +368,10 @@ describe('AgentsTab', () => {
     const blocked = createEvent({
       ...question,
       id: 'blocked-event',
-      payload: { ...question.payload, kind: 'blocked', waitForReply: true }
+      payload: { ...question.payload, kind: 'blocked' }
     })
     const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
       runId,
-      workerId: run.workerId,
       role: run.role,
       delivery: 'steered',
       state: 'running'
@@ -598,7 +593,6 @@ describe('AgentsTab', () => {
     })
     const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
       runId,
-      workerId: run.workerId,
       role: run.role,
       delivery: 'steered',
       state: 'running'
@@ -645,7 +639,6 @@ describe('AgentsTab', () => {
     const { runId, sessionId, assignmentId } = run
     const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
       runId,
-      workerId: run.workerId,
       role: run.role,
       delivery: 'resumed',
       state: 'running'
@@ -695,7 +688,7 @@ describe('AgentsTab', () => {
       runId,
       kind: 'progress',
       message: 'Which build?',
-      payload: { source: 'MessageParent', waitForReply: true }
+      payload: { source: 'MessageParent', kind: 'blocked' }
     })
     const steer = vi.fn<AgentsAPI['steer']>()
     stubWindowApi({
@@ -776,21 +769,20 @@ describe('AgentsTab', () => {
         id: 'update',
         runId,
         kind: 'progress',
-        payload: { source: 'MessageParent' },
+        payload: { source: 'MessageParent', kind: 'note' },
         toolCallId: 'report-1',
         message: 'Which branch?'
       }),
       createEvent({ id: 'send', runId, kind: 'message_sent', message: 'Use main.' }),
       createEvent({
-        id: 'legacy-start',
+        id: 'second-update',
         runId,
-        kind: 'tool_call',
-        toolName: 'MessageParent',
+        kind: 'progress',
+        payload: { source: 'MessageParent', kind: 'note' },
         // Providers may reuse a call ID across steps in the same conversation.
         toolCallId: 'report-1',
-        payload: { phase: 'start', step: 2 }
+        message: 'Which base?'
       }),
-      createEvent({ id: 'legacy-update', runId, kind: 'progress', message: 'Which base?' }),
       createEvent({ id: 'repeat', runId, kind: 'message_sent', message: 'Use main.' })
     ]
     stubWindowApi({
@@ -1103,20 +1095,17 @@ describe('AgentsTab', () => {
     })
     const steer = vi.fn<AgentsAPI['steer']>().mockResolvedValue({
       runId: 'run-live',
-      workerId: runningWorker.workerId,
       role: 'explorer',
       delivery: 'steered',
       state: 'running'
     })
     const wrapUp = vi.fn<AgentsAPI['wrapUp']>().mockResolvedValue({
       runId: 'run-live',
-      workerId: runningWorker.workerId,
       mode: 'wrap_up',
       state: 'wrapping_up'
     })
     const abort = vi.fn<AgentsAPI['abort']>().mockResolvedValue({
       runId: 'run-live',
-      workerId: runningWorker.workerId,
       mode: 'abort',
       state: 'aborted'
     })
@@ -1210,7 +1199,6 @@ describe('AgentsTab', () => {
     })
     const diffPayload: AgentsWorktreeDiffResponse = {
       runId: 'coder-1',
-      workerId: coderRun.workerId,
       files: [
         { path: 'src/auth.ts', status: 'modified', insertions: 2, deletions: 1, binary: false }
       ],
@@ -1220,7 +1208,6 @@ describe('AgentsTab', () => {
     }
     const resume = vi.fn<AgentsAPI['resume']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: coderRun.workerId,
       role: 'coder',
       delivery: 'resumed',
       state: 'waiting_merge',
@@ -1228,7 +1215,6 @@ describe('AgentsTab', () => {
     })
     const mergeWorktree = vi.fn<AgentsAPI['mergeWorktree']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: coderRun.workerId,
       committed: true,
       rolledBack: false,
       stage: 'committed',
@@ -1241,7 +1227,6 @@ describe('AgentsTab', () => {
     })
     const discardWorktree = vi.fn<AgentsAPI['discardWorktree']>().mockResolvedValue({
       runId: 'coder-1',
-      workerId: coderRun.workerId,
       discarded: true,
       run: {
         ...coderRun,
@@ -1316,7 +1301,6 @@ describe('AgentsTab', () => {
       input: { command: 'pnpm db:check' },
       sourceSubagent: {
         subagentRunId: 'coder-approval',
-        workerId: waitingRun.workerId,
         role: 'coder'
       },
       state: 'pending'

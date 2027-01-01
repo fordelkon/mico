@@ -45,7 +45,6 @@ const SubagentRoleIdSchema = z.string().trim().min(1).max(64)
 const SubagentRunIdSchema = z.string().trim().min(1).max(128)
 const SubagentAssignmentIdSchema = z.string().trim().min(1).max(128)
 const SubagentKeySchema = z.string().regex(SUBAGENT_KEY_PATTERN)
-const SubagentWorkerIdSchema = z.string().trim().min(1).max(128)
 const SubagentSessionIdSchema = z.string().trim().min(1)
 const workerSteps = z.number().int().min(1).max(MAX_SUBAGENT_STEPS)
 const workerTimeoutMs = z
@@ -171,7 +170,6 @@ const SubagentRunRecordSchema = z.strictObject({
   sessionId: SubagentSessionIdSchema,
   parentRunId: SubagentRunIdSchema.optional(),
   parentToolCallId: z.string().trim().min(1).max(200).optional(),
-  workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
   title: z.string().trim().min(1).max(160).optional(),
   taskNodeId: TaskGraphNodeIdSchema.optional(),
@@ -204,7 +202,6 @@ const SubagentEventRecordSchema = z.strictObject({
   id: z.string().trim().min(1).max(128),
   runId: SubagentRunIdSchema,
   sessionId: SubagentSessionIdSchema,
-  workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
   kind: SubagentEventKindSchema,
   state: SubagentRunStateSchema.optional(),
@@ -228,7 +225,6 @@ const SubagentStreamEventSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('output_delta'),
     runId: SubagentRunIdSchema,
-    workerId: SubagentWorkerIdSchema,
     stream: SubagentStreamDeltaKindSchema.optional(),
     toolCallId: z.string().trim().min(1).max(200).optional(),
     delta: z.string(),
@@ -296,13 +292,13 @@ type SpawnAgentDeclarationOptions = {
   readonly coordination?: boolean
 }
 
-const legacySpawnSpec = SpawnAgentSpecSchema.omit({ key: true, shareFrom: true })
-const legacyManagedSpawnSpec = ManagedSpawnAgentSpecSchema.omit({ key: true, shareFrom: true })
+const unlinkedSpawnSpec = SpawnAgentSpecSchema.omit({ key: true, shareFrom: true })
+const unlinkedManagedSpawnSpec = ManagedSpawnAgentSpecSchema.omit({ key: true, shareFrom: true })
 
 /** Code Mode describes the assignment separately from the batch controls. */
 function getSpawnAgentSpecDeclarationSchema(options: SpawnAgentDeclarationOptions = {}) {
   if (options.foregroundOnly || options.coordination === false) {
-    return options.managedDelegation ? legacyManagedSpawnSpec : legacySpawnSpec
+    return options.managedDelegation ? unlinkedManagedSpawnSpec : unlinkedSpawnSpec
   }
   return options.managedDelegation ? ManagedSpawnAgentSpecSchema : SpawnAgentSpecSchema
 }
@@ -521,14 +517,14 @@ const ForegroundSendAgentDeclarationSchema = ResumeAgentInputSchema.omit({
   timeoutMs: true
 }).extend({ intent: z.literal('resume').optional() })
 
-const legacySend = SteerAgentInputSchema.omit({ assignmentId: true })
-const legacyManagedSend = legacySend.omit({ timeoutMs: true })
-const legacyForegroundSend = legacySend.pick({ runId: true, message: true })
+const simpleSend = SteerAgentInputSchema.omit({ assignmentId: true })
+const simpleManagedSend = simpleSend.omit({ timeoutMs: true })
+const simpleForegroundSend = simpleSend.pick({ runId: true, message: true })
 
 function getSendAgentDeclarationSchema(options: SpawnAgentDeclarationOptions = {}) {
   if (options.coordination === false) {
-    if (options.foregroundOnly) return legacyForegroundSend
-    return options.managedDelegation ? legacyManagedSend : legacySend
+    if (options.foregroundOnly) return simpleForegroundSend
+    return options.managedDelegation ? simpleManagedSend : simpleSend
   }
   if (options.foregroundOnly) return ForegroundSendAgentDeclarationSchema
   return options.managedDelegation ? ManagedSendAgentInputSchema : SendAgentInputSchema
@@ -557,7 +553,6 @@ const SubagentLaunchResultSchema = z.strictObject({
   runId: SubagentRunIdSchema,
   assignmentId: SubagentAssignmentIdSchema.optional(),
   key: SubagentKeySchema.optional(),
-  workerId: SubagentWorkerIdSchema,
   role: SubagentRoleIdSchema,
   taskNodeId: TaskGraphNodeIdSchema.optional(),
   state: SubagentRunStateSchema,
@@ -602,6 +597,7 @@ export {
   SubagentPremiseSchema,
   SubagentProfileSchema,
   SubagentRoleIdSchema,
+  SubagentRunIdSchema,
   SubagentRunRecordSchema,
   SubagentRunStateSchema,
   SubagentStreamDeltaKindSchema,

@@ -1,5 +1,5 @@
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import type { ActiveBashSandbox } from '../../../ports/tool-contract'
 import {
   createLocalBashOperations,
@@ -7,6 +7,7 @@ import {
   resolveActiveBashSandbox
 } from '../../../tools/operations/process/bash'
 import type { BashOperations, LocalBashSandboxMode } from '../../../tools/operations/types'
+import { isContainedWithinPath } from '../../../workspace/fs/path-policy'
 import type {
   WorktreeProtectedPaths,
   WorktreeWorkerBashOperationsOptions,
@@ -31,16 +32,6 @@ function deduplicatePaths(paths: readonly string[]): readonly string[] {
     out.push(entry)
   }
   return out
-}
-
-function isContainedInDirectory(baseDir: string, candidate: string): boolean {
-  const rel = relative(baseDir, candidate)
-  return (
-    rel === '' ||
-    (!rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
-      rel !== '..' &&
-      !isAbsolute(rel))
-  )
 }
 
 async function findNearestDotGit(startDir: string): Promise<string | null> {
@@ -330,7 +321,7 @@ function createWorktreeWorkerBashOperations(
       }
       const { canonicalWorktree, bashOps } = await getPrepared()
       const canonicalCwd = await canonicalizePathIfExists(cwd)
-      if (!isContainedInDirectory(canonicalWorktree, canonicalCwd)) {
+      if (!isContainedWithinPath(canonicalWorktree, canonicalCwd)) {
         throw new Error(
           `Worktree worker Bash refused cwd "${cwd}" outside assigned worktree "${resolvedWorktreePath}".`
         )

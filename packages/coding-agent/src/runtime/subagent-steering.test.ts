@@ -1,6 +1,6 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it, vi } from 'vitest'
-import { defaultAbortableDelay } from '../agents/orchestration/fork-stagger'
+import { defaultAbortableDelay } from '../agents/orchestration/planning/fork-stagger'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { CodingAgent } from './coding-agent'

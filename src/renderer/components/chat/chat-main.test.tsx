@@ -1425,7 +1425,6 @@ describe('ChatMain', () => {
       runId: 'run-chat-1',
       sessionId: 'conversation-1',
       parentToolCallId: 'tc-spawn-1',
-      workerId: 'worker-chat-1',
       role: 'coder',
       title: 'Patch login handler',
       task: 'Update login validation',
@@ -1469,7 +1468,6 @@ describe('ChatMain', () => {
       toolCallId: 'tc-sub-bash-1',
       sourceSubagent: {
         subagentRunId: 'run-chat-1',
-        workerId: 'worker-chat-1',
         role: 'coder'
       }
     }
@@ -1529,7 +1527,7 @@ describe('ChatMain', () => {
 
     // ChatApproval shows worker origin context with View worker jump button.
     const composerApproval = screen.getByRole('group', { name: 'Pending tool approval' })
-    expect(within(composerApproval).getByText('worker-chat-1')).toBeVisible()
+    expect(within(composerApproval).getByText('run-chat-1')).toBeVisible()
     expect(within(composerApproval).getByRole('button', { name: 'View worker' })).toBeVisible()
 
     // SpawnAgent card renders inline with Inspect button that opens Right Dock on the Agents tab.
@@ -1563,7 +1561,6 @@ describe('ChatMain', () => {
     const persistedRun = {
       runId: 'run-persisted-1',
       sessionId: 'conversation-2',
-      workerId: 'worker-persisted-1',
       role: 'coder',
       title: 'Migrate API schema',
       task: 'Update IPC handlers',

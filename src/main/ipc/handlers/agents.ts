@@ -149,7 +149,6 @@ function toSubagentIpcEvent(
         type: 'subagent.delta',
         sessionId,
         subagentRunId: event.runId,
-        workerId: event.workerId,
         stream: event.stream ?? 'output',
         step: stepByRunId.get(event.runId) ?? 0,
         delta: event.delta ?? '',

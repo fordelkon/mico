@@ -303,7 +303,7 @@ describe('tool permission card', () => {
     const workerPermission: ToolPermissionData = {
       ...permission,
       input: { command: 'pnpm test' },
-      sourceSubagent: { subagentRunId: 'run-a', workerId: 'worker-a', role: 'coder' },
+      sourceSubagent: { subagentRunId: 'run-a', role: 'coder' },
       suggestedSessionRule: {
         scope: 'bash_prefix',
         value: 'pnpm test',

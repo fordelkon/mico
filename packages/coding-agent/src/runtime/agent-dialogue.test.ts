@@ -10,7 +10,7 @@ const launch = fauxResponse([
 const wait = fauxResponse([fauxToolCall('WaitAgents', {})])
 
 function ask(message: string) {
-  return fauxResponse([fauxToolCall('MessageParent', { message, waitForReply: true })])
+  return fauxResponse([fauxToolCall('MessageParent', { message, kind: 'blocked' })])
 }
 
 it('user waits for a sibling when a worker asks twice, then each reply reaches it once', async () => {
@@ -117,7 +117,7 @@ it('user waits for a sibling when a worker asks twice, then each reply reaches i
     const waits = test.getToolTraces().filter((trace) => trace.toolName === 'WaitAgents')
     expect(waits.slice(0, 2).map((trace) => trace.details)).toMatchObject(
       questions.map(({ id, message }) => ({
-        messages: [{ runId, messageId: id, message, waitForReply: true }],
+        messages: [{ runId, messageId: id, message, kind: 'blocked' }],
         pending: [{ runId: verifyId }],
         timedOut: false
       }))
@@ -183,7 +183,7 @@ it('user requests a review when a question stays unanswered, then the report is 
     expect(
       test.getToolTraces().find((trace) => trace.toolName === 'WaitAgents')?.details
     ).toMatchObject({
-      messages: [{ runId, waitForReply: true, message: 'Which version?' }]
+      messages: [{ runId, kind: 'blocked', message: 'Which version?' }]
     })
     expect(worker.getState().requests.at(-1)?.toolChoice).toBe('none')
     expect(JSON.stringify(test.provider.getState().requests.at(-1)?.messages)).toContain(

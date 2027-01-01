@@ -31,7 +31,7 @@ const CONTAINMENT_KEYS = new Set([
   'writableRoots',
   'degradedReason'
 ])
-const SUBAGENT_ORIGIN_KEYS = new Set(['subagentRunId', 'workerId', 'role'])
+const SUBAGENT_ORIGIN_KEYS = new Set(['subagentRunId', 'role'])
 const CLASSIFIER_VERDICT_KEYS = new Set(['decision', 'rationale'])
 const CLASSIFIER_VERDICT_DECISIONS = ['escalate', 'deny'] as const
 
@@ -268,10 +268,9 @@ function decodeToolPermissionData<T>(raw: T): ToolPermissionData | undefined {
       min: 1,
       max: 128
     })
-    const workerId = readString(record.sourceSubagent.workerId, { trim: true, min: 1, max: 128 })
     const role = readString(record.sourceSubagent.role, { trim: true, min: 1, max: 64 })
-    if (!subagentRunId || !workerId || !role) return undefined
-    result.sourceSubagent = { subagentRunId, workerId, role }
+    if (!subagentRunId || !role) return undefined
+    result.sourceSubagent = { subagentRunId, role }
   }
 
   if (record.classifierVerdict !== undefined) {

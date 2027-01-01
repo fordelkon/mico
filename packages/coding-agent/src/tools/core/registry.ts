@@ -90,11 +90,9 @@ type AttenuatedChildRegistryOptions = {
   readonly mcpGate?: (serverId: string, toolName: string) => boolean
   /** Orchestrator identity for routing approval events to the requesting worker. */
   readonly subagentRunId?: string
-  /** Distinct worker identifier stamped onto approval requests and denial/rule isolation boundaries. */
-  readonly workerId?: string
-  /** Optional worker role name included in approval reason attribution. */
+  /** Optional role included in structured approval attribution. */
   readonly role?: string
-  /** Parent toolCallId spawning this worker, combined with `workerId` to avoid parallel approval collisions. */
+  /** Parent call ID combined with the run ID to avoid parallel approval collisions. */
   readonly parentToolCallId?: string
   /** Additional child interceptors composed with parent interceptors so parent blocks/asks are never dropped. */
   readonly interceptors?: ToolInterceptors
@@ -138,25 +136,11 @@ function composeRegistryInterceptors(
 function formatChildApprovalToolCallId(
   childToolCallId: string,
   parentToolCallId?: string,
-  workerId?: string
+  subagentRunId?: string
 ): string {
-  if (parentToolCallId && workerId) {
-    return `${parentToolCallId}::worker:${workerId}:${childToolCallId}`
-  }
-  if (workerId) {
-    return `worker:${workerId}:${childToolCallId}`
-  }
-  if (parentToolCallId) {
-    return `${parentToolCallId}::${childToolCallId}`
-  }
-  return childToolCallId
-}
-
-function formatChildApprovalReason(reason: string, workerId?: string, role?: string): string {
-  if (!workerId) return reason
-  const prefix = role ? `[subagent ${role} (${workerId})]` : `[worker ${workerId}]`
-  if (reason.startsWith(prefix)) return reason
-  return `${prefix} ${reason}`
+  const parent = parentToolCallId ? `${parentToolCallId}::` : ''
+  const worker = subagentRunId ? `worker:${subagentRunId}:` : ''
+  return `${parent}${worker}${childToolCallId}`
 }
 
 type MutableCodeModeToolDescriptor = {
@@ -418,9 +402,10 @@ class ToolRegistry {
       const childBlock = overrides.executionBlock
       childOptions.executionBlock = parentBlock ? () => parentBlock() ?? childBlock() : childBlock
     }
-    if (overrides.workerId || overrides.parentToolCallId) {
+    const { subagentRunId, parentToolCallId, role } = overrides
+    if (subagentRunId || parentToolCallId) {
       childOptions.nestedApprovalId = (id) =>
-        formatChildApprovalToolCallId(id, overrides.parentToolCallId, overrides.workerId)
+        formatChildApprovalToolCallId(id, parentToolCallId, subagentRunId)
     }
     if (childSandboxPosture !== undefined) {
       childOptions.sandboxPosture = childSandboxPosture
@@ -464,9 +449,9 @@ class ToolRegistry {
       delete childOptions.childBaseRequestApproval
     } else if (
       enforceChildIsolation ||
-      overrides.workerId !== undefined ||
-      overrides.parentToolCallId !== undefined ||
-      overrides.role !== undefined
+      subagentRunId !== undefined ||
+      parentToolCallId !== undefined ||
+      role !== undefined
     ) {
       const baseApprover = this.#options.childBaseRequestApproval ?? this.#options.requestApproval
       if (baseApprover) {
@@ -479,18 +464,12 @@ class ToolRegistry {
             ...request,
             toolCallId: childOptions.nestedApprovalId?.(request.toolCallId) ?? request.toolCallId
           }
-          if (overrides.subagentRunId && overrides.workerId && overrides.role) {
-            attributedRequest.sourceSubagent = {
-              subagentRunId: overrides.subagentRunId,
-              workerId: overrides.workerId,
-              role: overrides.role
-            }
-          } else {
-            attributedRequest.reason = formatChildApprovalReason(
-              request.reason,
-              overrides.workerId,
-              overrides.role
-            )
+          if (subagentRunId && role) {
+            attributedRequest.sourceSubagent = { subagentRunId, role }
+          } else if (subagentRunId) {
+            const prefix = `[worker ${subagentRunId}]`
+            if (!request.reason.startsWith(prefix))
+              attributedRequest.reason = `${prefix} ${request.reason}`
           }
           return baseApprover(attributedRequest, signal)
         }

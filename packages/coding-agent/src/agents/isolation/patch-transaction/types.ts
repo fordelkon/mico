@@ -24,7 +24,7 @@ interface ExecutePatchTransactionInput {
   readonly requiredChecks?: readonly string[]
   readonly scenarioId?: string
   /** Persist the verified decision while the workspace lock and rollback snapshot are still held. */
-  readonly persistMerge?: () => Promise<void>
+  readonly persistMerge?: (appliedFiles: readonly string[]) => Promise<void>
   readonly gitExecutable?: string
   readonly now?: () => number
   readonly runVerifyCommand?: (

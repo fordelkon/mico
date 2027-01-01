@@ -15,7 +15,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { WorktreePool } from '../agents/isolation/worktree-pool/pool'
-import { InMemorySubagentRunStore } from '../agents/orchestration/memory-store'
+import { InMemorySubagentRunStore } from '../agents/orchestration/state/in-memory-run-store'
 import { createAgentSession } from '../presets'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'

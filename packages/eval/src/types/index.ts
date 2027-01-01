@@ -96,7 +96,7 @@ interface EvalCollaboration {
     readonly workers: number
     readonly missingRoles: readonly string[]
     readonly hasFork: boolean
-    readonly hasFresh: boolean
+    readonly hasIsolated: boolean
     readonly missingReportCodes: readonly string[]
     readonly passed: boolean
   }

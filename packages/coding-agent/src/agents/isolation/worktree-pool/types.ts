@@ -14,7 +14,7 @@ type WorktreeLeaseLifecycleState = 'active' | 'ready_for_merge'
 
 const WorktreeMetadataSchema = z.strictObject({
   entryId: z.string().min(1),
-  workerId: z.string().min(1),
+  runId: z.string().min(1),
   backend: z.enum(['git-worktree', 'copy']),
   mainCwd: z.string().min(1),
   repoRoot: z.string().min(1).nullable(),
@@ -26,26 +26,14 @@ const WorktreeMetadataSchema = z.strictObject({
 type WorktreeMetadata = z.infer<typeof WorktreeMetadataSchema>
 
 interface WorktreeAcquireOptions {
-  /** Retain worktree in `ready_for_merge` after worker completion (used by `mergeMode: 'manual'`). */
-  readonly keepAliveOnComplete?: boolean
   /** Optional leased paths recorded alongside the worktree for manual merge validation. */
   readonly ownedPaths?: readonly string[]
   /** Optional denied read paths merged with pool defaults when processing `.worktreeinclude`. */
   readonly deniedReadPaths?: readonly string[]
 }
 
-interface WorktreeLease {
-  readonly workerId: string
-  readonly entryId: string
-  readonly backend: 'git-worktree' | 'copy'
-  readonly mainCwd: string
-  readonly repoRoot: string | null
-  readonly worktreeRoot: string
-  readonly worktreePath: string
-  readonly headSha: string | null
-  readonly createdAt: number
+interface WorktreeLease extends Readonly<WorktreeMetadata> {
   readonly baseFileHashes: ReadonlyMap<string, string>
-  readonly keepAliveOnComplete: boolean
   readonly state: WorktreeLeaseLifecycleState
   readonly ownedPaths?: readonly string[]
   readonly includedPaths?: readonly string[]
@@ -61,9 +49,9 @@ type WorktreeMergeOptions = Omit<
   ExecutePatchTransactionInput,
   'mainCwd' | 'worktreePath' | 'baseFileHashes'
 > & {
-  /** Clean up worktree automatically after a committed patch transaction (default `true`). */
+  /** Set false to let the caller release file leases and clean up after worker settlement. */
   readonly cleanupOnCommit?: boolean
-  /** Optional callback to release external file leases upon commit. */
+  /** Release external file leases during automatic cleanup after a successful commit. */
   readonly releaseLeases?: () => void
 }
 

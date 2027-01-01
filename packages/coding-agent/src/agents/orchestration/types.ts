@@ -24,7 +24,11 @@ import type {
   SubagentUsage,
   SubagentWorktreeInfo
 } from '@mico/protocol'
-import { DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS, isActiveSubagentState } from '@mico/protocol'
+import {
+  DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS,
+  isActiveSubagentState,
+  isSettledSubagentState
+} from '@mico/protocol'
 import type { TurnObservations } from '../../context/observations/projection-state'
 import type { McpTool } from '../../ports/mcp'
 import type { SubagentEventSink } from '../../ports/subagent-events'
@@ -90,7 +94,6 @@ interface SubagentOutputValidator {
 
 interface OrchestrationArtifactSpillMeta {
   readonly runId: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly byteLength: number
 }
@@ -99,7 +102,6 @@ type OrchestrationRootEvidence = string | JsonObject
 
 interface OrchestrationBeforeDelegateContext {
   readonly runId: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly profile: SubagentProfile
   readonly parentToolCallId?: string
@@ -127,7 +129,6 @@ type OrchestrationBeforeDelegateDecision =
 
 interface OrchestrationAfterDelegateContext {
   readonly runId: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly profile: SubagentProfile
   readonly parentToolCallId?: string
@@ -150,7 +151,6 @@ type OrchestrationAfterDelegateDecision =
 
 interface Tier1AuthorizationContext {
   readonly runId: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly tier1Paths: readonly string[]
   readonly ownedPaths: readonly string[]
@@ -174,7 +174,6 @@ interface SubagentPatchOptions {
 
 interface SubagentRunOutcome {
   readonly runId: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly taskNodeId?: string
   readonly state: SubagentRunState
@@ -220,7 +219,6 @@ interface SteeringMessageItem {
 
 interface LiveSubagentHandle {
   readonly runId: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly delegationDepth: number
   isBackground: boolean
@@ -244,7 +242,6 @@ interface ActiveWorkerSemaphore {
 
 interface ChildRegistryBuildRequest {
   readonly runId: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly parentToolCallId?: string
   readonly allowedTools: readonly string[]
@@ -370,7 +367,6 @@ interface SubagentCoordinatorOptions {
   readonly rootEvidence?: OrchestrationRootEvidence
   readonly getRootEvidence?: () => OrchestrationRootEvidence | undefined
   readonly createRunId?: (role: SubagentRoleId) => string
-  readonly createWorkerId?: (role: SubagentRoleId) => string
   readonly now?: () => number
   readonly parentRunId?: string
   readonly getParentRunId?: () => string | undefined
@@ -413,20 +409,6 @@ function emptySubagentUsage(): SubagentUsage {
   }
 }
 
-function isSettledSubagentState(state: SubagentRunState): boolean {
-  return (
-    state === 'completed' ||
-    state === 'needs_decision' ||
-    state === 'partial_budget' ||
-    state === 'waiting_merge' ||
-    state === 'failed' ||
-    state === 'timeout' ||
-    state === 'aborted' ||
-    state === 'merged' ||
-    state === 'discarded'
-  )
-}
-
 function createActiveWorkerSemaphore(maxActive: number): ActiveWorkerSemaphore {
   const cap = Math.max(1, Math.floor(maxActive))
   const active = new Set<string>()
@@ -455,8 +437,6 @@ function mergeTaintSummary(base: IfcTaintFlags, delta: Partial<IfcTaintFlags>): 
 }
 
 export type {
-  WorkerCoordinationHandle,
-  WorkerFinding,
   ActiveWorkerSemaphore,
   ChildRegistryBuildRequest,
   DelayFn,
@@ -479,7 +459,9 @@ export type {
   SubagentPatchOptions,
   SubagentRunOutcome,
   Tier1AuthorizationContext,
-  Tier1AuthorizationDecision
+  Tier1AuthorizationDecision,
+  WorkerCoordinationHandle,
+  WorkerFinding
 }
 export {
   addSubagentUsage,

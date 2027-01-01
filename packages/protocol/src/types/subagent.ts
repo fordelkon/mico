@@ -22,7 +22,7 @@ const MAX_VERIFY_COMMAND_CHARS = 1_024
 const MUTATING_SUBAGENT_TOOLS: readonly string[] = ['Write', 'Edit', 'Bash']
 
 const BUILTIN_SUBAGENT_ROLES = ['explorer', 'planner', 'verifier', 'adversary', 'coder'] as const
-const SUBAGENT_CONTEXT_MODES = ['fresh', 'isolated', 'fork'] as const
+const SUBAGENT_CONTEXT_MODES = ['isolated', 'fork'] as const
 const SUBAGENT_ISOLATION_MODES = ['shared-readonly', 'shared-workspace', 'worktree'] as const
 const SUBAGENT_MERGE_MODES = ['auto', 'manual'] as const
 const SUBAGENT_OUTPUT_FORMATS = ['markdown', 'json'] as const
@@ -36,8 +36,7 @@ const ACTIVE_SUBAGENT_RUN_STATES = [
   'waiting_parent',
   'wrapping_up'
 ] as const
-const SUBAGENT_RUN_STATES = [
-  ...ACTIVE_SUBAGENT_RUN_STATES,
+const SETTLED_SUBAGENT_RUN_STATES = [
   'needs_decision',
   'partial_budget',
   'waiting_merge',
@@ -48,6 +47,7 @@ const SUBAGENT_RUN_STATES = [
   'merged',
   'discarded'
 ] as const
+const SUBAGENT_RUN_STATES = [...ACTIVE_SUBAGENT_RUN_STATES, ...SETTLED_SUBAGENT_RUN_STATES] as const
 const SUBAGENT_WORKTREE_STATES = [
   'none',
   'active',
@@ -179,12 +179,11 @@ type SubagentWorktreeInfo = {
 
 type SubagentRunRecord = {
   runId: string
-  /** Identifies the current assignment within a resumable run. Absent on older records. */
+  /** Identifies the current assignment within a resumable run when coordination is enabled. */
   assignmentId?: string
   sessionId: string
   parentRunId?: string
   parentToolCallId?: string
-  workerId: string
   role: SubagentRoleId
   title?: string
   taskNodeId?: string
@@ -217,7 +216,6 @@ type SubagentEventRecord = {
   id: string
   runId: string
   sessionId: string
-  workerId: string
   role: SubagentRoleId
   kind: SubagentEventKind
   state?: SubagentRunState
@@ -241,7 +239,6 @@ type SubagentStreamEvent =
   | {
       type: 'output_delta'
       runId: string
-      workerId: string
       stream?: SubagentStreamDeltaKind
       toolCallId?: string
       delta: string
@@ -268,24 +265,7 @@ type SpawnAgentSpec = {
   timeoutMs?: number
 }
 
-type SpawnAgentInput = {
-  key?: string
-  shareFrom?: string[]
-  role?: SubagentRoleId
-  title?: string
-  taskNodeId?: string
-  task?: string
-  premises?: SubagentPremise[]
-  contextMode?: SubagentContextMode
-  isolationMode?: SubagentIsolationMode
-  sandboxMode?: SandboxMode
-  approvalMode?: ApprovalMode
-  mergePolicy?: SubagentMergeMode
-  outputFormat?: SubagentOutputFormat
-  ownedPaths?: string[]
-  verifyCommand?: string
-  maxSteps?: number
-  timeoutMs?: number
+interface SpawnAgentInput extends Partial<SpawnAgentSpec> {
   agents?: SpawnAgentSpec[]
   background?: boolean
   /** Allow the parent turn to finish while this background assignment is still active. */
@@ -322,7 +302,6 @@ type SubagentLaunchResult = {
   runId: string
   assignmentId?: string
   key?: string
-  workerId: string
   role: SubagentRoleId
   taskNodeId?: string
   state: SubagentRunState
@@ -467,6 +446,11 @@ function isActiveSubagentState(state: SubagentRunState): boolean {
   return ACTIVE_SUBAGENT_RUN_STATES.some((active) => active === state)
 }
 
+/** A settled assignment has stopped executing. Its worker may still resume or await review. */
+function isSettledSubagentState(state: SubagentRunState): boolean {
+  return SETTLED_SUBAGENT_RUN_STATES.some((settled) => settled === state)
+}
+
 type SubagentSharingIssue = {
   index: number
   field: 'key' | 'shareFrom'
@@ -601,6 +585,7 @@ export {
   hasMutatingSubagentTool,
   intersectAllowedTools,
   isActiveSubagentState,
+  isSettledSubagentState,
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   MAX_SUBAGENT_STEPS,

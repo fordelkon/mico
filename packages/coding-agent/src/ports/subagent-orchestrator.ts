@@ -27,8 +27,6 @@ interface AgentCallContext {
 }
 
 interface SpawnAgentRequest extends SpawnAgentInput {
-  /** Alias for `background` to support host/SDK ergonomic naming. */
-  readonly runInBackground?: boolean
   /** Optional foreground-to-background auto-promotion timeout in ms. */
   readonly foregroundPromoteAfterMs?: number
   /** Optional output token soft/hard cap overriding the coordinator default. */
@@ -44,7 +42,6 @@ interface SubagentSpawnEntryResult {
   readonly runId: string
   readonly assignmentId?: string
   readonly key?: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly taskNodeId?: string
   readonly state: SubagentRunState
@@ -81,7 +78,6 @@ interface SubagentSendResult {
   readonly runId: string
   readonly assignmentId?: string
   readonly messageId?: string
-  readonly workerId: string
   readonly role: SubagentRoleId
   readonly delivery: 'steered' | 'resumed'
   readonly state: SubagentRunState
@@ -102,10 +98,9 @@ interface SubagentWaitResult {
     readonly message: string
     readonly messageId?: string
     readonly assignmentId?: string
-    readonly kind?: SubagentMessageKind
+    readonly kind: SubagentMessageKind
     readonly replyTo?: string
     readonly references?: string[]
-    readonly waitForReply?: boolean
   }[]
   readonly completed: readonly SubagentRunRecord[]
   readonly pending: readonly SubagentRunRecord[]
@@ -114,7 +109,6 @@ interface SubagentWaitResult {
 
 interface SubagentStopResult {
   readonly runId: string
-  readonly workerId: string
   readonly mode: 'wrap_up' | 'abort'
   readonly state: SubagentRunState
   readonly summary?: string
@@ -131,7 +125,6 @@ interface SubagentWorktreeDiffFile {
 
 interface SubagentWorktreeDiffResult {
   readonly runId: string
-  readonly workerId: string
   readonly files: readonly SubagentWorktreeDiffFile[]
   readonly diffStat: SubagentWorktreeDiffStat
   readonly diffText: string
@@ -149,7 +142,6 @@ interface MergeWorktreeRequest {
 
 interface MergeWorktreeResult {
   readonly runId: string
-  readonly workerId: string
   readonly committed: boolean
   readonly rolledBack: boolean
   readonly stage: string
@@ -161,7 +153,6 @@ interface MergeWorktreeResult {
 
 interface DiscardWorktreeResult {
   readonly runId: string
-  readonly workerId: string
   readonly discarded: boolean
   readonly run: SubagentRunRecord
 }

@@ -735,7 +735,6 @@ describe('WorkspaceDock', () => {
     const run = {
       runId: 'run-dock-1',
       sessionId: 'session-1',
-      workerId: 'worker-dock-1',
       role: 'explorer',
       title: 'Inspect IPC layer',
       task: 'Review IPC schemas',
@@ -770,7 +769,6 @@ describe('WorkspaceDock', () => {
     const queued = {
       ...run,
       runId: 'run-dock-2',
-      workerId: 'worker-dock-2',
       title: 'Review schemas',
       state: 'queued' as const
     }
@@ -826,7 +824,6 @@ describe('WorkspaceDock', () => {
     const run = {
       runId: 'run-plan-jump',
       sessionId: 'session-1',
-      workerId: 'worker-plan-jump',
       role: 'coder',
       title: 'Wire TaskGraph node',
       task: 'Wire TaskGraph node',

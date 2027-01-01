@@ -1,4 +1,4 @@
-export { AgentCoordination, ensureCurrent } from './agent-coordination'
+export { AgentCoordination, ensureCurrent } from './communication/worker-communication'
 export {
   type SpilledTextResult,
   type SpillToCasOptions,
@@ -8,14 +8,14 @@ export {
   spillOversizedTextToCas,
   truncateUtf16Safe,
   type WrapUpTriggerReason
-} from './budget-guard'
+} from './policies/budget-guard'
 export {
   CHILD_EXTRA_TOOL_HISTORY_BYTES,
   CHILD_READ_HISTORY_BYTES,
   type ChildDispatcherHandle,
   type ChildDispatchOptions,
   createParallelChildDispatcher
-} from './child-dispatch'
+} from './execution/child-dispatch'
 export {
   MAX_CONSECUTIVE_SUBAGENT_COMPACTION_FAILURES,
   maybeCompactSubagentHistory,
@@ -23,7 +23,7 @@ export {
   SUBAGENT_MAX_SUMMARY_CHARS,
   type SubagentCompactionInput,
   type SubagentCompactionResult
-} from './compaction'
+} from './policies/compaction'
 export { buildSettledForkPrefix, SubagentCoordinator } from './coordinator'
 export {
   computeForkPrefixDigest,
@@ -33,8 +33,8 @@ export {
   type ForkStaggerEntryInput,
   type ForkStaggerPlanOptions,
   type ForkStaggerSlot
-} from './fork-stagger'
-export { InMemorySubagentRunStore } from './memory-store'
+} from './planning/fork-stagger'
+export { InMemorySubagentRunStore } from './state/in-memory-run-store'
 export {
   buildPremiseVerdictInstructions,
   extractRequiredMemoryPremises,
@@ -44,13 +44,13 @@ export {
   type RequiredMemoryPremise,
   stripOptionalJsonFence,
   validateSubagentPremises
-} from './premise-guard'
+} from './policies/premise-guard'
 export {
   createZodOutputValidator,
   runUnifiedSubagent,
   type SubagentRunnerInput,
   tryParseJsonValue
-} from './runner'
+} from './execution/runner'
 export {
   extractToolTarget,
   MAX_TOOL_INPUT_FIELD_CHARS,
@@ -59,7 +59,7 @@ export {
   sanitizeToolInputPreview,
   summarizeToolResult,
   type ToolResultSummary
-} from './tool-activity-summary'
+} from './execution/tool-activity-summary'
 export {
   createSendAgentTool,
   createSpawnAgentTool,
@@ -121,6 +121,6 @@ export {
   type WaitForActivityOptions,
   WorkerMailbox,
   type WorkerMessage
-} from './worker-mailbox'
-export { discardRetainedWorktree, mergeRetainedWorktree } from './worktree-review'
-export { type RunWritableSubagentInput, runWritableSubagent } from './writable-runner'
+} from './communication/worker-mailbox'
+export { discardRetainedWorktree, mergeRetainedWorktree } from './state/worktree-review'
+export { type RunWritableSubagentInput, runWritableSubagent } from './execution/worktree-runner'

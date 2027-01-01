@@ -100,6 +100,8 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 
 可写子代理可以直接编辑共享工作区。隔离执行需要工作树池与受支持的沙箱。桌面端在[回合策略](../../src/main/ai/session/agent-policy.ts)中分别设置 `sandboxMode` 和 `approvalMode`。无头会话的 `policy.approval` 配置决定宿主如何回应审批请求。
 
+追踪一次委派时，先看[启动规划](src/agents/orchestration/planning/)如何选择上下文和工作区，再沿[执行流程](src/agents/orchestration/execution/)查看子代理的运行循环。[策略](src/agents/orchestration/policies/)管理预算、上下文压缩和证据要求。[通信](src/agents/orchestration/communication/)负责投递实时消息。[状态管理](src/agents/orchestration/state/)跟踪运行记录、任务图更新和工作树决策。[隔离](src/agents/isolation/)负责文件租约、工作树和补丁事务。
+
 ## 会话生命周期
 
 每条用户输入开启一个回合。重试保留回合 ID，并为新的执行分配独立 ID。每一步记录一次模型响应和按原始顺序排列的工具调用。通过 `session.history.messages()` 读取重放消息，或用 `storage: { messages }` 将可信历史复制到新会话。`session.history.tree` 提供只读导航，`session.workspace` 管理文件检查点。

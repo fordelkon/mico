@@ -20,6 +20,7 @@ import {
   DEFAULT_SUBAGENT_PROFILES,
   EXCLUDABLE_TOOL_NAMES,
   isActiveSubagentState,
+  isSettledSubagentState,
   MAX_MEMORY_CONTENT_BYTES,
   type McpCallInput,
   type McpCallResult,
@@ -94,6 +95,7 @@ import {
   ContextMeasurementSchema,
   ContextProjectionSnapshotSchema,
   ForegroundSendAgentDeclarationSchema,
+  getSpawnAgentSpecDeclarationSchema,
   ManagedSendAgentInputSchema,
   ManagedSpawnAgentDeclarationSchema,
   McpCallInputSchema,
@@ -188,7 +190,6 @@ describe('Shared protocol contracts', () => {
     const subagentEvent = SubagentStreamEventSchema.parse({
       type: 'output_delta',
       runId: 'run-1',
-      workerId: 'wrk-1',
       delta: 'Inspecting files...',
       timestamp: 100
     })
@@ -197,7 +198,6 @@ describe('Shared protocol contracts', () => {
     const toolDeltaEvent = SubagentStreamEventSchema.parse({
       type: 'output_delta',
       runId: 'run-1',
-      workerId: 'wrk-1',
       stream: 'preview',
       toolCallId: 'tc-42',
       delta: 'line 1\n',
@@ -206,7 +206,6 @@ describe('Shared protocol contracts', () => {
     expect(toolDeltaEvent).toEqual({
       type: 'output_delta',
       runId: 'run-1',
-      workerId: 'wrk-1',
       stream: 'preview',
       toolCallId: 'tc-42',
       delta: 'line 1\n',
@@ -227,7 +226,6 @@ describe('Shared protocol contracts', () => {
       SubagentStreamEventSchema.safeParse({
         type: 'output_delta',
         runId: 'run-1',
-        workerId: 'wrk-1',
         stream: 'invalid',
         delta: 'x',
         timestamp: 101
@@ -237,7 +235,6 @@ describe('Shared protocol contracts', () => {
       SubagentStreamEventSchema.safeParse({
         type: 'output_delta',
         runId: 'run-1',
-        workerId: 'wrk-1',
         toolCallId: '   ',
         delta: 'x',
         timestamp: 101
@@ -345,7 +342,6 @@ describe('Shared protocol contracts', () => {
       },
       sourceSubagent: {
         subagentRunId: 'run-1',
-        workerId: 'wrk-1',
         role: 'coder'
       },
       classifierVerdict: {
@@ -440,7 +436,6 @@ describe('Shared protocol contracts', () => {
           id: 'evt-1',
           runId: 'run-1',
           sessionId: 'sess-1',
-          workerId: 'wrk-1',
           role: 'coder',
           kind: 'spawned',
           state: 'running',
@@ -578,8 +573,12 @@ describe('Shared protocol contracts', () => {
   })
 
   it('user lists workers when a decision is deferred, then only live waits count as active', () => {
-    expect(isActiveSubagentState(SubagentRunStateSchema.parse('needs_decision'))).toBe(false)
-    expect(isActiveSubagentState(SubagentRunStateSchema.parse('waiting_parent'))).toBe(true)
+    const deferred = SubagentRunStateSchema.parse('needs_decision')
+    const waiting = SubagentRunStateSchema.parse('waiting_parent')
+    expect(isActiveSubagentState(deferred)).toBe(false)
+    expect(isSettledSubagentState(deferred)).toBe(true)
+    expect(isActiveSubagentState(waiting)).toBe(true)
+    expect(isSettledSubagentState(waiting)).toBe(false)
   })
 
   it('user inspects an uncapped worker when it reports progress, then only its snapshot accepts zero limits', () => {
@@ -604,6 +603,15 @@ describe('Shared protocol contracts', () => {
       expect(SpawnAgentInputSchema.safeParse(assignment).success).toBe(false)
       expect(SpawnAgentInputSchema.safeParse({ agents: [assignment] }).success).toBe(false)
     }
+  })
+
+  it('user picks a context when delegating, then both interfaces offer isolated and fork', () => {
+    const contextMode = { enum: ['isolated', 'fork'] }
+    expect(z.toJSONSchema(ManagedSpawnAgentDeclarationSchema, { io: 'input' })).toMatchObject({
+      properties: { agents: { items: { properties: { contextMode } } } }
+    })
+    const codeMode = getSpawnAgentSpecDeclarationSchema()
+    expect(z.toJSONSchema(codeMode, { io: 'input' })).toMatchObject({ properties: { contextMode } })
   })
 
   it('user builds capability-pruned SpawnAgent declaration schemas when configuring subagents, then unused fields and $ref/$defs are stripped', () => {
@@ -946,7 +954,6 @@ describe('orthogonal permission lattice and zero-Zod defaults', () => {
     expect(
       SubagentLaunchResultSchema.parse({
         runId: 'run-1',
-        workerId: 'wrk-1',
         role: 'coder',
         taskNodeId: 'code-1',
         state: 'queued',

@@ -27,7 +27,6 @@ describe('SessionRuntime', () => {
       sink.emit({
         type: 'output_delta',
         runId: 'run',
-        workerId: 'worker',
         delta: 'x',
         timestamp: 1
       })

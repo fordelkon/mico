@@ -1,6 +1,6 @@
 import type { SubagentRunRecord } from '@mico/protocol'
 import { expect, it } from 'vitest'
-import { InMemorySubagentRunStore } from './memory-store'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
 import { emptySubagentUsage } from './types'
 
 function startWorker() {
@@ -8,7 +8,6 @@ function startWorker() {
   const run: SubagentRunRecord = {
     runId: 'worker',
     assignmentId: 'first',
-    workerId: 'explorer',
     role: 'explorer',
     sessionId: 'session',
     task: 'Inspect',
@@ -50,7 +49,7 @@ it('user sends more guidance when a snapshot is in flight, then later messages r
 
 it('user resumes a paused worker when a decision arrives, then only its new assignment can be interrupted', () => {
   const { store, run } = startWorker()
-  const { runId, workerId, role, usage, budget, sessionId } = run
+  const { runId, role, usage, budget, sessionId } = run
   store.enqueueSteering({ runId, id: 'earlier', message: 'Previous guidance', createdAt: 2 })
   store.settleRun(runId, {
     state: 'needs_decision',
@@ -58,8 +57,8 @@ it('user resumes a paused worker when a decision arrives, then only its new assi
     budget,
     history: {
       runId,
-      workerId,
       role,
+      outputFormat: 'markdown',
       effectiveContextMode: 'isolated',
       forkPrefix: [],
       messages: [],

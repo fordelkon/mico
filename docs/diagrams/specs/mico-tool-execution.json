@@ -303,7 +303,7 @@
           "end_line": 45
         },
         {
-          "path": "packages/coding-agent/src/agents/orchestration/child-dispatch.ts",
+          "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
           "line": 412,
           "end_line": 426
         }

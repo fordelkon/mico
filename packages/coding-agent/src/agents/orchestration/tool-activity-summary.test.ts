@@ -7,7 +7,7 @@ import {
   MAX_TOOL_TARGET_CHARS,
   sanitizeToolInputPreview,
   summarizeToolResult
-} from './tool-activity-summary'
+} from './execution/tool-activity-summary'
 
 describe('tool-activity-summary', () => {
   describe('extractToolTarget', () => {

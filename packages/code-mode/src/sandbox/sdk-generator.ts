@@ -70,18 +70,14 @@ function agentInput(schema: z.ZodType): string {
   return rendered
 }
 
-// The protocol owns task fields. The bridge adds the legacy background alias and
-// represents the single-task/batch refinement that JSON Schema cannot express here.
+// The bridge represents the single-task/batch refinement that JSON Schema cannot express here.
 function spawnDeclaration(options: AgentSdkOptions): AgentDeclaration {
   const taskSchema = getSpawnAgentSpecDeclarationSchema(options)
   const permissions = '"sandboxMode" | "approvalMode"'
   const shared = options.managedDelegation
     ? permissions
     : permissions + ' | "maxSteps" | "timeoutMs"'
-  const alias = options.managedDelegation ? '' : 'runInBackground?: boolean; '
-  const modes = options.foregroundOnly
-    ? ''
-    : ` & { background?: boolean; ${alias}detached?: boolean }`
+  const modes = options.foregroundOnly ? '' : ' & { background?: boolean; detached?: boolean }'
   const key = options.coordination !== false && !options.foregroundOnly ? 'key?: string; ' : ''
   return {
     types: [
@@ -89,7 +85,7 @@ function spawnDeclaration(options: AgentSdkOptions): AgentDeclaration {
       `  type SpawnBatch = Pick<SpawnTask, ${shared}> & { agents: SpawnTask[]; task?: never };`,
       `  type SpawnInput = ((SpawnTask & { agents?: never }) | SpawnBatch)${modes};`
     ],
-    signature: `spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; ${assignmentField(options)}${key}workerId: string; role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>`
+    signature: `spawn(input: SpawnInput): Promise<{ runs: Array<{ runId: string; ${assignmentField(options)}${key}role: string; state: string; status: string; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string }>; launchErrors?: Array<{ index: number; role: string; title?: string; error: string }> }>`
   }
 }
 
@@ -110,30 +106,30 @@ function agentDeclaration(op: CodeModeAgentOp, options: AgentSdkOptions): AgentD
       const id =
         options.coordination !== false && !options.foregroundOnly ? 'messageId?: string; ' : ''
       return {
-        signature: `send(input: ${agentInput(getSendAgentDeclarationSchema(options))}): Promise<{ runId: string; ${assignment}${id}workerId: string; role: string; state: string; delivery: string; summary?: string; error?: string }>`
+        signature: `send(input: ${agentInput(getSendAgentDeclarationSchema(options))}): Promise<{ runId: string; ${assignment}${id}role: string; state: string; delivery: string; summary?: string; error?: string }>`
       }
     },
     get wait() {
       const input = options.managedDelegation ? ManagedWaitAgentsInputSchema : WaitAgentsInputSchema
       const fields =
         options.coordination === false
-          ? ''
-          : `kind?: ${SUBAGENT_MESSAGE_KINDS.map((kind) => JSON.stringify(kind)).join(' | ')}; replyTo?: string; references?: string[]; `
+          ? 'kind: "note" | "blocked"'
+          : `kind: ${SUBAGENT_MESSAGE_KINDS.map((kind) => JSON.stringify(kind)).join(' | ')}; replyTo?: string; references?: string[]`
       return {
         types: [
-          `  type WaitResult = { runId: string; ${assignment}workerId: string; role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };`,
-          `  type WorkerMessage = { runId: string; ${assignment}message: string; messageId?: string; ${fields}waitForReply?: boolean };`
+          `  type WaitResult = { runId: string; ${assignment}role: string; state: string; stepsUsed: number; summary?: string; artifactHandle?: string; structuredOutput?: JsonValue; error?: string };`,
+          `  type WorkerMessage = { runId: string; ${assignment}message: string; messageId?: string; ${fields} };`
         ],
         signature: `wait(input: ${agentInput(input)}): Promise<{ completed: WaitResult[]; pending: WaitResult[]; messages?: WorkerMessage[]; interrupted?: boolean; timedOut: boolean }>`
       }
     },
     get stop() {
       return {
-        signature: `stop(input: ${agentInput(StopAgentInputSchema)} & { mode?: "wrap_up" | "abort" }): Promise<{ runId: string; workerId: string; state: string; summary?: string }>`
+        signature: `stop(input: ${agentInput(StopAgentInputSchema)} & { mode?: "wrap_up" | "abort" }): Promise<{ runId: string; state: string; summary?: string }>`
       }
     },
     list: {
-      signature: `list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; ${assignment}workerId: string; role: string; state: string }>>`
+      signature: `list(filter?: { state?: string; role?: string }): Promise<Array<{ runId: string; ${assignment}role: string; state: string }>>`
     }
   } satisfies Record<CodeModeAgentOp, AgentDeclaration>
   const computed = declarations[op]
@@ -314,11 +310,10 @@ function buildAgentDescriptor(
           properties: {
             runId: { type: 'string' },
             ...(options.coordination !== false && { assignmentId: { type: 'string' } }),
-            workerId: { type: 'string' },
             role: { type: 'string' },
             state: { type: 'string' }
           },
-          required: ['runId', 'workerId', 'role', 'state']
+          required: ['runId', 'role', 'state']
         }
       }
     }
@@ -734,7 +729,7 @@ function renderCompactAgentSignature(op: CodeModeAgentOp, options: AgentSdkOptio
       options.coordination !== false && !options.foregroundOnly
         ? 'Array<{ role?: string; task: string; key?: string; shareFrom?: string[] }>'
         : 'SpawnTask[]'
-    return `agents.spawn(input: { role?: string; task?: string; agents?: ${tasks}${modes} }): Promise<{ runs: Array<{ runId: string; ${assignmentField(options)}workerId: string; role: string; state: string; summary?: string }>; launchErrors?: Array<{ index: number; error: string }> }>`
+    return `agents.spawn(input: { role?: string; task?: string; agents?: ${tasks}${modes} }): Promise<{ runs: Array<{ runId: string; ${assignmentField(options)}role: string; state: string; summary?: string }>; launchErrors?: Array<{ index: number; error: string }> }>`
   }
   return `agents.${agentDeclaration(op, options).signature}`
 }

@@ -87,15 +87,10 @@ function resolveAgentAlias(
     throw new Error(`agents.${request.op} is unavailable in this RunCode session.`)
   }
   if (request.op === 'list') return request
-  const args = { ...request.args }
-  if (request.op === 'spawn' && args.runInBackground !== undefined) {
-    if (args.runInBackground === true) args.background = true
-    delete args.runInBackground
-  }
   return {
     kind: 'tool',
     toolName: AGENT_TOOLS[request.op],
-    args,
+    args: request.args,
     namespace: 'agents',
     method: request.op
   }

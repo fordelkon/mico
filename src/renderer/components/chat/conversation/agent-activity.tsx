@@ -54,7 +54,7 @@ function isSubagentToolNonFoldable(part: ToolActivityPart, isLive: boolean): boo
     )
   }
 
-  // SpawnAgent / DelegateTask stay directly reachable when live, when any worker
+  // SpawnAgent stays directly reachable when live, when any worker
   // needs attention or failed, or when a user-facing saved report is attached.
   if (isLive) return true
   if (decoded.entries.length === 0) return true

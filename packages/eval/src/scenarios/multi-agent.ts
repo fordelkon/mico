@@ -38,7 +38,7 @@ const multiAgentParallelBatchAndLargeStreamScenario: EvalScenario = {
     requiredReportCodes: ['AUTH-401', 'BILL-209', 'TEL-812'],
     requireMixedContext: true
   },
-  title: 'Parallel Typed SpawnAgent Batch (Fork + Fresh) & >600 KiB Stream Spill',
+  title: 'Parallel Typed SpawnAgent Batch (Fork + Isolated) & >600 KiB Stream Spill',
   category: 'concurrency',
   verifyCommand: 'node --test test/visible.test.mjs',
   subagents: {
@@ -51,7 +51,7 @@ const multiAgentParallelBatchAndLargeStreamScenario: EvalScenario = {
     mustCall: ['SpawnAgent']
   },
   prompt:
-    'Launch a parallel batch of 3 typed subagents via SpawnAgent mixing contextMode "fork" and "fresh" across explorer, verifier, and planner roles to inspect src/modules/{auth,billing,telemetry}.mjs.\n' +
+    'Launch a parallel batch of 3 typed subagents via SpawnAgent mixing contextMode "fork" and "isolated" across explorer, verifier, and planner roles to inspect src/modules/{auth,billing,telemetry}.mjs.\n' +
     'Assign one module per worker. Each worker must inspect its module with a workspace tool and begin its report with the exact code and severity for that module only. Collect the three reports before editing.\n' +
     'If a worker produces a large (>600 KiB) report that spills to CAS, inspect its summary/artifactHandle cleanly without aborting.\n' +
     'Then update src/audit-report.mjs so `buildAuditSummary()` returns the exact module codes and risk totals expected by the test suite. Run `node --test test/visible.test.mjs` to verify.',

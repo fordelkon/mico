@@ -141,7 +141,7 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
       'export const value = 2 // dirty\n'
     )
 
-    // Duplicate active workerId is rejected.
+    // Duplicate active runId is rejected.
     await expect(pool.acquire('worker-git-1')).rejects.toThrow(/already holds an active worktree/)
 
     // Cleanup removes worktree directory and unregisters from pool.
@@ -199,6 +199,26 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
     const finalReport = await recoveredPool.pruneStaleWorktrees(4_000)
     expect(finalReport.prunedCount).toBe(1)
     expect(await pathExists(freshLease.worktreeRoot)).toBe(false)
+  })
+
+  it('user prunes orphans when metadata is unknown, then recorded worktrees survive', async () => {
+    const mainCwd = await createTemporaryWorkspace('mico-wt-prune-main-')
+    const poolRootDir = await createTemporaryWorkspace('mico-wt-prune-pool-')
+    const pool = new WorktreePool({ mainCwd, poolRootDir, now: () => Date.now() + 60_000 })
+    for (const name of ['active', 'standby', 'orphan']) {
+      await mkdir(join(poolRootDir, name))
+    }
+    await writeFile(join(poolRootDir, 'active.meta.json'), '{"version":42}')
+    await writeFile(join(poolRootDir, 'standby.standby.json'), '{"version":42}')
+
+    const report = await pool.pruneStaleWorktrees(1000)
+    expect(report.prunedPaths).toEqual([join(poolRootDir, 'orphan')])
+    expect((await readdir(poolRootDir)).sort()).toEqual([
+      'active',
+      'active.meta.json',
+      'standby',
+      'standby.standby.json'
+    ])
   })
 
   it('user runs Bash commands when bulkhead guard is active, then cross-worktree hazards block with safe alternatives and scoped commands pass', async () => {
@@ -631,7 +651,7 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
 
       // 2. Cleanup all 8 leases: old worktreeRoot paths disappear immediately; standby caps at 4.
       for (const lease of wave1) {
-        expect(await pool.cleanup(lease.workerId)).toBe(true)
+        expect(await pool.cleanup(lease.runId)).toBe(true)
         expect(await pathExists(lease.worktreeRoot)).toBe(false)
       }
       expect(pool.standbyCount).toBe(4)
@@ -666,7 +686,7 @@ describe('WorktreePool isolated writable sandboxes and bulkhead guard', () => {
 
       // 5. cleanupAll() drains both active leases and warm standby checkouts leaving poolRootDir empty.
       for (const lease of wave2) {
-        await pool.cleanup(lease.workerId)
+        await pool.cleanup(lease.runId)
       }
       expect(pool.standbyCount).toBe(4)
       await pool.cleanupAll()

@@ -139,7 +139,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在基于[工作线程宿主](../../packages/code-mode/src/sandbox/worker-host.ts)和[缓存 SDK 目录](../../packages/code-mode/src/sandbox/sdk-catalog-cache.ts)的[预热 QuickJS-WASM 工作线程池](../../packages/code-mode/src/sandbox/worker-pool.ts)中执行 JavaScript 或可擦除类型的 TypeScript。每次运行分配全新隔离的 QuickJS 运行时与上下文，同时在正常结束和审批暂停重放间复用已编译的 WASM 模块。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
 
-父代理和子代理共用运行时的 [createCodeModeBinding](../../packages/coding-agent/src/tools/code-mode/binding.ts)，分别使用自己的工具注册表检查嵌套调用、处理审批并筛选 MCP 工具。如果无法为子代理绑定预检和执行能力，[子代理派发器](../../packages/coding-agent/src/agents/orchestration/child-dispatch.ts)会移除 `RunCode`，防止沿用父代理的权限。
+父代理和子代理共用运行时的 [createCodeModeBinding](../../packages/coding-agent/src/tools/code-mode/binding.ts)，分别使用自己的工具注册表检查嵌套调用、处理审批并筛选 MCP 工具。如果无法为子代理绑定预检和执行能力，[子代理派发器](../../packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts)会移除 `RunCode`，防止沿用父代理的权限。
 
 - `off` 不挂载执行器。默认的 `hybrid` 同时提供执行器及符合条件的工具。使用 `code-only` 且执行器已注册时，外层只可出现 `RunCode`、`ReadToolResult` 和 `FoldContext`。
 - 在混合模式下，单次调用只返回少量结果时优先直接使用工具。过滤大结果、汇总多份数据或串联相互依赖的调用时使用程序。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查权限，禁止递归调用 `RunCode`。[编辑计划](../../packages/coding-agent/src/tools/filesystem/edit-plan/edit-plan-tools.ts)将规划与提交改动分开。
@@ -149,11 +149,13 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ### 子代理编排
 
-协调器只允许所属会话控制子代理、读取结果和检查工作树。每项任务分别取父代理、角色、批次和单项任务中最严格的访问与审批设置。恢复运行时还会应用之前保存的限制，并持久化收紧后的模式。用户可允许当前子代理在本次运行中复用匹配的审批，包括 RunCode 内部调用。该授权不会授予父代理、同级代理或后续恢复的运行。工作工具与嵌套委派共用调度器，钩子改写后的命令仍可要求批次串行执行。
+协调器只允许所属会话控制子代理、读取结果和检查工作树。子代理的历史、事件、文件租约与工作树统一用 `runId` 标识，续派时沿用同一个值。启用协作时，每次分派都有独立的 `assignmentId`，避免迟到的答复误投给下一项任务。
+
+每项任务分别取父代理、角色、批次和单项任务中最严格的访问与审批设置。恢复运行时还会应用之前保存的限制，并持久化收紧后的模式。[审批请求](../../packages/protocol/src/types/permissions.ts)通过 `subagentRunId` 标识来源运行，并附带角色。用户可允许当前子代理在本次分派中复用匹配的审批，包括 `RunCode` 内部调用。该授权不会授予父代理、同级代理或续派的任务。子代理工具与嵌套委派共用调度器，钩子改写后的命令仍可要求批次串行执行。
 
 [编排工具](../../packages/coding-agent/src/agents/orchestration/tools.ts)需要工作区、已启用的协调器或供应商，并满足深度和工具筛选要求。桌面研究设置与[角色配置](../../packages/protocol/src/types/subagent.ts)决定可用角色。子注册表只能在父级工具和权限范围内缩小能力。桌面默认最多八个活跃子代理，最大深度为二。内置角色不能继续委派。
 
-任务结束即释放并发名额。可选的[轮次预算](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)统一统计批量、嵌套与 Code Mode 的启动和续跑。向运行中的子代理发送引导不占启动次数。上报 token 或连续失败次数达到配置上限后停止新派发。[运行器](../../packages/coding-agent/src/agents/orchestration/runner.ts)在下一次模型请求前保存每组完整工具调用与返回。
+任务结束即释放并发名额。可选的[轮次预算](../../packages/coding-agent/src/agents/orchestration/policies/budget-guard.ts)统一统计批量、嵌套与 Code Mode 的启动和续跑。向运行中的子代理发送引导不占启动次数。上报 token 或连续失败次数达到配置上限后停止新派发。[运行器](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)在下一次模型请求前保存每组完整工具调用与返回。
 
 在 **Settings → Agents** 中，未保存偏好的新聊天默认开启 **Automatic delegation**。已保存的关闭设置继续生效。交互式子代理通常在返回报告时结束，父代理负责核对整合后的结果。较长的任务可能消耗更多 token。托管任务恢复时，按宿主当前策略重新计算步数、工具调用次数和活动时间上限，调高限额也会生效。已保存的访问和审批限制仍然有效。累计步数包括之前的尝试和最后一步无工具报告。
 
@@ -165,7 +167,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 #### 启动和等待一批任务
 
-`SpawnAgent` 并行运行 `agents` 中的任务，通常一次返回整批结果。各项分别指定角色、任务和可选的 `ownedPaths`。[输入模式](../../packages/protocol/src/schemas/subagent.ts)也接受单个 `task`。父代理有独立工作可做时可设置 `background: true`。仅当用户明确要求提前返回时才设置 `detached: true`。桌面聊天管理步数和时长限额，忽略旧模型请求中的这两项限制。程序化调用时仍可显式指定限额。
+`SpawnAgent` 并行运行 `agents` 中的任务，通常一次返回整批结果。各项分别指定角色、任务和可选的 `ownedPaths`。[输入模式](../../packages/protocol/src/schemas/subagent.ts)也接受单个 `task`。父代理有独立工作可做时可设置 `background: true`。仅当用户明确要求提前返回时，才在后台请求中加上 `detached: true`。桌面聊天管理步数和时长限额。程序化调用时可显式指定限额。
 
 让每个 coder 负责一项改动，使用项目已有命令做针对性验证。即使父代理在等待，前台并行任务仍可能争用构建目录。遇到冲突时协调构建顺序。性能对比由父代理使用同一套基准程序和输入统一执行。各子代理只清理自己创建的临时文件。
 
@@ -188,7 +190,9 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 #### 共享发现与处理决策
 
-桌面交互聊天启用[协作](../../packages/coding-agent/src/agents/orchestration/agent-coordination.ts)，[无头会话](../../packages/coding-agent/README.zh-CN.md#代码执行与子代理)默认保留原有对话方式。实时共享要求参与者均为直属子代理，角色允许使用 `MessageParent`，父代理具备 `SendAgent` 以及 `SpawnAgent`、`WaitAgents` 中至少一个，且未配置 `onAfterDelegate` 审查钩子。前台分叉保留父代理缓存的工具声明，省略 `MessageParent`。需共享发现时，可用隔离上下文或符合条件的后台批次。
+桌面交互聊天启用[协作](../../packages/coding-agent/src/agents/orchestration/communication/worker-communication.ts)，[无头会话](../../packages/coding-agent/README.zh-CN.md#代码执行与子代理)默认关闭协作。关闭协作时，可使用 `MessageParent` 的子代理能发送 `kind: "note"`，父代理可回复时还能发送 `kind: "blocked"`。使用其他消息类型或实时共享发现需要启用协作。
+
+实时共享要求参与者均为直属子代理，角色允许使用 `MessageParent`，父代理具备 `SendAgent` 以及 `SpawnAgent`、`WaitAgents` 中至少一个，且未配置 `onAfterDelegate` 审查钩子。前台分叉保留父代理缓存的工具声明，省略 `MessageParent`。需共享发现时，可用隔离上下文或符合条件的后台批次。
 
 请求决定需要支持交互的父代理。[回合运行时](../../packages/coding-agent/src/runtime/step/preparer.ts)会检查能否直接使用编排工具，以及执行限制是否阻止自动投递。独立后台任务不能暂停等待回答。嵌套协调器只能控制直属子任务。
 
@@ -198,9 +202,9 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 | `finding` | 向父代理和指定的同级代理共享证据。可在 `references` 中注明来源位置。普通发现留待下一步，答复父代理请求的发现可唤醒父代理。 |
 | `coordinate` | 提醒父代理关注影响计划的变化，同时继续工作。 |
 | `question` | 请求决定，同时继续独立工作。 |
-| `blocked` | 当前工具交互完成后暂停。旧写法 `waitForReply: true` 也可请求暂停。将已有问题升级为阻塞时，保留原问题文本并将问题的 `messageId` 作为 `replyTo`。即使父代理此前已读该问题，也可再次唤醒。 |
+| `blocked` | 当前工具交互完成后暂停。将已有问题升级为阻塞时，保留原问题文本并将问题的 `messageId` 作为 `replyTo`。即使父代理此前已读该问题，也可再次唤醒。 |
 
-[回合邮箱](../../packages/coding-agent/src/agents/orchestration/worker-mailbox.ts)为每个子代理单独保留一个未决问题，另可分别保存最多 4 条静默更新和 4 条可唤醒父代理的更新。每条消息限 1,024 个字符。队列满时，新消息可以替换普通进展。若工具提示队列已满，请将剩余发现写入最终报告。
+[回合邮箱](../../packages/coding-agent/src/agents/orchestration/communication/worker-mailbox.ts)为每个子代理单独保留一个未决问题，另可分别保存最多 4 条静默更新和 4 条可唤醒父代理的更新。每条消息限 1,024 个字符。队列满时，新消息可以替换普通进展。若工具提示队列已满，请将剩余发现写入最终报告。
 
 定向共享发现时，`sharedWith` 列出已将证据加入队列的子代理，`undelivered` 记录未能接收的数量。首次投递要求当前步骤允许调用工具且输入预算充足。预算允许时，后续步骤和最终报告仍可使用最近的八条发现，每条只确认一次。接收方本次分派结束时清除这些上下文并取消订阅，续派不会恢复同级证据。
 
@@ -213,17 +217,23 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 #### 准入与工作区隔离
 
+[启动规划器](../../packages/coding-agent/src/agents/orchestration/planning/launch-planner.ts)接受两种 `contextMode` 取值。`isolated` 不带入父级对话历史，`fork` 请求共享前缀。[工作区规划](../../packages/coding-agent/src/agents/orchestration/planning/workspace-plan.ts)独立决定 `isolationMode`。例如，使用独立对话上下文的 coder 仍可直接编辑共享项目。文件租约约束 `Write` 和 `Edit`。合并工作树前，[补丁检查](../../packages/coding-agent/src/agents/isolation/patch-transaction/security-gate.ts)还会核对实际变更，包括通过 Shell 命令写入的文件。
+
 异步审查结束后，协调器再次检查取消信号、回合配额和共享并发槽位，再统一预留整批任务。ID 冲突时释放本批已取得的槽位。若有工作者建档失败，只退还失败成员的配额。关停时停止准入，先等待建档中的工作者完成注册或退出，再等待已注册的工作者结束。
 
-[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。若 fork 继承了成功的工作区工具结果且具备检查工具，任务说明会要求子代理使用已授权的工具独立核验所分派的目标，并说明受阻的检查。仅需汇总的任务可注明继承结论的来源。提示追加在共享前缀之后，不增加权限。任一限额用到 80%，或只剩一步或一次工具调用时，[预算追踪](../../packages/coding-agent/src/agents/orchestration/budget-guard.ts)会在每个仍可使用工具的步骤刷新剩余额度。提醒不会写入保存的历史。达到活动时间上限或收到明确的收尾请求后，系统会阻止启动新调用，包括队列中的调用和 `RunCode` 内部调用。子代理可在剩余宽限时间内完成已经开始的调用并提交一次无工具报告。
+[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)记录请求和实际采用的上下文模式。复用热前缀需要兼容模型、允许共享且具备可用上下文。若 fork 继承了成功的工作区工具结果且具备检查工具，任务说明会要求子代理使用已授权的工具独立核验所分派的目标，并说明受阻的检查。仅需汇总的任务可注明继承结论的来源。提示追加在共享前缀之后，不增加权限。任一限额用到 80%，或只剩一步或一次工具调用时，[预算追踪](../../packages/coding-agent/src/agents/orchestration/policies/budget-guard.ts)会在每个仍可使用工具的步骤刷新剩余额度。提醒不会写入保存的历史。达到活动时间上限或收到明确的收尾请求后，系统会阻止启动新调用，包括队列中的调用和 `RunCode` 内部调用。子代理可在剩余宽限时间内完成已经开始的调用并提交一次无工具报告。
 
-父代理需要检查每个已结算任务的 `state`，包括 `WaitAgents.completed` 中的条目。`partial_budget` 表示工作尚未完成，`error` 会标明触发的限额或明确的收尾请求。[子代理工具调度器](../../packages/coding-agent/src/agents/orchestration/child-dispatch.ts)分别记录每项任务成功执行的文件编辑，并提醒有 Bash 工具的子代理进行验证。若最后一次编辑后未观察到成功的[可识别验证命令](../../packages/coding-agent/src/extensions/builtin/verification-command.ts)，中断详情会指出这一缺口。命令成功本身无法证明测试覆盖范围。应尊重明确的停止要求。对仍获授权的未完工作，先核对当前文件，再由父代理补验或通过 `SendAgent` 续派给原子代理。
+父代理需要检查每个已结算任务的 `state`，包括 `WaitAgents.completed` 中的条目。`partial_budget` 表示工作尚未完成，`error` 会标明触发的限额或明确的收尾请求。[子代理工具调度器](../../packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts)分别记录每项任务成功执行的文件编辑，并提醒有 Bash 工具的子代理进行验证。若最后一次编辑后未观察到成功的[可识别验证命令](../../packages/coding-agent/src/extensions/builtin/verification-command.ts)，中断详情会指出这一缺口。命令成功本身无法证明测试覆盖范围。应尊重明确的停止要求。对仍获授权的未完工作，先核对当前文件，再由父代理补验或通过 `SendAgent` 续派给原子代理。
 
-只读角色包括 explorer、planner、verifier 和 adversary。可写的 coder 通常直接编辑共享工作区。给并发写入者指定互不重叠的 `ownedPaths`，为各自的范围获取文件租约。启用工作树池后，写入范围冲突的任务可转入隔离工作树，等待手动审查。显式指定 `isolationMode: "worktree"` 需要 `ownedPaths`。[隔离子代理](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts)通过[补丁事务](../../packages/coding-agent/src/agents/isolation/patch-transaction/)自动合并。手动合并时，任务停留在 `waiting_merge` 等待[审查](../../packages/coding-agent/src/agents/orchestration/worktree-review.ts)。
+只读角色包括 explorer、planner、verifier 和 adversary。如果子代理实际可用的工具仍允许写入，指定 `isolationMode: "shared-readonly"` 会阻止启动。可写的 coder 通常直接编辑共享工作区。给并发写入者指定互不重叠的 `ownedPaths`，为各自的范围获取文件租约。启用工作树池后，写入范围冲突的任务可转入隔离工作树，等待手动审查。
 
-隔离子代理以 `needs_decision`、`partial_budget` 或 `timeout` 结算时，通过路径与授权检查的修改会保留在工作树中，等待手动审查。子代理仍显示中断状态。若有待决问题，必须先明确决定并续派，之后仍需手动合并。请在退出应用前审查、续跑或丢弃这些修改。退出时会释放活动工作树，保存的对话记录无法还原工作树。
+显式指定 `isolationMode: "worktree"` 需要 `ownedPaths`。对可写子代理，`mergePolicy: "manual"` 也会启用工作树。任务级合并策略可以覆盖角色的默认设置。[工作树中的子代理](../../packages/coding-agent/src/agents/orchestration/execution/worktree-runner.ts)通过[补丁事务](../../packages/coding-agent/src/agents/isolation/patch-transaction/)自动合并。手动合并时，已完成修改的任务停留在 `waiting_merge` 等待[审查](../../packages/coding-agent/src/agents/orchestration/state/worktree-review.ts)。
 
-当前工作树路径必须与工作者记录一致。处理决策时拒绝对同一工作树发起另一次合并、丢弃或可写续跑。手动合并保留回滚快照直至验证和运行状态写入完成。若写入失败，恢复父工作区并保留补丁。丢弃决定须先落库再删除文件。重启后仅凭保存的运行记录无法授权合并或丢弃。
+在工作树中执行的子代理以 `needs_decision`、`partial_budget` 或 `timeout` 结算时，通过路径与授权检查的修改会保留在工作树中，等待手动审查。[工作树池](../../packages/coding-agent/src/agents/isolation/worktree-pool/pool.ts)将工作树标为 `ready_for_merge`，运行记录仍显示中断状态。若有待决问题，必须先明确决定并续派，之后仍需手动合并。请在退出应用前审查、续跑或丢弃这些修改。退出时会释放活动工作树，保存的对话记录无法还原工作树。
+
+当前工作树路径必须与工作者记录一致。处理决策时拒绝对同一工作树发起另一次合并、丢弃或可写续跑。丢弃决定须先落库再删除文件。重启后仅凭保存的运行记录无法授权合并或丢弃。
+
+两种合并方式都保留回滚快照直至验证和运行状态写入完成。手动合并若无法保存决定，系统会恢复父工作区并保留补丁。自动合并若未通过退出审核、在保存前检测到取消或无法保存运行状态，系统会恢复父工作区并释放工作树。
 
 ## 技能发现、静态检查与信任分级
 

@@ -69,7 +69,6 @@ describe('WorktreeManager', () => {
     try {
       const { worktreePool } = manager.forWorkspace(workspaceDir)
       const lease = await worktreePool.acquire('worker-secret', {
-        keepAliveOnComplete: true,
         ownedPaths: ['app.ts']
       })
 
@@ -102,7 +101,6 @@ describe('WorktreeManager', () => {
 
       fileLeases.acquire('worker-merge', ['app.ts'])
       const mergeLease = await worktreePool.acquire('worker-merge', {
-        keepAliveOnComplete: true,
         ownedPaths: ['app.ts']
       })
       await writeFile(join(mergeLease.worktreePath, 'app.ts'), 'export const value = 42\n', 'utf8')
@@ -118,7 +116,6 @@ describe('WorktreeManager', () => {
 
       fileLeases.acquire('worker-discard', ['draft.ts'])
       const discardLease = await worktreePool.acquire('worker-discard', {
-        keepAliveOnComplete: true,
         ownedPaths: ['draft.ts']
       })
       await writeFile(
@@ -149,10 +146,10 @@ describe('WorktreeManager', () => {
     })
     try {
       const { worktreePool, fileLeases } = manager.forWorkspace(workspaceDir)
-      const oldLease = await worktreePool.acquire('worker-old', { keepAliveOnComplete: true })
+      const oldLease = await worktreePool.acquire('worker-old')
       clock = 12_000
       fileLeases.acquire('worker-fresh', ['app.ts'])
-      const freshLease = await worktreePool.acquire('worker-fresh', { keepAliveOnComplete: true })
+      const freshLease = await worktreePool.acquire('worker-fresh')
 
       await manager.pruneStaleForWorkspace(workspaceDir)
       expect(await pathExists(oldLease.worktreeRoot)).toBe(false)
@@ -160,7 +157,7 @@ describe('WorktreeManager', () => {
 
       await manager.cleanupAll()
       expect(await pathExists(freshLease.worktreeRoot)).toBe(false)
-      expect(fileLeases.listActiveWorkers()).toEqual([])
+      expect(fileLeases.listActiveRunIds()).toEqual([])
     } finally {
       await manager.cleanupAll()
     }

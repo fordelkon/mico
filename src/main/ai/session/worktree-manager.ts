@@ -92,21 +92,20 @@ class WorktreeManager {
 
   async diff(
     cwd: string,
-    workerId: string,
+    runId: string,
     filePath?: string,
     maxDiffBytes?: number
   ): Promise<WorktreeDiffResult> {
     const { worktreePool } = this.forWorkspace(cwd)
     let raw: WorktreeDiffResult
     if (maxDiffBytes !== undefined) {
-      const trimmedWorkerId = workerId.trim()
-      const lease = worktreePool.get(trimmedWorkerId)
+      const lease = worktreePool.get(runId.trim())
       if (!lease) {
-        throw new Error(`No active worktree found for worker "${trimmedWorkerId}".`)
+        throw new Error(`No active worktree found for run "${runId.trim()}".`)
       }
       raw = await inspectWorktreeDiff(lease, { filePath, maxDiffBytes })
     } else {
-      raw = await worktreePool.diff(workerId, filePath)
+      raw = await worktreePool.diff(runId, filePath)
     }
     return {
       ...raw,
@@ -122,8 +121,8 @@ class WorktreeManager {
         try {
           await entry.worktreePool.cleanupAll()
         } finally {
-          for (const workerId of entry.fileLeases.listActiveWorkers()) {
-            entry.fileLeases.release(workerId)
+          for (const runId of entry.fileLeases.listActiveRunIds()) {
+            entry.fileLeases.release(runId)
           }
         }
       })

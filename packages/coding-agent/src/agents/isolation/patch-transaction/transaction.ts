@@ -426,7 +426,7 @@ async function executePatchTransaction(
       }
 
       try {
-        await input.persistMerge?.()
+        await input.persistMerge?.(touchedFiles)
       } catch (error) {
         await rollbackHandle.restore()
         throw error

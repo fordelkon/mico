@@ -2145,7 +2145,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     return {
       runId: 'srun-1',
       sessionId: 'session-1',
-      workerId: 'worker-1',
       role: 'coder',
       task: 'Update auth',
       state: 'waiting_merge',
@@ -2190,12 +2189,11 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     const safe = 'https://api.example.com?api_key=[REDACTED_SECRET]'
     const run = { ...createSubagentRun(), summary: `Checked ${secret}`, error: `Failed ${secret}` }
     const display = { ...run, summary: `Checked ${safe}`, error: `Failed ${safe}` }
-    const { sessionId, runId, workerId, role } = run
+    const { sessionId, runId, role } = run
     const milestone = {
       id: 'evt-1',
       sessionId,
       runId,
-      workerId,
       role,
       kind: 'failed' as const,
       message: run.error,
@@ -2205,7 +2203,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     agents.getSubagentRunDetail.mockResolvedValue({ run, events: [milestone], hasHistory: true })
     agents.resumeSubagent.mockResolvedValue({
       runId,
-      workerId,
       role,
       state: run.state,
       delivery: 'resumed',
@@ -2262,27 +2259,23 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     })
     agents.steerSubagent.mockResolvedValue({
       runId: 'srun-1',
-      workerId: 'worker-1',
       role: 'coder',
       delivery: 'steered',
       state: 'running'
     })
     agents.wrapUpSubagent.mockResolvedValue({
       runId: 'srun-1',
-      workerId: 'worker-1',
       mode: 'wrap_up',
       state: 'completed'
     })
     agents.abortSubagent.mockResolvedValue({
       runId: 'srun-1',
-      workerId: 'worker-1',
       mode: 'abort',
       state: 'aborted',
       worktreeDiscarded: true
     })
     agents.resumeSubagent.mockResolvedValue({
       runId: 'srun-1',
-      workerId: 'worker-1',
       role: 'coder',
       delivery: 'resumed',
       state: 'completed',
@@ -2290,7 +2283,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     })
     agents.inspectSubagentWorktreeDiff.mockResolvedValue({
       runId: 'srun-1',
-      workerId: 'worker-1',
       files: [
         { path: 'src/auth.ts', status: 'modified', insertions: 3, deletions: 1, binary: false }
       ],
@@ -2299,7 +2291,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     })
     agents.mergeSubagentWorktree.mockResolvedValue({
       runId: 'srun-1',
-      workerId: 'worker-1',
       committed: true,
       rolledBack: false,
       stage: 'committed',
@@ -2308,7 +2299,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     })
     agents.discardSubagentWorktree.mockResolvedValue({
       runId: 'srun-1',
-      workerId: 'worker-1',
       discarded: true,
       run: discardedRun
     })
@@ -2401,14 +2391,12 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       agents.emitSubagentEvent('session-1', {
         type: 'output_delta',
         runId: 'srun-1',
-        workerId: 'worker-1',
         delta: 'Part 1 ',
         timestamp: 100
       })
       agents.emitSubagentEvent('session-1', {
         type: 'output_delta',
         runId: 'srun-1',
-        workerId: 'worker-1',
         delta: 'Part 2',
         timestamp: 105
       })
@@ -2421,7 +2409,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
           id: 'evt-1',
           runId: 'srun-1',
           sessionId: 'session-1',
-          workerId: 'worker-1',
           role: 'explorer',
           kind: 'progress',
           message: 'Step done',
@@ -2437,7 +2424,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
           type: 'subagent.delta',
           sessionId: 'session-1',
           subagentRunId: 'srun-1',
-          workerId: 'worker-1',
           stream: 'output',
           step: 0,
           delta: 'Part 1 Part 2',
@@ -2450,7 +2436,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
             id: 'evt-1',
             runId: 'srun-1',
             sessionId: 'session-1',
-            workerId: 'worker-1',
             role: 'explorer',
             kind: 'progress',
             message: 'Step done',
@@ -2463,7 +2448,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       agents.emitSubagentEvent('session-1', {
         type: 'output_delta',
         runId: 'srun-1',
-        workerId: 'worker-1',
         delta: 'Dropped on nav',
         timestamp: 120
       })
@@ -2482,7 +2466,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       agents.emitSubagentEvent('session-1', {
         type: 'output_delta',
         runId: 'srun-1',
-        workerId: 'worker-1',
         delta: 'After destroy',
         timestamp: 200
       })
@@ -2506,7 +2489,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       agents.emitSubagentEvent('session-1', {
         type: 'output_delta',
         runId: 'srun-1',
-        workerId: 'worker-1',
         stream: 'stdout',
         toolCallId: 'tc-bash-1',
         delta: 'curl https://api.example.com?api_key=Ab3dEf9gHi2jKl8m\n',
@@ -2518,7 +2500,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
           id: 'evt-secret-1',
           runId: 'srun-1',
           sessionId: 'session-1',
-          workerId: 'worker-1',
           role: 'coder',
           kind: 'tool_call',
           toolCallId: 'tc-bash-1',
@@ -2547,7 +2528,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
         type: 'subagent.delta',
         sessionId: 'session-1',
         subagentRunId: 'srun-1',
-        workerId: 'worker-1',
         toolCallId: 'tc-bash-1',
         stream: 'stdout',
         delta: expect.stringContaining('[REDACTED_SECRET]')
@@ -2578,7 +2558,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
           event: {
             type: 'output_delta',
             runId: 'srun-dup',
-            workerId: 'worker-dup',
             delta: 'duplicate-via-turn-stream',
             timestamp: 101
           }
@@ -2597,7 +2576,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       agents.emitSubagentEvent('session-1', {
         type: 'output_delta',
         runId: 'srun-split',
-        workerId: 'worker-split',
         stream: 'text',
         delta: 'token=ghp_1234567890abcdef',
         timestamp: 100
@@ -2605,7 +2583,6 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
       agents.emitSubagentEvent('session-1', {
         type: 'output_delta',
         runId: 'srun-split',
-        workerId: 'worker-split',
         stream: 'text',
         delta: '1234567890abcdef1234\n',
         timestamp: 104

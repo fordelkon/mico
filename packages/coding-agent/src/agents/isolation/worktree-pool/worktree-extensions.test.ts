@@ -182,7 +182,6 @@ describe('WorktreePool .worktreeinclude, non-mutating diff, manual merge/discard
     // Worker 1: edit, inspect diff non-mutatingly, then manually merge.
     fileLeases.acquire('worker-m1', ['app.ts', 'added.ts', 'notes.txt'])
     const lease1 = await pool.acquire('worker-m1', {
-      keepAliveOnComplete: true,
       ownedPaths: ['app.ts', 'added.ts', 'notes.txt']
     })
     await writeFile(
@@ -219,7 +218,6 @@ describe('WorktreePool .worktreeinclude, non-mutating diff, manual merge/discard
     const postMergeHash = await computeWorkspaceTreeHash(mainCwd)
     fileLeases.acquire('worker-m2', ['app.ts'])
     const lease2 = await pool.acquire('worker-m2', {
-      keepAliveOnComplete: true,
       ownedPaths: ['app.ts']
     })
     await writeFile(join(lease2.worktreePath, 'app.ts'), 'export const value = 999\n')

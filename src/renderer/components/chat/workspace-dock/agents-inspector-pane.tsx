@@ -490,7 +490,7 @@ const AgentsInspectorPane = React.memo(function AgentsInspectorPane({
   const activeArtifactState =
     artifactState.handle === (run.artifactHandle ?? null) ? artifactState : null
 
-  const headline = run.title?.trim() || run.task.trim() || run.workerId
+  const headline = run.title?.trim() || run.task.trim() || run.runId
   const permissionsText = `${run.isolationMode === 'worktree' ? 'Isolated worktree' : 'Shared workspace'} · ${ACCESS_LABELS[run.sandboxMode]} · ${approvalModeLabel(run.approvalMode)}`
 
   return (

@@ -26,7 +26,6 @@ const SAMPLE_RUN = {
   runId: 'srun-1',
   sessionId: 'session-1',
   parentRunId: 'run-1',
-  workerId: 'worker-coder-1',
   role: 'coder',
   title: 'Implement diff viewer',
   task: 'Build the worktree diff viewer and tests.',
@@ -57,8 +56,8 @@ const SAMPLE_RUN = {
   },
   worktree: {
     state: 'ready_for_merge' as const,
-    worktreePath: '/tmp/wt/worker-coder-1',
-    branchName: 'mico/subagent/worker-coder-1',
+    worktreePath: '/tmp/wt/srun-1',
+    branchName: 'mico/subagent/srun-1',
     baseCommit: 'abc1234',
     headCommit: 'def5678',
     ownedPaths: ['src/view.ts'],
@@ -80,7 +79,6 @@ const SAMPLE_EVENT = {
   id: 'evt-1',
   runId: 'srun-1',
   sessionId: 'session-1',
-  workerId: 'worker-coder-1',
   role: 'coder',
   kind: 'worktree_updated' as const,
   state: 'waiting_merge' as const,
@@ -248,14 +246,12 @@ describe('Agents IPC schemas', () => {
     expect(
       AgentsSteerResponseSchema.parse({
         runId: 'srun-1',
-        workerId: 'worker-coder-1',
         role: 'coder',
         delivery: 'steered',
         state: 'running'
       })
     ).toEqual({
       runId: 'srun-1',
-      workerId: 'worker-coder-1',
       role: 'coder',
       delivery: 'steered',
       state: 'running'
@@ -289,14 +285,12 @@ describe('Agents IPC schemas', () => {
     expect(
       AgentsStopResponseSchema.parse({
         runId: 'srun-1',
-        workerId: 'worker-coder-1',
         mode: 'abort',
         state: 'aborted',
         worktreeDiscarded: true
       })
     ).toEqual({
       runId: 'srun-1',
-      workerId: 'worker-coder-1',
       mode: 'abort',
       state: 'aborted',
       worktreeDiscarded: true
@@ -334,7 +328,6 @@ describe('Agents IPC schemas', () => {
 
     const diffResponse = {
       runId: 'srun-1',
-      workerId: 'worker-coder-1',
       files: [
         {
           path: 'src/view.ts',
@@ -370,7 +363,6 @@ describe('Agents IPC schemas', () => {
 
     const mergeResponse = {
       runId: 'srun-1',
-      workerId: 'worker-coder-1',
       committed: true,
       rolledBack: false,
       stage: 'commit',
@@ -393,7 +385,6 @@ describe('Agents IPC schemas', () => {
 
     const discardResponse = {
       runId: 'srun-1',
-      workerId: 'worker-coder-1',
       discarded: true,
       run: { ...SAMPLE_RUN, state: 'discarded' as const }
     }
@@ -405,7 +396,6 @@ describe('Agents IPC schemas', () => {
       type: 'subagent.delta' as const,
       sessionId: 'session-1',
       subagentRunId: 'srun-1',
-      workerId: 'worker-coder-1',
       stream: 'text' as const,
       step: 2,
       delta: 'Checking test suite...',

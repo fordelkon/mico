@@ -33,7 +33,8 @@ const EXPECTED_MIGRATIONS = [
   '0011_subagent_notices',
   '0012_subagent_parent_wait',
   '0013_subagent_workspace_and_task_nodes',
-  '0014_subagent_assignments'
+  '0014_subagent_assignments',
+  '0015_subagent_run_identity'
 ] as const satisfies readonly SessionMigrationId[]
 
 // The two 0005 migrations also shipped independently.
@@ -181,11 +182,11 @@ describe('Session migrations', () => {
     // subagent_runs now supports shared-workspace + task_node_id and rejects invalid isolation_mode.
     db.prepare(
       `INSERT INTO subagent_runs (
-         id, session_id, branch_id, parent_run_id, worker_id, role, task_node_id, task, state,
+         id, session_id, branch_id, parent_run_id, role, task_node_id, task, state,
          context_mode, isolation_mode, max_steps, max_tool_calls, max_input_tokens,
          timeout_ms, created_tx, updated_tx, created_at, updated_at
        ) VALUES (
-         'sr-ws', 'session-v12', 'main', 'run-v12', 'w-ws', 'coder', 'n2', 'Patch file', 'running',
+         'sr-ws', 'session-v12', 'main', 'run-v12', 'coder', 'n2', 'Patch file', 'running',
          'isolated', 'shared-workspace', 8, 24, 48000, 120000, 2, 2, 20, 20
        )`
     ).run()
@@ -605,7 +606,6 @@ describe('Session migrations', () => {
         'subagent_runs_session_branch',
         'subagent_runs_parent_run',
         'subagent_runs_parent_subagent',
-        'subagent_runs_worker',
         'subagent_runs_active',
         'subagent_events_run_seq',
         'subagent_events_session_created',
@@ -1278,26 +1278,26 @@ describe('Session migrations', () => {
 
     const insertSubagentRun = db.prepare(
       `INSERT INTO subagent_runs (
-         id, session_id, branch_id, parent_run_id, worker_id, role, task,
+         id, session_id, branch_id, parent_run_id, role, task,
          state, context_mode, max_steps, max_tool_calls, max_input_tokens, timeout_ms,
          worktree_state, history_blob_digest, created_tx, updated_tx, created_at, updated_at
-       ) VALUES (?, 'session-v7', 'main', 'run-v7', ?, 'coder', 'Implement feature',
+       ) VALUES (?, 'session-v7', 'main', 'run-v7', 'coder', 'Implement feature',
                  ?, ?, 8, 24, 48000, 120000, ?, ?, 1, 1, 10, 10)`
     )
 
     // CHECK constraints reject invalid state, context_mode, and worktree_state values.
     expect(() =>
-      insertSubagentRun.run('sr-bad-state', 'w-1', 'bogus', 'isolated', 'none', historyV1.digest)
+      insertSubagentRun.run('sr-bad-state', 'bogus', 'isolated', 'none', historyV1.digest)
     ).toThrow(/CHECK/i)
     expect(() =>
-      insertSubagentRun.run('sr-bad-ctx', 'w-1', 'running', 'bogus', 'none', historyV1.digest)
+      insertSubagentRun.run('sr-bad-ctx', 'running', 'fresh', 'none', historyV1.digest)
     ).toThrow(/CHECK/i)
     expect(() =>
-      insertSubagentRun.run('sr-bad-wt', 'w-1', 'running', 'isolated', 'bogus', historyV1.digest)
+      insertSubagentRun.run('sr-bad-wt', 'running', 'isolated', 'bogus', historyV1.digest)
     ).toThrow(/CHECK/i)
 
     // Valid insert + history_blob_digest UPDATE fires subagent_runs_au_history.
-    insertSubagentRun.run('sr-1', 'w-1', 'running', 'isolated', 'active', historyV1.digest)
+    insertSubagentRun.run('sr-1', 'running', 'isolated', 'active', historyV1.digest)
     db.prepare('UPDATE subagent_runs SET history_blob_digest = ? WHERE id = ?').run(
       historyV2.digest,
       'sr-1'

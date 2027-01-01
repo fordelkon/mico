@@ -58,8 +58,9 @@
 | `0012_subagent_parent_wait` | 运行记录与事件支持独立于审批的 `waiting_parent` 状态。重启恢复会结束被中断的等待，已保存的问答仍可查阅。 |
 | `0013_subagent_workspace_and_task_nodes` | 将 `subagent_runs.isolation_mode` 扩展为支持 `shared-workspace`，为 `subagent_runs` 新增 `task_node_id`，并为 `working_task_nodes` 新增 `role`、`assigned_run_id` 和 `isolation_mode` 以支持[任务图](../../src/main/ai/session/task-graph.ts)编排。新增列前会检查 `PRAGMA table_info`，保证此前创建的数据库可幂等升级。 |
 | `0014_subagent_assignments` | 新增 `subagent_runs.assignment_id`，区分同一运行恢复前后的多次分派。历史记录保留 `NULL`。运行与事件支持 `needs_decision`，非活跃运行中待处理的引导消息会过期。 |
+| `0015_subagent_run_identity` | 通过 `subagent_runs.id` 和 `subagent_events.subagent_run_id` 标识同一次运行，移除重复的工作者标识。已保存的历史记录统一转换为第 2 版，明确记录输出格式和 `isolated` 或 `fork` 上下文模式。 |
 
-[子代理循环](../../packages/coding-agent/src/agents/orchestration/runner.ts)仅按本次准备的步骤中包含的引导消息 ID 标记已应用。准备期间新到的消息留给后续步骤处理。消息进入模型请求并不保证模型采纳了指令。结算或重新入队时，未应用的引导消息会过期。
+[子代理循环](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)仅按本次准备的步骤中包含的引导消息 ID 标记已应用。准备期间新到的消息留给后续步骤处理。消息进入模型请求并不保证模型采纳了指令。结算或重新入队时，未应用的引导消息会过期。
 
 [`SqliteSessionStore`](../../src/main/ai/session/sqlite-session-store.ts) 先恢复父运行，再处理子代理。处于 `queued`、`running`、`waiting_approval`、`waiting_parent` 或 `wrapping_up` 的子运行变为 `aborted`。恢复时清空它们的待审批 ID，将待处理的引导消息标为过期，并追加审计记录。已保存的事件仍可查阅。结算为 `needs_decision` 的任务需要显式[恢复](tools-skills-mcp.zh-CN.md#子代理编排)。处于 `waiting_merge` 的任务需单独审查。
 

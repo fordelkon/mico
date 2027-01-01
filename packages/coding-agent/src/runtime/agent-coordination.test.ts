@@ -2,7 +2,7 @@ import type { ChatProvider, ChatProviderStreamInput } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import type { JsonObject } from '@mico/protocol'
 import { expect, it } from 'vitest'
-import { InMemorySubagentRunStore } from '../agents/orchestration/memory-store'
+import { InMemorySubagentRunStore } from '../agents/orchestration/state/in-memory-run-store'
 import { createAgentSession } from '../presets'
 import { createTestHarness } from '../testing'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
@@ -319,7 +319,7 @@ it('user changes scope when an open question blocks, then only the matching answ
     expect(
       test.getToolTraces().find((trace) => trace.toolName === 'WaitAgents')?.details
     ).toMatchObject({
-      messages: [{ runId, kind: 'blocked', messageId: questionId, waitForReply: true }]
+      messages: [{ runId, kind: 'blocked', messageId: questionId }]
     })
     const [steer, ...replies] = test
       .getToolTraces()

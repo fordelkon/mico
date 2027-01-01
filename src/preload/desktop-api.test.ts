@@ -270,7 +270,6 @@ describe('createDesktopApi', () => {
     fake.invoke.mockResolvedValueOnce(ipcOk([])).mockResolvedValueOnce(
       ipcOk({
         runId: 'srun-1',
-        workerId: 'worker-1',
         mode: 'wrap_up',
         state: 'completed'
       })
@@ -297,7 +296,6 @@ describe('createDesktopApi', () => {
       type: 'subagent.delta',
       sessionId: 'session-1',
       subagentRunId: 'srun-1',
-      workerId: 'worker-1',
       stream: 'output',
       step: 1,
       delta: 'Checking files...',

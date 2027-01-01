@@ -286,14 +286,10 @@ function normalizePathForDeniedComparison(absPath: string): string {
   return normalizedParts.join(sep)
 }
 
+/** Includes the base itself. Resolve symlinks first when comparing physical locations. */
 function isContainedWithinPath(basePath: string, candidatePath: string): boolean {
   const rel = relative(basePath, candidatePath)
-  return (
-    rel === '' ||
-    (!rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
-      rel !== '..' &&
-      !isAbsolute(rel))
-  )
+  return rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
 }
 
 function addRelativeDeniedExcludeGlobs(
@@ -594,16 +590,6 @@ function isMissingPathError(error: Error): boolean {
   return 'code' in error && error.code === 'ENOENT'
 }
 
-function isWithinWorkspace(workspace: string, target: string): boolean {
-  const pathFromWorkspace = relative(workspace, target)
-  return (
-    pathFromWorkspace === '' ||
-    (!pathFromWorkspace.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
-      pathFromWorkspace !== '..' &&
-      !isAbsolute(pathFromWorkspace))
-  )
-}
-
 async function resolveTarget(
   cwd: string,
   requestedPath: string,
@@ -620,11 +606,11 @@ async function resolveTarget(
   const lexicalWorkspace = resolve(cwd)
   const workspace = await realpath(lexicalWorkspace)
   const candidate = resolve(lexicalWorkspace, requestedPath)
-  if (!isWithinWorkspace(lexicalWorkspace, candidate))
+  if (!isContainedWithinPath(lexicalWorkspace, candidate))
     throw new Error('Path must be inside the session workspace.')
   const resolvedTarget = await resolveCanonicalPath(candidate, { allowMissing })
 
-  if (!isWithinWorkspace(workspace, resolvedTarget))
+  if (!isContainedWithinPath(workspace, resolvedTarget))
     throw new Error('Path must be inside the session workspace.')
 
   let isDeniedRead = false
@@ -702,6 +688,7 @@ export {
   TIER1_MANIFEST_FILE_NAMES,
   compileWorkspaceReadDenialMatcher,
   getPathProtectionTier,
+  isContainedWithinPath,
   isPathDeniedForRead,
   isProtectedRelativePath,
   isProtectedWorkspaceFileName,

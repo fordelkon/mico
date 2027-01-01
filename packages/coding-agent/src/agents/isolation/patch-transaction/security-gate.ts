@@ -1,5 +1,5 @@
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   type AntiCheatViolation,
   scanAddedAntiCheatViolations
@@ -8,6 +8,7 @@ import { createLocalBashOperations } from '../../../tools/operations/process/bas
 import type { BashOperations, LocalBashSandboxMode } from '../../../tools/operations/types'
 import {
   getPathProtectionTier,
+  isContainedWithinPath,
   isProtectedRelativePath,
   isTier0ProtectedRelativePath,
   normalizePolicySegment,
@@ -120,16 +121,6 @@ async function readUtf8TextIfRegularFile(fullPath: string): Promise<string | nul
   } catch {
     return null
   }
-}
-
-function isContainedInDirectory(baseDir: string, candidate: string): boolean {
-  const rel = relative(baseDir, candidate)
-  return (
-    rel === '' ||
-    (!rel.startsWith(`..${process.platform === 'win32' ? '\\' : '/'}`) &&
-      rel !== '..' &&
-      !isAbsolute(rel))
-  )
 }
 
 async function resolveWorkspaceMergeLockKey(mainCwd: string): Promise<string> {
@@ -301,7 +292,7 @@ async function runExtractAndSecurityGate(
         if (srcStat.isSymbolicLink()) {
           const linkTarget = await readlink(srcPath)
           const resolvedDest = resolve(dirname(join(canonicalMainCwd, normalizedRel)), linkTarget)
-          if (!isContainedInDirectory(canonicalMainCwd, resolvedDest)) {
+          if (!isContainedWithinPath(canonicalMainCwd, resolvedDest)) {
             return {
               rejection: {
                 committed: false,

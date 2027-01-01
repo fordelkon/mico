@@ -774,7 +774,7 @@ describe('auto-classifier', () => {
 
       // Inherited child still auto-classifies when not disabled.
       const inheritedChild = parentRegistry.createAttenuatedChild(['Read', 'Write'], {
-        workerId: 'w-inherited'
+        subagentRunId: 'w-inherited'
       })
       const inheritedWrite = await inheritedChild.execute(
         {
@@ -790,11 +790,11 @@ describe('auto-classifier', () => {
 
       // Child with disableAutoClassifier: true drops classifyPermission (and grandchildren cannot widen it).
       const disabledChild = parentRegistry.createAttenuatedChild(['Read', 'Write'], {
-        workerId: 'w-disabled',
+        subagentRunId: 'w-disabled',
         disableAutoClassifier: true
       })
       const grandchild = disabledChild.createAttenuatedChild(['Read', 'Write'], {
-        workerId: 'w-grandchild'
+        subagentRunId: 'w-grandchild'
       })
       const disabledWrite = await disabledChild.execute(
         {
@@ -819,7 +819,7 @@ describe('auto-classifier', () => {
 
       // Child with dontAsk: true drops both classifyPermission and requestApproval (fail-closed).
       const dontAskChild = parentRegistry.createAttenuatedChild(['Read', 'Write'], {
-        workerId: 'w-dont-ask',
+        subagentRunId: 'w-dont-ask',
         dontAsk: true
       })
       const dontAskWrite = await dontAskChild.execute(

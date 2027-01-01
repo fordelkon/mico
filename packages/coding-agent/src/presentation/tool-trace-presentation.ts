@@ -34,8 +34,6 @@ const EditDetailsSchema = z.object({
   replacements: z.number().int().positive()
 })
 const SpawnRunSummarySchema = z.object({
-  runId: z.string().optional(),
-  workerId: z.string().optional(),
   role: z.string(),
   state: z.string(),
   status: z.enum(['settled', 'running_in_background']).optional(),
@@ -56,7 +54,7 @@ const WaitAgentsDetailsSchema = z.object({
   timedOut: z.boolean()
 })
 const StopAgentDetailsSchema = z.object({
-  workerId: z.string().optional(),
+  runId: z.string().optional(),
   mode: z.enum(['wrap_up', 'abort']),
   state: z.string(),
   worktreeDiscarded: z.boolean().optional()
@@ -155,7 +153,7 @@ function summarizeStopAgent(details: ToolExecutionTrace['details'], output: stri
   if (!data) return null
   const verb = data.mode === 'wrap_up' ? 'Wrapped up' : 'Stopped'
   const suffix = data.worktreeDiscarded ? ' (worktree discarded)' : ''
-  const target = data.workerId ? ` (${data.workerId})` : ''
+  const target = data.runId ? ` (${data.runId})` : ''
   return `${verb} agent${target} · ${data.state}${suffix}.`
 }
 

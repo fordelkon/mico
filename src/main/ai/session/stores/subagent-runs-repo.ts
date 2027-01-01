@@ -61,9 +61,8 @@ const NonNegativeIntSchema = z.number().int().nonnegative()
 
 const SubagentWorkerHistorySnapshotSchema = z.strictObject({
   runId: z.string().min(1),
-  workerId: z.string().min(1),
   role: z.string().min(1),
-  outputFormat: SubagentOutputFormatSchema.optional(),
+  outputFormat: SubagentOutputFormatSchema,
   effectiveContextMode: SubagentContextModeSchema,
   forkPrefix: z.array(z.custom<ChatProviderMessage>()),
   forkTools: z.array(z.custom<ChatProviderTool>()).optional(),
@@ -75,23 +74,12 @@ const SubagentWorkerHistorySnapshotSchema = z.strictObject({
   updatedAt: z.number().int().nonnegative()
 })
 
-const SubagentWorkerHistoryEnvelopeV2Schema = z.strictObject({
+const SubagentWorkerHistoryEnvelopeV2Schema = SubagentWorkerHistorySnapshotSchema.partial({
+  forkPrefix: true
+}).extend({
   historyFormatVersion: z.literal(2),
-  runId: z.string().min(1),
-  workerId: z.string().min(1),
-  role: z.string().min(1),
-  outputFormat: SubagentOutputFormatSchema.optional(),
-  effectiveContextMode: SubagentContextModeSchema,
-  forkPrefix: z.array(z.custom<ChatProviderMessage>()).optional(),
   forkPrefixBlobDigest: z.string().min(1).optional(),
-  forkTools: z.array(z.custom<ChatProviderTool>()).optional(),
-  forkToolsBlobDigest: z.string().min(1).optional(),
-  forkSessionId: z.string().optional(),
-  forkInputBudgetTokens: z.number().int().nonnegative().optional(),
-  ownedPaths: z.array(z.string()).optional(),
-  verifyCommand: z.string().optional(),
-  messages: z.array(z.custom<ChatProviderMessage>()),
-  updatedAt: z.number().int().nonnegative()
+  forkToolsBlobDigest: z.string().min(1).optional()
 })
 
 interface SubagentRunsRepoDependencies {
@@ -113,7 +101,6 @@ type SubagentRunRow = {
   parent_run_id: string | null
   parent_subagent_run_id: string | null
   parent_tool_call_id: string | null
-  worker_id: string
   role: SubagentRoleId
   role_name: string | null
   task_node_id: string | null
@@ -182,9 +169,7 @@ type SubagentEventRow = {
   seq: number
   kind: SubagentEventKind
   state: SubagentRunState | null
-  worker_id: string | null
   role: SubagentRoleId | null
-  run_worker_id: string
   run_role: SubagentRoleId
   step_index: number | null
   tool_call_id: string | null
@@ -359,7 +344,6 @@ function toSubagentRunRecord(row: SubagentRunRow): SubagentRunRecord {
   const record: SubagentRunRecord = {
     runId: row.id,
     sessionId: row.session_id,
-    workerId: row.worker_id,
     role: row.role,
     task: row.task,
     state: row.state,
@@ -546,63 +530,19 @@ class SubagentRunsRepo implements SubagentRunStorePort {
     txId: number,
     now: number
   ): string {
-    const hasForkPrefix = history.forkPrefix.length > 0
-    const hasForkTools = history.forkTools !== undefined && history.forkTools.length > 0
-    if (!hasForkPrefix && !hasForkTools) {
-      const json = canonicalJsonFromUnknown(history)
-      return this.deps.eventLog.blobs.putText(json, { encoding: 'json', txId, now }).digest
-    }
-
-    let forkPrefixBlobDigest: string | undefined
-    if (hasForkPrefix) {
-      const slice = this.resolveMemoizedForkPrefix(history.runId, history.forkPrefix)
-      forkPrefixBlobDigest = this.ensureSessionPinnedForkBlob(
-        sessionId,
-        slice.json,
-        slice.digest,
-        txId,
-        now
-      )
-    }
-
-    let forkToolsBlobDigest: string | undefined
-    if (hasForkTools && history.forkTools !== undefined) {
-      const slice = this.resolveMemoizedForkTools(history.runId, history.forkTools)
-      forkToolsBlobDigest = this.ensureSessionPinnedForkBlob(
-        sessionId,
-        slice.json,
-        slice.digest,
-        txId,
-        now
-      )
-    }
-
-    const envelope: z.infer<typeof SubagentWorkerHistoryEnvelopeV2Schema> = {
+    const { forkPrefix, forkTools, ...fields } = history
+    const pin = (slice: { json: string; digest: string }) =>
+      this.ensureSessionPinnedForkBlob(sessionId, slice.json, slice.digest, txId, now)
+    const envelope = {
+      ...fields,
       historyFormatVersion: 2,
-      runId: history.runId,
-      workerId: history.workerId,
-      role: history.role,
-      effectiveContextMode: history.effectiveContextMode,
-      messages: [...history.messages],
-      updatedAt: history.updatedAt
+      ...(forkPrefix.length
+        ? { forkPrefixBlobDigest: pin(this.resolveMemoizedForkPrefix(history.runId, forkPrefix)) }
+        : { forkPrefix }),
+      ...(forkTools?.length
+        ? { forkToolsBlobDigest: pin(this.resolveMemoizedForkTools(history.runId, forkTools)) }
+        : { forkTools })
     }
-    if (history.outputFormat !== undefined) envelope.outputFormat = history.outputFormat
-    if (forkPrefixBlobDigest !== undefined) {
-      envelope.forkPrefixBlobDigest = forkPrefixBlobDigest
-    } else {
-      envelope.forkPrefix = []
-    }
-    if (forkToolsBlobDigest !== undefined) {
-      envelope.forkToolsBlobDigest = forkToolsBlobDigest
-    } else if (history.forkTools !== undefined) {
-      envelope.forkTools = []
-    }
-    if (history.forkSessionId !== undefined) envelope.forkSessionId = history.forkSessionId
-    if (history.forkInputBudgetTokens !== undefined) {
-      envelope.forkInputBudgetTokens = history.forkInputBudgetTokens
-    }
-    if (history.ownedPaths !== undefined) envelope.ownedPaths = [...history.ownedPaths]
-    if (history.verifyCommand !== undefined) envelope.verifyCommand = history.verifyCommand
 
     const envelopeJson = canonicalJsonFromUnknown(envelope)
     return this.deps.eventLog.blobs.putText(envelopeJson, { encoding: 'json', txId, now }).digest
@@ -697,7 +637,7 @@ class SubagentRunsRepo implements SubagentRunStorePort {
         db,
         `INSERT INTO subagent_runs (
            id, assignment_id, session_id, branch_id, parent_run_id, parent_subagent_run_id, parent_tool_call_id,
-           worker_id, role, role_name, task_node_id, task, premises_json, state, delegation_depth,
+           role, role_name, task_node_id, task, premises_json, state, delegation_depth,
            context_mode, effective_context_mode, fork_fallback_reason, isolation_mode,
            sandbox_mode, approval_mode, model_key, provider_id, model_id, thinking_effort,
            max_steps, steps_used, max_tool_calls, tool_calls_used,
@@ -712,7 +652,7 @@ class SubagentRunsRepo implements SubagentRunStorePort {
            last_event_seq, created_tx, updated_tx, created_at, started_at, updated_at, finished_at
          ) VALUES (
            ?, ?, ?, ?, ?, ?, ?,
-           ?, ?, ?, ?, ?, ?, ?, ?,
+           ?, ?, ?, ?, ?, ?, ?,
            ?, ?, ?, ?,
            ?, ?, ?, ?, ?, NULL,
            ?, ?, ?, ?,
@@ -734,7 +674,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
         parentRunId,
         parentSubagentRunId,
         run.parentToolCallId ?? null,
-        run.workerId,
         run.role,
         run.title ?? null,
         run.taskNodeId ?? null,
@@ -808,7 +747,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
         targetKind: 'subagent_run',
         targetId: run.runId,
         details: {
-          workerId: run.workerId,
           assignmentId: run.assignmentId ?? null,
           role: run.role,
           state: run.state,
@@ -1121,7 +1059,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
         targetKind: 'subagent_run',
         targetId: runId,
         details: {
-          workerId: existing.worker_id,
           assignmentId: existing.assignment_id,
           role: existing.role,
           previousState: existing.state,
@@ -1233,7 +1170,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
           targetKind: 'subagent_run',
           targetId: runId,
           details: {
-            workerId: existing.worker_id,
             role: existing.role,
             previousWorktreeState: existing.worktree_state,
             worktreeState: update.worktree.state,
@@ -1292,7 +1228,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
           number,
           SubagentEventKind,
           SubagentRunState | null,
-          string,
           SubagentRoleId,
           number | null,
           string | null,
@@ -1306,10 +1241,10 @@ class SubagentRunsRepo implements SubagentRunStorePort {
       >(
         db,
         `INSERT INTO subagent_events (
-           id, subagent_run_id, session_id, seq, kind, state, worker_id, role,
+           id, subagent_run_id, session_id, seq, kind, state, role,
            step_index, tool_call_id, tool_name, approval_id, summary,
            payload_json, payload_blob_digest, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         event.id,
         event.runId,
@@ -1317,7 +1252,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
         seqRow.last_event_seq,
         event.kind,
         event.state ?? null,
-        event.workerId,
         event.role,
         extractStepIndex(event.payload),
         event.toolCallId ?? null,
@@ -1497,7 +1431,7 @@ class SubagentRunsRepo implements SubagentRunStorePort {
     const rows = prepareCached<Array<string | number>, SubagentEventRow>(
       this.deps.database.connection,
       `SELECT e.id, e.subagent_run_id, e.session_id, e.seq, e.kind, e.state,
-              e.worker_id, e.role, r.worker_id AS run_worker_id, r.role AS run_role,
+              e.role, r.role AS run_role,
               e.step_index, e.tool_call_id, e.tool_name, e.approval_id,
               e.summary, e.payload_json, e.payload_blob_digest, e.created_at
        FROM subagent_events AS e
@@ -1513,7 +1447,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
         id: row.id,
         runId: row.subagent_run_id,
         sessionId: row.session_id,
-        workerId: row.worker_id ?? row.run_worker_id,
         role: row.role ?? row.run_role,
         kind: row.kind,
         timestamp: row.created_at
@@ -1543,40 +1476,19 @@ class SubagentRunsRepo implements SubagentRunStorePort {
 
     const blobs = this.deps.eventLog.blobs
     const verified = readVerifiedBlob(blobs, row.history_blob_digest)
-    const rawParsed: JsonValue = JSON.parse(verified)
-    const parsedV2 = SubagentWorkerHistoryEnvelopeV2Schema.safeParse(rawParsed)
-    if (parsedV2.success) {
-      const env = parsedV2.data
-      // SAFETY: forkPrefixBlobDigest stores canonical JSON of ChatProviderMessage[] written by storeWorkerHistory.
-      const forkPrefix =
-        env.forkPrefixBlobDigest !== undefined
-          ? (JSON.parse(readVerifiedBlob(blobs, env.forkPrefixBlobDigest)) as ChatProviderMessage[])
-          : (env.forkPrefix ?? [])
-      // SAFETY: forkToolsBlobDigest stores canonical JSON of ChatProviderTool[] written by storeWorkerHistory.
-      const forkTools =
-        env.forkToolsBlobDigest !== undefined
-          ? (JSON.parse(readVerifiedBlob(blobs, env.forkToolsBlobDigest)) as ChatProviderTool[])
-          : env.forkTools
-      const hydrated: z.infer<typeof SubagentWorkerHistorySnapshotSchema> = {
-        runId: env.runId,
-        workerId: env.workerId,
-        role: env.role,
-        effectiveContextMode: env.effectiveContextMode,
-        forkPrefix,
-        messages: env.messages,
-        updatedAt: env.updatedAt
-      }
-      if (env.outputFormat !== undefined) hydrated.outputFormat = env.outputFormat
-      if (forkTools !== undefined) hydrated.forkTools = [...forkTools]
-      if (env.forkSessionId !== undefined) hydrated.forkSessionId = env.forkSessionId
-      if (env.forkInputBudgetTokens !== undefined) {
-        hydrated.forkInputBudgetTokens = env.forkInputBudgetTokens
-      }
-      if (env.ownedPaths !== undefined) hydrated.ownedPaths = [...env.ownedPaths]
-      if (env.verifyCommand !== undefined) hydrated.verifyCommand = env.verifyCommand
-      return SubagentWorkerHistorySnapshotSchema.parse(hydrated)
+    const {
+      historyFormatVersion: _version,
+      forkPrefixBlobDigest,
+      forkToolsBlobDigest,
+      ...history
+    } = SubagentWorkerHistoryEnvelopeV2Schema.parse(JSON.parse(verified))
+    if (forkPrefixBlobDigest) {
+      history.forkPrefix = JSON.parse(readVerifiedBlob(blobs, forkPrefixBlobDigest))
     }
-    return SubagentWorkerHistorySnapshotSchema.parse(rawParsed)
+    if (forkToolsBlobDigest) {
+      history.forkTools = JSON.parse(readVerifiedBlob(blobs, forkToolsBlobDigest))
+    }
+    return SubagentWorkerHistorySnapshotSchema.parse(history)
   }
 
   recoverInterrupted(sessionId?: string, now?: number): readonly SubagentRunRecord[] {
@@ -1634,7 +1546,6 @@ class SubagentRunsRepo implements SubagentRunStorePort {
           targetKind: 'subagent_run',
           targetId: row.id,
           details: {
-            workerId: row.worker_id,
             assignmentId: row.assignment_id,
             role: row.role,
             previousState: row.state,

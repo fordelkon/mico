@@ -21,7 +21,7 @@ const FilePathInputSchema = z.object({
 interface FileLeaseConflict {
   readonly requestedPath: string
   readonly conflictingPath: string
-  readonly ownerWorkerId: string
+  readonly ownerRunId: string
 }
 
 type FileLeaseAcquireResult =
@@ -43,18 +43,18 @@ class FileLeaseConflictError extends Error {
 }
 
 /**
- * Exclusive workspace-relative file/directory/glob prefix lease registry per worker.
+ * Exclusive workspace-relative file/directory/glob prefix lease registry per run.
  * Enforces disjoint write ownership across concurrent workers while keeping reads open.
  */
 class FileLeaseRegistry {
-  readonly #leasesByWorker = new Map<string, readonly CompiledLeasePattern[]>()
+  readonly #leasesByRun = new Map<string, readonly CompiledLeasePattern[]>()
 
   /**
-   * Atomically acquires exclusive leases on `ownedPaths` for `workerId`.
+   * Atomically acquires exclusive leases on `ownedPaths` for `runId`.
    * Rejects (throwing `FileLeaseConflictError`) if any path overlaps another active worker's lease.
    */
-  acquire(workerId: string, ownedPaths: readonly string[]): readonly string[] {
-    const result = this.tryAcquire(workerId, ownedPaths)
+  acquire(runId: string, ownedPaths: readonly string[]): readonly string[] {
+    const result = this.tryAcquire(runId, ownedPaths)
     if (!result.acquired) {
       throw new FileLeaseConflictError(result.reason, result.conflicts)
     }
@@ -64,20 +64,20 @@ class FileLeaseRegistry {
   /**
    * Non-throwing variant of `acquire` returning structured conflict details on overlap.
    */
-  tryAcquire(workerId: string, ownedPaths: readonly string[]): FileLeaseAcquireResult {
-    const trimmedWorkerId = workerId.trim()
-    if (!trimmedWorkerId) {
+  tryAcquire(runId: string, ownedPaths: readonly string[]): FileLeaseAcquireResult {
+    const trimmedRunId = runId.trim()
+    if (!trimmedRunId) {
       return {
         acquired: false,
         conflicts: [],
-        reason: 'Worker ID must be non-empty when acquiring file leases.'
+        reason: 'Run ID must be non-empty when acquiring file leases.'
       }
     }
     if (ownedPaths.length === 0) {
       return {
         acquired: false,
         conflicts: [],
-        reason: `Worker "${trimmedWorkerId}" must request at least one owned path.`
+        reason: `Run "${trimmedRunId}" must request at least one owned path.`
       }
     }
 
@@ -112,15 +112,15 @@ class FileLeaseRegistry {
     }
 
     const conflicts: FileLeaseConflict[] = []
-    for (const [otherWorkerId, otherPatterns] of this.#leasesByWorker.entries()) {
-      if (otherWorkerId === trimmedWorkerId) continue
+    for (const [otherRunId, otherPatterns] of this.#leasesByRun.entries()) {
+      if (otherRunId === trimmedRunId) continue
       for (const requested of compiled) {
         for (const existing of otherPatterns) {
           if (leasePatternsOverlap(requested, existing)) {
             conflicts.push({
               requestedPath: requested.normalized,
               conflictingPath: existing.normalized,
-              ownerWorkerId: otherWorkerId
+              ownerRunId: otherRunId
             })
           }
         }
@@ -132,31 +132,31 @@ class FileLeaseRegistry {
         .slice(0, 4)
         .map(
           (conflict) =>
-            `"${conflict.requestedPath}" overlaps "${conflict.conflictingPath}" (held by ${conflict.ownerWorkerId})`
+            `"${conflict.requestedPath}" overlaps "${conflict.conflictingPath}" (held by ${conflict.ownerRunId})`
         )
         .join('; ')
       return {
         acquired: false,
         conflicts,
-        reason: `File lease conflict for worker "${trimmedWorkerId}": ${summary}.`
+        reason: `File lease conflict for run "${trimmedRunId}": ${summary}.`
       }
     }
 
-    this.#leasesByWorker.set(trimmedWorkerId, compiled)
+    this.#leasesByRun.set(trimmedRunId, compiled)
     return {
       acquired: true,
       leases: compiled.map((entry) => entry.normalized)
     }
   }
 
-  /** Releases all file leases held by `workerId`. */
-  release(workerId: string): boolean {
-    return this.#leasesByWorker.delete(workerId.trim())
+  /** Releases all file leases held by `runId`. */
+  release(runId: string): boolean {
+    return this.#leasesByRun.delete(runId.trim())
   }
 
-  /** Returns true iff `workerId` holds an active lease covering `relPath`. Fail-closed. */
-  canMutate(workerId: string, relPath: string): boolean {
-    const patterns = this.#leasesByWorker.get(workerId.trim())
+  /** Returns true iff `runId` holds an active lease covering `relPath`. Fail-closed. */
+  canMutate(runId: string, relPath: string): boolean {
+    const patterns = this.#leasesByRun.get(runId.trim())
     if (!patterns || patterns.length === 0) return false
     let normalizedPath: string
     try {
@@ -168,19 +168,19 @@ class FileLeaseRegistry {
     return patterns.some((pattern) => matchesCompiledLease(pattern, normalizedPath))
   }
 
-  /** Returns normalized lease patterns currently held by `workerId`. */
-  getLeases(workerId: string): readonly string[] {
-    const patterns = this.#leasesByWorker.get(workerId.trim())
+  /** Returns normalized lease patterns currently held by `runId`. */
+  getLeases(runId: string): readonly string[] {
+    const patterns = this.#leasesByRun.get(runId.trim())
     if (!patterns) return []
     return patterns.map((entry) => entry.normalized)
   }
 
-  /** Returns pre-compiled lease patterns currently held by `workerId` without string round-tripping. */
-  getCompiledLeases(workerId: string): readonly CompiledLeasePattern[] {
-    return this.#leasesByWorker.get(workerId.trim()) ?? []
+  /** Returns pre-compiled lease patterns currently held by `runId` without string round-tripping. */
+  getCompiledLeases(runId: string): readonly CompiledLeasePattern[] {
+    return this.#leasesByRun.get(runId.trim()) ?? []
   }
 
-  /** Returns the owning worker ID if any active worker holds a lease covering `relPath`. */
+  /** Returns the owning run ID if any active run holds a lease covering `relPath`. */
   ownerOf(relPath: string): string | undefined {
     let normalizedPath: string
     try {
@@ -188,17 +188,17 @@ class FileLeaseRegistry {
     } catch {
       return undefined
     }
-    for (const [workerId, patterns] of this.#leasesByWorker.entries()) {
+    for (const [runId, patterns] of this.#leasesByRun.entries()) {
       if (patterns.some((pattern) => matchesCompiledLease(pattern, normalizedPath))) {
-        return workerId
+        return runId
       }
     }
     return undefined
   }
 
-  /** Lists all worker IDs currently holding at least one file lease. */
-  listActiveWorkers(): readonly string[] {
-    return [...this.#leasesByWorker.keys()]
+  /** Lists all run IDs currently holding at least one file lease. */
+  listActiveRunIds(): readonly string[] {
+    return [...this.#leasesByRun.keys()]
   }
 }
 
@@ -212,7 +212,7 @@ interface FileLeaseInterceptorOptions {
  */
 function createFileLeaseInterceptor(
   registry: FileLeaseRegistry,
-  workerId: string,
+  runId: string,
   cwd: string,
   options: FileLeaseInterceptorOptions = {}
 ): ToolInterceptors {
@@ -233,7 +233,7 @@ function createFileLeaseInterceptor(
       if (!parsed.success) {
         return {
           action: 'block',
-          reason: `File lease guard blocked ${context.toolName} for worker "${workerId}": missing or invalid file_path.`
+          reason: `File lease guard blocked ${context.toolName} for run "${runId}": missing or invalid file_path.`
         }
       }
 
@@ -255,25 +255,25 @@ function createFileLeaseInterceptor(
         ) {
           return {
             action: 'block',
-            reason: `File lease guard blocked ${context.toolName} for worker "${workerId}": target "${rawTargetPath}" escapes workspace "${cwd}".`
+            reason: `File lease guard blocked ${context.toolName} for run "${runId}": target "${rawTargetPath}" escapes workspace "${cwd}".`
           }
         }
 
         if (isGitMetadataPath(relLexical) || isGitMetadataPath(relCanonical)) {
           return {
             action: 'block',
-            reason: `File lease guard blocked ${context.toolName} for worker "${workerId}": "${relLexical}" targets protected Git metadata (.git/.gitconfig) and cannot be mutated by a worktree worker.`
+            reason: `File lease guard blocked ${context.toolName} for run "${runId}": "${relLexical}" targets protected Git metadata (.git/.gitconfig) and cannot be mutated by a worktree worker.`
           }
         }
 
-        const lexicalAllowed = registry.canMutate(workerId, relLexical)
-        const canonicalAllowed = registry.canMutate(workerId, relCanonical)
+        const lexicalAllowed = registry.canMutate(runId, relLexical)
+        const canonicalAllowed = registry.canMutate(runId, relCanonical)
         if (!lexicalAllowed || !canonicalAllowed) {
-          const leases = registry.getLeases(workerId)
+          const leases = registry.getLeases(runId)
           const leaseSummary = leases.length > 0 ? leases.join(', ') : 'none'
           return {
             action: 'block',
-            reason: `File lease violation for worker "${workerId}": "${relLexical}" is outside leased paths (${leaseSummary}). Read-only inspection remains allowed, but Write/Edit mutations are restricted to leased paths.`
+            reason: `File lease violation for run "${runId}": "${relLexical}" is outside leased paths (${leaseSummary}). Read-only inspection remains allowed, but Write/Edit mutations are restricted to leased paths.`
           }
         }
         return { action: 'allow' }
@@ -282,8 +282,8 @@ function createFileLeaseInterceptor(
           action: 'block',
           reason:
             error instanceof Error
-              ? `File lease guard blocked ${context.toolName} for worker "${workerId}": ${error.message}`
-              : `File lease guard blocked ${context.toolName} for worker "${workerId}".`
+              ? `File lease guard blocked ${context.toolName} for run "${runId}": ${error.message}`
+              : `File lease guard blocked ${context.toolName} for run "${runId}".`
         }
       }
     }

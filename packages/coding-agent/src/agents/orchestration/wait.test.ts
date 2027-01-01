@@ -220,7 +220,7 @@ it('user waits with default mode:all when one worker asks a question and a sibli
   const question = 'Which schema version should I validate?'
   const worker1 = createFauxChatProvider({
     responses: [
-      fauxResponse([fauxToolCall('MessageParent', { message: question, waitForReply: true })]),
+      fauxResponse([fauxToolCall('MessageParent', { message: question, kind: 'blocked' })]),
       fauxResponse('Validated v2.')
     ]
   })
@@ -263,12 +263,12 @@ it('user waits with default mode:all when one worker asks a question and a sibli
     )
     const [askId, slowId] = batch.runs.map((run) => run.runId)
 
-    // Default mode ('all') still interrupts immediately when a worker asks a waitForReply question.
+    // Default mode ('all') still interrupts immediately when a worker asks a blocking question.
     const interrupted = await coordinator.wait({ runIds: [] }, { receiveMessages: true })
     expect(interrupted).toMatchObject({
       timedOut: false,
       completed: [],
-      messages: [{ runId: askId, message: question, waitForReply: true }]
+      messages: [{ runId: askId, message: question, kind: 'blocked' }]
     })
     expect(interrupted.pending.map((run) => run.runId).sort()).toEqual([askId, slowId].sort())
 
@@ -475,10 +475,10 @@ it('user sends more than 4 progress updates when parent has not drained the mail
 
     const drained = coordinator.takeWorkerMessages()
     expect(drained).toEqual([
-      { runId, message: 'Update 3' },
-      { runId, message: 'Update 4' },
-      { runId, message: 'Update 5' },
-      { runId, message: 'Update 6' }
+      { runId, kind: 'note', message: 'Update 3' },
+      { runId, kind: 'note', message: 'Update 4' },
+      { runId, kind: 'note', message: 'Update 5' },
+      { runId, kind: 'note', message: 'Update 6' }
     ])
 
     doneGate.resolve()

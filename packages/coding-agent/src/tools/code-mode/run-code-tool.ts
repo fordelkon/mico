@@ -326,8 +326,8 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
               }
               const agentResult = runs
                 .filter((run) => filter.role === undefined || run.role === filter.role)
-                .map(({ runId, assignmentId, workerId, role, state }) => {
-                  const entry: JsonObject = { runId, workerId, role, state }
+                .map(({ runId, assignmentId, role, state }) => {
+                  const entry: JsonObject = { runId, role, state }
                   if (preparedCatalog.agentOptions.coordination && assignmentId) {
                     entry.assignmentId = assignmentId
                   }

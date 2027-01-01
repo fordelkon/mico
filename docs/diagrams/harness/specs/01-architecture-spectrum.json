@@ -785,7 +785,7 @@
         "packages/coding-agent/src/agents/orchestration/coordinator.ts",
         "packages/coding-agent/src/runtime/guards/plan-fence-gate.ts",
         "packages/coding-agent/src/tools/code-mode/binding.ts",
-        "packages/coding-agent/src/agents/orchestration/child-dispatch.ts"
+        "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts"
       ],
       "symbols": [
         "CodingAgent",

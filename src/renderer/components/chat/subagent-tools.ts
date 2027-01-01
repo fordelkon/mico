@@ -34,9 +34,7 @@ function isParentQuestion(event: SubagentEventRecord): boolean {
   return (
     event.kind === 'progress' &&
     event.payload?.source === 'MessageParent' &&
-    (event.payload.waitForReply === true ||
-      event.payload.kind === 'blocked' ||
-      event.payload.kind === 'question')
+    (event.payload.kind === 'blocked' || event.payload.kind === 'question')
   )
 }
 
@@ -298,7 +296,6 @@ export {
   type CurrentToolsOptions,
   currentTools,
   formatLiveToolAction,
-  isParentQuestion,
   pendingParentQuestion,
   type SubagentToolActivityPart,
   toolMilestone,
