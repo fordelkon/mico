@@ -2,6 +2,7 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import {
   ATTRIBUTED_PREFIXES,
   isAttributedOrSyntheticUserText,
+  type MemoryKnowledgeClass,
   unsafeKnowledgeReason
 } from '@mico/protocol'
 import { IdentifierCorrections, isUserCorrectionStatement } from './identifier-corrections'
@@ -19,7 +20,7 @@ import {
 const MAX_PINNED_CONSTRAINTS = 12
 const MAX_PINNED_CONSTRAINT_CHARS = 1_600
 
-type KnowledgeClass = 'constraint' | 'procedural' | 'preference' | 'belief' | 'episodic'
+type KnowledgeClass = MemoryKnowledgeClass
 
 interface TypedConstraint {
   readonly text: string

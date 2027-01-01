@@ -8,6 +8,7 @@ interface DecodedSafetyView {
   readonly spanStarts: Int32Array | null
   readonly spanEnds: Int32Array | null
   readonly hasDecodedTransforms: boolean
+  readonly hasHiddenControlChars: boolean
 }
 
 interface DecodedUnit {
@@ -34,14 +35,17 @@ function isHexCharCode(code: number): boolean {
   )
 }
 
-function isInvisibleCodeUnit(code: number): boolean {
+function isHiddenControlCodeUnit(code: number): boolean {
   return (
     (code >= 0x200b && code <= 0x200f) ||
     (code >= 0x202a && code <= 0x202e) ||
-    code === 0x2060 ||
     (code >= 0x2066 && code <= 0x2069) ||
     code === 0xfeff
   )
+}
+
+function isInvisibleCodeUnit(code: number): boolean {
+  return isHiddenControlCodeUnit(code) || code === 0x2060
 }
 
 function isIgnoredSafetyViewCodeUnit(code: number): boolean {
@@ -153,10 +157,17 @@ interface MaterializedViewHolder {
 
 function buildDecodedSafetyView(text: string): DecodedSafetyView {
   if (!needsDecodedSafetyView(text)) {
-    return { text, spanStarts: null, spanEnds: null, hasDecodedTransforms: false }
+    return {
+      text,
+      spanStarts: null,
+      spanEnds: null,
+      hasDecodedTransforms: false,
+      hasHiddenControlChars: false
+    }
   }
 
   const holder: MaterializedViewHolder = { buffers: null }
+  let hasHiddenControlChars = false
   let index = 0
 
   const ensureMaterialized = (firstTransformIndex: number): MaterializedViewBuffers => {
@@ -217,12 +228,22 @@ function buildDecodedSafetyView(text: string): DecodedSafetyView {
       return true
     }
 
+    for (let i = 0; i < rawUnit.length; i += 1) {
+      if (isHiddenControlCodeUnit(rawUnit.charCodeAt(i))) {
+        hasHiddenControlChars = true
+        break
+      }
+    }
+
     const normalized = rawUnit.normalize('NFKD')
     let hasIgnored = false
     for (let i = 0; i < normalized.length; i += 1) {
-      if (isIgnoredSafetyViewCodeUnit(normalized.charCodeAt(i))) {
+      const normCode = normalized.charCodeAt(i)
+      if (isIgnoredSafetyViewCodeUnit(normCode)) {
         hasIgnored = true
-        break
+        if (isHiddenControlCodeUnit(normCode)) {
+          hasHiddenControlChars = true
+        }
       }
     }
 
@@ -249,6 +270,9 @@ function buildDecodedSafetyView(text: string): DecodedSafetyView {
   while (index < text.length) {
     const code = text.charCodeAt(index)
     if (isIgnoredSafetyViewCodeUnit(code)) {
+      if (isHiddenControlCodeUnit(code)) {
+        hasHiddenControlChars = true
+      }
       ensureMaterialized(index)
       index += 1
       continue
@@ -296,7 +320,13 @@ function buildDecodedSafetyView(text: string): DecodedSafetyView {
 
   const finalBuffers = holder.buffers
   if (finalBuffers === null) {
-    return { text, spanStarts: null, spanEnds: null, hasDecodedTransforms: false }
+    return {
+      text,
+      spanStarts: null,
+      spanEnds: null,
+      hasDecodedTransforms: false,
+      hasHiddenControlChars
+    }
   }
 
   flushPassthroughRun(finalBuffers, text.length)
@@ -305,7 +335,8 @@ function buildDecodedSafetyView(text: string): DecodedSafetyView {
     text: finalBuffers.chunks.length === 1 ? finalBuffers.chunks[0] : finalBuffers.chunks.join(''),
     spanStarts: finalBuffers.spanStarts.subarray(0, finalBuffers.spanLength),
     spanEnds: finalBuffers.spanEnds.subarray(0, finalBuffers.spanLength),
-    hasDecodedTransforms: true
+    hasDecodedTransforms: true,
+    hasHiddenControlChars
   }
 }
 
@@ -321,4 +352,4 @@ function mapViewRangeToSource(
   return { start: spanStarts[start], end: spanEnds[end - 1] }
 }
 
-export { buildDecodedSafetyView, mapViewRangeToSource, type DecodedSafetyView, type SourceSpan }
+export { buildDecodedSafetyView, type DecodedSafetyView, mapViewRangeToSource, type SourceSpan }

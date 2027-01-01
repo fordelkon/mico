@@ -13,6 +13,23 @@
  * - Evidence-first abstention reporting (abstained, corpusMissing, unmatchedTerms, disambiguationHints)
  */
 
+import {
+  ASCII_ALNUM_PATTERN,
+  ASCII_ALPHA_PATTERN,
+  BM25_B,
+  BM25_K1,
+  bm25TermScore,
+  damerauLevenshteinAtMostOne,
+  extractHanBigramSpans,
+  FUZZY_MIN_TOKEN_LENGTH,
+  HAN_RUN_PATTERN,
+  hasProximityCooccurrence,
+  normalizeNfkc,
+  PROXIMITY_BOOST_MULTIPLIER,
+  PROXIMITY_WINDOW_CHARS,
+  splitCamelAndCaseSegments
+} from './text-primitives'
+
 const TECH_TWO_CHAR_ALLOWLIST = new Set([
   'ui',
   'db',
@@ -208,21 +225,13 @@ const NON_SLUG_HINT_WORDS = new Set([
   'our'
 ])
 
-const PROXIMITY_WINDOW_CHARS = 40
-const PROXIMITY_BOOST_MULTIPLIER = 1.25
 const DEFAULT_NEGATIVE_PENALTY_LAMBDA = 1.5
-const DEFAULT_BM25_K1 = 1.2
-const DEFAULT_BM25_B = 0.75
 const DEFAULT_MIN_SCORE = 0.15
-const FUZZY_MIN_TOKEN_LENGTH = 5
 const FUZZY_MATCH_WEIGHT = 0.75
 
-const HAN_RUN_PATTERN = /\p{Script=Han}+/gu
 const WORD_OR_HAN_PATTERN =
   /\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}]+(?:[._-][\p{L}\p{N}]+)*)/gu
-const ASCII_ALPHA_PATTERN = /^[a-z]+$/
 const DIGITS_ONLY_PATTERN = /^\d+$/
-const ASCII_ALNUM_PATTERN = /^[a-z0-9]+$/
 const HAS_VOWEL_PATTERN = /[aeiouy]/
 
 interface NegativeClauseSplit {
@@ -285,10 +294,6 @@ interface PreparedBm25Index<T> {
   readonly size: number
   readonly docs: readonly HybridBm25Document<T>[]
   search(query: string, options?: HybridBm25Options): HybridBm25Result<T>
-}
-
-function normalizeText(text: string): string {
-  return text.normalize('NFKC')
 }
 
 function dedupTrailingDoubleConsonant(stem: string): string {
@@ -368,21 +373,6 @@ function stemEnglishToken(raw: string): string {
   return stem
 }
 
-function splitCamelAndCaseSegments(rawIdentifier: string): string[] {
-  // Split on _, -, . first, then split camelCase / PascalCase / acronym boundaries.
-  const delimiterParts = rawIdentifier.split(/[._-]+/).filter(Boolean)
-  const segments: string[] = []
-  for (const part of delimiterParts) {
-    const split = part
-      .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-      .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-      .split(' ')
-      .filter(Boolean)
-    for (const seg of split) segments.push(seg)
-  }
-  return segments
-}
-
 function keepSegment(lower: string): boolean {
   if (lower.length === 0) return false
   if (TECH_TWO_CHAR_ALLOWLIST.has(lower)) return true
@@ -390,34 +380,18 @@ function keepSegment(lower: string): boolean {
   return lower.length >= 3
 }
 
-function extractHanBigrams(run: string, baseStart: number): IndexedTokenSpan[] {
-  const chars = Array.from(run)
-  if (chars.length === 1) {
-    return [{ token: chars[0], raw: chars[0], start: baseStart, end: baseStart + chars[0].length }]
-  }
-  const spans: IndexedTokenSpan[] = []
-  let offset = baseStart
-  for (let i = 0; i < chars.length - 1; i++) {
-    const a = chars[i]
-    const b = chars[i + 1]
-    const bigram = a + b
-    spans.push({ token: bigram, raw: bigram, start: offset, end: offset + a.length + b.length })
-    offset += a.length
-  }
-  return spans
-}
-
 function tokenizeWithSpans(text: string, isQuery: boolean): IndexedTokenSpan[] {
-  const normalized = normalizeText(text)
+  const normalized = normalizeNfkc(text)
   const working = isQuery ? normalized.replace(CHINESE_QUERY_STOPWORD_PATTERN, ' ') : normalized
   const spans: IndexedTokenSpan[] = []
 
   for (const match of working.matchAll(WORD_OR_HAN_PATTERN)) {
     const raw = match[0]
     const start = match.index ?? 0
+    HAN_RUN_PATTERN.lastIndex = 0
     if (HAN_RUN_PATTERN.test(raw)) {
       HAN_RUN_PATTERN.lastIndex = 0
-      spans.push(...extractHanBigrams(raw, start))
+      spans.push(...extractHanBigramSpans(raw, start))
       continue
     }
     HAN_RUN_PATTERN.lastIndex = 0
@@ -469,61 +443,6 @@ function tokenizeQuery(query: string): string[] {
   return [...new Set(fallback)]
 }
 
-/**
- * Exact 1-edit Damerau-Levenshtein (optimal string alignment) check in O(n) time.
- * Covers 1 substitution, 1 insertion, 1 deletion, or 1 adjacent transposition.
- */
-function damerauLevenshteinAtMostOne(a: string, b: string): boolean {
-  if (a === b) return true
-  const lenA = a.length
-  const lenB = b.length
-  const diff = lenA - lenB
-  if (diff > 1 || diff < -1) return false
-
-  if (diff === 0) {
-    let firstMismatch = -1
-    for (let i = 0; i < lenA; i++) {
-      if (a.charCodeAt(i) !== b.charCodeAt(i)) {
-        if (firstMismatch === -1) {
-          firstMismatch = i
-        } else if (
-          i === firstMismatch + 1 &&
-          a.charCodeAt(firstMismatch) === b.charCodeAt(i) &&
-          a.charCodeAt(i) === b.charCodeAt(firstMismatch)
-        ) {
-          // Verify remaining suffix matches exactly after adjacent transposition.
-          for (let j = i + 1; j < lenA; j++) {
-            if (a.charCodeAt(j) !== b.charCodeAt(j)) return false
-          }
-          return true
-        } else {
-          return false
-        }
-      }
-    }
-    return firstMismatch !== -1
-  }
-
-  // Length differs by 1: check single insertion/deletion.
-  const shorter = lenA < lenB ? a : b
-  const longer = lenA < lenB ? b : a
-  let i = 0
-  let j = 0
-  let skipped = false
-  while (i < shorter.length && j < longer.length) {
-    if (shorter.charCodeAt(i) === longer.charCodeAt(j)) {
-      i += 1
-      j += 1
-    } else if (skipped) {
-      return false
-    } else {
-      skipped = true
-      j += 1
-    }
-  }
-  return true
-}
-
 function extractSiblingHints(negativeText: string): string[] {
   const hints = new Set<string>()
   SIBLING_HINT_PATTERN.lastIndex = 0
@@ -547,7 +466,7 @@ function extractSiblingHints(negativeText: string): string[] {
  * preventing negative triggers ("Do not use for X — use Y instead") from boosting on X.
  */
 function splitNegativeClauses(text: string): NegativeClauseSplit {
-  const normalized = normalizeText(text).trim()
+  const normalized = normalizeNfkc(text).trim()
   if (!normalized) return { positive: '', negative: '', siblingHints: [] }
 
   // Split into sentence-like segments first while preserving clause boundaries.
@@ -617,8 +536,8 @@ function isReadonlyStringArray(value: string | readonly string[]): value is read
 }
 
 function prepareDocument<T>(doc: HybridBm25Document<T>, index: number): PreparedDoc<T> {
-  const lowerId = normalizeText(doc.id).toLowerCase().trim()
-  const lowerName = normalizeText(doc.name).toLowerCase().trim()
+  const lowerId = normalizeNfkc(doc.id).toLowerCase().trim()
+  const lowerName = normalizeNfkc(doc.name).toLowerCase().trim()
   const split = splitNegativeClauses(doc.description ?? '')
   const explicitPositive = [split.positive, doc.whenToUse ?? ''].filter(Boolean).join(' ').trim()
   const explicitNotToUse =
@@ -705,42 +624,19 @@ function prepareDocument<T>(doc: HybridBm25Document<T>, index: number): Prepared
   }
 }
 
-function bm25TermScore(
-  tf: number,
-  docLen: number,
-  avgLen: number,
-  df: number,
-  n: number,
-  k1: number,
-  b: number
-): number {
-  if (tf <= 0) return 0
-  const idf = Math.log(1 + (n - df + 0.5) / (df + 0.5))
-  const norm = 1 - b + b * (docLen / Math.max(1, avgLen))
-  return idf * ((tf * (k1 + 1)) / (tf + k1 * norm))
-}
-
-function hasProximityCooccurrence(
+function hasMatchedTokenProximity(
   matchedTokens: readonly string[],
   spansByToken: Map<string, readonly number[]>
 ): boolean {
   if (matchedTokens.length < 2) return false
+  const uniqueTokens = new Set(matchedTokens)
+  if (uniqueTokens.size < 2) return false
   const positionLists: Array<readonly number[]> = []
-  for (const token of matchedTokens) {
+  for (const token of uniqueTokens) {
     const positions = spansByToken.get(token)
     if (positions && positions.length > 0) positionLists.push(positions)
   }
-  if (positionLists.length < 2) return false
-  for (let i = 0; i < positionLists.length; i++) {
-    for (let j = i + 1; j < positionLists.length; j++) {
-      for (const posA of positionLists[i]) {
-        for (const posB of positionLists[j]) {
-          if (Math.abs(posA - posB) <= PROXIMITY_WINDOW_CHARS) return true
-        }
-      }
-    }
-  }
-  return false
+  return hasProximityCooccurrence(positionLists, PROXIMITY_WINDOW_CHARS)
 }
 
 function isFuzzyCandidate(term: string): boolean {
@@ -793,7 +689,7 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
       size: 0,
       docs,
       search(query: string): HybridBm25Result<T> {
-        const trimmed = normalizeText(query).trim()
+        const trimmed = normalizeNfkc(query).trim()
         const terms = trimmed ? tokenizeQuery(trimmed) : []
         return {
           ranked: [],
@@ -838,10 +734,10 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
     size: n,
     docs,
     search(query: string, options: HybridBm25Options = {}): HybridBm25Result<T> {
-      const trimmed = normalizeText(query).trim()
+      const trimmed = normalizeNfkc(query).trim()
       const lambda = options.lambda ?? DEFAULT_NEGATIVE_PENALTY_LAMBDA
-      const k1 = options.k1 ?? DEFAULT_BM25_K1
-      const b = options.b ?? DEFAULT_BM25_B
+      const k1 = options.k1 ?? BM25_K1
+      const b = options.b ?? BM25_B
       const minScore = options.minScore ?? DEFAULT_MIN_SCORE
       const matchPolicy = options.matchPolicy ?? 'all-preferred'
       const nameWeight = options.nameWeight ?? 3.0
@@ -998,7 +894,7 @@ function createHybridBm25Index<T>(docs: readonly HybridBm25Document<T>[]): Prepa
           for (const qTerm of queryTerms) matchedCorpusTerms.add(qTerm)
         }
 
-        const proximityBoosted = hasProximityCooccurrence(matchedPosTokens, p.positiveSpans)
+        const proximityBoosted = hasMatchedTokenProximity(matchedPosTokens, p.positiveSpans)
         const exactIdBoost = exactMatch ? 12 : prefixMatch ? 4 : 0
         const rawPositive =
           positiveScore * (proximityBoosted ? PROXIMITY_BOOST_MULTIPLIER : 1) + exactIdBoost
@@ -1075,19 +971,6 @@ function searchHybridBm25<T>(
   return createHybridBm25Index(docs).search(query, options)
 }
 
-export {
-  DEFAULT_NEGATIVE_PENALTY_LAMBDA,
-  PROXIMITY_BOOST_MULTIPLIER,
-  PROXIMITY_WINDOW_CHARS,
-  TECH_TWO_CHAR_ALLOWLIST,
-  createHybridBm25Index,
-  damerauLevenshteinAtMostOne,
-  searchHybridBm25,
-  splitNegativeClauses,
-  stemEnglishToken,
-  tokenizeDocument,
-  tokenizeQuery
-}
 export type {
   HybridBm25Document,
   HybridBm25Hit,
@@ -1095,4 +978,17 @@ export type {
   HybridBm25Result,
   NegativeClauseSplit,
   PreparedBm25Index
+}
+export {
+  createHybridBm25Index,
+  DEFAULT_NEGATIVE_PENALTY_LAMBDA,
+  damerauLevenshteinAtMostOne,
+  PROXIMITY_BOOST_MULTIPLIER,
+  PROXIMITY_WINDOW_CHARS,
+  searchHybridBm25,
+  splitNegativeClauses,
+  stemEnglishToken,
+  TECH_TWO_CHAR_ALLOWLIST,
+  tokenizeDocument,
+  tokenizeQuery
 }

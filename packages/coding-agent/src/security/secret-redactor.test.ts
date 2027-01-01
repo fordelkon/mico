@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildDecodedSafetyView,
   hasEncodedSecretMaterial,
+  hasStructuredSecretMaterial,
   REDACTED_SECRET_PLACEHOLDER,
   redactSecrets
 } from './secret-redactor'
@@ -491,5 +492,100 @@ describe('secret redactor', () => {
       text: `${longPrefix}token=${REDACTED_SECRET_PLACEHOLDER}\nsuffix=ok`,
       redactedCount: 1
     })
+  })
+
+  it('user builds decoded safety views when scanning hidden controls, then raw and encoded controls flag without word joiner', () => {
+    // Clean fast-path inputs (ASCII and CJK prose) and invalid percent fallbacks report false.
+    expect(buildDecodedSafetyView('clean developer note').hasHiddenControlChars).toBe(false)
+    expect(buildDecodedSafetyView('系统日志：运行正常…').hasHiddenControlChars).toBe(false)
+    expect(buildDecodedSafetyView('100%ZZ and 100%FF').hasHiddenControlChars).toBe(false)
+    // Combining mark triggers NFKD transform but is not a hidden control character.
+    const combiningView = buildDecodedSafetyView('s\u0301k-plain')
+    expect(combiningView.hasDecodedTransforms).toBe(true)
+    expect(combiningView.hasHiddenControlChars).toBe(false)
+
+    // Standalone U+2060 (word joiner) is stripped for obfuscation safety but excluded from hidden control chars.
+    const rawWordJoiner = buildDecodedSafetyView('hello\u2060world')
+    expect(rawWordJoiner.hasDecodedTransforms).toBe(true)
+    expect(rawWordJoiner.text).toBe('helloworld')
+    expect(rawWordJoiner.hasHiddenControlChars).toBe(false)
+    expect(buildDecodedSafetyView('hello%E2%81%A0world').hasHiddenControlChars).toBe(false)
+    expect(buildDecodedSafetyView('hello\\u2060world').hasHiddenControlChars).toBe(false)
+
+    // Raw zero-width, bidi override, bidi isolate, and BOM characters set hasHiddenControlChars.
+    for (const raw of ['a\u200Bb', 'a\u202Eb', 'a\u2066b', '\uFEFFleading']) {
+      const view = buildDecodedSafetyView(raw)
+      expect(view.hasDecodedTransforms).toBe(true)
+      expect(view.hasHiddenControlChars).toBe(true)
+    }
+
+    // Percent-encoded and JSON unicode-escaped hidden control chars also set hasHiddenControlChars.
+    for (const encoded of ['a%E2%80%8Bb', 'a%E2%80%AEb', 'a\\u200Bb', 'a\\u202Eb', 'a\\uFEFFb']) {
+      const view = buildDecodedSafetyView(encoded)
+      expect(view.hasDecodedTransforms).toBe(true)
+      expect(view.hasHiddenControlChars).toBe(true)
+      expect(view.text).toBe('ab')
+    }
+  })
+
+  it('user checks structured secrets when gating developer notes, then structured credentials match while benign notes stay clear', () => {
+    const fakeAwsIdSuffix = 'FAKE2345'.repeat(2)
+    const rawJwt =
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkFsaWNlIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c'
+    const puttyKey = [
+      'PuTTY-User-Key-File-3: ssh-ed25519',
+      'Encryption: none',
+      'Public-Lines: 1',
+      'AAAAC3NzaC1lZDI1NTE5AAAAIBenignPublicKeyLine',
+      'Private-Lines: 1',
+      'AAAAIGZha2VQcml2YXRlS2V5TGluZTEyMzQ1Njc4OTA=',
+      'Private-MAC: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+    ].join('\n')
+
+    const structuredSecrets = [
+      'sk_live_1234567890abcdef',
+      'ghu_abcdefghijkl12345678',
+      `ASIA${fakeAwsIdSuffix}`,
+      'npm_1234567890abcdef',
+      'pypi-AgEIcHlwaS5vcmcCJD123456',
+      'xoxb-1234567890-abcdef1234',
+      'whsec_1234567890abcdef123456',
+      'glpat-1234567890abcdefghij',
+      rawJwt,
+      '-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234567890abcdef\n-----END RSA PRIVATE KEY-----',
+      puttyKey,
+      'Authorization: Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ==',
+      'Basic dXNlcjpwYXNzd29yZA==',
+      'machine api.github.com login alice password MultiLineNetrcSecret42'
+    ]
+
+    for (const sample of structuredSecrets) {
+      expect(hasStructuredSecretMaterial(sample)).toBe(true)
+    }
+
+    // Encoded/obfuscated structured secret detected both automatically and with caller-provided decoded text.
+    const encodedToken = 'key=sk%5Flive%5F1234567890abcdef'
+    expect(hasStructuredSecretMaterial(encodedToken)).toBe(true)
+    const decodedView = buildDecodedSafetyView(encodedToken)
+    expect(hasStructuredSecretMaterial(encodedToken, decodedView.text)).toBe(true)
+    // Raw fallback still detects raw token when caller passes a different normalizedDecodedText.
+    expect(hasStructuredSecretMaterial('sk_live_1234567890abcdef', 'sanitized-placeholder')).toBe(
+      true
+    )
+
+    // Realistic benign developer notes, heuristic assignments, and connection URIs do not trigger structured detection.
+    const benignNotes = [
+      'OAuth: token: Validate before route dispatch.',
+      'Schema: api_key: z.string().min(1)',
+      'JWT config: secret: config.jwtSecret',
+      'const password = hashPassword(input)',
+      'DATABASE_URL=postgres://alice:s3cr3tPass@db.example.com:5432/prod',
+      'OPENAI_API_KEY=xK9mP2qR7vL4nW8z'
+    ]
+
+    for (const note of benignNotes) {
+      expect(hasStructuredSecretMaterial(note)).toBe(false)
+    }
+    expect(hasStructuredSecretMaterial('')).toBe(false)
   })
 })

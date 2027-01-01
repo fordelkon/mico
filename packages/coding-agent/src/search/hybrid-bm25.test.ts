@@ -150,6 +150,23 @@ describe('hybrid-bm25 search engine', () => {
     expect(result.ranked[0]!.score).toBeGreaterThan(result.ranked[1]!.score)
   })
 
+  it('user queries two distinct spellings mapping to one doc token when ranking, then duplicate matched tokens do not self-boost proximity', () => {
+    const docs = [
+      {
+        item: 'billing',
+        id: 'billing',
+        name: 'billing',
+        description: 'Process customer invoice refunds cleanly.'
+      }
+    ]
+
+    // Both "invoice" (exact) and "invocie" (1-edit fuzzy) resolve to the same doc token "invoic".
+    const result = searchHybridBm25(docs, 'invoice invocie')
+    expect(result.abstained).toBe(false)
+    expect(result.ranked[0]?.id).toBe('billing')
+    expect(result.ranked[0]?.proximityBoosted).toBe(false)
+  })
+
   it('user queries an excluded topic when a doc has negative triggers, then negative penalty suppresses inversion and surfaces hints', () => {
     const split = splitNegativeClauses(
       'Review React web animations. Do not use for Python or database migrations — use db-migrate instead.'

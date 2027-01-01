@@ -22,8 +22,8 @@ import {
 } from './secret-patterns'
 import {
   buildDecodedSafetyView,
-  mapViewRangeToSource,
   type DecodedSafetyView,
+  mapViewRangeToSource,
   type SourceSpan
 } from './secret-safety-view'
 
@@ -35,13 +35,26 @@ interface SecretRedactionResult {
   readonly redactedCount: number
 }
 
+interface SecretScanOptions {
+  readonly includeHeuristicAssignments?: boolean
+  readonly includeConnectionUriCredentials?: boolean
+}
+
+const STRUCTURED_SECRET_SCAN_OPTIONS: SecretScanOptions = {
+  includeHeuristicAssignments: false,
+  includeConnectionUriCredentials: false
+}
+
 function collectSecretSpansInView(
   viewText: string,
   spanStarts: Int32Array | null,
   spanEnds: Int32Array | null,
   out: SourceSpan[],
-  knownSecrets?: readonly string[]
+  knownSecrets?: readonly string[],
+  options?: SecretScanOptions
 ): void {
+  const includeConnectionUriCredentials = options?.includeConnectionUriCredentials ?? true
+  const includeHeuristicAssignments = options?.includeHeuristicAssignments ?? true
   const pushMapped = (start: number, end: number): void => {
     const mapped = mapViewRangeToSource(start, end, spanStarts, spanEnds)
     if (mapped) out.push(mapped)
@@ -169,7 +182,7 @@ function collectSecretSpansInView(
   }
 
   // 5. Connection URI credentials (scheme://user:password@host and scheme://:password@host).
-  if (viewText.includes('://') && viewText.includes('@')) {
+  if (includeConnectionUriCredentials && viewText.includes('://') && viewText.includes('@')) {
     CONNECTION_URI_CREDENTIAL_RE.lastIndex = 0
     let uriMatch = CONNECTION_URI_CREDENTIAL_RE.exec(viewText)
     while (uriMatch !== null) {
@@ -202,7 +215,7 @@ function collectSecretSpansInView(
   }
 
   // 7. Word-boundary guarded high-entropy key/value assignments (line-windowed by keyword hit).
-  if (viewText.includes('=') || viewText.includes(':')) {
+  if (includeHeuristicAssignments && (viewText.includes('=') || viewText.includes(':'))) {
     ASSIGNMENT_KEYWORD_GLOBAL_RE.lastIndex = 0
     let keywordMatch = ASSIGNMENT_KEYWORD_GLOBAL_RE.exec(viewText)
     while (keywordMatch !== null) {
@@ -299,10 +312,45 @@ function hasEncodedSecretMaterial(text: string): boolean {
   return redactSecrets(text).redactedCount > 0
 }
 
+/**
+ * Returns true when raw or single-layer decoded text contains structured secret material
+ * (PEM/PGP keys, PuTTY keys, provider tokens, JWTs, Bearer/Basic auth, or .netrc entries),
+ * excluding heuristic key/value assignments and connection URI credentials.
+ */
+function hasStructuredSecretMaterial(text: string, normalizedDecodedText?: string): boolean {
+  if (!text && !normalizedDecodedText) return false
+  const found: SourceSpan[] = []
+
+  if (normalizedDecodedText !== undefined) {
+    if (normalizedDecodedText) {
+      collectSecretSpansInView(
+        normalizedDecodedText,
+        null,
+        null,
+        found,
+        undefined,
+        STRUCTURED_SECRET_SCAN_OPTIONS
+      )
+    }
+    if (found.length === 0 && normalizedDecodedText !== text && text) {
+      collectSecretSpansInView(text, null, null, found, undefined, STRUCTURED_SECRET_SCAN_OPTIONS)
+    }
+    return found.length > 0
+  }
+
+  const view = buildDecodedSafetyView(text)
+  collectSecretSpansInView(view.text, null, null, found, undefined, STRUCTURED_SECRET_SCAN_OPTIONS)
+  if (found.length === 0 && view.hasDecodedTransforms) {
+    collectSecretSpansInView(text, null, null, found, undefined, STRUCTURED_SECRET_SCAN_OPTIONS)
+  }
+  return found.length > 0
+}
+
 export type { DecodedSafetyView, SecretRedactionResult, SourceSpan }
 export {
   buildDecodedSafetyView,
   hasEncodedSecretMaterial,
+  hasStructuredSecretMaterial,
   REDACTED_SECRET_PLACEHOLDER,
   redactSecrets
 }
