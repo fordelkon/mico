@@ -5,11 +5,10 @@ import { createSessionSummaryInstructions } from './summary-instructions'
 import {
   buildAttributedContextMessages,
   buildSystemPrompt,
-  buildSystemPromptSections,
   type ToolPromptInfo
 } from './system-prompt'
 import type { SkillMetadata, SkillSnapshot } from '../skills/snapshot'
-import { skillDiscovery } from './agent-instructions'
+import { skillDiscovery } from './skill-discovery'
 import { MAX_MCP_SERVER_MAP_BYTES, MEMORY_POLICY, WORKING_METHOD_POLICY } from './policy-sections'
 
 const CORE_FOUR_TOOLS: readonly ToolPromptInfo[] = [
@@ -21,12 +20,7 @@ const CORE_FOUR_TOOLS: readonly ToolPromptInfo[] = [
 
 describe('buildSystemPrompt', () => {
   it('user gets a lean minimal prompt under 600 tokens when using the four core tools, then optional blocks are omitted', () => {
-    const sections = buildSystemPromptSections({
-      preset: 'minimal',
-      cwd: '/Users/dev/workspace/mico',
-      tools: CORE_FOUR_TOOLS
-    })
-    const prompt = buildSystemPrompt({
+    const { sections, system: prompt } = buildSystemPrompt({
       preset: 'minimal',
       cwd: '/Users/dev/workspace/mico',
       tools: CORE_FOUR_TOOLS
@@ -42,12 +36,12 @@ describe('buildSystemPrompt', () => {
   })
 
   it('user gets dynamic guidelines when active tools change, then search advice and custom tool hints adapt', () => {
-    const bashOnlyPrompt = buildSystemPrompt({
+    const { system: bashOnlyPrompt } = buildSystemPrompt({
       preset: 'minimal',
       cwd: '/repo',
       tools: CORE_FOUR_TOOLS
     })
-    const withSearchToolsPrompt = buildSystemPrompt({
+    const { system: withSearchToolsPrompt } = buildSystemPrompt({
       preset: 'minimal',
       cwd: '/repo',
       tools: [
@@ -91,18 +85,16 @@ describe('buildSystemPrompt', () => {
     ).toBe(1)
   })
 
-  it('user gets sorted custom sections and addendum when provided, then empty sections are skipped', () => {
-    const sections = buildSystemPromptSections({
+  it('user provides custom sections when appending instructions, then empty sections are skipped and extension order is preserved', () => {
+    const { sections } = buildSystemPrompt({
       preset: 'minimal',
       cwd: '/repo',
       tools: [{ name: 'Read' }],
       appendText: 'Keep answers under five sentences.',
       customSections: [
-        { id: 'late', heading: 'Late', content: 'Run last.', priority: 20 },
-        { id: 'blank', heading: 'Empty', content: '   ', priority: -50 },
-        { id: 'tie-first', heading: 'Tie A', content: 'First tie.' },
-        { id: 'early', heading: 'Early', content: 'Run first.', priority: -10 },
-        { id: 'tie-second', heading: 'Tie B', content: 'Second tie.', priority: 0 }
+        { id: 'first', heading: 'First', content: 'Run first.' },
+        { id: 'blank', heading: 'Empty', content: '   ' },
+        { id: 'last', heading: 'Last', content: 'Run last.' }
       ]
     })
 
@@ -110,40 +102,38 @@ describe('buildSystemPrompt', () => {
       'identity',
       'tools',
       'guidelines',
-      'early',
-      'tie-first',
-      'tie-second',
-      'late',
+      'first',
+      'last',
       'addendum'
     ])
   })
 
   it('user replaces base prompt sections when overrideSystemPrompt is set, then extensions and addendum still append', () => {
-    const sections = buildSystemPromptSections({
+    const { system, sections } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SearchMemory' }, { name: 'SearchMcpTools' }],
-      overrideSystemPrompt: 'You are a dedicated SQL reviewer.',
-      customSections: [{ id: 'sql-rules', heading: 'SQL rules', content: 'Require indexes.' }],
+      overrideSystemPrompt: '  You are a dedicated SQL reviewer.  ',
+      customSections: [{ id: 'sql-rules', heading: ' SQL rules ', content: 'Require indexes.' }],
       appendText: 'Output markdown tables only.'
     })
-    const prompt = buildSystemPrompt({
-      preset: 'standard',
-      cwd: '/repo',
-      tools: CORE_FOUR_TOOLS,
-      overrideSystemPrompt: 'You are a dedicated SQL reviewer.'
-    })
-
-    expect(sections.map((section) => section.id)).toEqual(['override', 'sql-rules', 'addendum'])
-    expect(prompt).toBe('You are a dedicated SQL reviewer.')
+    expect(sections.map(({ title }) => title)).toEqual([
+      'override',
+      'SQL rules',
+      'Additional instructions'
+    ])
+    expect(system).toBe(
+      'You are a dedicated SQL reviewer.\n\n# SQL rules\nRequire indexes.\n\n# Additional instructions\nOutput markdown tables only.'
+    )
+    expect(sections.map(({ rendered }) => rendered).join('\n\n')).toBe(system)
   })
 
   it('user gets MCP, skills, and memory sections only when enabled in standard preset, then disabled ones stay absent', () => {
-    const baseSections = buildSystemPromptSections({
+    const { sections: baseSections } = buildSystemPrompt({
       cwd: '/repo',
       tools: CORE_FOUR_TOOLS
     })
-    const fullSections = buildSystemPromptSections({
+    const { sections: fullSections } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [
@@ -153,12 +143,12 @@ describe('buildSystemPrompt', () => {
         { name: 'SearchMemory' }
       ]
     })
-    const chatOnlySections = buildSystemPromptSections({
+    const { sections: chatOnlySections } = buildSystemPrompt({
       preset: 'standard',
       cwd: null,
       tools: [{ name: 'SearchMemory' }]
     })
-    const plainChatPrompt = buildSystemPrompt({
+    const { system: plainChatPrompt } = buildSystemPrompt({
       preset: 'standard',
       cwd: null,
       tools: []
@@ -185,10 +175,9 @@ describe('buildSystemPrompt', () => {
     expect(plainChatPrompt).toBe('')
   })
 
-  it('user supplies project guidance and skill discovery when building attributed context, then both become user messages', () => {
+  it('user supplies project guidance when building attributed context, then it becomes a user message', () => {
     const messages = buildAttributedContextMessages({
-      projectGuidance: 'Follow workspace pnpm scripts.',
-      skillsSummary: 'Skill discovery data for this request.\n{"id":"demo","description":"Demo"}'
+      projectGuidance: 'Follow workspace pnpm scripts.'
     })
 
     expect(messages).toEqual([
@@ -200,29 +189,18 @@ describe('buildSystemPrompt', () => {
             text: 'Context for the current user request; does not replace that request.\n\nFollow workspace pnpm scripts.'
           }
         ]
-      },
-      {
-        role: 'user',
-        parts: [
-          {
-            type: 'text',
-            text: 'Skill discovery data for this request.\n{"id":"demo","description":"Demo"}'
-          }
-        ]
       }
     ])
-    expect(buildAttributedContextMessages({ projectGuidance: '   ', skillsSummary: null })).toEqual(
-      []
-    )
+    expect(buildAttributedContextMessages({ projectGuidance: '   ' })).toEqual([])
   })
 
   it('user enables only RememberMemory when building a standard prompt, then the persistent memory section is included', () => {
-    const rememberOnly = buildSystemPromptSections({
+    const { sections: rememberOnly } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [{ name: 'RememberMemory' }]
     })
-    const staleToolName = buildSystemPromptSections({
+    const { sections: staleToolName } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [{ name: 'SaveMemory' }]
@@ -233,7 +211,7 @@ describe('buildSystemPrompt', () => {
   })
 
   it('user selects frontier preset when building a prompt, then a compact descriptive runtime contract fits within 500 tokens', () => {
-    const frontierPrompt = buildSystemPrompt({
+    const { system: frontierPrompt } = buildSystemPrompt({
       preset: 'frontier',
       cwd: '/Users/dev/workspace/mico',
       tools: [
@@ -245,7 +223,7 @@ describe('buildSystemPrompt', () => {
         { name: 'SearchMemory' }
       ]
     })
-    const standardPrompt = buildSystemPrompt({
+    const { system: standardPrompt } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/Users/dev/workspace/mico',
       tools: [
@@ -257,7 +235,7 @@ describe('buildSystemPrompt', () => {
         { name: 'SearchMemory' }
       ]
     })
-    const frontierNoWorkspace = buildSystemPrompt({
+    const { system: frontierNoWorkspace } = buildSystemPrompt({
       preset: 'frontier',
       cwd: null,
       tools: [{ name: 'SearchMemory' }]
@@ -410,13 +388,13 @@ describe('buildSystemPrompt', () => {
         workerLimit: 2,
         workerRoles: ['explorer', 'verifier']
       }
-      const prompt = buildSystemPrompt({ preset, cwd: '/repo', tools, codeMode })
+      const { system: prompt } = buildSystemPrompt({ preset, cwd: '/repo', tools, codeMode })
       expect(prompt).toContain('Proactively delegate independent investigations')
       expect(prompt).toContain('At most 2 worker starts')
       expect(prompt).toContain('foreground workers only')
       expect(prompt).toContain('partial_budget means unfinished work')
       expect(prompt).not.toMatch(/WaitAgents|SendAgent|StopAgent|ownedPaths|resume the same runId/)
-      const explicit = buildSystemPrompt({
+      const { system: explicit } = buildSystemPrompt({
         preset,
         tools,
         codeMode: { ...codeMode, delegationMode: 'explicit' }
@@ -428,16 +406,16 @@ describe('buildSystemPrompt', () => {
 
   it('user requests edits when assigned workers have different capabilities, then only eligible workers receive edit guidance', () => {
     const tools = [{ name: 'Edit' }, { name: 'SpawnAgent' }]
-    const edit = buildSystemPrompt({
+    const { system: edit } = buildSystemPrompt({
       tools,
       codeMode: { writableWorkers: true, workerRoles: ['coder'] }
     })
     expect(edit).toContain('disjoint ownedPaths')
-    const local = buildSystemPrompt({ tools, codeMode: { workerRoles: ['explorer'] } })
+    const { system: local } = buildSystemPrompt({ tools, codeMode: { workerRoles: ['explorer'] } })
     expect(local).toContain('Apply authorized edits yourself')
-    const readonly = buildSystemPrompt({ tools, codeMode: { parentReadOnly: true } })
+    const { system: readonly } = buildSystemPrompt({ tools, codeMode: { parentReadOnly: true } })
     expect(readonly).not.toMatch(/disjoint ownedPaths|Apply authorized edits yourself|benchmark/)
-    const bridge = buildSystemPrompt({
+    const { system: bridge } = buildSystemPrompt({
       tools: [{ name: 'RunCode' }],
       codeMode: {
         loadout: 'code-only',
@@ -450,7 +428,7 @@ describe('buildSystemPrompt', () => {
   })
 
   it('user excludes spawning when only waiting is available via Code Mode, then the prompt names only the available agent operation', () => {
-    const prompt = buildSystemPrompt({
+    const { system: prompt } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [{ name: 'RunCode' }],
@@ -469,22 +447,17 @@ describe('buildSystemPrompt', () => {
       { name: 'StopAgent' }
     ]
 
-    const standardSections = buildSystemPromptSections({
+    const { sections: standardSections, system: standardPrompt } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: subagentTools
     })
-    const standardPrompt = buildSystemPrompt({
-      preset: 'standard',
-      cwd: '/repo',
-      tools: subagentTools
-    })
-    const frontierPrompt = buildSystemPrompt({
+    const { system: frontierPrompt } = buildSystemPrompt({
       preset: 'frontier',
       cwd: '/repo',
       tools: subagentTools
     })
-    const minimalPrompt = buildSystemPrompt({
+    const { system: minimalPrompt } = buildSystemPrompt({
       preset: 'minimal',
       cwd: '/repo',
       tools: subagentTools
@@ -507,13 +480,13 @@ describe('buildSystemPrompt', () => {
   it.each(['minimal', 'frontier', 'standard'] as const)(
     'user sees the %s prompt when switching modes, then routing matches visible tools',
     (preset) => {
-      const hybrid = buildSystemPrompt({
+      const { system: hybrid } = buildSystemPrompt({
         preset,
         cwd: '/repo',
         tools: [...CORE_FOUR_TOOLS, { name: 'RunCode' }],
         codeMode: { loadout: 'hybrid' }
       })
-      const codeOnly = buildSystemPrompt({
+      const { system: codeOnly } = buildSystemPrompt({
         preset,
         cwd: '/repo',
         tools: [{ name: 'RunCode' }],
@@ -531,7 +504,7 @@ describe('buildSystemPrompt', () => {
   )
 
   it('user enables RunCode with and without MCP tools when building prompts, then RunCode guidance adapts and omits mcp when absent', () => {
-    const withoutMcp = buildSystemPrompt({
+    const { system: withoutMcp } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'RunCode' }],
@@ -546,7 +519,7 @@ describe('buildSystemPrompt', () => {
     expect(withoutMcp).not.toContain('mcp.<server>')
     expect(withoutMcp).not.toContain('RunToolProgram')
 
-    const withMcpAndAgents = buildSystemPrompt({
+    const { system: withMcpAndAgents } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [{ name: 'RunCode' }, { name: 'ReadToolResult' }],
@@ -557,7 +530,7 @@ describe('buildSystemPrompt', () => {
     expect(withMcpAndAgents).toContain('Code-only loadout')
     expect(withMcpAndAgents).not.toContain('RunToolProgram')
 
-    const frontierNoMcp = buildSystemPrompt({
+    const { system: frontierNoMcp } = buildSystemPrompt({
       preset: 'frontier',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'RunCode' }],
@@ -568,7 +541,7 @@ describe('buildSystemPrompt', () => {
   })
 
   it('user configures writable coders, foreground send, or code summary when building prompts, then guidance matches', () => {
-    const writable = buildSystemPrompt({
+    const { system: writable } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
@@ -580,7 +553,7 @@ describe('buildSystemPrompt', () => {
     expect(writable).toContain('never create git worktrees manually in Bash')
     expect(writable).toContain('.worktreeinclude while excluding .env')
 
-    const foreground = buildSystemPrompt({
+    const { system: foreground } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
@@ -592,7 +565,7 @@ describe('buildSystemPrompt', () => {
       /wait:false|kind:"blocked"|followUp|shareFrom|replyTo|background:true/
     )
 
-    const withSummary = buildSystemPrompt({
+    const { system: withSummary } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [{ name: 'RunCode' }],
@@ -605,7 +578,7 @@ describe('buildSystemPrompt', () => {
     expect(withSummary).toContain('MCP namespaces: mcp.tracker')
     expect(withSummary).toContain('Core signatures: tools.read(args)')
 
-    const managedPrompt = buildSystemPrompt({
+    const { system: managedPrompt } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [
@@ -622,7 +595,7 @@ describe('buildSystemPrompt', () => {
     expect(managedPrompt).toContain('Use WaitAgents sparingly')
     expect(managedPrompt).not.toMatch(/shareFrom|followUp|assignmentId|needs_decision/)
 
-    const noWaitPrompt = buildSystemPrompt({
+    const { system: noWaitPrompt } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'SendAgent' }],
@@ -637,7 +610,7 @@ describe('buildSystemPrompt', () => {
     (mode) => {
       const operations = ['Edit', 'SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent']
       const bridge = mode === 'code-only'
-      const prompt = buildSystemPrompt({
+      const { system: prompt } = buildSystemPrompt({
         tools: (bridge ? ['RunCode'] : operations).map((name) => ({ name })),
         codeMode: {
           managedDelegation: true,
@@ -680,7 +653,7 @@ describe('buildSystemPrompt', () => {
   )
 
   it('user enables TaskGraph with SpawnAgent when building prompts, then layered DAG guidance appears', () => {
-    const withTaskGraph = buildSystemPrompt({
+    const { system: withTaskGraph } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [
@@ -697,7 +670,7 @@ describe('buildSystemPrompt', () => {
     expect(withTaskGraph).toContain('autoDispatchableNodeIds')
     expect(withTaskGraph).toContain('replanFailedNodeId')
 
-    const codeOnlyWithTaskGraph = buildSystemPrompt({
+    const { system: codeOnlyWithTaskGraph } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [{ name: 'RunCode' }],
@@ -710,7 +683,7 @@ describe('buildSystemPrompt', () => {
     expect(codeOnlyWithTaskGraph).toContain('agents.spawn({ agents: [{ taskNodeId, ... }] })')
     expect(codeOnlyWithTaskGraph).toContain('replanFailedNodeId')
 
-    const withoutTaskGraph = buildSystemPrompt({
+    const { system: withoutTaskGraph } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }]
@@ -718,7 +691,7 @@ describe('buildSystemPrompt', () => {
     expect(withoutTaskGraph).not.toContain('TaskGraph DAG')
     expect(withoutTaskGraph).not.toContain('replanFailedNodeId')
 
-    const explicitOnly = buildSystemPrompt({
+    const { system: explicitOnly } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SpawnAgent' }, { name: 'ReadTaskGraph' }],

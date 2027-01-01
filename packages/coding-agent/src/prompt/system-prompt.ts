@@ -50,6 +50,7 @@ type BuildSystemPromptOptions = {
   cwd?: string | null
   tools?: readonly ToolPromptInfo[]
   codeMode?: SystemPromptCodeModeContext
+  /** The extension runner resolves duplicate IDs and priority order before rendering. */
   customSections?: readonly PromptSection[]
   appendText?: string
   overrideSystemPrompt?: string
@@ -57,7 +58,6 @@ type BuildSystemPromptOptions = {
 
 type AttributedContextInput = {
   projectGuidance?: string | null
-  skillsSummary?: string | null
   mcpServerMap?: string | null
 }
 
@@ -519,37 +519,13 @@ function buildStandardBaseSections(
   return sections
 }
 
-function normalizeCustomSections(customSections: readonly PromptSection[]): PromptSection[] {
-  const byId = new Map<string, { section: PromptSection; order: number }>()
-  let order = 0
-  for (const section of customSections) {
-    if (!section.content.trim()) continue
-    byId.set(section.id, { section: { ...section }, order })
-    order += 1
-  }
-  return [...byId.values()]
-    .sort((left, right) => {
-      const priorityDelta = (left.section.priority ?? 0) - (right.section.priority ?? 0)
-      return priorityDelta !== 0 ? priorityDelta : left.order - right.order
-    })
-    .map(({ section }) => section)
-}
-
-function renderPromptSection(section: PromptSection): string {
-  const heading = section.heading?.trim()
-  return heading ? `# ${heading}\n${section.content}` : section.content
-}
-
-function buildSystemPromptSections(options: BuildSystemPromptOptions = {}): PromptSection[] {
+function buildSystemPromptSections(options: BuildSystemPromptOptions): PromptSection[] {
   const preset = options.preset ?? 'standard'
   const cwd = options.cwd?.trim() || null
   const tools = options.tools ?? []
   const appendText = options.appendText?.trim() || ''
   const overrideText = options.overrideSystemPrompt?.trim() || ''
-  const customSections =
-    options.customSections && options.customSections.length > 0
-      ? normalizeCustomSections(options.customSections)
-      : []
+  const customSections = options.customSections?.filter(({ content }) => content.trim()) ?? []
 
   if (
     preset === 'standard' &&
@@ -598,12 +574,17 @@ function buildSystemPromptSections(options: BuildSystemPromptOptions = {}): Prom
   return sections
 }
 
-function buildSystemPrompt(options: BuildSystemPromptOptions = {}): string {
-  return buildSystemPromptSections(options).map(renderPromptSection).join('\n\n')
+/** Keep the model's system text and per-section measurements on the same rendering path. */
+function buildSystemPrompt(options: BuildSystemPromptOptions) {
+  const sections = buildSystemPromptSections(options).map(({ id, heading, content }) => {
+    const title = heading?.trim()
+    return { id, title: title || id, rendered: title ? `# ${title}\n${content}` : content }
+  })
+  return { system: sections.map(({ rendered }) => rendered).join('\n\n'), sections }
 }
 
 /**
- * Wraps untrusted repository guidance and skill discovery metadata as attributed
+ * Wraps untrusted repository guidance and MCP metadata as attributed
  * `user`-role messages so they never inherit privileged `system`-role authority.
  */
 function buildAttributedContextMessages(input: AttributedContextInput): ChatProviderMessage[] {
@@ -613,13 +594,6 @@ function buildAttributedContextMessages(input: AttributedContextInput): ChatProv
     messages.push({
       role: 'user',
       parts: [{ type: 'text', text: `${PROJECT_GUIDANCE_CONTEXT_PREFIX}${projectGuidance}` }]
-    })
-  }
-  const skillsSummary = input.skillsSummary?.trim()
-  if (skillsSummary) {
-    messages.push({
-      role: 'user',
-      parts: [{ type: 'text', text: skillsSummary }]
     })
   }
   const mcpServerMap = input.mcpServerMap ? formatMcpServerMapContext(input.mcpServerMap) : ''
@@ -633,11 +607,8 @@ function buildAttributedContextMessages(input: AttributedContextInput): ChatProv
 }
 
 export {
-  type AttributedContextInput,
-  type BuildSystemPromptOptions,
   buildAttributedContextMessages,
   buildSystemPrompt,
-  buildSystemPromptSections,
   type PromptPreset,
   type PromptSection,
   type SystemPromptCodeModeContext,

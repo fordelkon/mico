@@ -1,9 +1,11 @@
 import * as z from 'zod'
 
-import { type SkillTrustGrade, SkillTrustGradeSchema } from '@mico/protocol/schemas'
+import { SkillTrustGradeSchema } from '@mico/protocol/schemas'
 import { searchHybridBm25 } from '../../search/hybrid-bm25'
 import { type AgentTool, defineAgentTool } from '../core/contract'
 import { MAX_SKILL_DOCUMENT_BYTES } from '../../skills/files'
+import { skillScope } from '../../skills/roots'
+import { toSkillBm25Document } from '../../skills/search'
 import type { SkillMetadata, SkillSnapshot } from '../../skills/snapshot'
 
 const SKILL_APPLICABILITY_GATE_REMINDER =
@@ -30,23 +32,6 @@ const SkillSearchInput = z.strictObject({
   trustGrade: SkillTrustGradeSchema.optional()
 })
 
-type SkillSearchEntry = {
-  id: string
-  name: string
-  description: string
-  domain?: string
-  trustGrade?: SkillTrustGrade
-}
-
-type SkillSearchPage = {
-  skills: SkillSearchEntry[]
-  nextOffset?: number
-  abstained?: boolean
-  corpusMissing?: boolean
-  unmatchedTerms?: string[]
-  disambiguationHints?: string[]
-}
-
 const SearchSkillsOutputSchema = z.object({
   skills: z.array(
     z.object({
@@ -63,6 +48,9 @@ const SearchSkillsOutputSchema = z.object({
   unmatchedTerms: z.array(z.string()).optional(),
   disambiguationHints: z.array(z.string()).optional()
 })
+
+type SkillSearchPage = z.infer<typeof SearchSkillsOutputSchema>
+type SkillSearchEntry = SkillSearchPage['skills'][number]
 
 const LoadSkillOutputSchema = z.object({
   skillId: z.string(),
@@ -84,13 +72,6 @@ function toSearchEntry(skill: SkillMetadata): SkillSearchEntry {
   if (skill.domain !== undefined) entry.domain = skill.domain
   if (skill.trustGrade !== undefined) entry.trustGrade = skill.trustGrade
   return entry
-}
-
-function matchesScope(skill: SkillMetadata, scope?: 'project' | 'user'): boolean {
-  if (!scope) return true
-  return scope === 'project'
-    ? skill.source.startsWith('project-')
-    : !skill.source.startsWith('project-')
 }
 
 function matchesDomain(skill: SkillMetadata, domain?: string): boolean {
@@ -117,7 +98,7 @@ function createSearchSkillsTool(snapshot: SkillSnapshot) {
       signal.throwIfAborted()
       const filtered = catalog.filter(
         (skill) =>
-          matchesScope(skill, scope) &&
+          (scope === undefined || skillScope(skill.source) === scope) &&
           matchesDomain(skill, domain) &&
           (trustGrade === undefined || skill.trustGrade === trustGrade)
       )
@@ -130,19 +111,7 @@ function createSearchSkillsTool(snapshot: SkillSnapshot) {
       let disambiguationHints: readonly string[] = []
 
       if (trimmedQuery) {
-        const result = searchHybridBm25(
-          filtered.map((skill) => ({
-            item: skill,
-            id: skill.id,
-            name: skill.name,
-            identifiers: [skill.domain, ...(skill.tags ?? [])],
-            description: skill.description,
-            whenToUse: skill.whenToUse,
-            whenNotToUse: skill.whenNotToUse,
-            excludes: skill.excludes
-          })),
-          trimmedQuery
-        )
+        const result = searchHybridBm25(filtered.map(toSkillBm25Document), trimmedQuery)
         ordered = result.ranked.map((hit) => hit.item)
         abstained = result.abstained
         corpusMissing = result.corpusMissing

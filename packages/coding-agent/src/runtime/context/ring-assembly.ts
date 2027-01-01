@@ -12,13 +12,13 @@ import {
 } from '../../context/compaction/section-parsers'
 import { estimateInputTokens, estimateTextTokens } from '../../context/budget/estimator'
 import { deduplicateCheckpointConstraints } from '../../context/assembly/provider-messages'
-import type { PromptSection } from '../../extensions/types'
 import {
   buildAttributedContextMessages,
-  buildSystemPromptSections,
-  type BuildSystemPromptOptions,
+  buildSystemPrompt,
   type PromptPreset,
-  type SystemPromptCodeModeContext
+  type PromptSection,
+  type SystemPromptCodeModeContext,
+  type ToolPromptInfo
 } from '../../prompt/system-prompt'
 import { ContextBuilder } from '../../context/assembly/context-builder'
 import {
@@ -40,7 +40,7 @@ import type { McpTool } from '../../ports/mcp'
 import type { SkillPreferences } from '../../skills/snapshot'
 import { buildL0McpServerMap } from '../../tools/mcp/mcp-tools'
 import type { StoredSessionConstraint } from '../../ports'
-import { skillDiscovery } from '../../prompt/agent-instructions'
+import { skillDiscovery } from '../../prompt/skill-discovery'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 
 interface ScopedConstraint extends StoredSessionConstraint {
@@ -223,7 +223,7 @@ interface PrepareRing1PrefixInput {
   readonly getProjectReferences: ((projectId: string) => string | undefined) | undefined
   readonly persistedConstraints: readonly StoredSessionConstraint[]
   readonly effectivePreset: PromptPreset
-  readonly toolPromptDescriptors: NonNullable<BuildSystemPromptOptions['tools']>
+  readonly toolPromptDescriptors: readonly ToolPromptInfo[]
   readonly codeMode?: SystemPromptCodeModeContext
   readonly extensionPromptSections: readonly PromptSection[]
   readonly appendSystemPrompt: string | undefined
@@ -246,31 +246,18 @@ interface Ring1PrefixBundle {
 }
 
 function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
-  const promptOptions: BuildSystemPromptOptions = {
+  const { system, sections } = buildSystemPrompt({
     preset: input.effectivePreset,
     cwd: input.cwd,
     tools: input.toolPromptDescriptors,
     codeMode: input.codeMode,
-    customSections: input.extensionPromptSections
-  }
-  const trimmedAppend = input.appendSystemPrompt?.trim()
-  if (trimmedAppend) promptOptions.appendText = trimmedAppend
-  const trimmedOverride = input.overrideSystemPrompt?.trim()
-  if (trimmedOverride) promptOptions.overrideSystemPrompt = trimmedOverride
-  const rawSystemSections = buildSystemPromptSections(promptOptions)
-  const renderedSystemSections = rawSystemSections.map((section) => {
-    const heading = section.heading?.trim()
-    const rendered = heading ? `# ${heading}\n${section.content}` : section.content
-    return {
-      id: section.id,
-      title: heading || section.id,
-      rendered,
-      tokens: estimateTextTokens(rendered)
-    }
+    customSections: input.extensionPromptSections,
+    appendText: input.appendSystemPrompt,
+    overrideSystemPrompt: input.overrideSystemPrompt
   })
-  const system = renderedSystemSections.map((section) => section.rendered).join('\n\n')
-  const systemSectionAnatomy: readonly ContextProjectionPromptSection[] =
-    renderedSystemSections.map(({ id, title, tokens }) => ({ id, title, tokens }))
+  const systemSectionAnatomy: readonly ContextProjectionPromptSection[] = sections.map(
+    ({ id, title, rendered }) => ({ id, title, tokens: estimateTextTokens(rendered) })
+  )
   const discovery =
     input.workspace?.skills && input.automaticSkills
       ? skillDiscovery(input.workspace.skills, input.preferences)

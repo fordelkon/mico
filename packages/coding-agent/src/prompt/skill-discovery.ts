@@ -1,8 +1,6 @@
-import {
-  createHybridBm25Index,
-  type HybridBm25Document,
-  type PreparedBm25Index
-} from '../search/hybrid-bm25'
+import { createHybridBm25Index, type PreparedBm25Index } from '../search/hybrid-bm25'
+import { skillScope } from '../skills/roots'
+import { toSkillBm25Document } from '../skills/search'
 import {
   buildL0SkillDomainMap,
   type SkillMetadata,
@@ -51,19 +49,6 @@ function computeFavoritesCacheKey(favorites: readonly string[] | undefined): str
   return [...new Set(favorites)].sort().join('\0')
 }
 
-function toSkillBm25Document(skill: SkillMetadata): HybridBm25Document<SkillMetadata> {
-  return {
-    item: skill,
-    id: skill.id,
-    name: skill.name,
-    identifiers: [skill.domain, ...(skill.tags ?? [])],
-    description: skill.description,
-    whenToUse: skill.whenToUse,
-    whenNotToUse: skill.whenNotToUse,
-    excludes: skill.excludes
-  }
-}
-
 function resolveCachedSkillDiscovery(
   snapshot: SkillSnapshot,
   preferences?: { favorites?: readonly string[] }
@@ -87,7 +72,7 @@ function resolveCachedSkillDiscovery(
   const entries = skills.map(({ id, description }) => JSON.stringify({ id, description }))
   const fits = (rows: readonly string[]) =>
     rows.reduce((bytes, row) => bytes + Buffer.byteLength(row) + 1, 0) <= MAX_CATALOG_BYTES
-  const projectRows = entries.filter((_, i) => skills[i].source.startsWith('project-'))
+  const projectRows = entries.filter((_, i) => skillScope(skills[i].source) === 'project')
 
   let catalog = ''
   let candidates: SkillMetadata[] = []
@@ -173,19 +158,4 @@ function skillDiscovery(snapshot: SkillSnapshot, preferences?: { favorites?: rea
   }
 }
 
-export {
-  ASSISTANT_FALLBACK_POLICY,
-  buildCodeModePolicy,
-  type BuildCodeModePolicyOptions,
-  EVIDENCE_POLICY,
-  formatMcpServerMapContext,
-  MAX_MCP_SERVER_MAP_BYTES,
-  MCP_POLICY,
-  MCP_SERVER_MAP_HEADER,
-  MEMORY_POLICY,
-  RECOVERY_POLICY,
-  SKILLS_POLICY,
-  SUBAGENT_POLICY,
-  WORKING_METHOD_POLICY
-} from './policy-sections'
 export { skillDiscovery }

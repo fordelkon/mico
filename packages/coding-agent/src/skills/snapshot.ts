@@ -46,12 +46,16 @@ function resolveSkill(skills: readonly RegisteredSkill[], idOrName: string): Reg
   return skill
 }
 
-async function readSkillDocumentLazily(skill: RegisteredSkill): Promise<string> {
+async function assertSkillDirectoryUnchanged(skill: RegisteredSkill): Promise<void> {
   if ((await realpath(skill.lexicalDirectory)) !== skill.metadata.baseDirectory) {
     throw new Error(
       'Skill directory changed after this turn started. Start a new turn to rediscover it.'
     )
   }
+}
+
+async function readSkillDocumentLazily(skill: RegisteredSkill): Promise<string> {
+  await assertSkillDirectoryUnchanged(skill)
   const path = join(skill.lexicalDirectory, 'SKILL.md')
   const { text, identity } = await readSkillFileWithStat(
     skill.metadata.baseDirectory,
@@ -67,10 +71,9 @@ async function readSkillDocumentLazily(skill: RegisteredSkill): Promise<string> 
   return text
 }
 
-async function resolveSkillBodyText(skill: RegisteredSkill): Promise<string> {
-  if (skill.document !== undefined) return skill.document.slice(skill.bodyOffset)
-  const text = await readSkillDocumentLazily(skill)
-  return text.slice(skill.bodyOffset)
+async function loadSkillInstructions(skill: RegisteredSkill): Promise<string> {
+  const text = skill.document ?? (await readSkillDocumentLazily(skill))
+  return formatSkill(skill, 'SKILL.md', text.slice(skill.bodyOffset), MAX_SKILL_DOCUMENT_BYTES)
 }
 
 async function readResource(skill: RegisteredSkill, relativePath: string): Promise<string> {
@@ -80,11 +83,7 @@ async function readResource(skill: RegisteredSkill, relativePath: string): Promi
       const content = skill.document ?? (await readSkillDocumentLazily(skill))
       return formatSkill(skill, relativePath, content, MAX_SKILL_DOCUMENT_BYTES)
     }
-    if ((await realpath(skill.lexicalDirectory)) !== skill.metadata.baseDirectory) {
-      throw new Error(
-        'Skill directory changed after this turn started. Start a new turn to rediscover it.'
-      )
-    }
+    await assertSkillDirectoryUnchanged(skill)
     const prefix = formatSkill(skill, relativePath, '', MAX_SKILL_RESOURCE_BYTES)
     const budget = MAX_SKILL_RESOURCE_BYTES - Buffer.byteLength(prefix, 'utf8')
     const text = await readSkillFile(skill.metadata.baseDirectory, path, budget)
@@ -121,16 +120,8 @@ function resolveCachedSkillCollisions(
   if (enabledWinners.length <= 1) {
     return new Map()
   }
-  if (bypassCache === true) {
-    return detectSkillCollisions(
-      enabledWinners.map(({ metadata }) => ({
-        id: metadata.id,
-        name: metadata.name,
-        description: metadata.description,
-        whenToUse: metadata.whenToUse
-      }))
-    )
-  }
+  const compute = () => detectSkillCollisions(enabledWinners.map(({ metadata }) => metadata))
+  if (bypassCache) return compute()
   const hash = createHash('sha256')
   for (const skill of enabledWinners) {
     hash.update(`${skill.metadata.id}\0${skill.contentHash}\n`)
@@ -142,14 +133,7 @@ function resolveCachedSkillCollisions(
     skillCollisionCache.set(cacheKey, cached)
     return cached
   }
-  const computed = detectSkillCollisions(
-    enabledWinners.map(({ metadata }) => ({
-      id: metadata.id,
-      name: metadata.name,
-      description: metadata.description,
-      whenToUse: metadata.whenToUse
-    }))
-  )
+  const computed = compute()
   skillCollisionCache.set(cacheKey, computed)
   while (skillCollisionCache.size > MAX_COLLISION_CACHE_ENTRIES) {
     const oldestKey = skillCollisionCache.keys().next().value
@@ -250,8 +234,7 @@ async function createSkillSnapshot(
     ),
     async load(idOrName: string): Promise<string> {
       const skill = resolveSkill(registered, idOrName)
-      const body = await resolveSkillBodyText(skill)
-      return formatSkill(skill, 'SKILL.md', body, MAX_SKILL_DOCUMENT_BYTES)
+      return loadSkillInstructions(skill)
     },
     async loadForUser(id: string, selection?: { displayName: string }): Promise<string> {
       const skill = registered.find(({ metadata }) => metadata.id === id)
@@ -266,8 +249,7 @@ async function createSkillSnapshot(
         throw new Error(
           'The selected skill identity changed. Refresh the catalog and select it again.'
         )
-      const body = await resolveSkillBodyText(skill)
-      return formatSkill(skill, 'SKILL.md', body, MAX_SKILL_DOCUMENT_BYTES)
+      return loadSkillInstructions(skill)
     },
     async readResource(idOrName: string, relativePath: string): Promise<string> {
       return readResource(resolveSkill(registered, idOrName), relativePath)
@@ -285,11 +267,8 @@ async function createSkillSnapshot(
     async loadDocument(id: string): Promise<SkillDocument> {
       const skill = registered.find(({ metadata }) => metadata.id === id)
       if (!skill) throw new Error('Unknown skill. Refresh the catalog and select it again.')
-      if (skill.document !== undefined) {
-        return { content: skill.document, body: skill.document.slice(skill.bodyOffset) }
-      }
-      const text = await readSkillDocumentLazily(skill)
-      return { content: text, body: text.slice(skill.bodyOffset) }
+      const content = skill.document ?? (await readSkillDocumentLazily(skill))
+      return { content, body: content.slice(skill.bodyOffset) }
     },
     async readSkillBody(idOrName: string): Promise<string> {
       const skill = resolveSkill(registered, idOrName)

@@ -1,4 +1,4 @@
-import type { SkillCatalog } from '@mico/protocol'
+import { sliceUtf16Safe, sliceUtf8Start, type SkillCatalog } from '@mico/protocol'
 import type { SkillMetadata, SkillSnapshot } from './types'
 import { skillScope } from './roots'
 
@@ -29,29 +29,7 @@ function inferSkillDomain(skill: Pick<SkillMetadata, 'domain' | 'name'>): string
 
 function truncatePreview(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
-  const end = Math.max(1, maxChars - 1)
-  const last = text.charCodeAt(end - 1)
-  return `${text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end).trimEnd()}…`
-}
-
-function sliceUtf8Bounded(text: string, maxBytes: number): string {
-  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
-  let low = 0
-  let high = Math.min(text.length, maxBytes)
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2)
-    const slice = text.slice(0, mid)
-    if (Buffer.byteLength(slice, 'utf8') <= maxBytes) low = mid
-    else high = mid - 1
-  }
-  const end =
-    low > 0 &&
-    low < text.length &&
-    text.charCodeAt(low - 1) >= 0xd800 &&
-    text.charCodeAt(low - 1) <= 0xdbff
-      ? low - 1
-      : low
-  return text.slice(0, end)
+  return `${sliceUtf16Safe(text, maxChars - 1).trimEnd()}…`
 }
 
 function formatClusterLine(
@@ -63,7 +41,7 @@ function formatClusterLine(
   const prefixBytes = Buffer.byteLength(prefix, 'utf8')
   if (limitBytes <= prefixBytes + 4) {
     const compact = `${domain}(${items.length})`
-    return { line: sliceUtf8Bounded(compact, limitBytes), sampleSlugs: [] }
+    return { line: sliceUtf8Start(compact, limitBytes), sampleSlugs: [] }
   }
   const sampleSlugs: string[] = []
   let current = prefix
@@ -80,7 +58,7 @@ function formatClusterLine(
   const omittedInCluster = items.length - sampleSlugs.length
   if (sampleSlugs.length === 0) {
     const compact = `${domain}(${items.length})`
-    return { line: sliceUtf8Bounded(compact, limitBytes), sampleSlugs: [] }
+    return { line: sliceUtf8Start(compact, limitBytes), sampleSlugs: [] }
   }
   const finalLine = omittedInCluster > 0 ? `${current} (+${omittedInCluster})` : current
   return { line: finalLine, sampleSlugs }
@@ -236,7 +214,7 @@ function buildL0SkillDomainMap(
   const parts = [...pinnedLines, ...digestLines, footer].filter(Boolean)
   let text = parts.join('\n')
   if (Buffer.byteLength(text, 'utf8') > budget) {
-    text = sliceUtf8Bounded(text, budget)
+    text = sliceUtf8Start(text, budget)
   }
 
   return {

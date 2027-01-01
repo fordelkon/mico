@@ -131,12 +131,10 @@ function buildCodeModePolicy(options: BuildCodeModePolicyOptions = {}): string {
 export {
   ASSISTANT_FALLBACK_POLICY,
   buildCodeModePolicy,
-  type BuildCodeModePolicyOptions,
   EVIDENCE_POLICY,
   formatMcpServerMapContext,
   MAX_MCP_SERVER_MAP_BYTES,
   MCP_POLICY,
-  MCP_SERVER_MAP_HEADER,
   MEMORY_POLICY,
   RECOVERY_POLICY,
   SKILLS_POLICY,

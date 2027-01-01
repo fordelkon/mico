@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createSkillSnapshot } from '../../skills/snapshot'
-import { skillDiscovery } from '../../prompt/agent-instructions'
+import { skillDiscovery } from '../../prompt/skill-discovery'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import type { ToolCall } from '@mico/agent-core'
 
