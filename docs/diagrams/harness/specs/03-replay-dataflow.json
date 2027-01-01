@@ -321,12 +321,12 @@
       "invariants": {
         "en": [
           "Provider-calibrated EMA multiplier (clamped [0.6, 1.8], alpha 0.3) scales estimates alongside an exact 8-bucket breakdown summing to estimatedInputTokens.",
-          "5-pass zero-LLM pressure pipeline: Pass 1 FoldContext overlays, Pass 2 ingest cap + smart-crusher (JSON) & log-crusher (diffs/grep/logs) + 2-turn hot window & idle-TTL, Pass 3 snipSupersededExplorations, Pass 4 sawtooth eviction & write archival, Pass 5 Responses anchor hygiene.",
+          "4-pass zero-LLM pressure pipeline: Pass 1 ingest cap + call-ID FoldContext overlays + smart-crusher (JSON) & log-crusher (diffs/grep/logs) + 2-turn hot window & idle-TTL, Pass 2 snipSupersededExplorations, Pass 3 sawtooth eviction & write archival, Pass 4 Responses anchor hygiene.",
           "Monotonic TurnObservations.latchBudget prevents idleTtlExpired or snipped/folded handles from re-expanding and busting KV prompt cache prefixes."
         ],
         "zh": [
           "基于厂商上报用量的 EMA 校准系数（限定 [0.6, 1.8]，alpha 0.3）与精确 8 桶归因（严格累加等于 estimatedInputTokens）共同驱动预算。",
-          "五阶段零 LLM 压力流水线：阶段 1 FoldContext 折叠覆盖，阶段 2 摄取上限、smart-crusher（JSON）/log-crusher（日志/diff）、2 轮热窗与空闲 TTL，阶段 3 snipSupersededExplorations，阶段 4 锯齿回收与写入归档，阶段 5 Responses 锚点清洗。",
+          "四阶段零 LLM 压力流水线：阶段 1 摄取上限、按调用 ID 的 FoldContext 折叠覆盖、smart-crusher（JSON）/log-crusher（日志/diff）、2 轮热窗与空闲 TTL，阶段 2 snipSupersededExplorations，阶段 3 锯齿回收与写入归档，阶段 4 Responses 锚点清洗。",
           "TurnObservations.latchBudget 单调锁存收缩预算，防止过期回收或折叠句柄反向膨胀击穿前缀缓存。"
         ]
       },

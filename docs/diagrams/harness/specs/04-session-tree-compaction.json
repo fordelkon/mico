@@ -621,7 +621,7 @@
         "classifyKnowledgeEntry",
         "extractTypedConstraints",
         "extractFileOperations",
-        "extractPinnedConstraints",
+        "extractPinnedConstraintsWithTriage",
         "extractEvictionLandmarks",
         "extractVerifiedDeadEnds",
         "MAX_EVICTION_LANDMARKS",
@@ -721,7 +721,7 @@
         "parseEvictionLandmarksSection",
         "parseVerifiedDeadEndsSection",
         "extractFileOperations",
-        "extractPinnedConstraints",
+        "extractPinnedConstraintsWithTriage",
         "ArtifactHandleStore",
         "CompactionTreeEntry"
       ],
