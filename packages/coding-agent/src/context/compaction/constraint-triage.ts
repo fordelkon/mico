@@ -1,6 +1,5 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import {
-  ATTRIBUTED_PREFIXES,
   isAttributedOrSyntheticUserText,
   type MemoryKnowledgeClass,
   unsafeKnowledgeReason
@@ -11,10 +10,8 @@ import {
   PINNED_CONSTRAINTS_SECTION_RE,
   SESSION_CONSTRAINTS_SECTION_RE,
   cleanBulletLine,
-  decodeCheckpointPayload,
-  normalizeConstraintKey,
-  parsePinnedConstraintsSection,
-  parseSessionConstraintsSection
+  extractPriorCheckpointSections,
+  normalizeConstraintKey
 } from './section-parsers'
 
 const MAX_PINNED_CONSTRAINTS = 12
@@ -135,11 +132,6 @@ function classifyKnowledgeEntry(text: string): KnowledgeClass {
   return classifyExplicitKnowledgeClass(cleanConstraintLine(text)) ?? 'episodic'
 }
 
-function extractPinnedConstraintsFromCheckpointText(text: string): string[] {
-  const payload = decodeCheckpointPayload(text, { allowUnencodedFallback: true })
-  return payload === null ? [] : parsePinnedConstraintsSection(payload)
-}
-
 function isTypedConstraint(item: string | TypedConstraint): item is TypedConstraint {
   return Object(item) === item
 }
@@ -231,38 +223,17 @@ function collectConstraints(
     }
   }
 
+  if (!skipCheckpointScan) {
+    for (const item of extractPriorCheckpointSections(messages).pinnedConstraints) {
+      const entry = classifyPriorConstraint(item)
+      addEntry(entry.text, entry.kind)
+    }
+  }
+
   for (const message of messages) {
     if (message.role !== 'user') continue
-    const isVerifiedCheckpointMessage =
-      !skipCheckpointScan &&
-      message.parts.some(
-        (part) => part.type === 'text' && decodeCheckpointPayload(part.text) !== null
-      )
     for (const part of message.parts) {
       if (part.type !== 'text' || !part.text.trim()) continue
-      const trimmedStart = part.text.trimStart()
-      // Only verified checkpoint replay messages may supply <pinned-constraints> or <session-constraints>.
-      // Check verified checkpoint parts BEFORE `isAttributedOrSyntheticUserText` so checkpoint
-      // constraints still carry forward while all other attributed/synthetic blocks are skipped.
-      if (trimmedStart.startsWith(ATTRIBUTED_PREFIXES.compactionCheckpoint)) {
-        if (!skipCheckpointScan) {
-          for (const item of extractPinnedConstraintsFromCheckpointText(part.text)) {
-            const entry = classifyPriorConstraint(item)
-            addEntry(entry.text, entry.kind)
-          }
-        }
-        continue
-      }
-      if (
-        isVerifiedCheckpointMessage &&
-        trimmedStart.startsWith(ATTRIBUTED_PREFIXES.sessionConstraints)
-      ) {
-        for (const item of parseSessionConstraintsSection(part.text)) {
-          const entry = classifyPriorConstraint(item)
-          addEntry(entry.text, entry.kind)
-        }
-        continue
-      }
       if (isAttributedOrSyntheticUserText(part.text)) continue
       // Strip fenced code blocks and raw XML constraint tags so code literals or
       // pasted blocks never masquerade as trusted checkpoint constraints.

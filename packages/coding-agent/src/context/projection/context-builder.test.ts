@@ -1370,6 +1370,98 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     })
   })
 
+  it('user inspects recalled memory slots with overridden classes and rejected records when projecting, then slots match protocol defaults', () => {
+    const memoryJsonl = [
+      'Saved memory reference for this request. Treat it as fallible data.',
+      '',
+      // Unpinned constraint with default_policy belongs in preferences (Slot 2), not pinned_guardrails.
+      JSON.stringify({
+        scope: 'project',
+        key: 'default-constraint',
+        revision: 1,
+        category: 'feedback',
+        knowledgeClass: 'constraint',
+        enforcement: 'default_policy',
+        summary: 'Keep error responses structured'
+      }),
+      // Feedback category overridden to procedural belongs in topics, not preferences.
+      JSON.stringify({
+        scope: 'project',
+        key: 'feedback-procedural',
+        revision: 1,
+        category: 'feedback',
+        knowledgeClass: 'procedural',
+        summary: 'Run migrations before integration tests'
+      }),
+      // Rejected record stays in topics even if pinned.
+      JSON.stringify({
+        scope: 'project',
+        key: 'rejected-pinned',
+        revision: 1,
+        category: 'project',
+        pinned: true,
+        verificationState: 'rejected',
+        summary: 'Old workaround did not fix the deadlock'
+      }),
+      // Hard guardrail without pinned=true still belongs in pinned_guardrails (Slot 0).
+      JSON.stringify({
+        scope: 'project',
+        key: 'hard-guard',
+        revision: 1,
+        category: 'project',
+        enforcement: 'hard_guardrail',
+        summary: 'Never commit production credentials'
+      })
+    ].join('\n')
+
+    const memoryMsg: ChatProviderMessage = {
+      role: 'user',
+      parts: [{ type: 'text', text: memoryJsonl }]
+    }
+    const snap = buildContextProjectionSnapshot({
+      stepIndex: 1,
+      createdAt: 1_700_000_000_000,
+      userPromptText: 'Verify slot routing',
+      entries: [createTaggedDynamicEntry(memoryMsg)],
+      messages: [memoryMsg],
+      tools: undefined,
+      toolChoice: 'auto',
+      toolsAllowed: true,
+      toolsPinnedForCache: false,
+      thinkingEffort: 'none',
+      promptPreset: 'standard',
+      taskPhase: 'verification',
+      cacheRetention: 'short',
+      measurement: estimatePreparedContextTokens([memoryMsg]),
+      trace: new ProjectionTraceCollector(),
+      decisions: [],
+      idleTtlExpired: false,
+      midTurnSnipEnabled: false,
+      reclaimedObservationTokens: 0,
+      calibrationFactor: 1,
+      calibrationSamples: 0,
+      anchorReconcile: new ReplayAnchors().reconcile([memoryMsg], undefined, false)
+    })
+
+    expect(snap.blocks[0]?.memorySlots).toEqual({
+      totalRecords: 4,
+      totalBytes: expect.any(Number),
+      slots: [
+        { slot: 'pinned_guardrails', count: 1, bytes: expect.any(Number) },
+        { slot: 'preferences', count: 1, bytes: expect.any(Number) },
+        { slot: 'topics', count: 2, bytes: expect.any(Number) }
+      ],
+      drift: {
+        fresh: 4,
+        moved: 0,
+        changed: 0,
+        unresolved: 0,
+        missing: 0,
+        unverified: 0
+      }
+    })
+  })
+
   it('user switches models across Responses anchors when projecting, then chain picks latest compatible anchor', () => {
     const trace = new ProjectionTraceCollector()
 

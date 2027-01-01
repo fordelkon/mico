@@ -1,7 +1,7 @@
 import type { ChatProviderMessage, ChatProviderStreamInput } from '@mico/ai-providers'
 import type { ContextMeasurement } from '@mico/protocol'
 import { estimatePreparedContextTokens } from '../context-estimator'
-import type { ReplayAnchors } from '../projection/replay-anchors'
+import { type ReplayAnchors, stripOpenAIResponsesAnchors } from '../projection/replay-anchors'
 import type { ProjectionTraceCollector } from '../projection/trace-collector'
 import type { ActiveContextFold } from './folding'
 import { projectToolHistory, type ToolContext } from './ingest-projection'
@@ -146,30 +146,27 @@ function finalizeHistory(
   trace?: ProjectionTraceCollector
 ): number {
   let shortened = 0
-  let mutated = false
+  let firstMutatedIndex: number | undefined
   for (let index = 0; index < projected.length; index++) {
     const message = projected[index]
     const original = history[index]
-    if (retroactivelyMutatedIndices.has(index)) mutated = true
+    if (firstMutatedIndex === undefined && retroactivelyMutatedIndices.has(index)) {
+      firstMutatedIndex = index
+    }
     if (message.role === 'tool' && original.role === 'tool') {
       for (const [partIndex, part] of message.parts.entries()) {
         if (part !== original.parts[partIndex]) shortened++
       }
     }
-    // Only strip a Responses anchor when earlier history was retroactively shrunk, snipped,
-    // folded, or archived after the anchor existed. Deterministic ingest capping, duplicate
-    // collapse, and already-latched projections stay identical across subsequent steps.
-    if (
-      message.role === 'assistant' &&
-      message.replay?.provider === 'openai-responses' &&
-      (mutated || anchors?.isInvalidated(message.replay.responseId))
-    ) {
-      anchors?.invalidate(message.replay.responseId)
-      trace?.recordAnchorStripped(index)
-      const { replay: _replay, ...explicit } = message
-      projected[index] = explicit
-    }
   }
+  // Only strip a Responses anchor when earlier history was retroactively shrunk, snipped,
+  // folded, or archived after the anchor existed. Deterministic ingest capping, duplicate
+  // collapse, and already-latched projections stay identical across subsequent steps.
+  stripOpenAIResponsesAnchors(projected, {
+    anchors,
+    fromIndex: firstMutatedIndex,
+    onStripped: trace ? (index) => trace.recordAnchorStripped(index) : undefined
+  })
   return shortened
 }
 

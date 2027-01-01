@@ -1,6 +1,12 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import {
   formatPreviewLine,
+  MEMORY_CATEGORIES,
+  MEMORY_DRIFT_STATES,
+  MEMORY_ENFORCEMENTS,
+  MEMORY_KNOWLEDGE_CLASSES,
+  MEMORY_VERIFICATION_STATES,
+  resolveKnowledgeDefaults,
   sliceUtf16Safe,
   type ContextMeasurement,
   type ContextProjectionCheckpointSections,
@@ -29,15 +35,13 @@ const MAX_USER_PROMPT_PREVIEW_CHARS = 180
 const MemorySummaryLineSchema = z.object({
   scope: z.string().optional(),
   key: z.string().optional(),
-  category: z.string().optional(),
+  category: z.enum(MEMORY_CATEGORIES).optional().catch(undefined),
   summary: z.string().optional(),
-  verificationState: z.string().optional(),
-  knowledgeClass: z.string().optional(),
-  enforcement: z.string().optional(),
+  verificationState: z.enum(MEMORY_VERIFICATION_STATES).optional().catch(undefined),
+  knowledgeClass: z.enum(MEMORY_KNOWLEDGE_CLASSES).optional().catch(undefined),
+  enforcement: z.enum(MEMORY_ENFORCEMENTS).optional().catch(undefined),
   pinned: z.boolean().optional(),
-  driftState: z
-    .enum(['fresh', 'moved', 'changed', 'unresolved', 'missing', 'unverified'])
-    .optional()
+  driftState: z.enum(MEMORY_DRIFT_STATES).optional().catch(undefined)
 })
 
 type MessagePart = ChatProviderMessage['parts'][number]
@@ -284,28 +288,36 @@ function parseRecalledMemorySlots(
     totalRecords += 1
     totalBytes += lineBytes
 
-    if (
-      parsedJson.pinned === true ||
-      parsedJson.enforcement === 'hard_guardrail' ||
-      parsedJson.knowledgeClass === 'constraint'
-    ) {
+    const isRejected = parsedJson.verificationState === 'rejected'
+    const resolved = parsedJson.category
+      ? resolveKnowledgeDefaults(
+          parsedJson.category,
+          parsedJson.knowledgeClass,
+          parsedJson.enforcement
+        )
+      : {
+          knowledgeClass: parsedJson.knowledgeClass,
+          enforcement: parsedJson.enforcement
+        }
+
+    if (!isRejected && (parsedJson.pinned === true || resolved.enforcement === 'hard_guardrail')) {
       slotCounts.pinned_guardrails.count += 1
       slotCounts.pinned_guardrails.bytes += lineBytes
+    } else if (isRejected) {
+      slotCounts.topics.count += 1
+      slotCounts.topics.bytes += lineBytes
     } else if (
-      parsedJson.category === 'user' ||
-      parsedJson.category === 'feedback' ||
-      parsedJson.knowledgeClass === 'preference' ||
-      parsedJson.enforcement === 'default_policy' ||
-      parsedJson.enforcement === 'soft_style'
+      resolved.knowledgeClass === 'preference' ||
+      resolved.knowledgeClass === 'constraint' ||
+      (resolved.knowledgeClass === undefined &&
+        (resolved.enforcement === 'default_policy' || resolved.enforcement === 'soft_style'))
     ) {
       slotCounts.preferences.count += 1
       slotCounts.preferences.bytes += lineBytes
     } else if (
-      parsedJson.category === 'project' ||
-      parsedJson.category === 'reference' ||
-      parsedJson.knowledgeClass === 'procedural' ||
-      parsedJson.knowledgeClass === 'belief' ||
-      parsedJson.knowledgeClass === 'episodic'
+      resolved.knowledgeClass === 'procedural' ||
+      resolved.knowledgeClass === 'belief' ||
+      resolved.knowledgeClass === 'episodic'
     ) {
       slotCounts.topics.count += 1
       slotCounts.topics.bytes += lineBytes

@@ -1526,6 +1526,167 @@ describe('tool history projection', () => {
     expect(direct.reclaimedTokens).toBeGreaterThan(200)
   })
 
+  it('user reads disjoint slices versus repeated or full reads when snipping, then only truly superseded reads collapse', () => {
+    const sliceA = `slice-a-${'a'.repeat(1_500)}`
+    const sliceB = `slice-b-${'b'.repeat(1_500)}`
+    const sliceACopy = `slice-a-again-${'c'.repeat(1_500)}`
+    const sliceC = `slice-c-${'d'.repeat(1_500)}`
+    const malformedBody = `malformed-${'e'.repeat(1_500)}`
+
+    // 1. Disjoint slices (1..50 then 51..100) do not supersede each other; malformed slice args never act as full read.
+    const disjointHistory: ChatProviderMessage[] = [
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r-1',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/big.ts', offset: 1, limit: 50 })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-1',
+            toolName: 'Read',
+            output: sliceA,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r-2',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/big.ts', offset: 51, limit: 50 })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-2',
+            toolName: 'Read',
+            output: sliceB,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r-malformed',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/big.ts', offset: 'invalid' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-malformed',
+            toolName: 'Read',
+            output: malformedBody,
+            isError: false
+          }
+        ]
+      }
+    ]
+    const disjointRes = snipSupersededExplorations(disjointHistory, {
+      observations: new TurnObservations()
+    })
+    expect(disjointRes.snippedCount).toBe(0)
+    expect(disjointHistory[1].role === 'tool' && disjointHistory[1].parts[0].output).toBe(sliceA)
+    expect(disjointHistory[3].role === 'tool' && disjointHistory[3].parts[0].output).toBe(sliceB)
+
+    // 2. Identical slice re-read snips only the matching slice, keeping the disjoint slice intact.
+    const sameSliceHistory: ChatProviderMessage[] = [
+      ...structuredClone(disjointHistory.slice(0, 4)),
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r-3',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/big.ts', offset: 1, limit: 50 })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-3',
+            toolName: 'Read',
+            output: sliceACopy,
+            isError: false
+          }
+        ]
+      }
+    ]
+    const sameSliceRes = snipSupersededExplorations(sameSliceHistory, {
+      observations: new TurnObservations()
+    })
+    expect(sameSliceRes.snippedCount).toBe(1)
+    expect(sameSliceHistory[1].role === 'tool' && sameSliceHistory[1].parts[0].output).toContain(
+      '[Snipped Read src/big.ts (superseded by later read).'
+    )
+    expect(sameSliceHistory[3].role === 'tool' && sameSliceHistory[3].parts[0].output).toBe(sliceB)
+
+    // 3. A later full-file Read (no offset/limit) supersedes all earlier slices of that file.
+    const fullReadHistory: ChatProviderMessage[] = [
+      ...structuredClone(disjointHistory.slice(0, 4)),
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'r-full',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/big.ts' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'r-full',
+            toolName: 'Read',
+            output: sliceC,
+            isError: false
+          }
+        ]
+      }
+    ]
+    const fullReadRes = snipSupersededExplorations(fullReadHistory, {
+      observations: new TurnObservations()
+    })
+    expect(fullReadRes.snippedCount).toBe(2)
+    expect(fullReadHistory[1].role === 'tool' && fullReadHistory[1].parts[0].output).toContain(
+      '[Snipped Read src/big.ts (superseded by later read).'
+    )
+    expect(fullReadHistory[3].role === 'tool' && fullReadHistory[3].parts[0].output).toContain(
+      '[Snipped Read src/big.ts (superseded by later read).'
+    )
+  })
+
   it('user passes active FoldContext overlays when preparing turn input, then spans project compactly without mutating history', () => {
     const observations = new TurnObservations()
     const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }

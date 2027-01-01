@@ -11,25 +11,18 @@ import {
   type ChatProviderStreamInput,
   type ChatProviderTool,
   ProviderError,
-  safeParseJsonObject,
   type ThinkingSelection
 } from '@mico/ai-providers'
 import { splitsSurrogatePair } from '@mico/protocol'
-import * as z from 'zod'
 import {
   COMPACTION_REQUEST_PREFIX,
   createSessionSummaryInstructions
 } from '../../prompt/summary-instructions'
-import {
-  BASH_NONZERO_EXIT_RE,
-  VERIFY_SUITE_CMD_PATTERN
-} from '../../workspace/verification-patterns'
 import { estimatePreparedContextTokens, estimateTextTokens } from '../context-estimator'
 import { extractPinnedConstraintsWithTriage } from './constraint-triage'
-import { extractEvictionLandmarks, extractVerifiedDeadEnds } from './history-extractors'
+import { extractCompactionHistoryEvidence } from './history-extractors'
 import { IdentifierCorrections } from './identifier-corrections'
 import {
-  extractFileOperations,
   extractPriorCheckpointSections,
   formatCheckpointFactsBlock,
   formatEvictionLandmarksSection,
@@ -65,8 +58,6 @@ const RETRYABLE_COLD_REJECTIONS = new Set<TextGenerationRejected['reason']>([
   'finish',
   'incomplete'
 ])
-
-const BashCommandArgSchema = z.object({ command: z.string().min(1) })
 
 const GENERIC_PASS_CLAIM_RE =
   /\b(?:all\s+tests?\s+(?:passed|pass|passing|succeeded|are\s+green)|test\s+suite\s+(?:passed|passes|succeeded|is\s+green)|verification\s+(?:passed|succeeded)|build\s+(?:passed|succeeded)|typecheck\s+(?:passed|succeeded)|checks?\s+(?:all\s+)?passed|everything\s+passed)\b/i
@@ -298,43 +289,6 @@ function validateCompactionSummary(
   }
 }
 
-/**
- * Extracts terminal verification commands whose latest observed execution in the
- * compacted span failed (clearing commands that subsequently passed).
- */
-function extractUnresolvedFailedChecks(messages: readonly ChatProviderMessage[]): string[] {
-  const commandByCallId = new Map<string, string>()
-  const latestFailedByCommand = new Map<string, boolean>()
-
-  for (const message of messages) {
-    if (message.role === 'assistant') {
-      for (const part of message.parts) {
-        if (part.type !== 'tool-call' || part.toolName !== 'Bash') continue
-        const parsed = BashCommandArgSchema.safeParse(safeParseJsonObject(part.argumentsJson))
-        if (!parsed.success) continue
-        const firstLine = (parsed.data.command.split(/\r?\n/)[0] ?? parsed.data.command).trim()
-        if (VERIFY_SUITE_CMD_PATTERN.test(firstLine)) {
-          commandByCallId.set(part.toolCallId, firstLine)
-        }
-      }
-    } else if (message.role === 'tool') {
-      for (const part of message.parts) {
-        if (part.toolName !== 'Bash') continue
-        const cmd = commandByCallId.get(part.toolCallId)
-        if (!cmd) continue
-        const failed = part.isError || BASH_NONZERO_EXIT_RE.test(part.output)
-        latestFailedByCommand.set(cmd, failed)
-      }
-    }
-  }
-
-  const unresolved: string[] = []
-  for (const [cmd, failed] of latestFailedByCommand.entries()) {
-    if (failed) unresolved.push(cmd)
-  }
-  return unresolved
-}
-
 /** Scrubs false-pass claims from prose and appends a verified failure notice. */
 function scrubFalsePassClaims(prose: string, failedChecks: readonly string[]): string {
   const phrases = failedChecks.map(extractCommandPhraseFromCheck).filter(Boolean)
@@ -430,18 +384,6 @@ function resolveHotCacheMaxInputTokens(requested?: number): number {
     return requested
   }
   return DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS
-}
-
-function measureSourceEvidenceChars(messages: readonly ChatProviderMessage[]): number {
-  let chars = 0
-  for (const message of messages) {
-    for (const part of message.parts) {
-      if (part.type === 'text') chars += part.text.length
-      else if (part.type === 'tool-call') chars += part.argumentsJson.length
-      else if (part.type === 'tool-result') chars += part.output.length
-    }
-  }
-  return chars
 }
 
 function truncateSummaryProse(text: string, limit: number): string {
@@ -778,16 +720,19 @@ async function generateCompactionSummary(
   )
   const mergedPriorDeadEnds = mergeStringLists(input.priorVerifiedDeadEnds, prior.verifiedDeadEnds)
 
-  const fileOps = extractFileOperations(input.messages, mergedPriorFileOps)
-  const { landmarks: evictionLandmarks, retainedHandles: retainedObservationHandles } =
-    extractEvictionLandmarks(input.messages, undefined, mergedPriorLandmarks, {
-      skipCheckpointScan: true
-    })
-  const verifiedDeadEnds = extractVerifiedDeadEnds(input.messages, undefined, mergedPriorDeadEnds, {
+  const {
+    fileOps,
+    evictionLandmarks,
+    retainedObservationHandles,
+    verifiedDeadEnds,
+    unresolvedFailedChecks,
+    sourceChars
+  } = extractCompactionHistoryEvidence(input.messages, {
+    priorFileOps: mergedPriorFileOps,
+    priorLandmarks: mergedPriorLandmarks,
+    priorDeadEnds: mergedPriorDeadEnds,
     skipCheckpointScan: true
   })
-  const unresolvedFailedChecks = extractUnresolvedFailedChecks(input.messages)
-  const sourceChars = measureSourceEvidenceChars(input.messages)
 
   let cleanedSummary = stripAllStructuralTags(summary)
   // Restoring raw model text here would turn invented sections into replay data.

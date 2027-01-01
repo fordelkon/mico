@@ -6,22 +6,14 @@ import type {
 } from '@mico/ai-providers'
 import { ATTRIBUTED_PREFIXES, FOLDABLE_EXPLORATION_TOOLS } from '@mico/protocol'
 import { hasMutatedWorkspaceFlag } from '@mico/protocol/schemas'
-import * as z from 'zod'
 import { estimatePartPayloadTokens } from '../context-estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
 import type { TurnObservations } from '../observations/observations'
 import type { ProjectionTraceCollector } from '../projection/trace-collector'
+import { parseToolCallTargetArgs } from '../tool-call-args'
 
 const MAX_SLUG_CHARS = 24
 const MAX_LABEL_ITEMS = 3
-
-const ToolTargetHintSchema = z.object({
-  file_path: z.string().trim().min(1).optional(),
-  path: z.string().trim().min(1).optional(),
-  pattern: z.string().trim().min(1).optional(),
-  query: z.string().trim().min(1).optional(),
-  handle: z.string().trim().min(1).optional()
-})
 
 interface ActiveContextFold {
   readonly spanKey: string
@@ -140,29 +132,9 @@ function parseToolCallHint(call: ChatProviderToolCallPart | undefined): ParsedTo
   ) {
     return cached.hint
   }
-  let parsedArgs: z.infer<typeof ToolTargetHintSchema> | undefined
-  try {
-    const parsed = ToolTargetHintSchema.safeParse(JSON.parse(call.argumentsJson))
-    if (parsed.success) parsedArgs = parsed.data
-  } catch {
-    toolCallHintCache.set(call, {
-      toolName: call.toolName,
-      argumentsJson: call.argumentsJson,
-      hint: EMPTY_TOOL_HINT
-    })
-    return EMPTY_TOOL_HINT
-  }
-  if (!parsedArgs) {
-    toolCallHintCache.set(call, {
-      toolName: call.toolName,
-      argumentsJson: call.argumentsJson,
-      hint: EMPTY_TOOL_HINT
-    })
-    return EMPTY_TOOL_HINT
-  }
-
+  const parsedArgs = parseToolCallTargetArgs(call.argumentsJson)
   let hint: ParsedToolHint = EMPTY_TOOL_HINT
-  const pathLike = parsedArgs.file_path ?? parsedArgs.path
+  const pathLike = parsedArgs.filePath ?? parsedArgs.path
   if (pathLike) {
     const cleanPath = pathLike.replaceAll('\\', '/').replace(/^\.\//, '')
     hint = {
@@ -170,14 +142,16 @@ function parseToolCallHint(call: ChatProviderToolCallPart | undefined): ParsedTo
       displayTarget: cleanPath
     }
   } else if (parsedArgs.pattern) {
+    const trimmedPattern = parsedArgs.pattern.trim()
     hint = {
       slugCandidate: sanitizeSlug(call.toolName),
-      displayTarget: `"${parsedArgs.pattern.slice(0, 32)}"`
+      displayTarget: `"${trimmedPattern.slice(0, 32)}"`
     }
   } else if (parsedArgs.query) {
+    const trimmedQuery = parsedArgs.query.trim()
     hint = {
-      slugCandidate: sanitizeSlug(parsedArgs.query),
-      displayTarget: `"${parsedArgs.query.slice(0, 32)}"`
+      slugCandidate: sanitizeSlug(trimmedQuery),
+      displayTarget: `"${trimmedQuery.slice(0, 32)}"`
     }
   } else if (parsedArgs.handle) {
     hint = {

@@ -1,11 +1,15 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import type { ChatDocumentPart, ChatMessage } from '@mico/protocol'
+import { ATTRIBUTED_PREFIXES, type ChatDocumentPart, type ChatMessage } from '@mico/protocol'
 import {
+  MAX_SINGLE_CONSTRAINT_CHARS,
+  cleanBulletLine,
   encodeCheckpointSummaryPart,
   formatCheckpointFactsBlock,
   formatSessionConstraintsBlock,
+  normalizeConstraintKey,
   parseCheckpointFactsSection,
-  parsePinnedConstraintsSection
+  parsePinnedConstraintsSection,
+  parseSessionConstraintsSection
 } from './compaction/section-parsers'
 
 /**
@@ -93,4 +97,75 @@ function getMessageText(message: ChatMessage): string {
     .trim()
 }
 
-export { getMessageText, toProviderCheckpointContext, toProviderReplayContext }
+interface CachedDeduplicatedCheckpoint {
+  readonly coveredConstraints: readonly string[]
+  readonly result: ChatProviderMessage
+}
+
+const deduplicatedCheckpointCache = new WeakMap<ChatProviderMessage, CachedDeduplicatedCheckpoint>()
+
+/**
+ * Removes constraints already surfaced in the Ring-1 `quarantine` `<session-constraints>`
+ * block from a replayed checkpoint message's companion `<session-constraints>` part while
+ * preserving the durable JSON checkpoint payload, any unique checkpoint constraints
+ * (e.g. `procedural` rules not stored in `session_constraints`), and `<checkpoint-facts>`.
+ */
+function deduplicateCheckpointConstraints(
+  message: ChatProviderMessage,
+  coveredConstraints: readonly string[]
+): ChatProviderMessage {
+  if (message.role !== 'user' || coveredConstraints.length === 0 || message.parts.length < 2) {
+    return message
+  }
+  const cached = deduplicatedCheckpointCache.get(message)
+  if (cached !== undefined && cached.coveredConstraints === coveredConstraints) {
+    return cached.result
+  }
+  const hasCheckpointPart = message.parts.some(
+    (part) =>
+      part.type === 'text' &&
+      part.text.trimStart().startsWith(ATTRIBUTED_PREFIXES.compactionCheckpoint)
+  )
+  if (!hasCheckpointPart) return message
+
+  const coveredKeys = new Set<string>()
+  for (const item of coveredConstraints) {
+    const key = normalizeConstraintKey(cleanBulletLine(item, MAX_SINGLE_CONSTRAINT_CHARS))
+    if (key) coveredKeys.add(key)
+  }
+  if (coveredKeys.size === 0) return message
+
+  let changed = false
+  const nextParts: Array<(typeof message.parts)[number]> = []
+  for (const part of message.parts) {
+    if (
+      part.type === 'text' &&
+      part.text.trimStart().startsWith(ATTRIBUTED_PREFIXES.sessionConstraints)
+    ) {
+      const entries = parseSessionConstraintsSection(part.text)
+      const remaining = entries.filter((entry) => !coveredKeys.has(normalizeConstraintKey(entry)))
+      if (remaining.length === entries.length) {
+        nextParts.push(part)
+        continue
+      }
+      changed = true
+      const rebuilt = formatSessionConstraintsBlock(remaining, { includePreamble: true })
+      if (rebuilt) {
+        nextParts.push({ type: 'text', text: rebuilt })
+      }
+      continue
+    }
+    nextParts.push(part)
+  }
+
+  const result = changed ? { ...message, parts: nextParts } : message
+  deduplicatedCheckpointCache.set(message, { coveredConstraints, result })
+  return result
+}
+
+export {
+  deduplicateCheckpointConstraints,
+  getMessageText,
+  toProviderCheckpointContext,
+  toProviderReplayContext
+}

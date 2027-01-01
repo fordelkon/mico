@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 import {
+  deduplicateCheckpointConstraints,
   getMessageText,
   toProviderCheckpointContext,
   toProviderReplayContext
@@ -80,6 +81,52 @@ describe('checkpoint context', () => {
     expect(hoistedConstraints.text).toContain('- Never touch lockfile.')
     expect(hoistedFacts.text).toContain('- release ID: R-729')
     expect(hoistedFacts.text).toContain('- rollback ticket: K-463')
+  })
+
+  it('user deduplicates checkpoint constraints against Ring-1 quarantine when replaying, then only uncovered constraints remain beside facts', () => {
+    const checkpoint = toProviderCheckpointContext(
+      'Earlier summary.',
+      ['Must never modify public/api.ts.', 'Always run pnpm test before finishing.'],
+      ['release ID: R-729']
+    )
+
+    // Partial overlap: keeps unique procedural constraint and checkpoint-facts intact.
+    const partial = deduplicateCheckpointConstraints(checkpoint, [
+      'Must never modify public/api.ts.'
+    ])
+    expect(partial.parts).toHaveLength(3)
+    expect(partial.parts[0]).toBe(checkpoint.parts[0])
+    expect(partial.parts[1]?.type === 'text' && partial.parts[1].text).not.toContain(
+      'public/api.ts'
+    )
+    expect(partial.parts[1]?.type === 'text' && partial.parts[1].text).toContain(
+      '- Always run pnpm test before finishing.'
+    )
+    expect(partial.parts[2]).toBe(checkpoint.parts[2])
+
+    // Full overlap: drops the redundant companion <session-constraints> part entirely.
+    const full = deduplicateCheckpointConstraints(checkpoint, [
+      'Must never modify public/api.ts.',
+      'Always run pnpm test before finishing.'
+    ])
+    expect(full.parts).toHaveLength(2)
+    expect(full.parts[0]).toBe(checkpoint.parts[0])
+    expect(full.parts[1]).toBe(checkpoint.parts[2])
+
+    // Non-checkpoint user messages are returned untouched.
+    const plain = {
+      role: 'user' as const,
+      parts: [
+        { type: 'text' as const, text: 'Hello' },
+        {
+          type: 'text' as const,
+          text: '<session-constraints>\n- Must never modify public/api.ts.\n</session-constraints>'
+        }
+      ]
+    }
+    expect(deduplicateCheckpointConstraints(plain, ['Must never modify public/api.ts.'])).toBe(
+      plain
+    )
   })
 })
 

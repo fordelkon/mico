@@ -1,20 +1,11 @@
-import { type ChatProviderMessage, safeParseJsonObject } from '@mico/ai-providers'
+import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextMeasurement } from '@mico/protocol'
-import * as z from 'zod'
-import { normalizeRelativePath, parseFilePathArgument } from '../../workspace/fs/tracked-path'
+import { normalizeRelativePath } from '../../workspace/fs/tracked-path'
 import { addContextMeasurementBucket, estimateTextTokens } from '../context-estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
 import type { TurnObservations } from '../observations/observations'
 import type { ProjectionTraceCollector } from '../projection/trace-collector'
-
-const ReadSliceArgsSchema = z.object({
-  offset: z.number().int().optional(),
-  limit: z.number().int().optional()
-})
-const SearchArgsSchema = z.object({
-  pattern: z.string().min(1),
-  path: z.string().min(1).optional()
-})
+import { parseReadSliceArgs, parseToolCallTargetArgs } from '../tool-call-args'
 
 interface SnipSupersededOptions {
   observations?: TurnObservations
@@ -39,6 +30,7 @@ interface ToolBatchDistances {
 interface CallTargetKey {
   readonly kind: 'read' | 'glob' | 'grep' | 'write'
   readonly filePath?: string
+  readonly isFullRead?: boolean
   readonly exactKey: string
   readonly label: string
 }
@@ -64,23 +56,21 @@ function computeToolBatchDistances(history: readonly ChatProviderMessage[]): Too
 
 function parseCallTargetKey(toolName: string, argumentsJson: string): CallTargetKey | undefined {
   if (toolName === 'Read') {
-    const filePath = parseFilePathArgument(argumentsJson, { normalize: true })
-    if (!filePath) return undefined
-    const parsedSlice = ReadSliceArgsSchema.safeParse(safeParseJsonObject(argumentsJson))
-    if (!parsedSlice.success) return undefined
-    const normalizedPath = normalizeRelativePath(filePath.trim())
-    const sliceKey = `${parsedSlice.data.offset ?? ''}:${parsedSlice.data.limit ?? ''}`
+    const readArgs = parseReadSliceArgs(argumentsJson)
+    if (!readArgs) return undefined
+    const sliceKey = `${readArgs.offset ?? ''}:${readArgs.limit ?? ''}`
     return {
       kind: 'read',
-      filePath: normalizedPath,
-      exactKey: `Read:${normalizedPath}:${sliceKey}`,
-      label: normalizedPath
+      filePath: readArgs.filePath,
+      isFullRead: readArgs.isFullRead,
+      exactKey: `Read:${readArgs.filePath}:${sliceKey}`,
+      label: readArgs.filePath
     }
   }
   if (toolName === 'Write' || toolName === 'Edit') {
-    const filePath = parseFilePathArgument(argumentsJson, { normalize: true })
+    const { filePath } = parseToolCallTargetArgs(argumentsJson)
     if (!filePath) return undefined
-    const normalizedPath = normalizeRelativePath(filePath.trim())
+    const normalizedPath = normalizeRelativePath(filePath)
     return {
       kind: 'write',
       filePath: normalizedPath,
@@ -89,18 +79,14 @@ function parseCallTargetKey(toolName: string, argumentsJson: string): CallTarget
     }
   }
   if (toolName === 'Glob' || toolName === 'Grep') {
-    const parsed = SearchArgsSchema.safeParse(safeParseJsonObject(argumentsJson))
-    if (!parsed.success) return undefined
-    const normalizedPath = parsed.data.path
-      ? normalizeRelativePath(parsed.data.path.trim())
-      : undefined
+    const { pattern, path } = parseToolCallTargetArgs(argumentsJson)
+    if (!pattern) return undefined
+    const normalizedPath = path ? normalizeRelativePath(path) : undefined
     return {
       kind: toolName === 'Glob' ? 'glob' : 'grep',
       filePath: normalizedPath,
-      exactKey: `${toolName}:${parsed.data.pattern}:${normalizedPath ?? ''}`,
-      label: normalizedPath
-        ? `"${parsed.data.pattern}" in ${normalizedPath}`
-        : `"${parsed.data.pattern}"`
+      exactKey: `${toolName}:${pattern}:${normalizedPath ?? ''}`,
+      label: normalizedPath ? `"${pattern}" in ${normalizedPath}` : `"${pattern}"`
     }
   }
   return undefined
@@ -125,7 +111,7 @@ function snipSupersededExplorations(
   const callTargets = new Map<string, CallTargetKey>()
   const latestMutationByPath = new Map<string, number>()
   const latestReadByExactKey = new Map<string, number>()
-  const latestReadByPath = new Map<string, number>()
+  const latestFullReadByPath = new Map<string, number>()
   const latestSearchByExactKey = new Map<string, number>()
 
   for (let msgIndex = 0; msgIndex < messages.length; msgIndex += 1) {
@@ -145,7 +131,9 @@ function snipSupersededExplorations(
           latestMutationByPath.set(target.filePath, msgIndex)
         } else if (target.kind === 'read' && target.filePath) {
           latestReadByExactKey.set(target.exactKey, msgIndex)
-          latestReadByPath.set(target.filePath, msgIndex)
+          if (target.isFullRead) {
+            latestFullReadByPath.set(target.filePath, msgIndex)
+          }
         } else if (target.kind === 'glob' || target.kind === 'grep') {
           latestSearchByExactKey.set(target.exactKey, msgIndex)
         }
@@ -173,9 +161,9 @@ function snipSupersededExplorations(
       if (target.kind === 'read' && target.filePath) {
         const mutatedLater = (latestMutationByPath.get(target.filePath) ?? -1) > msgIndex
         const rereadExact = (latestReadByExactKey.get(target.exactKey) ?? -1) > msgIndex
-        const rereadPath = (latestReadByPath.get(target.filePath) ?? -1) > msgIndex
+        const rereadFull = (latestFullReadByPath.get(target.filePath) ?? -1) > msgIndex
         if (mutatedLater) reason = 'superseded by later edit'
-        else if (rereadExact || rereadPath) reason = 'superseded by later read'
+        else if (rereadExact || rereadFull) reason = 'superseded by later read'
       } else if (target.kind === 'glob' || target.kind === 'grep') {
         if ((latestSearchByExactKey.get(target.exactKey) ?? -1) > msgIndex) {
           reason = 'superseded by repeated search'

@@ -2,8 +2,12 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import { ATTRIBUTED_PREFIXES, type ContextProjectionPromptSection } from '@mico/protocol'
 import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
-import { formatSessionConstraintsBlock } from '../../context/compaction/section-parsers'
+import {
+  formatSessionConstraintsBlock,
+  parseSessionConstraintsSection
+} from '../../context/compaction/section-parsers'
 import { estimateInputTokens, estimateTextTokens } from '../../context/context-estimator'
+import { deduplicateCheckpointConstraints } from '../../context/provider-messages'
 import type { PromptSection } from '../../extensions/types'
 import {
   buildAttributedContextMessages,
@@ -230,6 +234,7 @@ interface Ring1PrefixBundle {
   readonly prefix: readonly ChatProviderMessage[]
   readonly staticWorkspaceContext: readonly ChatProviderMessage[]
   readonly quarantinedConstraints: ChatProviderMessage | undefined
+  readonly quarantinedConstraintTexts?: readonly string[]
   readonly catalog: OptionalReferenceItem | null
   readonly matches: OptionalReferenceItem | null
   readonly rootGuidanceTokens: number
@@ -287,13 +292,14 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
   ]
   const references = input.cwd && input.projectId && input.getProjectReferences?.(input.projectId)
   if (references) staticWorkspaceContext.push(textMessage('user', references))
-  const formattedConstraints = formatSessionConstraintsBlock(
-    input.persistedConstraints.map((item) => item.content),
-    { includePreamble: false }
-  )
+  const persistedConstraintTexts = input.persistedConstraints.map((item) => item.content)
+  const formattedConstraints = formatSessionConstraintsBlock(persistedConstraintTexts, {
+    includePreamble: false
+  })
   const quarantinedConstraints = formattedConstraints
     ? textMessage('user', formattedConstraints)
     : undefined
+  const quarantinedConstraintTexts = quarantinedConstraints ? persistedConstraintTexts : undefined
   // Hoist immutable Ring-1 token counts once per turn so prepareStep() stays fast on steps 2..N.
   const rootGuidanceTokens = input.workspace?.projectInstructions?.trim()
     ? estimateTextTokens(input.workspace.projectInstructions)
@@ -310,6 +316,7 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
     prefix,
     staticWorkspaceContext,
     quarantinedConstraints,
+    quarantinedConstraintTexts,
     catalog,
     matches,
     rootGuidanceTokens,
@@ -386,18 +393,49 @@ function assembleRingContext(
       detail: `${persistedConstraintCount} durable ${persistedConstraintCount === 1 ? 'rule' : 'rules'} outside checkpoint wrapper`
     })
   }
+  const coveredConstraintTexts =
+    ring1.quarantinedConstraintTexts ??
+    (ring1.quarantinedConstraints
+      ? parseSessionConstraintsSection(
+          ring1.quarantinedConstraints.parts
+            .filter((part) => part.type === 'text')
+            .map((part) => part.text)
+            .join('\n')
+        )
+      : undefined)
+  const resolveHistoryMessage = (msg: ChatProviderMessage): ChatProviderMessage =>
+    coveredConstraintTexts?.length
+      ? deduplicateCheckpointConstraints(msg, coveredConstraintTexts)
+      : msg
+
   const clampedBoundary = Math.max(0, Math.min(boundary, history.length))
   const counters = { userTurns: 0, assistantTurns: 0 }
   if (latchedScopedGuidance.length === 0 && tailNotices.length === 0) {
     for (let i = 0; i < clampedBoundary; i += 1) {
-      builder.add(classifyHistoryEntry(history[i], i, clampedBoundary, counters, classifyOptions))
+      builder.add(
+        classifyHistoryEntry(
+          resolveHistoryMessage(history[i]),
+          i,
+          clampedBoundary,
+          counters,
+          classifyOptions
+        )
+      )
     }
     builder.markDynamicInsertIndex()
     for (const msg of dynamicExtras) {
       builder.add(createTaggedDynamicEntry(msg))
     }
     for (let i = clampedBoundary; i < history.length; i += 1) {
-      builder.add(classifyHistoryEntry(history[i], i, clampedBoundary, counters, classifyOptions))
+      builder.add(
+        classifyHistoryEntry(
+          resolveHistoryMessage(history[i]),
+          i,
+          clampedBoundary,
+          counters,
+          classifyOptions
+        )
+      )
     }
     return { builder, history, boundary: clampedBoundary }
   }
@@ -431,7 +469,13 @@ function assembleRingContext(
     }
     if (index < history.length) {
       builder.add(
-        classifyHistoryEntry(history[index], index, clampedBoundary, counters, classifyOptions)
+        classifyHistoryEntry(
+          resolveHistoryMessage(history[index]),
+          index,
+          clampedBoundary,
+          counters,
+          classifyOptions
+        )
       )
     }
   }

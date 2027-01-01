@@ -201,6 +201,40 @@ interface MutableReplayAnchorReconcileResult {
   divergenceReason?: string
 }
 
+interface StripOpenAIResponsesAnchorsOptions {
+  readonly anchors?: ReplayAnchors
+  readonly fromIndex?: number
+  readonly onStripped?: (index: number) => void
+}
+
+/**
+ * Strips OpenAI Responses continuation anchors at or after `fromIndex` (or any
+ * anchor whose `responseId` was already invalidated), invalidating each stripped
+ * `responseId` in `anchors` and returning the stripped message indices.
+ */
+function stripOpenAIResponsesAnchors(
+  messages: ChatProviderMessage[],
+  options: StripOpenAIResponsesAnchorsOptions
+): number[] {
+  const { anchors, fromIndex, onStripped } = options
+  const strippedMessageIndices: number[] = []
+  for (let i = 0; i < messages.length; i += 1) {
+    const message = messages[i]
+    if (message.role !== 'assistant' || message.replay?.provider !== 'openai-responses') {
+      continue
+    }
+    const responseId = message.replay.responseId
+    if ((fromIndex !== undefined && i >= fromIndex) || anchors?.isInvalidated(responseId)) {
+      anchors?.invalidate(responseId)
+      strippedMessageIndices.push(i)
+      onStripped?.(i)
+      const { replay: _replay, ...explicit } = message
+      messages[i] = explicit
+    }
+  }
+  return strippedMessageIndices
+}
+
 /** Tracks the sent projection across steps. Only mutate outgoing messages, never journal history. */
 class ReplayAnchors {
   private previous?: PreviousStepSnapshot
@@ -301,23 +335,10 @@ class ReplayAnchors {
       }
     }
 
-    const strippedMessageIndices: number[] = []
-    for (let i = 0; i < messages.length; i += 1) {
-      const message = messages[i]
-      if (message.role !== 'assistant' || message.replay?.provider !== 'openai-responses') {
-        continue
-      }
-      const responseId = message.replay.responseId
-      if (
-        (firstDivergence !== undefined && i >= firstDivergence) ||
-        this.isInvalidated(responseId)
-      ) {
-        this.invalidate(responseId)
-        strippedMessageIndices.push(i)
-        const { replay: _replay, ...explicit } = message
-        messages[i] = explicit
-      }
-    }
+    const strippedMessageIndices = stripOpenAIResponsesAnchors(messages, {
+      anchors: this,
+      fromIndex: firstDivergence
+    })
 
     const nextSnapshot: PreviousStepSnapshot = {
       digests: currentDigests,
@@ -350,5 +371,9 @@ class ReplayAnchors {
   }
 }
 
-export { computeMessageDigest, ReplayAnchors }
-export type { ReplayAnchorReconcileMeta, ReplayAnchorReconcileResult }
+export { computeMessageDigest, ReplayAnchors, stripOpenAIResponsesAnchors }
+export type {
+  ReplayAnchorReconcileMeta,
+  ReplayAnchorReconcileResult,
+  StripOpenAIResponsesAnchorsOptions
+}

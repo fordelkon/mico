@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { MemoryContext, MemoryQueryOptions, MemoryRecord } from '../../memory/schema'
 import { createSkillSnapshot } from '../../skills/snapshot'
 import { estimateInputTokens } from '../../context/context-estimator'
+import { toProviderCheckpointContext } from '../../context/provider-messages'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -1782,6 +1783,75 @@ describe('Turn context skill admission', () => {
     expect(projection).toContain('PAY-13')
     expect(projection).toContain('PAY-14')
     expect(constraints[1].content).toContain('PAY-11')
+  })
+
+  it('user resumes after compaction when persisted constraints exist, then checkpoint avoids duplicating them', async () => {
+    const checkpointSummary = [
+      'Earlier turns compacted.',
+      '<pinned-constraints>',
+      '- Must never modify public/api.ts.',
+      '- Always run pnpm test before finishing.',
+      '</pinned-constraints>',
+      '<checkpoint-facts>',
+      '- release ID: R-729',
+      '</checkpoint-facts>'
+    ].join('\n\n')
+    const handle = {
+      ...createMockHandle(null),
+      replayMessages: [
+        toProviderCheckpointContext(checkpointSummary),
+        { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Continue refactoring.' }] }
+      ],
+      turnContextEnd: 2
+    }
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Continue refactoring.' }] },
+      handle,
+      {
+        sessionState: createSessionTurnState(),
+        listConstraints: () => [
+          {
+            id: 'c-hard',
+            kind: 'constraint',
+            content: 'Must never modify public/api.ts.'
+          }
+        ]
+      },
+      new AbortController().signal
+    )
+    const turn = captured.accept(handle)
+    const { request } = turn.prepareStep(turn.history, 'none', true)
+    const quarantineMsg = request.messages.find(
+      (msg) =>
+        msg.role === 'user' &&
+        msg.parts.length === 1 &&
+        msg.parts[0].type === 'text' &&
+        msg.parts[0].text.startsWith('<session-constraints>')
+    )
+    const checkpointMsg = request.messages.find(
+      (msg) =>
+        msg.role === 'user' &&
+        msg.parts[0]?.type === 'text' &&
+        msg.parts[0].text.startsWith('Historical conversation checkpoint:')
+    )
+    expect(quarantineMsg).toBeDefined()
+    expect(checkpointMsg).toBeDefined()
+    if (!checkpointMsg || checkpointMsg.role !== 'user') {
+      throw new Error('Expected checkpoint message in request.')
+    }
+    const companionConstraints = checkpointMsg.parts.find(
+      (part) => part.type === 'text' && part.text.startsWith('<session-constraints>')
+    )
+    expect(companionConstraints?.type === 'text' && companionConstraints.text).not.toContain(
+      'public/api.ts'
+    )
+    expect(companionConstraints?.type === 'text' && companionConstraints.text).toContain(
+      '- Always run pnpm test before finishing.'
+    )
+    const companionFacts = checkpointMsg.parts.find(
+      (part) => part.type === 'text' && part.text.startsWith('<checkpoint-facts>')
+    )
+    expect(companionFacts?.type === 'text' && companionFacts.text).toContain('- release ID: R-729')
   })
 
   it('user reads a file with bound memory when preparing steps, then Read warns pre-edit and guidance preserves tool pairs', async () => {
