@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  formatPreviewLine,
   sliceUtf16Safe,
   sliceUtf8End,
   sliceUtf8HeadTail,
@@ -163,5 +164,26 @@ describe('text-truncation pure UTF-8/UTF-16 utilities', () => {
       tightBudgetFallback: 'slice-marker'
     })
     expect(sliceMarker).toEqual({ text: '[tru', truncated: true })
+  })
+
+  it('user formats single-line previews when bounds vary, then whitespace collapses and surrogates stay intact', () => {
+    expect(formatPreviewLine('  hello \n\t  world  ', 20)).toBe('hello world')
+    expect(formatPreviewLine('hello world', 11)).toBe('hello world')
+    expect(formatPreviewLine('hello world', 10)).toBe('hello wor…')
+    expect(formatPreviewLine('   \n\t  ', 10)).toBe('')
+    expect(formatPreviewLine('hello', 0)).toBe('')
+    expect(formatPreviewLine('hello', -3)).toBe('')
+    expect(formatPreviewLine('hello', 0.5)).toBe('')
+    expect(formatPreviewLine('hello', Number.NaN)).toBe('')
+    expect(formatPreviewLine('a', 1)).toBe('a')
+    expect(formatPreviewLine('ab', 1)).toBe('…')
+    expect(formatPreviewLine('  hello \n world ', Number.POSITIVE_INFINITY)).toBe('hello world')
+
+    // Surrogate pairs are never split when maxChars - 1 lands between high and low surrogates.
+    const emojiText = 'a😀hello'
+    expect(formatPreviewLine(emojiText, 2)).toBe('a…')
+    expect(formatPreviewLine(emojiText, 3)).toBe('a…')
+    expect(formatPreviewLine(emojiText, 4)).toBe('a😀…')
+    expect(formatPreviewLine('😀hello', 2)).toBe('…')
   })
 })

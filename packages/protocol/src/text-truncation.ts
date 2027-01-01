@@ -247,7 +247,24 @@ function sliceUtf8HeadTail(
   }
 }
 
+/**
+ * Collapses whitespace runs into single spaces, trims edges, and bounds the result
+ * to at most `maxChars` UTF-16 code units with a trailing `'…'` without splitting a
+ * valid surrogate pair. Clamps non-positive or NaN limits to `''`.
+ */
+function formatPreviewLine(text: string, maxChars: number): string {
+  if (!(maxChars > 0)) return ''
+  const collapsed = text.replace(/\s+/g, ' ').trim()
+  if (collapsed.length === 0) return ''
+  const limit = Number.isFinite(maxChars) ? Math.floor(maxChars) : collapsed.length
+  if (limit <= 0) return ''
+  if (collapsed.length <= limit) return collapsed
+  if (limit === 1) return '…'
+  return `${sliceUtf16Safe(collapsed, limit - 1)}…`
+}
+
 export {
+  formatPreviewLine,
   sliceUtf16Safe,
   sliceUtf8End,
   sliceUtf8HeadTail,

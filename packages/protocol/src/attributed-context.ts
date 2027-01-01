@@ -27,6 +27,7 @@ const ATTRIBUTED_PREFIXES = {
   taskHandoff: 'Historical task progress from before the conversation checkpoint.',
   compactionCheckpoint: 'Historical conversation checkpoint:',
   branchSummary: '[Branch summary]',
+  /** Legacy read-compatibility prefix for older persisted subagent checkpoints; new subagent compactions use canonical `toProviderCheckpointContext`. */
   subagentCheckpoint: '[Subagent compaction checkpoint — earlier steps summarized]',
   sessionConstraints: '<session-constraints>',
   checkpointFacts: '<checkpoint-facts>',
@@ -236,6 +237,8 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
     projectionBucket: 'compactionCheckpoint',
     excludeFromUserConstraintTriage: true
   },
+  // Legacy read-compatibility entry for older persisted subagent checkpoints;
+  // new subagent compactions emit canonical `toProviderCheckpointContext` (`compaction_checkpoint`).
   {
     id: 'subagent_checkpoint',
     prefixes: [ATTRIBUTED_PREFIXES.subagentCheckpoint],
