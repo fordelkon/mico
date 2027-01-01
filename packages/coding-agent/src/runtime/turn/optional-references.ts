@@ -3,9 +3,9 @@ import type {
   ContextProjectionDecisionSource,
   ContextProjectionOptionalDecision
 } from '@mico/protocol'
-import type { ContextBuilder } from '../../context/projection/context-builder'
-import type { OptionalReferenceItem } from '../../context/projection/optional-input'
-import type { ContextDraftEntry } from '../../context/projection/ring-taggers'
+import type { ContextBuilder } from '../../context/assembly/context-builder'
+import type { OptionalReferenceItem } from '../../context/assembly/optional-input'
+import type { ContextDraftEntry } from '../../context/assembly/ring-taggers'
 import { needsHandoff } from './plan-fence-gate'
 import type { Ring1PrefixBundle } from './ring-assembly'
 

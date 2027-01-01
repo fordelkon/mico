@@ -5,7 +5,8 @@ import {
   VERIFY_SUITE_CMD_PATTERN
 } from '../../workspace/verification-patterns'
 import { extractObservationHandles, formatLandmarkHandleTag } from '../observations/handle-codec'
-import { parseToolCallTargetArgs } from '../tool-call-args'
+import { parseToolCallTargetArgs } from '../observations/tool-call-args'
+import { FileOperationCollector } from './file-operations'
 import {
   MAX_EVICTION_LANDMARKS,
   MAX_SINGLE_DEAD_END_CHARS,
@@ -130,17 +131,7 @@ function extractCompactionHistoryEvidence(
     ? undefined
     : extractPriorCheckpointSections(messages)
 
-  const read = new Set<string>()
-  const modified = new Set<string>()
-  for (const ops of [options.priorFileOps, priorFromCheckpoints?.fileOps]) {
-    if (!ops) continue
-    for (const filePath of ops.readFiles) {
-      if (filePath.length > 0) read.add(filePath)
-    }
-    for (const filePath of ops.modifiedFiles) {
-      if (filePath.length > 0) modified.add(filePath)
-    }
-  }
+  const files = new FileOperationCollector()
 
   const landmarksByKey = new Map<string, { text: string; handles: string[] }>()
   const addLandmark = (raw: string, explicitHandles: readonly string[] = []): void => {
@@ -181,12 +172,6 @@ function extractCompactionHistoryEvidence(
   }
 
   const callById = new Map<string, TrackedToolCall>()
-  const erroredToolCallIds = new Set<string>()
-  const fileOpCalls: Array<{
-    readonly toolCallId: string
-    readonly toolName: 'Read' | 'Write' | 'Edit'
-    readonly filePath: string
-  }> = []
   const latestFailedByCommand = new Map<string, boolean>()
   let sourceChars = 0
 
@@ -201,9 +186,9 @@ function extractCompactionHistoryEvidence(
     if (message.role === 'assistant') {
       for (const part of message.parts) {
         if (part.type !== 'tool-call') continue
-        const { target, filePath, bashFirstLine, archivedHandle } = extractToolTargetSummary(
-          part.argumentsJson
-        )
+        const summary = extractToolTargetSummary(part.argumentsJson)
+        files.recordCall(part, summary)
+        const { target, bashFirstLine, archivedHandle } = summary
         const verifyCommand =
           part.toolName === 'Bash' &&
           bashFirstLine !== undefined &&
@@ -216,16 +201,6 @@ function extractCompactionHistoryEvidence(
           target,
           verifyCommand
         })
-        if (
-          filePath !== undefined &&
-          (part.toolName === 'Read' || part.toolName === 'Write' || part.toolName === 'Edit')
-        ) {
-          fileOpCalls.push({
-            toolCallId: part.toolCallId,
-            toolName: part.toolName,
-            filePath
-          })
-        }
         if (archivedHandle !== undefined && landmarkLimit > 0) {
           const targetPart = target ? ` ${target}` : ''
           addLandmark(
@@ -239,9 +214,7 @@ function extractCompactionHistoryEvidence(
 
     if (message.role === 'tool') {
       for (const part of message.parts) {
-        if (part.isError) {
-          erroredToolCallIds.add(part.toolCallId)
-        }
+        files.recordResult(part)
         const callInfo = callById.get(part.toolCallId)
         const hasBashFailure = part.toolName === 'Bash' && BASH_NONZERO_EXIT_RE.test(part.output)
         const isFailure = Boolean(part.isError || hasBashFailure)
@@ -287,15 +260,6 @@ function extractCompactionHistoryEvidence(
     }
   }
 
-  for (const call of fileOpCalls) {
-    if (erroredToolCallIds.has(call.toolCallId)) continue
-    if (call.toolName === 'Read') read.add(call.filePath)
-    else modified.add(call.filePath)
-  }
-
-  const modifiedFiles = [...modified].sort()
-  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
-
   const allLandmarks = [...landmarksByKey.values()]
   const keptLandmarks =
     allLandmarks.length > landmarkLimit
@@ -321,7 +285,7 @@ function extractCompactionHistoryEvidence(
   }
 
   return {
-    fileOps: { readFiles, modifiedFiles },
+    fileOps: files.finish(options.priorFileOps, priorFromCheckpoints?.fileOps),
     evictionLandmarks,
     retainedObservationHandles: [...retainedHandleSet],
     verifiedDeadEnds,

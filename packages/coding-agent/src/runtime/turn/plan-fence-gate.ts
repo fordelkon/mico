@@ -12,7 +12,7 @@ import { isVerificationInput } from '../../extensions/builtin/verification-comma
 import {
   optionalReference,
   type OptionalReferenceItem
-} from '../../context/projection/optional-input'
+} from '../../context/assembly/optional-input'
 import type { BeforeToolCallContext, BeforeToolCallDecision } from '../../ports/tool-contract'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/protocol/schemas'
 import {

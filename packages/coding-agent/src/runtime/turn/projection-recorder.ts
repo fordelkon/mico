@@ -7,15 +7,12 @@ import type {
   ContextProjectionYoungDaly
 } from '@mico/protocol'
 import type { SessionTurnState } from '../session-runtime'
-import {
-  clampCalibrationFactor,
-  estimateInputTokens,
-  scaleCalibratedTokenCount
-} from '../../context/context-estimator'
+import { clampCalibrationFactor, scaleCalibratedTokenCount } from '../../context/budget/calibration'
+import { estimateInputTokens } from '../../context/budget/estimator'
 import type { FoldableSpan } from '../../context/pipeline/folding'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
-import type { ContextBuilder } from '../../context/projection/context-builder'
-import type { ReplayAnchorReconcileResult } from '../../context/projection/replay-anchors'
+import type { ContextBuilder } from '../../context/assembly/context-builder'
+import type { ReplayAnchorReconcileResult } from '../../context/replay/replay-anchors'
 import type { MemoryTaskPhase } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'

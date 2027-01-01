@@ -23,7 +23,7 @@
 | 层级 | 模块 | 依赖边界 |
 | --- | --- | --- |
 | 严格叶子与一级知识切片 | 严格叶子：`ports/`、`governance/ports/`、`search/`、`security/`、`workspace/outline/`；一级切片：`skills/`、`memory/`、`workspace/`、`prompt/` | 纯叶子与低层知识/提示词切片（`memory/` 可导入 `search/`、`security/` 与 `workspace/outline/`，与 `skills/` 依赖 `search/` 平行），严格独立于 `governance/`、`context/`、`tools/`、`extensions/`、`agents/`、`runtime/` 与 `presets/`；通过 [`knowledge.ts`](src/knowledge.ts) 对外暴露。 |
-| 治理、上下文与会话存储 | `governance/`、`context/`、`session/`、`models/`、`presentation/` | Shell 解析、沙箱态势、策略/IFC/验证门禁（`governance/`）、[`ContextBuilder`](src/context/projection/context-builder.ts)、投影/管线/压缩/观察（`context/`）与会话存储；独立于 `tools/`、`extensions/`、`agents/` 与 `runtime/`。 |
+| 治理、上下文与会话存储 | `governance/`、`context/`、`session/`、`models/`、`presentation/` | Shell 解析、沙箱态势、策略/IFC/验证门禁（`governance/`）、[`ContextBuilder`](src/context/assembly/context-builder.ts)、上下文组装、预算、观察、工具历史投影、压缩、回放与诊断（`context/`）与会话存储；独立于 `tools/`、`extensions/`、`agents/` 与 `runtime/`。 |
 | 执行与编排 | `tools/`、`extensions/`、`agents/` | 内置工作区工具、[`ToolRegistry`](src/tools/registry.ts)、基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts) 接入、[`ExtensionRunner`](src/extensions/runner.ts)、[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；独立于 `runtime/` 与 `presets/`。 |
 | 装配与公开入口 | `runtime/`、`presets/`、`testing.ts`、`index.ts`、`knowledge.ts`、`sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts)、[`AgentSession`](src/runtime/agent-session.ts)、[`createWorkspaceTools`](src/runtime/workspace-tools.ts)、[`createAgentSession`](src/presets/create-agent-session.ts) 及窄叶子导出入口。 |
 

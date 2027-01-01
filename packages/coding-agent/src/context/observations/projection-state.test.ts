@@ -8,7 +8,7 @@ import type {
   ObservationStoreMeta
 } from '../../ports/observation-store'
 import { archiveSettledWrites, reapplyArchivedWrites } from '../pipeline/write-archival'
-import { TurnObservations } from './observations'
+import { TurnObservations } from './projection-state'
 
 function createInMemoryBackingStore() {
   const blobs = new Map<string, { text: string; meta?: ObservationStoreMeta }>()
@@ -81,6 +81,26 @@ function createInMemoryBackingStore() {
 }
 
 describe('TurnObservations durable CAS and in-memory operations', () => {
+  it('user reuses a result when its output changes, then both versions stay readable', () => {
+    const observations = new TurnObservations()
+    const result: ChatProviderToolResultPart = {
+      type: 'tool-result',
+      toolCallId: 'read-a',
+      toolName: 'Read',
+      output: 'version one',
+      isError: false
+    }
+    const original = structuredClone(result)
+    const first = observations.index(result)
+    observations.latchSnip(result, 'superseded')
+    result.output = 'version two'
+    const second = observations.index(result)
+    expect(observations.get(first ?? '')).toBe('version one')
+    expect(observations.get(second ?? '')).toBe('version two')
+    expect(observations.getLatchedSnip(original)).toBe('superseded')
+    expect(observations.getLatchedSnip(result)).toBeUndefined()
+  })
+
   it('user backs TurnObservations with a CAS backing store when restarting or pruning >16 handles, then handles survive and pin cleanly', () => {
     const { store, blobs, pinnedByCheckpoint } = createInMemoryBackingStore()
     const observations = new TurnObservations(store)
@@ -236,6 +256,34 @@ describe('TurnObservations durable CAS and in-memory operations', () => {
     const cloned = structuredClone(makeMessages())
     expect(reapplyArchivedWrites(cloned, observations)).toBe(1)
     expect(cloned[0]).toEqual(first[0])
+  })
+
+  it('user estimates a request when replaying history, then evidence and edits stay isolated', () => {
+    const { store } = createInMemoryBackingStore()
+    const observations = new TurnObservations(store)
+    const result: ChatProviderToolResultPart = {
+      type: 'tool-result',
+      toolCallId: 'read-b',
+      toolName: 'Read',
+      output: 'retained output',
+      isError: false
+    }
+    const handle = observations.index(result) ?? ''
+    observations.latchBudget(result, 512, 1, 'idle_ttl')
+    observations.recordFirstSeenStep(result, 2, 1)
+    const preview = observations.forkForEstimate()
+    const clone = structuredClone(result)
+    expect(preview.has(handle)).toBe(false)
+    expect(preview.getLatchedBudget(clone)).toBeUndefined()
+    expect(preview.getLatchedBudgetEntry(clone, 1)).toEqual({ budget: 512, kind: 'idle_ttl' })
+    expect(preview.recordFirstSeenStep(clone, 8, 1)).toBe(2)
+
+    preview.latchBudget(clone, 128, 1)
+    preview.latchSnip(clone, 'superseded', 1)
+    const candidate = preview.storeExternal('speculative output')
+    expect(observations.has(candidate)).toBe(false)
+    expect(observations.getLatchedBudget(result, 1)).toBe(512)
+    expect(observations.getLatchedSnip(result, 1)).toBeUndefined()
   })
 
   it('user marks, unmarks, forks, and clears applied fold keys when projecting, then fold latches stay isolated', () => {

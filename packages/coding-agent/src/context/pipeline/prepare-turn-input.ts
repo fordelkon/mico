@@ -4,21 +4,14 @@ import type {
   ThinkingSelection
 } from '@mico/ai-providers'
 import type { ContextMeasurement, ContextProjectionSnapshot } from '@mico/protocol'
-import {
-  applyCalibrationToMeasurement,
-  clampCalibrationFactor,
-  estimatePreparedContextTokens
-} from '../context-estimator'
-import type { ReplayAnchors } from '../projection/replay-anchors'
-import type { ProjectionTraceCollector } from '../projection/trace-collector'
+import { applyCalibrationToMeasurement, clampCalibrationFactor } from '../budget/calibration'
+import { estimatePreparedContextTokens } from '../budget/estimator'
+import type { ReplayAnchors } from '../replay/replay-anchors'
+import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
 import { enforceBudgetAndArchive, finalizeHistory } from './budget-enforcer'
 import type { ActiveContextFold } from './folding'
-import {
-  computeToolPartOccurrences,
-  projectToolHistory,
-  type ToolContext
-} from './ingest-projection'
-import { computeToolBatchDistances, snipSupersededExplorations } from './snip'
+import { projectToolHistory, type ToolContext } from './ingest-projection'
+import { snipSupersededExplorations } from './snip'
 
 interface TurnInput {
   history: readonly ChatProviderMessage[]
@@ -83,40 +76,20 @@ function estimateTurnInput(
  * context pipeline without mutating durable session history:
  * - Pass 1: Ingest, Latched Replay, CallId Folds & Idle-TTL (`ingest-projection.ts` + `folding.ts`)
  * - Pass 2: Superseded Exploration Snip (`snip.ts`)
- * - Pass 3: Budget Eviction & Write Archival (`budget-enforcer.ts`, `sawtooth-eviction.ts`, `write-archival.ts`)
+ * - Pass 3: Budget Eviction & Write Archival (`budget-enforcer.ts`, `eviction.ts`, `write-archival.ts`)
  * - Pass 4: Responses Anchor Hygiene (`budget-enforcer.ts` + `ReplayAnchors`)
  */
 function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   input.signal.throwIfAborted()
-  const observations = input.toolContext?.observations
   const effectiveFactor = clampCalibrationFactor(input.calibrationFactor)
   const trace = input.trace
 
   const history = input.prepareMessages(input.history)
 
   // Pass 1: Ingest, Latched Replay, CallId Folds & Idle-TTL
-  const occurrences = computeToolPartOccurrences(history, observations)
-  const batchInfo = computeToolBatchDistances(history)
-  const retroactivelyMutatedIndices = new Set<number>()
-  const idleReclaimed = { tokens: 0 }
-  const archivedTracker = { count: 0 }
-  const stepNewlyFoldedSpans = new Set<string>()
-
+  const { messages, projection } = projectToolHistory(history, input)
   const request: ChatProviderStreamInput = {
-    messages: projectToolHistory(
-      history,
-      input.toolContext,
-      input.idleTtlExpired,
-      occurrences,
-      retroactivelyMutatedIndices,
-      batchInfo,
-      input.stepIndex,
-      idleReclaimed,
-      input.activeFolds,
-      archivedTracker,
-      trace,
-      stepNewlyFoldedSpans
-    ),
+    messages,
     thinkingEffort: input.thinkingEffort,
     signal: input.signal
   }
@@ -127,54 +100,34 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
   let measurement = estimatePreparedContextTokens(request.messages, request.tools)
   const tokensAfterInitialProject = measurement.estimatedInputTokens
 
-  // Pass 2: Superseded Exploration Snip
-  const alreadySnipped = Boolean(input.snipSuperseded || input.idleTtlExpired)
-  if (alreadySnipped) {
-    snipSupersededExplorations(request.messages, {
-      observations,
-      occurrences,
-      retroactivelyMutatedIndices,
-      measurement,
-      batchInfo,
-      trace
-    })
-  }
-
-  // Pass 3: Budget Eviction & Write Archival
   const budget = input.applicationInputBudgetTokens
   const rawBudget = budget
     ? effectiveFactor === 1
       ? budget
       : Math.max(1, Math.floor((budget - (budget > 8 ? 4 : 0)) / effectiveFactor))
     : undefined
-  if (rawBudget !== undefined) {
-    measurement = enforceBudgetAndArchive({
-      request,
-      initialMeasurement: measurement,
-      budget: rawBudget,
-      history,
-      toolContext: input.toolContext,
-      idleTtlExpired: input.idleTtlExpired,
-      alreadySnipped,
-      occurrences,
-      retroactivelyMutatedIndices,
-      batchInfo,
-      stepIndex: input.stepIndex,
-      activeFolds: input.activeFolds,
-      archivedTracker,
-      stepNewlyFoldedSpans,
-      trace
-    })
+  // Pass 2: run at most once, before any budget eviction.
+  if (
+    input.snipSuperseded ||
+    input.idleTtlExpired ||
+    (rawBudget !== undefined && tokensAfterInitialProject > rawBudget)
+  ) {
+    snipSupersededExplorations(messages, { ...projection, measurement })
   }
-  if (archivedTracker.count > 0) {
-    measurement.archivedToolInputs = archivedTracker.count
+
+  // Pass 3: Budget Eviction & Write Archival
+  if (rawBudget !== undefined && measurement.estimatedInputTokens > rawBudget) {
+    measurement = enforceBudgetAndArchive(request, measurement, rawBudget, projection)
+  }
+  if (projection.archivedToolInputs > 0) {
+    measurement.archivedToolInputs = projection.archivedToolInputs
   }
 
   // Pass 4: Responses Anchor Hygiene
   const shortened = finalizeHistory(
     history,
     request.messages,
-    retroactivelyMutatedIndices,
+    projection.retroactivelyMutatedIndices,
     input.anchors,
     trace
   )
@@ -182,7 +135,8 @@ function prepareTurnInput(input: TurnInput): PreparedProviderInput {
 
   const rawEstimatedInputTokens = measurement.estimatedInputTokens
   const rawReclaimed =
-    idleReclaimed.tokens + Math.max(0, tokensAfterInitialProject - rawEstimatedInputTokens)
+    projection.idleReclaimedTokens +
+    Math.max(0, tokensAfterInitialProject - rawEstimatedInputTokens)
   applyCalibrationToMeasurement(measurement, effectiveFactor)
   if (budget) {
     measurement.applicationInputBudgetTokens = budget

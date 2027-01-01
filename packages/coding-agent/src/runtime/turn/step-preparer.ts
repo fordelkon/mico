@@ -12,11 +12,11 @@ import {
   prepareTurnInput,
   type TurnInput
 } from '../../context/pipeline/prepare-turn-input'
-import type { TurnObservations } from '../../context/observations/observations'
+import type { TurnObservations } from '../../context/observations/projection-state'
 import type { AttemptMemory } from '../../memory/reference'
 import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
-import type { ClassifyHistoryEntryOptions } from '../../context/projection/history-classifier'
-import { ProjectionTraceCollector } from '../../context/projection/trace-collector'
+import type { ClassifyHistoryEntryOptions } from '../../context/assembly/history-classifier'
+import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
 import type { TurnRunHandle } from '../../ports'
 import type { ToolRegistry } from '../../tools/registry'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'

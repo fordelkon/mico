@@ -1,7 +1,7 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import { sliceUtf16Safe } from '@mico/protocol'
 import * as z from 'zod'
-import { formatObservationHandleRef } from '../observations/handle-codec'
+import { formatObservationHandleRef } from '../../observations/handle-codec'
 
 /**
  * Deterministic structured JSON observation crusher inspired by Headroom's SmartCrusher.

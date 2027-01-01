@@ -1,6 +1,6 @@
 import type { JsonObject } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { TurnObservations } from '../context/observations/observations'
+import { TurnObservations } from '../context/observations/projection-state'
 import { registerTool } from './contract'
 import { createReadToolResult } from './read-tool-result'
 import { ToolRegistry } from './registry'

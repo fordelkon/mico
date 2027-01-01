@@ -15,7 +15,7 @@ import {
   MAX_STEERING_UPDATES,
   type TurnTerminalEvent
 } from '@mico/protocol'
-import { estimatePreparedContextTokens } from '../context/context-estimator'
+import { estimatePreparedContextTokens } from '../context/budget/estimator'
 import type { JsonlSessionStore } from '../session/jsonl-session-store'
 import type { BranchOptions, SessionTree } from '../session/session-tree'
 import { type WorkspaceSnapshotRecord, WorkspaceSnapshotStore } from '../workspace/snapshot'

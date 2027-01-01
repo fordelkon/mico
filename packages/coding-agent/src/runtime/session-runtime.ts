@@ -4,7 +4,7 @@ import type { HotCacheCompactionContext } from '../context/compaction/summarizer
 import {
   createUsageCalibrationState,
   type UsageCalibrationState
-} from '../context/context-estimator'
+} from '../context/budget/calibration'
 import type { SubagentEventSink } from '../ports/subagent-events'
 import type { SubagentRunStorePort } from '../ports/subagent-run-store'
 import {
@@ -14,7 +14,7 @@ import {
   MAX_CODE_MODE_STORE_KEYS,
   MAX_CODE_MODE_STORE_TOTAL_BYTES
 } from '@mico/code-mode'
-import type { TurnObservations } from '../context/observations/observations'
+import type { TurnObservations } from '../context/observations/projection-state'
 import { SessionApprovalRules } from '../governance/policy/session-rules'
 import type { SessionSensitivityTier } from '../governance/ports/session-taint'
 import { FileLeaseRegistry } from '../agents/isolation/file-leases/registry'
@@ -26,7 +26,7 @@ import {
   type SharedOrchestrationTreeState
 } from '../agents/orchestration/types'
 import type { ActiveContextFold } from '../context/pipeline/folding'
-import { ReplayAnchors } from '../context/projection/replay-anchors'
+import { ReplayAnchors } from '../context/replay/replay-anchors'
 import { ActiveToolController } from '../tools/active-tools'
 
 /**

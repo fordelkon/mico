@@ -11,7 +11,7 @@ import {
   type SubagentProfile
 } from '@mico/protocol'
 import * as z from 'zod'
-import type { TurnObservations } from '../../context/observations/observations'
+import type { TurnObservations } from '../../context/observations/projection-state'
 import { isVerificationInput } from '../../extensions/builtin/verification-command'
 import { extractBashNetworkDirection, isZeroLocalReadBashCommand } from '../../governance/shell'
 import type { McpTool } from '../../ports/mcp'

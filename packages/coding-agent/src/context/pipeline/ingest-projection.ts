@@ -4,20 +4,20 @@ import type {
   ChatProviderToolResultPart
 } from '@mico/ai-providers'
 import { type ContextProjectionTransformKind, OBSERVATION_TOOLS } from '@mico/protocol'
-import { estimatePreparedContextTokens, estimateTextTokens } from '../context-estimator'
+import { estimatePreparedContextTokens, estimateTextTokens } from '../budget/estimator'
 import {
   type BudgetLatchKind,
   HOT_WINDOW_STEPS,
   type TurnObservations
-} from '../observations/observations'
-import type { ProjectionTraceCollector } from '../projection/trace-collector'
+} from '../observations/projection-state'
+import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
 import { type ActiveContextFold, buildFoldByCallIdMap, projectCallIdFoldOutput } from './folding'
-import { computeToolBatchDistances } from './snip'
+import { computeToolBatchDistances, type ToolBatchDistances } from './snip'
 import {
   isShrinkableObservationTool,
   renderLatchedResearchPreview,
   renderToolResultAtBudget
-} from './tool-shortener'
+} from './rendering/tool-shortener'
 import { archiveSettledWrites, reapplyArchivedWrites } from './write-archival'
 
 const DEFAULT_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
@@ -29,6 +29,28 @@ interface ToolContext {
   observations?: TurnObservations
   definitions: readonly ChatProviderTool[]
   historyBudgets: ReadonlyMap<string, number>
+}
+
+/** Per-request state. Identity comes from history, while protected parts belong to the outgoing view. */
+interface ToolHistoryProjection {
+  readonly history: readonly ChatProviderMessage[]
+  readonly observations?: TurnObservations
+  readonly occurrences: ReadonlyMap<number, readonly number[]>
+  readonly batchInfo: ToolBatchDistances
+  readonly retroactivelyMutatedIndices: Set<number>
+  readonly protectedParts: Set<ChatProviderToolResultPart>
+  readonly stepIndex?: number
+  readonly trace?: ProjectionTraceCollector
+  archivedToolInputs: number
+  idleReclaimedTokens: number
+}
+
+interface ProjectionOptions {
+  readonly toolContext?: ToolContext
+  readonly stepIndex?: number
+  readonly trace?: ProjectionTraceCollector
+  readonly idleTtlExpired?: boolean
+  readonly activeFolds?: readonly ActiveContextFold[]
 }
 
 const LATCH_KIND_TO_TRANSFORM = {
@@ -131,55 +153,52 @@ function resolveObservationAgeSteps(
  */
 function projectToolHistory(
   history: readonly ChatProviderMessage[],
-  toolContext?: ToolContext,
-  idleTtlExpired = false,
-  occurrences: ReadonlyMap<number, readonly number[]> = new Map(),
-  retroactivelyMutatedIndices?: Set<number>,
-  batchInfo = computeToolBatchDistances(history),
-  stepIndex?: number,
-  idleReclaimed?: { tokens: number },
-  activeFolds?: readonly ActiveContextFold[],
-  archivedTracker?: { count: number },
-  trace?: ProjectionTraceCollector,
-  stepNewlyFoldedSpans: Set<string> = new Set()
-): ChatProviderMessage[] {
+  { toolContext, idleTtlExpired, stepIndex, activeFolds, trace }: ProjectionOptions
+) {
   const projected = [...history]
   const observations = toolContext?.observations
+  const projection: ToolHistoryProjection = {
+    history,
+    observations,
+    occurrences: computeToolPartOccurrences(history, observations),
+    batchInfo: computeToolBatchDistances(history),
+    retroactivelyMutatedIndices: new Set(),
+    protectedParts: new Set(),
+    stepIndex,
+    trace,
+    archivedToolInputs: 0,
+    idleReclaimedTokens: 0
+  }
+  const { occurrences, batchInfo, retroactivelyMutatedIndices, protectedParts } = projection
 
   // Monotonically re-apply previously archived Write/Edit inputs so they never re-inflate.
   if (observations) {
-    const reapplied = reapplyArchivedWrites(projected, observations, trace)
-    if (archivedTracker && reapplied > 0) archivedTracker.count += reapplied
+    projection.archivedToolInputs = reapplyArchivedWrites(projected, observations, trace)
   }
 
   // On idle-TTL cache expiry, also archive aged settled Write/Edit arguments (> 512 B)
   // while keeping the newest batch intact.
   if (idleTtlExpired && observations && batchInfo.totalToolBatches >= 2) {
-    const beforeArchiveTokens = idleReclaimed
-      ? estimatePreparedContextTokens(projected).estimatedInputTokens
-      : 0
+    const beforeArchiveTokens = estimatePreparedContextTokens(projected).estimatedInputTokens
     const archivedOnIdle = archiveSettledWrites(projected, observations, Number.MAX_SAFE_INTEGER, {
       excludeLastBatch: true,
       lastToolMessageIndex: batchInfo.lastToolMessageIndex,
       minBytes: OLDER_OBSERVATION_PREVIEW_BYTES,
-      onArchivedMessageIndex: (idx) => retroactivelyMutatedIndices?.add(idx),
+      onArchivedMessageIndex: (idx) => retroactivelyMutatedIndices.add(idx),
       trace,
       extraTransform: 'idle_ttl_sweep'
     })
     if (archivedOnIdle > 0) {
-      if (archivedTracker) archivedTracker.count += archivedOnIdle
-      if (idleReclaimed) {
-        const afterArchiveTokens = estimatePreparedContextTokens(projected).estimatedInputTokens
-        const saved = beforeArchiveTokens - afterArchiveTokens
-        if (saved > 0) idleReclaimed.tokens += saved
-      }
+      projection.archivedToolInputs += archivedOnIdle
+      const afterArchiveTokens = estimatePreparedContextTokens(projected).estimatedInputTokens
+      projection.idleReclaimedTokens += Math.max(0, beforeArchiveTokens - afterArchiveTokens)
     }
   }
 
   const foldState = {
     foldByCallId: buildFoldByCallIdMap(activeFolds),
     emittedFoldSpans: new Set<string>(),
-    stepNewlyFoldedSpans,
+    stepNewlyFoldedSpans: new Set<string>(),
     observations,
     retroactivelyMutatedIndices,
     trace
@@ -202,7 +221,9 @@ function projectToolHistory(
       // Active FoldContext overlay by coveredToolCallIds (preserves tool-call pairing).
       const foldedText = projectCallIdFoldOutput(result, index, partIndex, size, foldState)
       if (foldedText !== undefined) {
-        return getMemoizedOverlayPart(result, foldedText)
+        const folded = getMemoizedOverlayPart(result, foldedText)
+        protectedParts.add(folded)
+        return folded
       }
 
       // Previously latched Pass-2 snip receipt stays monotonically collapsed.
@@ -214,7 +235,9 @@ function projectToolHistory(
           artifactHandle: observations?.index(result),
           latchedFromPriorStep: true
         })
-        return getMemoizedOverlayPart(result, latchedSnip)
+        const receipt = getMemoizedOverlayPart(result, latchedSnip)
+        protectedParts.add(receipt)
+        return receipt
       }
 
       let budget = limit
@@ -266,7 +289,7 @@ function projectToolHistory(
           const preSweepBudget = budget
           budget = Math.min(budget, OLDER_OBSERVATION_PREVIEW_BYTES)
           observations?.latchBudget(result, budget, occurrence, 'idle_ttl')
-          retroactivelyMutatedIndices?.add(index)
+          retroactivelyMutatedIndices.add(index)
           if (handle) seen.add(handle)
           const rawTokens = trace ? estimateTextTokens(result.output) : undefined
           const sweptPart = renderToolResultAtBudget(
@@ -293,12 +316,10 @@ function projectToolHistory(
             observationAgeSteps,
             inHotWindow
           })
-          if (idleReclaimed !== undefined) {
-            const preSweepPart = renderToolResultAtBudget(result, preSweepBudget, handle)
-            const saved =
-              estimateTextTokens(preSweepPart.output) - estimateTextTokens(sweptPart.output)
-            if (saved > 0) idleReclaimed.tokens += saved
-          }
+          const preSweepPart = renderToolResultAtBudget(result, preSweepBudget, handle)
+          const saved =
+            estimateTextTokens(preSweepPart.output) - estimateTextTokens(sweptPart.output)
+          projection.idleReclaimedTokens += Math.max(0, saved)
           return sweptPart
         }
         if (handle) seen.add(handle)
@@ -366,15 +387,14 @@ function projectToolHistory(
     })
     projected[index] = { ...message, parts }
   }
-  return projected
+  return { messages: projected, projection }
 }
 
-export type { ToolContext }
+export type { ToolContext, ToolHistoryProjection }
 export {
   INGEST_OBSERVATION_BYTES,
   MIN_OBSERVATION_PREVIEW_BYTES,
   OLDER_OBSERVATION_PREVIEW_BYTES,
-  computeToolPartOccurrences,
   projectToolHistory,
   resolveObservationAgeSteps
 }

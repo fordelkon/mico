@@ -522,7 +522,7 @@ async function main() {
       )
       const memory = await server.ssrLoadModule('/packages/coding-agent/src/knowledge.ts')
       const estimator = await server.ssrLoadModule(
-        '/packages/coding-agent/src/context/context-estimator.ts'
+        '/packages/coding-agent/src/context/budget/estimator.ts'
       )
       const report = await runContextOffline(
         codingMod,
@@ -613,7 +613,7 @@ async function main() {
           server.ssrLoadModule('/packages/coding-agent/src/knowledge.ts'),
           server.ssrLoadModule('/src/main/ai/memory/index.ts'),
           server.ssrLoadModule('/src/main/data/memory/database.ts'),
-          server.ssrLoadModule('/packages/coding-agent/src/context/context-estimator.ts'),
+          server.ssrLoadModule('/packages/coding-agent/src/context/budget/estimator.ts'),
           Promise.resolve(codingMod)
         ])
       const report = await runOfflineSubsystems(

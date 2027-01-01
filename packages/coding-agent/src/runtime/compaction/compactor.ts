@@ -9,7 +9,7 @@ import {
   type HotCacheCompactionContext
 } from '../../context/compaction/summarizer'
 import { ProviderInputLimitExceeded } from '../../context/compaction/summary-envelope'
-import { estimatePreparedContextTokens } from '../../context/context-estimator'
+import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
 import type { ModelSelection } from '../../models/model-selection'

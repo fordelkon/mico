@@ -184,19 +184,20 @@ const internalPackageGuards = [
   },
   {
     source: /^packages\/coding-agent\/src\/context\/observations\//,
-    target: /^packages\/coding-agent\/src\/context\/(?:pipeline|projection|compaction)(?:\/|$)/,
+    target:
+      /^packages\/coding-agent\/src\/context\/(?:pipeline|assembly|replay|diagnostics|compaction)(?:\/|$)/,
     reason:
-      'packages/coding-agent/src/context/observations must stay independent of pipeline, projection, and compaction',
-    remediation:
-      'Keep CAS observation storage, latches, and handle encoding beneath pipeline/, projection/, and compaction/.'
+      'packages/coding-agent/src/context/observations must stay independent of pipeline, assembly, replay, diagnostics, and compaction',
+    remediation: 'Keep observation storage, latches, and handle encoding independent of consumers.'
   },
   {
     source: /^packages\/coding-agent\/src\/context\/compaction\//,
-    target: /^packages\/coding-agent\/src\/context\/(?:pipeline|projection)(?:\/|$)/,
+    target:
+      /^packages\/coding-agent\/src\/context\/(?:pipeline|assembly|replay|diagnostics)(?:\/|$)/,
     reason:
-      'packages/coding-agent/src/context/compaction must stay independent of pipeline and projection',
+      'packages/coding-agent/src/context/compaction must stay independent of pipeline, assembly, replay, and diagnostics',
     remediation:
-      'Keep compaction cut-point, triage, extraction, and summary envelopes beneath pipeline/ and projection/; share pure primitives via ../observations/handle-codec, ../context-estimator, or @mico/protocol.'
+      'Share primitives through ../observations/handle-codec, ../budget/estimator, or @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/session\//,
@@ -292,7 +293,7 @@ const internalPackageGuards = [
     target: /^packages\/coding-agent\/src(?:\/(?:index|knowledge|sandbox)(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/coding-agent/src modules must not import package entry barrels',
     remediation:
-      'Import sibling modules directly (e.g., ../ports/tool-contract, ../tools/contract, ../context/provider-messages) instead of package entry barrels.'
+      'Import sibling modules directly (e.g., ../ports/tool-contract, ../tools/contract, ../context/assembly/provider-messages) instead of package entry barrels.'
   },
   {
     source: /^packages\/eval\/src\//,

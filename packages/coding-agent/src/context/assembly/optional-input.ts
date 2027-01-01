@@ -4,7 +4,7 @@ import {
   type ContextMeasurement,
   type ContextTokenBreakdown
 } from '@mico/protocol'
-import { estimateInputTokens } from '../context-estimator'
+import { estimateInputTokens } from '../budget/estimator'
 
 const RUNTIME_METER_STEP_RATIO = 0.6
 const RUNTIME_METER_BUDGET_RATIO = 0.7

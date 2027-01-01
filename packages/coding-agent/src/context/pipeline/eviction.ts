@@ -1,24 +1,19 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { type ContextMeasurement, OBSERVATION_TOOLS } from '@mico/protocol'
-import { addContextMeasurementBucket, estimateTextTokens } from '../context-estimator'
-import {
-  HOT_OBSERVATION_MIN_BYTES,
-  HOT_WINDOW_STEPS,
-  type TurnObservations
-} from '../observations/observations'
-import type { ProjectionTraceCollector } from '../projection/trace-collector'
+import { addContextMeasurementBucket, estimateTextTokens } from '../budget/estimator'
+import { HOT_OBSERVATION_MIN_BYTES, HOT_WINDOW_STEPS } from '../observations/projection-state'
 import {
   INGEST_OBSERVATION_BYTES,
   MIN_OBSERVATION_PREVIEW_BYTES,
   OLDER_OBSERVATION_PREVIEW_BYTES,
-  resolveObservationAgeSteps
+  resolveObservationAgeSteps,
+  type ToolHistoryProjection
 } from './ingest-projection'
-import { computeToolBatchDistances } from './snip'
 import {
   isShrinkableObservationTool,
   resolveResultPreviewStrategy,
   type ShortenCrusherKind
-} from './tool-shortener'
+} from './rendering/tool-shortener'
 
 const SAWTOOTH_EVICTION_TARGET_RATIO = 0.75
 /** @internal */
@@ -39,14 +34,18 @@ function fitObservations(
   projected: ChatProviderMessage[],
   measurement: ContextMeasurement,
   budget: number,
-  history: readonly ChatProviderMessage[],
-  observations?: TurnObservations,
-  occurrences: ReadonlyMap<number, readonly number[]> = new Map(),
-  retroactivelyMutatedIndices?: Set<number>,
-  batchInfo = computeToolBatchDistances(projected),
-  stepIndex?: number,
-  trace?: ProjectionTraceCollector
+  projection: ToolHistoryProjection
 ): void {
+  const {
+    history,
+    observations,
+    occurrences,
+    retroactivelyMutatedIndices,
+    batchInfo,
+    stepIndex,
+    trace,
+    protectedParts
+  } = projection
   const { distances, lastToolMessageIndex } = batchInfo
 
   // Phase 1: prioritized sawtooth batch sweep over non-newest-batch observations.
@@ -62,6 +61,7 @@ function fitObservations(
         const batchDistance = distances.get(messageIndex) ?? 0
         const partOccurrences = occurrences.get(messageIndex)
         for (const [index, result] of message.parts.entries()) {
+          if (protectedParts.has(result)) continue
           if (measurement.estimatedInputTokens <= sawtoothTarget) break
           if (!OBSERVATION_TOOLS.has(result.toolName)) continue
           if (Buffer.byteLength(result.output) <= OLDER_OBSERVATION_PREVIEW_BYTES) continue
@@ -104,7 +104,7 @@ function fitObservations(
               'sawtooth_p1'
             )
           }
-          retroactivelyMutatedIndices?.add(messageIndex)
+          retroactivelyMutatedIndices.add(messageIndex)
           if (trace) {
             const meta = {
               rawBytes: Buffer.byteLength(sourcePart.output, 'utf8'),
@@ -144,6 +144,7 @@ function fitObservations(
       const batchDistance = distances.get(messageIndex) ?? 0
       const partOccurrences = occurrences.get(messageIndex)
       for (const [index, result] of message.parts.entries()) {
+        if (protectedParts.has(result)) continue
         if (measurement.estimatedInputTokens <= phase2TargetBudget) return
         if (isNewest && result.isError && !includeNewestBatchErrors) continue
         if (isNewest && !result.isError && includeNewestBatchErrors) continue
@@ -199,7 +200,7 @@ function fitObservations(
         if (original.type === 'tool-result') {
           observations?.latchBudget(original, low, occurrence, 'sawtooth_p2')
         }
-        retroactivelyMutatedIndices?.add(messageIndex)
+        retroactivelyMutatedIndices.add(messageIndex)
         if (trace) {
           const ageSteps = isObservationTool
             ? resolveObservationAgeSteps(

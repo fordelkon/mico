@@ -48,7 +48,7 @@ import {
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
-import { previewStructuredJson } from '../../context/pipeline/smart-crusher'
+import { previewStructuredJson } from '../../context/pipeline/rendering/smart-crusher'
 import {
   evaluateIfcSinkPolicy,
   observeIfcTaintUpdate

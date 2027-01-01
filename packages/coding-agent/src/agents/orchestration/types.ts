@@ -25,7 +25,7 @@ import type {
   SubagentWorktreeInfo
 } from '@mico/protocol'
 import { DEFAULT_SUBAGENT_MAX_ACTIVE_WORKERS, isActiveSubagentState } from '@mico/protocol'
-import type { TurnObservations } from '../../context/observations/observations'
+import type { TurnObservations } from '../../context/observations/projection-state'
 import type { McpTool } from '../../ports/mcp'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type { SubagentRunStorePort } from '../../ports/subagent-run-store'

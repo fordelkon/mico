@@ -10,8 +10,8 @@ import {
   type CompactionEconomicsInput,
   type ShouldTriggerCompactionInput
 } from '../../context/compaction/economics'
-import { estimatePreparedContextTokens } from '../../context/context-estimator'
-import { toProviderCheckpointContext } from '../../context/provider-messages'
+import { estimatePreparedContextTokens } from '../../context/budget/estimator'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import type { SessionCompactor } from './compactor'
 import type { SessionCompactionReadStore, SessionStore } from '../../ports'
 import { ContextAdmissionError, ContextBudgetExceeded } from '../turn/failure'

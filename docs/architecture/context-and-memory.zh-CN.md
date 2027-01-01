@@ -8,28 +8,28 @@
 | --- | --- |
 | 回合开始时有哪些输入？ | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/turn-capture.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
 | 某条引用为什么被保留或跳过？ | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/optional-references.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
-| 哪些内容被缩短，缓存前缀从何处发生变化？ | [投影记录](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts) → [块对比](../../packages/coding-agent/src/context/projection/projection-diff.ts) → [桌面查询](../../src/main/ai/session/context-projections/queries.ts) |
+| 哪些内容被缩短，缓存前缀从何处发生变化？ | [投影记录](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts) → [块对比](../../packages/coding-agent/src/context/diagnostics/projection-diff.ts) → [桌面查询](../../src/main/ai/session/context-projections/queries.ts) |
 | 某条记忆为什么入选或消失？ | [快照](../../src/main/ai/memory/context-snapshot.ts) → [排序](../../packages/coding-agent/src/memory/recall/scorer.ts) → [提示词筛选](../../packages/coding-agent/src/memory/recall/slot-selector.ts) |
 
 ## 提示词封装与前缀稳定性
 
-[系统提示词](../../packages/coding-agent/src/prompt/system-prompt.ts)支持 `standard`、`frontier`、`minimal` 预设、自定义段落与宿主覆盖。[构建器](../../packages/coding-agent/src/context/projection/context-builder.ts)为每条消息标注来源、层次与计量分类，并保证消息、条目、计量、轨迹与原始 Token 估算严格 1:1 对齐。启用缓存时，禁止调用工具的步骤可以保留工具定义并发送 `toolChoice: 'none'`。缓存命中取决于供应商和实际前缀。
+[系统提示词](../../packages/coding-agent/src/prompt/system-prompt.ts)支持 `standard`、`frontier`、`minimal` 预设、自定义段落与宿主覆盖。[构建器](../../packages/coding-agent/src/context/assembly/context-builder.ts)为每条消息标注来源、层次与计量分类，并保证消息、条目、计量、轨迹与原始 Token 估算严格 1:1 对齐。启用缓存时，禁止调用工具的步骤可以保留工具定义并发送 `toolChoice: 'none'`。缓存命中取决于供应商和实际前缀。
 
 ### Ring-1 静态工作区上下文
 
 1. 系统消息在前。[项目指导](../../packages/coding-agent/src/workspace/project-guidance.ts)依次查找 `AGENTS.override.md`、`AGENTS.md` 和 `CLAUDE.md`。选中的根文件以标明来源的用户上下文加入。加载器核对真实路径与文件身份，根文件上限 64 KiB，超过 32 KiB 产生大小诊断。
 2. [MCP 元数据](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts)和可选项目引用进入静态工作区上下文。[技能目录](../../packages/coding-agent/src/prompt/agent-instructions.ts)在此前缀末尾按剩余预算加入。临时目录错误只进入当前回合。
-3. 活跃分支约束通过独立的 `<session-constraints>` 用户消息置于历史之前。[检查点重放](../../packages/coding-agent/src/context/provider-messages.ts)把固定约束保留在历史摘要包装之外。可识别的更正仅在同一分支、作用域、优先级和字段内比较。
+3. 活跃分支约束通过独立的 `<session-constraints>` 用户消息置于历史之前。[检查点重放](../../packages/coding-agent/src/context/assembly/provider-messages.ts)把固定约束保留在历史摘要包装之外。可识别的更正仅在同一分支、作用域、优先级和字段内比较。
 4. [记忆引用](../../packages/coding-agent/src/memory/reference.ts)在本次尝试内冻结。回合内成功保存或删除的记录会取代同键召回项。第一步先为目录分配可选空间，再考虑未完成的任务交接，最后考虑技能匹配。实际消息中，入选的技能匹配置于交接之前。显式调用技能时跳过建议。
 5. [文件活动](../../packages/coding-agent/src/workspace/file-activity.ts)在 `Read`、`Write`、`Edit` 时发现局部指导。子目录指令上限 16 KiB，前端文件还可触发加载最多 4 KiB 的 `DESIGN.md` 选段。新指导固定在安全位置，避免插入工具调用及其结果之间。
 
 ### 瞬态尾部运行时计量器
 
-[计量提示](../../packages/coding-agent/src/context/projection/optional-input.ts)是临时尾部消息。[步骤计量](../../packages/coding-agent/src/runtime/turn/step-metering.ts)会先捕获子代理分支。步数达到 60%、输入或成本达到 70%、剩余时间低至 30% 或到达验证间隔时均可触发提示。没有助手和工具历史的首步不会仅因输入占用而触发。启用 `FoldContext` 后，提示还可列出已完成探索片段及其键。
+[计量提示](../../packages/coding-agent/src/context/assembly/optional-input.ts)是临时尾部消息。[步骤计量](../../packages/coding-agent/src/runtime/turn/step-metering.ts)会先捕获子代理分支。步数达到 60%、输入或成本达到 70%、剩余时间低至 30% 或到达验证间隔时均可触发提示。没有助手和工具历史的首步不会仅因输入占用而触发。启用 `FoldContext` 后，提示还可列出已完成探索片段及其键。
 
 ## 输入预算与校准
 
-预算计算、近似 token 估算、基于服务商上报用量的 EMA 校准与瀑布式分桶归因定义于 [`context-budget.ts`](../../packages/protocol/src/context-budget.ts)、[`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts)、[`model-profile.ts`](../../packages/coding-agent/src/models/model-profile.ts)、[`context-estimator.ts`](../../packages/coding-agent/src/context/context-estimator.ts) 与 [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts)。
+预算计算、近似 token 估算、基于服务商上报用量的 EMA 校准与瀑布式分桶归因定义于 [`context-budget.ts`](../../packages/protocol/src/context-budget.ts)、[`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts)、[`model-profile.ts`](../../packages/coding-agent/src/models/model-profile.ts)、[`estimator.ts`](../../packages/coding-agent/src/context/budget/estimator.ts)、[`calibration.ts`](../../packages/coding-agent/src/context/budget/calibration.ts) 与 [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts)。
 
 ### 输入预算公式
 
@@ -68,14 +68,14 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ## 观察生命周期、确定性压缩与上下文折叠
 
-同一个工具结果可以有留存副本、供模型使用的简短预览及独立展示形式。[`TurnObservations`](../../packages/coding-agent/src/context/observations/observations.ts) 依据 [`INDEXABLE_OBSERVATIONS`](../../packages/protocol/src/tool-capabilities.ts) 索引 `Read`、`Glob`、`Grep`、`Bash`、`RunCode`（并兼容旧版 `RunToolProgram`）与 `CallMcpTool`，包括错误日志。接入[持久化后端](storage-and-durability.zh-CN.md#cas-blob-存储与产物句柄)后，[`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 可在重启后找回留存文本。上游已丢弃或脱敏的字节无法找回。
+同一个工具结果可以有留存副本、供模型使用的简短预览及独立展示形式。[`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) 依据 [`INDEXABLE_OBSERVATIONS`](../../packages/protocol/src/tool-capabilities.ts) 索引 `Read`、`Glob`、`Grep`、`Bash`、`RunCode`（并兼容旧版 `RunToolProgram`）与 `CallMcpTool`，包括错误日志。接入[持久化后端](storage-and-durability.zh-CN.md#cas-blob-存储与产物句柄)后，[`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 可在重启后找回留存文本。上游已丢弃或脱敏的字节无法找回。
 
 [`prepareTurnInput`](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts) 在不改写持久化会话历史的前提下，按 4 阶段工作视图流水线将已接纳历史投影为一次服务商请求（协议轨迹枚举保留 `'stage4_fold'`、`'stage3_snip'`、`'sawtooth_phase1'` 与 `'sawtooth_phase2'` 以保持线协议兼容）：
 
-1. **摄取、按调用 ID 折叠与空闲 TTL**（[`ingest-projection.ts`](../../packages/coding-agent/src/context/pipeline/ingest-projection.ts)、[`folding.ts`](../../packages/coding-agent/src/context/pipeline/folding.ts)）：对可索引观察应用 32 KiB 上限、合并后续重复项、将活跃的按调用 ID [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 覆盖（摘要及已知片段键或显式调用 ID；键未知且未指定 ID 时返回可用片段；轨迹枚举 `'stage4_fold'`）投影到副本同时保持工具调用/结果配对与原始日志可查，并在缓存过期后缩短旧证据（短、长缓存空闲阈值分别为 5.5 和 55 分钟）。[缩短结果](../../packages/coding-agent/src/context/pipeline/tool-shortener.ts)依次尝试专用预览、[结构化 JSON](../../packages/coding-agent/src/context/pipeline/smart-crusher.ts) 与[日志或差异压缩](../../packages/coding-agent/src/context/pipeline/log-crusher.ts)，最后按 UTF-8 边界保留首尾；Bash 优先保留尾部错误信息。
-2. **过期探索裁剪**（[`snip.ts`](../../packages/coding-agent/src/context/pipeline/snip.ts)）：在显式触发或空闲清扫时，将被后续操作取代的只读探索结果替换为句柄引用（轨迹枚举 `'stage3_snip'`）。
-3. **预算回收与写入归档**（[`budget-enforcer.ts`](../../packages/coding-agent/src/context/pipeline/budget-enforcer.ts)）：超出预算时，若第 2 阶段尚未执行则先运行过期探索裁剪，再按两轮[锯齿回收](../../packages/coding-agent/src/context/pipeline/sawtooth-eviction.ts)从较旧、较低优先级的证据转向较新结果（两轮分别以预算的 75% 和 85% 为目标，轨迹枚举 `'sawtooth_phase1'` / `'sawtooth_phase2'`），随后通过[写入归档](../../packages/coding-agent/src/context/pipeline/write-archival.ts)将已结算写入参数替换为句柄引用，并将释放出的空间重新投影给近期证据。
-4. **Responses 锚点清洗**（[`budget-enforcer.ts`](../../packages/coding-agent/src/context/pipeline/budget-enforcer.ts)、[`replay-anchors.ts`](../../packages/coding-agent/src/context/projection/replay-anchors.ts)）：`ReplayAnchors` 作为失效 Responses `responseId` 锚点的唯一归属者，在先前投影内容发生变化时使不兼容的 Responses 续接 ID 失效。[会话重置](../../packages/coding-agent/src/runtime/session-runtime.ts)在压缩时清除临时投影状态，最多可保留 16 个关键句柄。
+1. **摄取、按调用 ID 折叠与空闲 TTL**（[`ingest-projection.ts`](../../packages/coding-agent/src/context/pipeline/ingest-projection.ts)、[`folding.ts`](../../packages/coding-agent/src/context/pipeline/folding.ts)）：对可索引观察应用 32 KiB 上限、合并后续重复项、将活跃的按调用 ID [`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 覆盖（摘要及已知片段键或显式调用 ID；键未知且未指定 ID 时返回可用片段；轨迹枚举 `'stage4_fold'`）投影到副本同时保持工具调用/结果配对与原始日志可查，并在缓存过期后缩短旧证据（短、长缓存空闲阈值分别为 5.5 和 55 分钟）。[缩短结果](../../packages/coding-agent/src/context/pipeline/rendering/tool-shortener.ts)依次尝试专用预览、[结构化 JSON](../../packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts) 与[日志或差异压缩](../../packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts)，最后按 UTF-8 边界保留首尾；Bash 优先保留尾部错误信息。
+2. **过期探索裁剪**（[`snip.ts`](../../packages/coding-agent/src/context/pipeline/snip.ts)）在显式请求、缓存过期或超出预算时执行一次，将已被取代的读取和搜索结果换成回执（`'stage3_snip'`）。搜索选项须一致，包括分页和过滤条件。即使摄取阶段缩短了内容，句柄和回放决定仍以留存的原始结果为准，节省的 Token 则按当前预览计算。
+3. **预算回收与写入归档**（[`budget-enforcer.ts`](../../packages/coding-agent/src/context/pipeline/budget-enforcer.ts)）保护折叠摘要和裁剪回执。若仍超出预算，两轮[锯齿回收](../../packages/coding-agent/src/context/pipeline/eviction.ts)缩短其他结果，目标分别为预算的 75% 和 85%（`'sawtooth_phase1'` 和 `'sawtooth_phase2'`）。如有需要，[写入归档](../../packages/coding-agent/src/context/pipeline/write-archival.ts)将成功写入的参数替换为句柄，重新计量请求并保留已生成的工具结果。
+4. **Responses 锚点清洗**（[`budget-enforcer.ts`](../../packages/coding-agent/src/context/pipeline/budget-enforcer.ts)、[`replay-anchors.ts`](../../packages/coding-agent/src/context/replay/replay-anchors.ts)）：`ReplayAnchors` 作为失效 Responses `responseId` 锚点的唯一归属者，在先前投影内容发生变化时使不兼容的 Responses 续接 ID 失效。[会话重置](../../packages/coding-agent/src/runtime/session-runtime.ts)在压缩时清除临时投影状态，最多可保留 16 个关键句柄。
 
 ### RunCode 与子代理上下文
 

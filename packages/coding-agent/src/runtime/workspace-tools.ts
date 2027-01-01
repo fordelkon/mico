@@ -13,7 +13,7 @@ import {
   type SandboxNetworkPolicy
 } from '@mico/protocol'
 import { createSubagentTools, SubagentCoordinator } from '../agents/orchestration'
-import type { TurnObservations } from '../context/observations/observations'
+import type { TurnObservations } from '../context/observations/projection-state'
 import { rememberDenials } from '../governance/policy'
 import type { SandboxPosture } from '../governance/sandbox/sandbox-posture'
 import { defaultShellAnalyzer } from '../governance/shell'

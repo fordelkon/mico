@@ -3,7 +3,7 @@ import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { toProviderCheckpointContext } from '../context/provider-messages'
+import { toProviderCheckpointContext } from '../context/assembly/provider-messages'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { JsonlSessionStore } from './jsonl-session-store'
 

@@ -194,10 +194,10 @@
       "code": "buildReplayBindings / ReplayAnchors",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/src/context/projection/replay-anchors.ts",
+        "packages/coding-agent/src/context/replay/replay-anchors.ts",
         "src/main/ai/session/journal/replay.ts",
         "src/main/ai/session/journal/checkpoints.ts",
-        "packages/coding-agent/src/context/provider-messages.ts",
+        "packages/coding-agent/src/context/assembly/provider-messages.ts",
         "packages/coding-agent/src/runtime/turn/step-preparer.ts"
       ],
       "symbols": [
@@ -242,7 +242,8 @@
       "code": "ReadToolResult / ObservationBackingStore",
       "sources": [
         "packages/coding-agent/src/tools/read-tool-result.ts",
-        "packages/coding-agent/src/context/observations/observations.ts",
+        "packages/coding-agent/src/context/observations/projection-state.ts",
+        "packages/coding-agent/src/context/observations/observation-store.ts",
         "src/main/data/cas-blob-store.ts",
         "src/main/data/artifact-handle-store.ts",
         "src/main/data/sessions/branch-history.ts"
@@ -291,15 +292,17 @@
       "code": "prepareTurnInput / updateTokenCalibration",
       "sources": [
         "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-        "packages/coding-agent/src/context/observations/observations.ts",
-        "packages/coding-agent/src/context/context-estimator.ts",
+        "packages/coding-agent/src/context/observations/projection-state.ts",
+        "packages/coding-agent/src/context/observations/observation-store.ts",
+        "packages/coding-agent/src/context/budget/estimator.ts",
+        "packages/coding-agent/src/context/budget/calibration.ts",
         "packages/protocol/src/types/context-measurement.ts",
-        "packages/coding-agent/src/context/pipeline/smart-crusher.ts",
-        "packages/coding-agent/src/context/pipeline/log-crusher.ts",
+        "packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts",
+        "packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts",
         "packages/coding-agent/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/runtime/turn/turn-capture.ts",
         "packages/coding-agent/src/memory/reference.ts",
-        "packages/coding-agent/src/context/projection/optional-input.ts",
+        "packages/coding-agent/src/context/assembly/optional-input.ts",
         "packages/coding-agent/src/context/pipeline/snip.ts",
         "packages/coding-agent/src/context/pipeline/folding.ts",
         "packages/coding-agent/src/context/pipeline/write-archival.ts",
@@ -481,7 +484,7 @@
       "code": "openai-responses.ts",
       "sources": [
         "packages/ai-providers/src/adapters/openai-responses.ts",
-        "packages/coding-agent/src/context/projection/replay-anchors.ts"
+        "packages/coding-agent/src/context/replay/replay-anchors.ts"
       ],
       "symbols": [
         "createOpenAIResponsesProvider",
@@ -602,7 +605,8 @@
       "sources": [
         "packages/ai-providers/src/provider/contracts.ts",
         "packages/agent-core/src/execution/contracts.ts",
-        "packages/coding-agent/src/context/context-estimator.ts",
+        "packages/coding-agent/src/context/budget/estimator.ts",
+        "packages/coding-agent/src/context/budget/calibration.ts",
         "packages/protocol/src/types/context-measurement.ts"
       ],
       "symbols": [

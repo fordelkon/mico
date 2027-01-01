@@ -155,7 +155,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 ## 6. 输入越来越长时会发生什么
 
-[上下文估算器](../../packages/coding-agent/src/context/context-estimator.ts)估算消息与工具声明。服务商报告输入用量后，Mico 可据此校准会话估算。用 `/context` 查看最近一次测量。
+[上下文估算器](../../packages/coding-agent/src/context/budget/estimator.ts)估算消息与工具声明。服务商报告输入用量后，Mico 可据此校准会话估算。用 `/context` 查看最近一次测量。
 
 **回合开始前**，Mico 在[模型窗口](../../packages/protocol/src/context-budget.ts)中预留输出空间。未知窗口时桌面默认输入额度为 48,000 个估算 token。[准入阶段](../../packages/coding-agent/src/runtime/compaction/automatic.ts)可在记录新用户回合前对已完成前缀生成摘要并重新估算。
 
@@ -165,7 +165,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 ### 回读当时的原始结果
 
-缩短预览、`Bash` 512 KiB 溢写前采集、`CallMcpTool` 溢写输出、归档编辑参数与折叠片段均携带 24 位十六进制 CAS 句柄（`ReadToolResult handle=…`）。桌面端的 [`TurnObservations`](../../packages/coding-agent/src/context/observations/observations.ts) 由**持久化 SQLite CAS + FTS5 存储**（`sessions.db` 中的 `blobs`、`artifact_handles`、`artifact_chunks`、`artifact_chunks_fts`）支撑，重启后依然有效，覆盖 `Read`、`Glob`、`Grep`、`Bash`、`RunCode`、已归档编辑与溢写的 `CallMcpTool` 输出。
+缩短预览、`Bash` 512 KiB 溢写前采集、`CallMcpTool` 溢写输出、归档编辑参数与折叠片段均携带 24 位十六进制 CAS 句柄（`ReadToolResult handle=…`）。桌面端的 [`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) 由**持久化 SQLite CAS + FTS5 存储**（`sessions.db` 中的 `blobs`、`artifact_handles`、`artifact_chunks`、`artifact_chunks_fts`）支撑，重启后依然有效，覆盖 `Read`、`Glob`、`Grep`、`Bash`、`RunCode`、已归档编辑与溢写的 `CallMcpTool` 输出。
 
 [`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) 永不重跑原工具，支持 **4 种检索模式**：
 

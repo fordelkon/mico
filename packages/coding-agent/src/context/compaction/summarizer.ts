@@ -18,7 +18,7 @@ import {
   COMPACTION_REQUEST_PREFIX,
   createSessionSummaryInstructions
 } from '../../prompt/summary-instructions'
-import { estimatePreparedContextTokens, estimateTextTokens } from '../context-estimator'
+import { estimatePreparedContextTokens, estimateTextTokens } from '../budget/estimator'
 import { extractPinnedConstraintsWithTriage } from './constraint-triage'
 import { extractCompactionHistoryEvidence } from './history-extractors'
 import { IdentifierCorrections } from './identifier-corrections'
@@ -127,27 +127,6 @@ interface CompactionSummaryResult {
 
 function normalizeTextForMatch(text: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase()
-}
-
-function mergeFileOperations(
-  first?: SerializedFileOperations,
-  second?: SerializedFileOperations
-): SerializedFileOperations | undefined {
-  const read = new Set<string>()
-  const modified = new Set<string>()
-  for (const ops of [first, second]) {
-    if (!ops) continue
-    for (const filePath of ops.readFiles) {
-      if (filePath.length > 0) read.add(filePath)
-    }
-    for (const filePath of ops.modifiedFiles) {
-      if (filePath.length > 0) modified.add(filePath)
-    }
-  }
-  if (read.size === 0 && modified.size === 0) return undefined
-  const modifiedFiles = [...modified].sort()
-  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
-  return { readFiles, modifiedFiles }
 }
 
 function mergeStringLists(
@@ -713,7 +692,6 @@ async function generateCompactionSummary(
     throw new TextGenerationRejected('The model returned empty text.', 'empty')
   }
 
-  const mergedPriorFileOps = mergeFileOperations(input.priorFileOps, prior.fileOps)
   const mergedPriorLandmarks = mergeStringLists(
     input.priorEvictionLandmarks,
     prior.evictionLandmarks
@@ -728,7 +706,10 @@ async function generateCompactionSummary(
     unresolvedFailedChecks,
     sourceChars
   } = extractCompactionHistoryEvidence(input.messages, {
-    priorFileOps: mergedPriorFileOps,
+    priorFileOps: {
+      readFiles: [...(input.priorFileOps?.readFiles ?? []), ...prior.fileOps.readFiles],
+      modifiedFiles: [...(input.priorFileOps?.modifiedFiles ?? []), ...prior.fileOps.modifiedFiles]
+    },
     priorLandmarks: mergedPriorLandmarks,
     priorDeadEnds: mergedPriorDeadEnds,
     skipCheckpointScan: true

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { estimateTextTokens } from '../context/context-estimator'
+import { estimateTextTokens } from '../context/budget/estimator'
 import { createSessionSummaryInstructions } from './summary-instructions'
 import {
   buildAttributedContextMessages,

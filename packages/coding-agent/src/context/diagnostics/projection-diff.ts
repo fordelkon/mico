@@ -13,15 +13,16 @@ import type {
   ContextProjectionStepDiff,
   ContextProjectionTransformKind
 } from '@mico/protocol'
-import { ROLE_TOKEN_COUNTS, scaleCalibratedTokenCount } from '../context-estimator'
+import { scaleCalibratedTokenCount } from '../budget/calibration'
+import { ROLE_TOKEN_COUNTS } from '../budget/estimator'
 import {
   getMemoizedPartMetrics,
   parseCheckpointSections,
   parseRecalledMemorySlots,
   type RedactTextFn
 } from './part-preview'
-import { computeMessageDigest, type ReplayAnchorReconcileResult } from './replay-anchors'
-import type { ContextDraftEntry } from './ring-taggers'
+import { computeMessageDigest, type ReplayAnchorReconcileResult } from '../replay/replay-anchors'
+import type { ContextDraftEntry } from '../assembly/ring-taggers'
 import type { ProjectionTraceCollector } from './trace-collector'
 
 const COMPRESSION_TRANSFORMS = new Set<ContextProjectionTransformKind>([

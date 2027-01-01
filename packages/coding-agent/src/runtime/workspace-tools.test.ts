@@ -16,7 +16,7 @@ import {
   FileContentTracker,
   shortContentHash
 } from '../tools/filesystem/file-content-tracker'
-import { TurnObservations } from '../context/observations/observations'
+import { TurnObservations } from '../context/observations/projection-state'
 import type { FoldContextOutcome, FoldContextRequest } from '../tools/fold-context-tool'
 import type { IfcTaintFlags } from '../governance/policy/ifc-sink-policy'
 import type { ClassifyPermissionFn, ToolApprovalRequest } from '../governance/policy/types'

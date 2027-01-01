@@ -1,136 +1,33 @@
 import type { ChatProviderMessage, ChatProviderStreamInput } from '@mico/ai-providers'
 import type { ContextMeasurement } from '@mico/protocol'
-import { estimatePreparedContextTokens } from '../context-estimator'
-import { type ReplayAnchors, stripOpenAIResponsesAnchors } from '../projection/replay-anchors'
-import type { ProjectionTraceCollector } from '../projection/trace-collector'
-import type { ActiveContextFold } from './folding'
-import { projectToolHistory, type ToolContext } from './ingest-projection'
-import { fitObservations } from './sawtooth-eviction'
-import { snipSupersededExplorations, type ToolBatchDistances } from './snip'
+import { estimatePreparedContextTokens } from '../budget/estimator'
+import { type ReplayAnchors, stripOpenAIResponsesAnchors } from '../replay/replay-anchors'
+import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import type { ToolHistoryProjection } from './ingest-projection'
+import { fitObservations } from './eviction'
 import { archiveSettledWrites } from './write-archival'
 
-interface EnforceBudgetInput {
-  readonly request: ChatProviderStreamInput
-  readonly initialMeasurement: ContextMeasurement
-  readonly budget: number
-  readonly history: readonly ChatProviderMessage[]
-  readonly toolContext?: ToolContext
-  readonly idleTtlExpired?: boolean
-  readonly alreadySnipped?: boolean
-  readonly occurrences: ReadonlyMap<number, readonly number[]>
-  readonly retroactivelyMutatedIndices: Set<number>
-  readonly batchInfo: ToolBatchDistances
-  readonly stepIndex?: number
-  readonly activeFolds?: readonly ActiveContextFold[]
-  readonly archivedTracker: { count: number }
-  readonly stepNewlyFoldedSpans?: Set<string>
-  readonly trace?: ProjectionTraceCollector
-}
+/** Pass 3: reduce ordinary observations first, then archive successful write inputs. */
+function enforceBudgetAndArchive(
+  request: ChatProviderStreamInput,
+  measurement: ContextMeasurement,
+  budget: number,
+  projection: ToolHistoryProjection
+): ContextMeasurement {
+  fitObservations(request.messages, measurement, budget, projection)
+  const { observations, retroactivelyMutatedIndices, trace } = projection
+  const deficit = measurement.estimatedInputTokens - budget
+  if (deficit <= 0 || !observations) return measurement
 
-/**
- * Pass 3 — Enforces the final application input budget under pressure:
- * 1. Zero-LLM snip of superseded read-only explorations (skipped when Pass 2 already ran).
- * 2. Sawtooth eviction (75% Phase 1 -> 85% Phase 2).
- * 3. Settled `Write`/`Edit` input archival (`archiveSettledWrites`) followed by
- *    re-projecting recent evidence into the reclaimed headroom and a final
- *    sawtooth pass if still over budget.
- */
-function enforceBudgetAndArchive(input: EnforceBudgetInput): ContextMeasurement {
-  const {
-    request,
-    budget,
-    history,
-    toolContext,
-    idleTtlExpired,
-    alreadySnipped,
-    occurrences,
-    retroactivelyMutatedIndices,
-    batchInfo,
-    stepIndex,
-    activeFolds,
-    archivedTracker,
-    stepNewlyFoldedSpans,
+  const archived = archiveSettledWrites(request.messages, observations, deficit, {
+    onArchivedMessageIndex: (index) => retroactivelyMutatedIndices.add(index),
     trace
-  } = input
-  const observations = toolContext?.observations
-  let measurement = input.initialMeasurement
-
-  if (!alreadySnipped && measurement.estimatedInputTokens > budget) {
-    // Pass-2 snip runs first under budget pressure to reclaim superseded explorations cleanly.
-    snipSupersededExplorations(request.messages, {
-      observations,
-      occurrences,
-      retroactivelyMutatedIndices,
-      measurement,
-      batchInfo,
-      trace
-    })
-  }
-  if (measurement.estimatedInputTokens > budget) {
-    fitObservations(
-      request.messages,
-      measurement,
-      budget,
-      history,
-      observations,
-      occurrences,
-      retroactivelyMutatedIndices,
-      batchInfo,
-      stepIndex,
-      trace
-    )
-  }
-  if (measurement.estimatedInputTokens > budget && observations) {
-    const archived = archiveSettledWrites(
-      request.messages,
-      observations,
-      measurement.estimatedInputTokens - budget,
-      {
-        onArchivedMessageIndex: (index) => retroactivelyMutatedIndices.add(index),
-        trace
-      }
-    )
-    if (archived) {
-      archivedTracker.count += archived
-      const nextArchived = { count: 0 }
-      // Clear tool-result traces before re-projecting from original history so reclaimed
-      // headroom never leaves stale sawtooth transforms or double-counts snips/folds.
-      trace?.clearToolResultTraces(request.messages)
-      // Spend the reclaimed room on recent evidence again. Only the projection changes.
-      request.messages = projectToolHistory(
-        request.messages.map((message, i) => (message.role === 'tool' ? history[i] : message)),
-        toolContext,
-        idleTtlExpired,
-        occurrences,
-        retroactivelyMutatedIndices,
-        batchInfo,
-        stepIndex,
-        undefined,
-        activeFolds,
-        nextArchived,
-        trace,
-        stepNewlyFoldedSpans
-      )
-      measurement = estimatePreparedContextTokens(request.messages, request.tools)
-      archivedTracker.count = Math.max(archivedTracker.count, nextArchived.count)
-      if (measurement.estimatedInputTokens > budget) {
-        fitObservations(
-          request.messages,
-          measurement,
-          budget,
-          history,
-          observations,
-          occurrences,
-          retroactivelyMutatedIndices,
-          batchInfo,
-          stepIndex,
-          trace
-        )
-      }
-    }
-  }
-  measurement.applicationInputBudgetTokens = budget
-  return measurement
+  })
+  if (!archived) return measurement
+  projection.archivedToolInputs += archived
+  // Archival only changes assistant arguments. Keep the settled tool views and
+  // their original transform provenance, including receipts created this step.
+  return estimatePreparedContextTokens(request.messages, request.tools)
 }
 
 /**
@@ -170,5 +67,4 @@ function finalizeHistory(
   return shortened
 }
 
-export type { EnforceBudgetInput }
 export { enforceBudgetAndArchive, finalizeHistory }

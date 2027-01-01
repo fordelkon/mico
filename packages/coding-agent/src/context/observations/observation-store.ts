@@ -31,65 +31,24 @@ function tokenizeSearchQuery(query: string): string[] {
     .filter((token) => token.length > 0 && /[\p{L}\p{N}]/u.test(token))
 }
 
-const MAX_LATCHED_BUDGETS = 2_048
 const DEFAULT_MAX_RETAINED_HANDLES = 16
 const DEFAULT_SEARCH_LIMIT = 10
 const MAX_SEARCH_LIMIT = 100
 const MAX_SEARCH_SNIPPET_CHARS = 220
 const DEFAULT_REGEX_MAX_MATCHES = 50
-/**
- * 2-turn hot window (NVlabs/SoL-Pi ObservationPack): medium-to-large read-only
- * observations (10 KiB < size <= 32 KiB) stay at full ingest size for the latest
- * 2 model requests / tool batches before becoming first-priority eviction candidates
- * during idle-TTL sweeps or sawtooth pressure.
- */
-const HOT_WINDOW_STEPS = 2
-const HOT_OBSERVATION_MIN_BYTES = 10 * 1024
-
-type BudgetLatchKind = 'duplicate' | 'idle_ttl' | 'sawtooth_p1' | 'sawtooth_p2' | 'eviction'
-
-const BUDGET_LATCH_KIND_PRIORITY = {
-  duplicate: 1,
-  eviction: 2,
-  idle_ttl: 3,
-  sawtooth_p1: 4,
-  sawtooth_p2: 5
-} as const satisfies Record<BudgetLatchKind, number>
-
-interface BudgetLatch {
-  readonly budget: number
-  readonly kind: BudgetLatchKind
-}
 
 /** Index original journal strings by content. Provider call IDs can repeat across steps. */
-class TurnObservations {
+class ObservationEvidenceStore {
   readonly #backingStore?: ObservationBackingStore
-  readonly #hashes = new WeakMap<Observation, string>()
+  #hashes = new WeakMap<Observation, { text: string; handle: string }>()
   readonly #outputs = new Map<string, string>()
   readonly #meta = new Map<string, ObservationStoreMeta>()
   readonly #persistedHandles = new Set<string>()
-  #latchedBudgets = new Map<string, BudgetLatch>()
-  #latchedSnips = new Map<string, string>()
-  #archivedWrites = new Set<string>()
-  #appliedFoldKeys = new Set<string>()
-  #firstSeenSteps = new Map<string, number>()
 
   constructor(backingStore?: ObservationBackingStore) {
     if (backingStore !== undefined) {
       this.#backingStore = backingStore
     }
-  }
-
-  /** Copy only bounded projection metadata. Candidate histories derive handles
-   * from their own parts and must never publish artifacts to the session store. */
-  forkForEstimate(): TurnObservations {
-    const preview = new TurnObservations()
-    preview.#latchedBudgets = new Map(this.#latchedBudgets)
-    preview.#latchedSnips = new Map(this.#latchedSnips)
-    preview.#archivedWrites = new Set(this.#archivedWrites)
-    preview.#appliedFoldKeys = new Set(this.#appliedFoldKeys)
-    preview.#firstSeenSteps = new Map(this.#firstSeenSteps)
-    return preview
   }
 
   /** Stable deterministic identity surviving structuredClone and cross-turn replay. */
@@ -104,7 +63,7 @@ class TurnObservations {
    */
   index(result: ChatProviderToolResultPart): string | undefined {
     if (!INDEXABLE_OBSERVATIONS.has(result.toolName)) return
-    return this.#store(result, result.output, {
+    return this.#store(this.#hash(result, result.output), result.output, {
       toolName: result.toolName,
       toolCallId: result.toolCallId,
       kind: result.isError ? 'tool_error' : 'tool_output'
@@ -118,7 +77,7 @@ class TurnObservations {
 
   /** Persists a tool call's raw arguments JSON into CAS storage and returns its 24-hex handle. */
   storeToolInput(call: ChatProviderToolCallPart): string {
-    return this.#store(call, call.argumentsJson, {
+    return this.#store(this.getToolInputHandle(call), call.argumentsJson, {
       toolName: call.toolName,
       toolCallId: call.toolCallId,
       kind: 'tool_input'
@@ -130,18 +89,7 @@ class TurnObservations {
    * into RAM and the durable CAS backing store, returning its deterministic 24-hex handle.
    */
   storeExternal(text: string, meta?: ObservationStoreMeta): string {
-    const handle = computeObservationHandle(text)
-    if (!this.#outputs.has(handle)) {
-      this.#outputs.set(handle, text)
-    }
-    if (meta !== undefined && !this.#meta.has(handle)) {
-      this.#meta.set(handle, meta)
-    }
-    if (this.#backingStore && !this.#persistedHandles.has(handle)) {
-      this.#backingStore.put(handle, text, meta)
-      this.#persistedHandles.add(handle)
-    }
-    return handle
+    return this.#store(computeObservationHandle(text), text, meta)
   }
 
   has(handle: string): boolean {
@@ -149,143 +97,19 @@ class TurnObservations {
     return this.#backingStore?.has(handle) ?? false
   }
 
-  /**
-   * Records the earliest model step index at which an observation appeared so
-   * hot-window age (`currentStep - firstSeenStep`) remains monotonic across clones.
-   */
-  recordFirstSeenStep(
-    result: ChatProviderToolResultPart,
-    stepIndex: number,
-    occurrence = 0
-  ): number {
-    const key = this.#latchKey(result, occurrence)
-    const existing = this.#firstSeenSteps.get(key)
-    if (existing !== undefined) return existing
-    if (this.#firstSeenSteps.size >= MAX_LATCHED_BUDGETS) {
-      const oldest = this.#firstSeenSteps.keys().next().value
-      if (oldest !== undefined) this.#firstSeenSteps.delete(oldest)
-    }
-    this.#firstSeenSteps.set(key, stepIndex)
-    return stepIndex
-  }
-
-  /** Monotonic byte ceiling keyed by deterministic identity so clones and replays never re-inflate. */
-  latchBudget(
-    result: ChatProviderToolResultPart,
-    budget: number,
-    occurrence = 0,
-    kind: BudgetLatchKind = 'eviction'
-  ): void {
-    const key = this.#latchKey(result, occurrence)
-    const existing = this.#latchedBudgets.get(key)
-    if (existing === undefined) {
-      if (this.#latchedBudgets.size >= MAX_LATCHED_BUDGETS) {
-        const oldest = this.#latchedBudgets.keys().next().value
-        if (oldest !== undefined) this.#latchedBudgets.delete(oldest)
-      }
-      this.#latchedBudgets.set(key, { budget, kind })
-      return
-    }
-    if (budget < existing.budget) {
-      this.#latchedBudgets.set(key, { budget, kind })
-    } else if (
-      budget === existing.budget &&
-      BUDGET_LATCH_KIND_PRIORITY[kind] > BUDGET_LATCH_KIND_PRIORITY[existing.kind]
-    ) {
-      this.#latchedBudgets.set(key, { budget, kind })
-    }
-  }
-
-  getLatchedBudget(result: ChatProviderToolResultPart, occurrence = 0): number | undefined {
-    return this.#latchedBudgets.get(this.#latchKey(result, occurrence))?.budget
-  }
-
-  getLatchedBudgetEntry(
-    result: ChatProviderToolResultPart,
-    occurrence = 0
-  ): BudgetLatch | undefined {
-    return this.#latchedBudgets.get(this.#latchKey(result, occurrence))
-  }
-
-  /** Monotonically latches a zero-LLM snip receipt so superseded reads never re-inflate. */
-  latchSnip(result: ChatProviderToolResultPart, receipt: string, occurrence = 0): void {
-    const key = this.#latchKey(result, occurrence)
-    if (this.#latchedSnips.has(key)) return
-    if (this.#latchedSnips.size >= MAX_LATCHED_BUDGETS) {
-      const oldest = this.#latchedSnips.keys().next().value
-      if (oldest !== undefined) this.#latchedSnips.delete(oldest)
-    }
-    this.#latchedSnips.set(key, receipt)
-  }
-
-  getLatchedSnip(result: ChatProviderToolResultPart, occurrence = 0): string | undefined {
-    return this.#latchedSnips.get(this.#latchKey(result, occurrence))
-  }
-
-  /** Returns `true` when at least one Write/Edit archival latch is active. */
-  hasArchivedWrites(): boolean {
-    return this.#archivedWrites.size > 0
-  }
-
-  /** Monotonically latches an archived Write/Edit `(toolCallId, handle)` pair. */
-  latchArchivedWrite(toolCallId: string, handle: string): void {
-    const key = `${toolCallId}:${handle}`
-    if (this.#archivedWrites.has(key)) return
-    if (this.#archivedWrites.size >= MAX_LATCHED_BUDGETS) {
-      const oldest = this.#archivedWrites.values().next().value
-      if (oldest !== undefined) this.#archivedWrites.delete(oldest)
-    }
-    this.#archivedWrites.add(key)
-  }
-
-  isWriteArchived(toolCallId: string, handle: string): boolean {
-    return this.#archivedWrites.has(`${toolCallId}:${handle}`)
-  }
-
-  /** Records first-time fold application so only new folds invalidate OpenAI Responses anchors. */
-  markFoldApplied(spanKey: string): boolean {
-    if (this.#appliedFoldKeys.has(spanKey)) return false
-    if (this.#appliedFoldKeys.size >= MAX_LATCHED_BUDGETS) {
-      const oldest = this.#appliedFoldKeys.values().next().value
-      if (oldest !== undefined) this.#appliedFoldKeys.delete(oldest)
-    }
-    this.#appliedFoldKeys.add(spanKey)
-    return true
-  }
-
-  /** Clears a previously applied fold key so an updated fold re-triggers anchor invalidation and projection tracing. */
-  unmarkFoldApplied(spanKey: string): void {
-    this.#appliedFoldKeys.delete(spanKey)
-  }
-
-  clear(): void {
+  protected clearEvidence(): void {
+    this.#hashes = new WeakMap()
     this.#outputs.clear()
     this.#meta.clear()
     this.#persistedHandles.clear()
-    this.#latchedBudgets.clear()
-    this.#latchedSnips.clear()
-    this.#archivedWrites.clear()
-    this.#appliedFoldKeys.clear()
-    this.#firstSeenSteps.clear()
   }
 
-  /**
-   * QwenPaw Scroll retention across compaction: resets transient step latches
-   * while keeping up to `maxRetained` hot handles in RAM and pinning all
-   * retained handles in the durable CAS backing store when a `checkpointId` is
-   * provided.
-   */
-  pruneRetaining(
+  /** Checkpoints pin all requested handles but retain only a bounded subset in memory. */
+  protected retainEvidence(
     handles: ReadonlySet<string>,
     maxRetained = DEFAULT_MAX_RETAINED_HANDLES,
     checkpointId?: string
   ): number {
-    this.#latchedBudgets.clear()
-    this.#latchedSnips.clear()
-    this.#archivedWrites.clear()
-    this.#appliedFoldKeys.clear()
-    this.#firstSeenSteps.clear()
-
     let pinnedCount = 0
     if (checkpointId !== undefined && handles.size > 0 && this.#backingStore?.pinHandles) {
       pinnedCount = this.#backingStore.pinHandles(handles, checkpointId)
@@ -293,9 +117,7 @@ class TurnObservations {
 
     const limit = Number.isFinite(maxRetained) ? Math.max(0, Math.floor(maxRetained)) : 0
     if (limit === 0 || handles.size === 0) {
-      this.#outputs.clear()
-      this.#meta.clear()
-      this.#persistedHandles.clear()
+      this.clearEvidence()
       return pinnedCount
     }
 
@@ -307,9 +129,7 @@ class TurnObservations {
         retained.push([handle, stored, this.#meta.get(handle)])
       }
     }
-    this.#outputs.clear()
-    this.#meta.clear()
-    this.#persistedHandles.clear()
+    this.clearEvidence()
     for (const [handle, stored, meta] of retained) {
       this.#outputs.set(handle, stored)
       if (meta !== undefined) this.#meta.set(handle, meta)
@@ -318,22 +138,15 @@ class TurnObservations {
     return Math.max(retained.length, pinnedCount)
   }
 
-  #latchKey(result: ChatProviderToolResultPart, occurrence: number): string {
-    const base = this.identityKey(result)
-    return occurrence > 0 ? `${base}#${occurrence}` : base
-  }
-
   #hash(part: Observation, text: string): string {
-    let hash = this.#hashes.get(part)
-    if (!hash) {
-      hash = computeObservationHandle(text)
-      this.#hashes.set(part, hash)
-    }
-    return hash
+    const cached = this.#hashes.get(part)
+    if (cached?.text === text) return cached.handle
+    const handle = computeObservationHandle(text)
+    this.#hashes.set(part, { text, handle })
+    return handle
   }
 
-  #store(part: Observation, text: string, meta?: ObservationStoreMeta): string {
-    const handle = this.#hash(part, text)
+  #store(handle: string, text: string, meta?: ObservationStoreMeta): string {
     if (!this.#outputs.has(handle)) {
       this.#outputs.set(handle, text)
     }
@@ -490,5 +303,4 @@ class TurnObservations {
   }
 }
 
-export { HOT_OBSERVATION_MIN_BYTES, HOT_WINDOW_STEPS, TurnObservations }
-export type { BudgetLatch, BudgetLatchKind }
+export { ObservationEvidenceStore }

@@ -4,7 +4,7 @@ import type {
   ChatProviderTool,
   ChatProviderToolResultPart
 } from '@mico/ai-providers'
-import { createToolArrayCache } from '../tool-array-cache'
+import { createToolArrayCache } from '../budget/tool-array-cache'
 
 const MAX_INVALIDATED_RESPONSE_IDS = 2_048
 

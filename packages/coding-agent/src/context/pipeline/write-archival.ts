@@ -4,10 +4,10 @@ import type {
   ChatProviderToolResultPart
 } from '@mico/ai-providers'
 import { parseFilePathArgument } from '../../workspace/fs/tracked-path'
-import { estimateTextTokens } from '../context-estimator'
+import { estimateTextTokens } from '../budget/estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
-import type { TurnObservations } from '../observations/observations'
-import type { ProjectionTraceCollector } from '../projection/trace-collector'
+import type { TurnObservations } from '../observations/projection-state'
+import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
 
 interface ArchiveSettledWritesOptions {
   /** Skip archiving settled writes whose adjacent tool message is the last tool message. */

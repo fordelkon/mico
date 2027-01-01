@@ -10,7 +10,7 @@ import {
   parseCheckpointFactsSection,
   parsePinnedConstraintsSection,
   parseSessionConstraintsSection
-} from './compaction/section-parsers'
+} from '../compaction/section-parsers'
 
 /**
  * The `<document name="…">` wire protocol every attached document follows when

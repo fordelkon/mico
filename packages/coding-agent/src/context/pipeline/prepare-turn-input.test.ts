@@ -2,13 +2,13 @@ import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-p
 import type { ContextTokenBreakdown } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 import { prepareSummaryRequest, ProviderInputLimitExceeded } from '../compaction/summary-envelope'
-import { estimatePreparedContextTokens } from '../context-estimator'
-import { TurnObservations } from '../observations/observations'
-import { ReplayAnchors } from '../projection/replay-anchors'
-import { ProjectionTraceCollector } from '../projection/trace-collector'
+import { estimatePreparedContextTokens } from '../budget/estimator'
+import { TurnObservations } from '../observations/projection-state'
+import { ReplayAnchors } from '../replay/replay-anchors'
+import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
 import { prepareTurnInput } from './prepare-turn-input'
-import { PHASE2_SAWTOOTH_TARGET_RATIO } from './sawtooth-eviction'
-import { crushStructuredJsonObservation } from './smart-crusher'
+import { PHASE2_SAWTOOTH_TARGET_RATIO } from './eviction'
+import { crushStructuredJsonObservation } from './rendering/smart-crusher'
 import { computeToolBatchDistances, snipSupersededExplorations } from './snip'
 
 function sumBreakdown(breakdown: ContextTokenBreakdown): number {
@@ -962,7 +962,7 @@ describe('tool history projection', () => {
   it('user crushes structured JSON observations when exceeding budget, then SmartCrusher keeps keys IDs boundary items and valid JSON', () => {
     const uuid = '550e8400-e29b-41d4-a716-446655440000'
     const commitSha = 'a1b2c3d4e5f67890abcdef1234567890abcdef12'
-    const filePath = 'packages/coding-agent/src/context/pipeline/smart-crusher.ts'
+    const filePath = 'packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts'
     const payload = JSON.stringify({
       ok: true,
       count: 42,
@@ -1864,7 +1864,44 @@ describe('tool history projection', () => {
     )
   })
 
-  it('user folds a tool span when archiveWrites re-projects in one step, then trace preserves newlyFoldedCount', () => {
+  it.each([true, false])(
+    'user folds a read when input exceeds the budget, then eviction preserves its gist (newest batch: %s)',
+    (newest) => {
+      const gist = 'The configuration is validated before loading. '.repeat(16)
+      const result = (toolCallId: string): ChatProviderToolResultPart => ({
+        type: 'tool-result',
+        toolName: 'Read',
+        toolCallId,
+        output: toolCallId.repeat(2000),
+        isError: false
+      })
+      const history: ChatProviderMessage[] = newest
+        ? [{ role: 'tool', parts: [result('fold'), result('other')] }]
+        : [
+            { role: 'tool', parts: [result('fold')] },
+            { role: 'tool', parts: [result('other')] }
+          ]
+      const prepared = prepareTurnInput({
+        history,
+        prepareMessages: (messages) => [...messages],
+        toolContext: {
+          observations: new TurnObservations(),
+          definitions: [],
+          historyBudgets: new Map()
+        },
+        applicationInputBudgetTokens: 600,
+        activeFolds: [{ spanKey: 'config', gist, coveredToolCallIds: ['fold'] }],
+        thinkingEffort: 'none',
+        signal: new AbortController().signal
+      })
+      expect(prepared.request.messages[0].parts[0]).toMatchObject({
+        output: expect.stringContaining(gist)
+      })
+      expect(prepared.measurement.estimatedInputTokens).toBeLessThanOrEqual(600)
+    }
+  )
+
+  it('user folds a tool span when writes are archived in the same step, then the fold is still recorded as new', () => {
     const observations = new TurnObservations()
     const trace = new ProjectionTraceCollector()
     const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
@@ -1939,7 +1976,6 @@ describe('tool history projection', () => {
       signal: new AbortController().signal
     })
 
-    // Confirm archiveWrites actually ran and triggered Pass 1 projectToolHistory re-projection.
     expect(prepared.measurement.archivedToolInputs).toBe(1)
     expect(trace.newlyFoldedCount).toBe(1)
     expect(trace.foldedCount).toBe(1)

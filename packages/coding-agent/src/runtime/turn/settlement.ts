@@ -1,6 +1,6 @@
 import type { SteeringReceipt, TurnStreamEvent, TurnTerminalEvent } from '@mico/protocol'
 import type { TurnRunHandle } from '../../ports'
-import { getMessageText } from '../../context/provider-messages'
+import { getMessageText } from '../../context/assembly/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { TurnDisplayAssembler } from '../../presentation/display'
 import { ContextAdmissionError, toTurnFailure } from './failure'

@@ -1,7 +1,7 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextMeasurement } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
-import { estimatePreparedContextTokens } from '../context-estimator'
+import { estimatePreparedContextTokens } from '../budget/estimator'
 import { computeYoungDalyOptimalInterval } from '../../governance/verification/young-daly'
 import { ContextBuilder } from './context-builder'
 import { buildRuntimeMeter, optionalReference, type RuntimeMeterInput } from './optional-input'

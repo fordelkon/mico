@@ -114,7 +114,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
     expect(
       evaluateMetaWriteScope([
         './packages/coding-agent/src/prompt/system-prompt.ts',
-        'packages\\coding-agent\\src\\context\\context-estimator.ts'
+        'packages\\coding-agent\\src\\context\\budget\\estimator.ts'
       ])
     ).toEqual({
       passed: true,

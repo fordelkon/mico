@@ -1,6 +1,6 @@
 import { safeParseJsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
-import { normalizeRelativePath } from '../workspace/fs/tracked-path'
+import { normalizeRelativePath } from '../../workspace/fs/tracked-path'
 
 const OptionalTrimmedStringSchema = z.string().trim().min(1).optional().catch(undefined)
 const OptionalNonBlankStringSchema = z
@@ -17,6 +17,11 @@ const ToolCallTargetArgsSchema = z.object({
   query: OptionalNonBlankStringSchema,
   handle: OptionalTrimmedStringSchema,
   archivedArguments: OptionalTrimmedStringSchema
+})
+
+const SearchTargetSchema = z.looseObject({
+  pattern: z.string().refine((value) => value.trim().length > 0),
+  path: z.string().min(1).optional()
 })
 
 const ReadSliceArgsSchema = z.object({
@@ -97,5 +102,18 @@ function parseReadSliceArgs(argumentsJson: string): ReadSliceArgs | undefined {
   }
 }
 
+/** Distinct pages, filters or output modes can provide complementary evidence. */
+function parseSearchTarget(argumentsJson: string) {
+  const parsed = SearchTargetSchema.safeParse(safeParseJsonObject(argumentsJson))
+  if (!parsed.success) return undefined
+  const { pattern, path, ...options } = parsed.data
+  const normalizedPath = path ? normalizeRelativePath(path) : undefined
+  // Preserve unknown options so adding a search feature cannot silently widen equivalence.
+  const ordered = Object.keys(options)
+    .sort()
+    .map((key) => [key, options[key]])
+  return { pattern, path: normalizedPath, key: JSON.stringify([pattern, normalizedPath, ordered]) }
+}
+
 export type { ReadSliceArgs, ToolCallTargetArgs }
-export { parseReadSliceArgs, parseToolCallTargetArgs }
+export { parseReadSliceArgs, parseSearchTarget, parseToolCallTargetArgs }

@@ -1,12 +1,11 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { ATTRIBUTED_PREFIXES, sliceUtf16Safe } from '@mico/protocol'
 import * as z from 'zod'
-import { parseFilePathArgument } from '../../workspace/fs/tracked-path'
-
-interface SerializedFileOperations {
-  readFiles: string[]
-  modifiedFiles: string[]
-}
+import {
+  FileOperationCollector,
+  serializeFileOperations,
+  type SerializedFileOperations
+} from './file-operations'
 
 interface SanitizeSectionBulletsOptions {
   readonly maxChars?: number
@@ -263,51 +262,17 @@ function extractFileOperations(
   messages: readonly ChatProviderMessage[],
   prior?: SerializedFileOperations
 ): SerializedFileOperations {
-  const read = new Set<string>()
-  const written = new Set<string>()
-  const edited = new Set<string>()
-
-  if (prior) {
-    for (const filePath of prior.readFiles) {
-      if (filePath.length > 0) read.add(filePath)
-    }
-    for (const filePath of prior.modifiedFiles) {
-      if (filePath.length > 0) edited.add(filePath)
-    }
-  }
-
-  // Track tool-result error flags so failed or denied Write/Edit calls never pollute <modified-files>.
-  const erroredToolCallIds = new Set<string>()
+  const files = new FileOperationCollector()
   for (const message of messages) {
-    if (message.role !== 'tool') continue
-    for (const part of message.parts) {
-      if (part.type === 'tool-result' && part.isError) {
-        erroredToolCallIds.add(part.toolCallId)
+    if (message.role === 'assistant') {
+      for (const part of message.parts) {
+        if (part.type === 'tool-call') files.recordCall(part)
       }
+    } else if (message.role === 'tool') {
+      for (const part of message.parts) files.recordResult(part)
     }
   }
-
-  for (const message of messages) {
-    if (message.role !== 'assistant') continue
-    for (const part of message.parts) {
-      if (part.type !== 'tool-call') continue
-      if (part.toolName !== 'Read' && part.toolName !== 'Write' && part.toolName !== 'Edit') {
-        continue
-      }
-      if (erroredToolCallIds.has(part.toolCallId)) continue
-      const filePath = parseFilePathArgument(part.argumentsJson)
-      if (!filePath) continue
-      if (part.toolName === 'Read') read.add(filePath)
-      else if (part.toolName === 'Write') written.add(filePath)
-      else edited.add(filePath)
-    }
-  }
-
-  const modified = new Set<string>([...written, ...edited])
-  const modifiedFiles = [...modified].sort()
-  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
-
-  return { readFiles, modifiedFiles }
+  return files.finish(prior)
 }
 
 function formatFileOperationsSection(ops: SerializedFileOperations): string {
@@ -337,9 +302,7 @@ function parseFileOperationsSection(text: string): SerializedFileOperations {
   const modified = new Set<string>()
   collectSectionPaths(text, READ_FILES_SECTION_RE, read)
   collectSectionPaths(text, MODIFIED_FILES_SECTION_RE, modified)
-  const modifiedFiles = [...modified].sort()
-  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
-  return { readFiles, modifiedFiles }
+  return serializeFileOperations(read, modified)
 }
 
 function stripFileOperationsSection(text: string): string {
@@ -419,9 +382,8 @@ function extractPriorCheckpointSections(
 
     hasCheckpoint = true
     for (const payload of decodedPayloads) {
-      const ops = parseFileOperationsSection(payload)
-      for (const filePath of ops.readFiles) read.add(filePath)
-      for (const filePath of ops.modifiedFiles) modified.add(filePath)
+      collectSectionPaths(payload, READ_FILES_SECTION_RE, read)
+      collectSectionPaths(payload, MODIFIED_FILES_SECTION_RE, modified)
       appendUniqueByKey(pinnedByKey, parsePinnedConstraintsSection(payload), normalizeConstraintKey)
       appendUniqueByKey(
         landmarksByKey,
@@ -457,12 +419,9 @@ function extractPriorCheckpointSections(
     }
   }
 
-  const modifiedFiles = [...modified].sort()
-  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
-
   return {
     hasCheckpoint,
-    fileOps: { readFiles, modifiedFiles },
+    fileOps: serializeFileOperations(read, modified),
     pinnedConstraints: [...pinnedByKey.values()],
     evictionLandmarks: [...landmarksByKey.values()],
     verifiedDeadEnds: [...deadEndsByKey.values()],

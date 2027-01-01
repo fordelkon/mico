@@ -12,14 +12,16 @@ import {
   renderSummarySource,
   SUMMARY_TASK_ANCHOR
 } from '../compaction/summary-envelope'
-import { estimatePreparedContextTokens } from '../context-estimator'
-import { TurnObservations } from '../observations/observations'
-import { computeMessageDigest, ReplayAnchors } from '../projection/replay-anchors'
-import { prepareTextRequest } from '../text-request'
-import { enforceBudgetAndArchive } from './budget-enforcer'
+import { TurnObservations } from '../observations/projection-state'
+import { computeMessageDigest, ReplayAnchors } from '../replay/replay-anchors'
+import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import { prepareTextRequest } from '../assembly/text-request'
 import { prepareTurnInput } from './prepare-turn-input'
 import { computeToolBatchDistances } from './snip'
-import { isShrinkableObservationTool, renderLatchedResearchPreview } from './tool-shortener'
+import {
+  isShrinkableObservationTool,
+  renderLatchedResearchPreview
+} from './rendering/tool-shortener'
 import { archiveSettledWrites, settledWriteFilePath } from './write-archival'
 
 describe('summary budget projection', () => {
@@ -183,7 +185,7 @@ describe('summary budget projection', () => {
     expect(step2ToolMsg.parts[0]).toBe(step1ToolMsg.parts[0])
     expect(computeMessageDigest(step2ToolMsg)).toBe(computeMessageDigest(step1ToolMsg))
 
-    // In-place parts[0] replacement (matching sawtooth-eviction.ts) produces a fresh digest without mutating baseHistory.
+    // In-place parts[0] replacement (matching eviction.ts) produces a fresh digest without mutating baseHistory.
     const digestBeforeEviction = computeMessageDigest(step2ToolMsg)
     const evictedPreview: ChatProviderToolResultPart = {
       type: 'tool-result',
@@ -201,7 +203,7 @@ describe('summary budget projection', () => {
 })
 
 describe('pipeline helpers and deduplicated passes', () => {
-  it('user enforces budget when Pass 2 already snipped, then Pass 3 skips re-running snip on the same messages', () => {
+  it('user exceeds the input budget when editing a previously read file, then archiving preserves the new receipt and its provenance', () => {
     const observations = new TurnObservations()
     const history: ChatProviderMessage[] = [
       {
@@ -234,7 +236,11 @@ describe('pipeline helpers and deduplicated passes', () => {
             type: 'tool-call',
             toolCallId: 'e-new',
             toolName: 'Edit',
-            argumentsJson: '{"file_path":"src/dup.ts","old_string":"a","new_string":"b"}'
+            argumentsJson: JSON.stringify({
+              file_path: 'src/dup.ts',
+              old_string: 'old-',
+              new_string: 'b'.repeat(2_000)
+            })
           }
         ]
       },
@@ -251,31 +257,26 @@ describe('pipeline helpers and deduplicated passes', () => {
         ]
       }
     ]
-    const requestMessages = structuredClone(history)
-    const batchInfo = computeToolBatchDistances(history)
-    const initialMeasurement = estimatePreparedContextTokens(requestMessages)
-
-    enforceBudgetAndArchive({
-      request: {
-        messages: requestMessages,
-        thinkingEffort: 'none',
-        signal: new AbortController().signal
-      },
-      initialMeasurement,
-      budget: 50,
+    const input = {
       history,
+      prepareMessages: (messages: readonly ChatProviderMessage[]) => [...messages],
       toolContext: { definitions: [], historyBudgets: new Map(), observations },
-      alreadySnipped: true,
-      occurrences: new Map(),
-      retroactivelyMutatedIndices: new Set(),
-      batchInfo,
-      archivedTracker: { count: 0 }
+      thinkingEffort: 'none' as const,
+      signal: new AbortController().signal
+    }
+    const trace = new ProjectionTraceCollector()
+    const { request, measurement } = prepareTurnInput({
+      ...input,
+      trace,
+      applicationInputBudgetTokens: 150
     })
-
-    // Because alreadySnipped=true skipped snip, sawtooth eviction handled r-old instead of producing a [Snipped ...] receipt.
-    const toolMsg = requestMessages[1]
-    expect(toolMsg.role).toBe('tool')
-    expect(toolMsg.role === 'tool' ? toolMsg.parts[0].output : '').not.toContain('[Snipped ')
+    expect(request.messages[1].parts[0]).toMatchObject({
+      output: expect.stringContaining('[Snipped Read')
+    })
+    expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(150)
+    expect(measurement.archivedToolInputs).toBe(1)
+    expect(trace.newlySnippedCount).toBe(1)
+    expect(prepareTurnInput(input).request.messages).toEqual(request.messages)
   })
 
   it('user archives settled writes when excluding a precomputed lastToolMessageIndex, then only settled older writes archive', () => {

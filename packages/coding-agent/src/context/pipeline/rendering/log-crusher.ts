@@ -1,5 +1,5 @@
 import { sliceUtf8Start } from '@mico/protocol'
-import { formatObservationHandleRef } from '../observations/handle-codec'
+import { formatObservationHandleRef } from '../../observations/handle-codec'
 
 /**
  * Deterministic evidence-preserving crusher for non-JSON bulky observations:

@@ -8,7 +8,7 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { toProviderCheckpointContext } from '../../context/provider-messages'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import { createExtensionRunner } from '../../extensions/runner'
 import { type AfterCompactHookEvent, defineExtension } from '../../extensions/types'
 import { InMemorySessionStore } from '../../session'

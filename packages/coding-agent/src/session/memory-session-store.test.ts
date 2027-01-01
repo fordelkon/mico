@@ -6,7 +6,7 @@ import {
   RECORD_TASK_PROGRESS,
   type TaskProgress
 } from '@mico/protocol'
-import { toProviderCheckpointContext } from '../context/provider-messages'
+import { toProviderCheckpointContext } from '../context/assembly/provider-messages'
 import { InMemorySessionStore } from './memory-session-store'
 
 const baseProfile: ExecutionProfileSnapshot = {

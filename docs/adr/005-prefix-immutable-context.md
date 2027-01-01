@@ -1,4 +1,4 @@
-﻿# ADR-005: Prefix-immutable context and safe compaction
+# ADR-005: Prefix-immutable context and safe compaction
 
 [简体中文](005-prefix-immutable-context.zh-CN.md) · [Context and memory](../architecture/context-and-memory.md)
 
@@ -26,4 +26,4 @@ Dropping messages solely by token count can orphan tool results. Rebuilding the 
 
 ## Evidence paths
 
-[`ring-assembly.ts`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) · [`optional-references.ts`](../../packages/coding-agent/src/runtime/turn/optional-references.ts) · [`step-preparer.ts`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) · [`replay-anchors.ts`](../../packages/coding-agent/src/context/projection/replay-anchors.ts) · [`compactor.ts`](../../packages/coding-agent/src/runtime/compaction/compactor.ts) · [`CompactionRepo`](../../src/main/ai/session/stores/compaction-repo.ts) · [`CompactionTurnAdmission.tla`](../../packages/coding-agent/models/CompactionTurnAdmission.tla) · [`compaction.ts`](../../packages/coding-agent/src/agents/orchestration/compaction.ts)
+[`ring-assembly.ts`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) · [`optional-references.ts`](../../packages/coding-agent/src/runtime/turn/optional-references.ts) · [`step-preparer.ts`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) · [`replay-anchors.ts`](../../packages/coding-agent/src/context/replay/replay-anchors.ts) · [`compactor.ts`](../../packages/coding-agent/src/runtime/compaction/compactor.ts) · [`CompactionRepo`](../../src/main/ai/session/stores/compaction-repo.ts) · [`CompactionTurnAdmission.tla`](../../packages/coding-agent/models/CompactionTurnAdmission.tla) · [`compaction.ts`](../../packages/coding-agent/src/agents/orchestration/compaction.ts)

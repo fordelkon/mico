@@ -1,10 +1,8 @@
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import { findSafeCutPoint } from '../../context/compaction/cut-point'
-import {
-  estimatePreparedContextTokens,
-  TOKEN_CALIBRATION_MAX_FACTOR
-} from '../../context/context-estimator'
-import { toProviderCheckpointContext } from '../../context/provider-messages'
+import { TOKEN_CALIBRATION_MAX_FACTOR } from '../../context/budget/calibration'
+import { estimatePreparedContextTokens } from '../../context/budget/estimator'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import type { TurnAdmissionOptions } from './admission'
 import type { PreparedTurnContext } from './turn-types'
 

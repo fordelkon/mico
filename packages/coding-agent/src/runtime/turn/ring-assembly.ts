@@ -6,8 +6,8 @@ import {
   formatSessionConstraintsBlock,
   parseSessionConstraintsSection
 } from '../../context/compaction/section-parsers'
-import { estimateInputTokens, estimateTextTokens } from '../../context/context-estimator'
-import { deduplicateCheckpointConstraints } from '../../context/provider-messages'
+import { estimateInputTokens, estimateTextTokens } from '../../context/budget/estimator'
+import { deduplicateCheckpointConstraints } from '../../context/assembly/provider-messages'
 import type { PromptSection } from '../../extensions/types'
 import {
   buildAttributedContextMessages,
@@ -16,21 +16,21 @@ import {
   type PromptPreset,
   type SystemPromptCodeModeContext
 } from '../../prompt/system-prompt'
-import { ContextBuilder } from '../../context/projection/context-builder'
+import { ContextBuilder } from '../../context/assembly/context-builder'
 import {
   classifyHistoryEntry,
   type ClassifyHistoryEntryOptions
-} from '../../context/projection/history-classifier'
+} from '../../context/assembly/history-classifier'
 import {
   optionalReference,
   type OptionalReferenceItem
-} from '../../context/projection/optional-input'
+} from '../../context/assembly/optional-input'
 import {
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
   createTaggedStaticEntry
-} from '../../context/projection/ring-taggers'
-import type { ProjectionTraceCollector } from '../../context/projection/trace-collector'
+} from '../../context/assembly/ring-taggers'
+import type { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
 import type { ActiveContextFold } from '../../context/pipeline/folding'
 import type { MemoryTaskPhase } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'

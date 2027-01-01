@@ -20,11 +20,8 @@ import {
   decodeCheckpointPayload,
   extractPriorCheckpointSections
 } from '../compaction/section-parsers'
-import {
-  estimatePartTokens,
-  estimateToolTokens,
-  scaleCalibratedTokenCount
-} from '../context-estimator'
+import { scaleCalibratedTokenCount } from '../budget/calibration'
+import { estimatePartTokens, estimateToolTokens } from '../budget/estimator'
 import { extractObservationHandles } from '../observations/handle-codec'
 
 const MAX_PROJECTION_PART_CHARS = 32_768

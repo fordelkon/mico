@@ -9,7 +9,7 @@ import {
   type SubagentRunState
 } from '@mico/protocol'
 import { formatObservationHandleRef } from '../../context/observations/handle-codec'
-import type { TurnObservations } from '../../context/observations/observations'
+import type { TurnObservations } from '../../context/observations/projection-state'
 import { ToolValidationError } from '../../tools/contract'
 import {
   type ActiveWorkerSemaphore,

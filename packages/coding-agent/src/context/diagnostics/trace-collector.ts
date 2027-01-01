@@ -1,4 +1,3 @@
-import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextProjectionTransformKind } from '@mico/protocol'
 
 interface PartTransformMeta {
@@ -138,24 +137,6 @@ class ProjectionTraceCollector {
 
   recordAnchorStripped(messageIndex: number): void {
     this.anchorStrippedIndices.add(messageIndex)
-  }
-
-  /**
-   * Clears tool-result part traces before a second `projectToolHistory` pass (e.g. after
-   * `archiveWrites` frees room) while preserving assistant `write_archived` traces.
-   */
-  clearToolResultTraces(messages: readonly ChatProviderMessage[]): void {
-    for (const k of this.partTraces.keys()) {
-      const sep = k.indexOf(':')
-      const msgIdx = Number(k.slice(0, sep))
-      if (messages[msgIdx]?.role === 'tool') {
-        this.partTraces.delete(k)
-        this.snippedKeys.delete(k)
-        this.newlySnippedKeys.delete(k)
-        this.foldedKeys.delete(k)
-        this.newlyFoldedKeys.delete(k)
-      }
-    }
   }
 
   /** Shifts recorded indices forward when an optional entry is spliced in at `insertIndex`. */

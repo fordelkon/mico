@@ -34,8 +34,8 @@ import {
   stripFileOperationsSection,
   stripVerifiedDeadEndsSection
 } from './section-parsers'
-import { estimateInputTokens } from '../context-estimator'
-import { toProviderCheckpointContext } from '../provider-messages'
+import { estimateInputTokens } from '../budget/estimator'
+import { toProviderCheckpointContext } from '../assembly/provider-messages'
 
 function systemMsg(text: string): ChatProviderMessage {
   return { role: 'system', parts: [{ type: 'text', text }] }
@@ -301,6 +301,31 @@ describe('extractFileOperations and formatFileOperationsSection', () => {
     expect(ops).toEqual({
       readFiles: ['src/new-read.ts', 'src/still-read.ts'],
       modifiedFiles: ['src/earlier-mod.ts', 'src/earlier-read.ts']
+    })
+  })
+
+  it('user reviews file paths when comparing branch history with compaction, then only the summary trims reported paths', () => {
+    const messages = [assistantToolCallMsg('r', 'Read', '{"file_path":" notes.txt "}')]
+
+    expect(extractFileOperations(messages).readFiles).toEqual([' notes.txt '])
+    expect(extractCompactionHistoryEvidence(messages).fileOps.readFiles).toEqual(['notes.txt'])
+  })
+
+  it('user compacts a checkpoint when an edit was denied, then prior file history stays intact', () => {
+    const messages = [
+      toProviderCheckpointContext('<read-files>app.ts\nconfig.ts</read-files>'),
+      assistantToolCallMsg('e', 'Edit', '{"file_path":"app.ts"}'),
+      toolResultMsg('e', 'Edit', 'Permission denied', true),
+      assistantToolCallMsg('w', 'Write', '{"file_path":"config.ts"}'),
+      toolResultMsg('w', 'Write', 'Saved')
+    ]
+    const evidence = extractCompactionHistoryEvidence(messages, {
+      priorFileOps: { readFiles: ['config.ts', 'lib.ts'], modifiedFiles: ['lib.ts'] }
+    })
+
+    expect(evidence.fileOps).toEqual({
+      readFiles: ['app.ts'],
+      modifiedFiles: ['config.ts', 'lib.ts']
     })
   })
 

@@ -2,7 +2,7 @@ import type { ChatProviderToolResultPart } from '@mico/ai-providers'
 import { OBSERVATION_TOOLS, sliceUtf8HeadTail, splitsSurrogatePair } from '@mico/protocol'
 import { ResearchResultsSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import { formatObservationHandleRef } from '../observations/handle-codec'
+import { formatObservationHandleRef } from '../../observations/handle-codec'
 import { crushLogOrDiffObservation } from './log-crusher'
 import { crushStructuredJsonObservation } from './smart-crusher'
 

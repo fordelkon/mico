@@ -1,23 +1,24 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
 import { ContextProjectionSnapshotSchema } from '@mico/protocol/schemas'
-import { estimatePreparedContextTokens, estimateTextTokens } from '../context-estimator'
-import { toProviderCheckpointContext } from '../provider-messages'
+import { estimatePreparedContextTokens, estimateTextTokens } from '../budget/estimator'
+import { toProviderCheckpointContext } from './provider-messages'
 import { formatMcpServerMapContext } from '../../prompt/policy-sections'
 import { redactSecrets } from '../../security/secret-redactor'
-import { TurnObservations } from '../observations/observations'
-import { buildContextProjectionSnapshot, ContextBuilder } from './context-builder'
+import { TurnObservations } from '../observations/projection-state'
+import { ContextBuilder } from './context-builder'
 import { classifyHistoryEntry } from './history-classifier'
 import { buildRuntimeMeter, optionalReference } from './optional-input'
-import type { RedactTextFn } from './part-preview'
-import { ReplayAnchors } from './replay-anchors'
+import type { RedactTextFn } from '../diagnostics/part-preview'
+import { buildContextProjectionSnapshot } from '../diagnostics/projection-snapshot'
+import { ReplayAnchors } from '../replay/replay-anchors'
 import {
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
   createTaggedStaticEntry,
   type ContextDraftEntry
 } from './ring-taggers'
-import { ProjectionTraceCollector } from './trace-collector'
+import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
 import { prepareTurnInput } from '../pipeline/prepare-turn-input'
 
 const sampleTools: ChatProviderTool[] = [

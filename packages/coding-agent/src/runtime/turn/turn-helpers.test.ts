@@ -1,15 +1,13 @@
 import type { AgentStep, Continuation } from '@mico/agent-core'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  estimatePreparedContextTokens,
-  scaleCalibratedTokenCount
-} from '../../context/context-estimator'
-import { ContextBuilder } from '../../context/projection/context-builder'
-import { optionalReference } from '../../context/projection/optional-input'
-import { ReplayAnchors } from '../../context/projection/replay-anchors'
-import { ProjectionTraceCollector } from '../../context/projection/trace-collector'
-import { toProviderCheckpointContext } from '../../context/provider-messages'
+import { scaleCalibratedTokenCount } from '../../context/budget/calibration'
+import { estimatePreparedContextTokens } from '../../context/budget/estimator'
+import { ContextBuilder } from '../../context/assembly/context-builder'
+import { optionalReference } from '../../context/assembly/optional-input'
+import { ReplayAnchors } from '../../context/replay/replay-anchors'
+import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import type { AfterModelStepHookResult } from '../../extensions/types'
 import { createSessionTurnState } from '../session-runtime'
 import type { TurnExecutionHooks } from './executor'

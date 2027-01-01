@@ -40,8 +40,8 @@ import {
   type WaitAgentsInput
 } from '@mico/protocol'
 import { SendAgentInputSchema, SubagentOwnedPathSchema } from '@mico/protocol/schemas'
-import { estimatePreparedContextTokens } from '../../context/context-estimator'
-import { TurnObservations } from '../../context/observations/observations'
+import { estimatePreparedContextTokens } from '../../context/budget/estimator'
+import { TurnObservations } from '../../context/observations/projection-state'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type {
   AgentCallContext,

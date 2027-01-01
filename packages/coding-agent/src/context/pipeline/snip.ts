@@ -1,13 +1,20 @@
-import type { ChatProviderMessage } from '@mico/ai-providers'
+import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import type { ContextMeasurement } from '@mico/protocol'
 import { normalizeRelativePath } from '../../workspace/fs/tracked-path'
-import { addContextMeasurementBucket, estimateTextTokens } from '../context-estimator'
+import { addContextMeasurementBucket, estimateTextTokens } from '../budget/estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
-import type { TurnObservations } from '../observations/observations'
-import type { ProjectionTraceCollector } from '../projection/trace-collector'
-import { parseReadSliceArgs, parseToolCallTargetArgs } from '../tool-call-args'
+import type { TurnObservations } from '../observations/projection-state'
+import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import {
+  parseReadSliceArgs,
+  parseSearchTarget,
+  parseToolCallTargetArgs
+} from '../observations/tool-call-args'
 
 interface SnipSupersededOptions {
+  /** Aligned pre-projection history used for observation identity and recovery. */
+  history?: readonly ChatProviderMessage[]
+  protectedParts?: Set<ChatProviderToolResultPart>
   observations?: TurnObservations
   occurrences?: ReadonlyMap<number, readonly number[]>
   retroactivelyMutatedIndices?: Set<number>
@@ -79,13 +86,13 @@ function parseCallTargetKey(toolName: string, argumentsJson: string): CallTarget
     }
   }
   if (toolName === 'Glob' || toolName === 'Grep') {
-    const { pattern, path } = parseToolCallTargetArgs(argumentsJson)
-    if (!pattern) return undefined
-    const normalizedPath = path ? normalizeRelativePath(path) : undefined
+    const search = parseSearchTarget(argumentsJson)
+    if (!search) return undefined
+    const { pattern, path: normalizedPath } = search
     return {
       kind: toolName === 'Glob' ? 'glob' : 'grep',
       filePath: normalizedPath,
-      exactKey: `${toolName}:${pattern}:${normalizedPath ?? ''}`,
+      exactKey: `${toolName}:${search.key}`,
       label: normalizedPath ? `"${pattern}" in ${normalizedPath}` : `"${pattern}"`
     }
   }
@@ -107,8 +114,9 @@ function snipSupersededExplorations(
   const { lastToolMessageIndex } = batchInfo ?? computeToolBatchDistances(messages)
   if (lastToolMessageIndex <= 0) return { snippedCount: 0, reclaimedTokens: 0 }
 
-  // Index call targets by toolCallId and track the latest completed/settled message index per key/path.
-  const callTargets = new Map<string, CallTargetKey>()
+  // A later exchange can reuse a call ID. Bind each target when its result arrives.
+  const pending = new Map<string, CallTargetKey>()
+  const targetsByMessage = new Map<number, (CallTargetKey | undefined)[]>()
   const latestMutationByPath = new Map<string, number>()
   const latestReadByExactKey = new Map<string, number>()
   const latestFullReadByPath = new Map<string, number>()
@@ -120,16 +128,27 @@ function snipSupersededExplorations(
       for (const part of message.parts) {
         if (part.type !== 'tool-call') continue
         const target = parseCallTargetKey(part.toolName, part.argumentsJson)
-        if (target) callTargets.set(part.toolCallId, target)
+        if (target) pending.set(part.toolCallId, target)
+        else pending.delete(part.toolCallId)
       }
     } else if (message.role === 'tool') {
-      for (const part of message.parts) {
-        if (part.isError) continue
-        const target = callTargets.get(part.toolCallId)
-        if (!target) continue
+      const targets: (CallTargetKey | undefined)[] = []
+      for (const [partIndex, part] of message.parts.entries()) {
+        const target = pending.get(part.toolCallId)
+        pending.delete(part.toolCallId)
+        if (part.isError || !target) continue
         if (target.kind === 'write' && target.filePath) {
           latestMutationByPath.set(target.filePath, msgIndex)
-        } else if (target.kind === 'read' && target.filePath) {
+          continue
+        }
+        if (
+          msgIndex < lastToolMessageIndex &&
+          (part.toolName === 'Read' || part.toolName === 'Glob' || part.toolName === 'Grep') &&
+          !options.protectedParts?.has(part)
+        ) {
+          targets[partIndex] = target
+        }
+        if (target.kind === 'read' && target.filePath) {
           latestReadByExactKey.set(target.exactKey, msgIndex)
           if (target.isFullRead) {
             latestFullReadByPath.set(target.filePath, msgIndex)
@@ -138,23 +157,20 @@ function snipSupersededExplorations(
           latestSearchByExactKey.set(target.exactKey, msgIndex)
         }
       }
+      if (targets.length) targetsByMessage.set(msgIndex, targets)
     }
   }
 
   let snippedCount = 0
   let reclaimedTokens = 0
 
-  for (let msgIndex = 0; msgIndex < lastToolMessageIndex; msgIndex += 1) {
+  for (const [msgIndex, targets] of targetsByMessage) {
     const message = messages[msgIndex]
     if (message.role !== 'tool') continue
     const partOccurrences = occurrences?.get(msgIndex)
     let modifiedMessage = false
     const updatedParts = message.parts.map((part, partIndex) => {
-      if (part.isError) return part
-      if (part.toolName !== 'Read' && part.toolName !== 'Glob' && part.toolName !== 'Grep') {
-        return part
-      }
-      const target = callTargets.get(part.toolCallId)
+      const target = targets[partIndex]
       if (!target) return part
 
       let reason: string | undefined
@@ -178,39 +194,31 @@ function snipSupersededExplorations(
 
       if (!reason) return part
 
+      // Index the retained evidence, but charge only the change from the current preview.
+      const original = options.history?.[msgIndex].parts[partIndex] ?? part
+      if (original.type !== 'tool-result') return part
       const occurrence = partOccurrences?.[partIndex] ?? 0
-      const existingSnip = observations?.getLatchedSnip(part, occurrence)
-      if (existingSnip !== undefined) {
-        if (part.output === existingSnip) return part
-        trace?.recordSnip(msgIndex, partIndex, {
-          rawBytes: Buffer.byteLength(part.output, 'utf8'),
-          originalTokens: estimateTextTokens(part.output),
-          artifactHandle: observations?.index(part),
-          latchedFromPriorStep: true
-        })
-        modifiedMessage = true
-        return { ...part, output: existingSnip }
-      }
-
-      const handle = observations?.index(part)
+      const existingSnip = observations?.getLatchedSnip(original, occurrence)
+      if (existingSnip === part.output) return part
+      const handle = observations?.index(original)
       const handleSuffix = handle ? ` ${formatObservationHandleRef(handle)}` : ''
-      const receipt = `[Snipped ${part.toolName} ${target.label} (${reason}).${handleSuffix}]`
+      const receipt =
+        existingSnip ?? `[Snipped ${part.toolName} ${target.label} (${reason}).${handleSuffix}]`
       if (Buffer.byteLength(part.output, 'utf8') <= Buffer.byteLength(receipt, 'utf8')) {
         return part
       }
 
-      const rawBytes = Buffer.byteLength(part.output, 'utf8')
       const beforeTokens = estimateTextTokens(part.output)
       const afterTokens = estimateTextTokens(receipt)
       if (afterTokens >= beforeTokens) return part
 
-      observations?.latchSnip(part, receipt, occurrence)
+      if (existingSnip === undefined) observations?.latchSnip(original, receipt, occurrence)
       retroactivelyMutatedIndices?.add(msgIndex)
       trace?.recordSnip(msgIndex, partIndex, {
-        rawBytes,
-        originalTokens: beforeTokens,
+        rawBytes: Buffer.byteLength(original.output, 'utf8'),
+        originalTokens: original === part ? beforeTokens : estimateTextTokens(original.output),
         artifactHandle: handle,
-        latchedFromPriorStep: false
+        latchedFromPriorStep: existingSnip !== undefined
       })
       modifiedMessage = true
       snippedCount += 1
@@ -219,7 +227,9 @@ function snipSupersededExplorations(
       if (measurement) {
         addContextMeasurementBucket(measurement, 'toolObservations', -saved)
       }
-      return { ...part, output: receipt }
+      const snipped = { ...part, output: receipt }
+      options.protectedParts?.add(snipped)
+      return snipped
     })
 
     if (modifiedMessage) {

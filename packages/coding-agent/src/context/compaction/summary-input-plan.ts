@@ -4,7 +4,7 @@ import type {
   ThinkingSelection
 } from '@mico/ai-providers'
 import { splitsSurrogatePair } from '@mico/protocol'
-import { estimatePreparedContextTokens } from '../context-estimator'
+import { estimatePreparedContextTokens } from '../budget/estimator'
 import {
   prepareSummaryRequest,
   ProviderInputLimitExceeded,

@@ -177,8 +177,8 @@
         },
         {
           "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 93,
-          "end_line": 140
+          "line": 82,
+          "end_line": 124
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
@@ -196,9 +196,9 @@
       "explanation": "只有预算足够时，运行时才会加入临时用量提示。发送前再次核对最终估算。@mico/agent-core 读取服务商的流式响应，先记录已完成的模型步骤，再派发工具。",
       "sources": [
         {
-          "path": "packages/coding-agent/src/context/projection/optional-input.ts",
-          "line": 356,
-          "end_line": 383
+          "path": "packages/coding-agent/src/context/assembly/optional-input.ts",
+          "line": 306,
+          "end_line": 319
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
@@ -406,8 +406,8 @@
         },
         {
           "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 70,
-          "end_line": 82
+          "line": 61,
+          "end_line": 73
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",
@@ -519,8 +519,8 @@
         },
         {
           "path": "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
-          "line": 153,
-          "end_line": 188
+          "line": 126,
+          "end_line": 153
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",

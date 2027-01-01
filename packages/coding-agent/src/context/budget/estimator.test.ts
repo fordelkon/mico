@@ -2,18 +2,16 @@ import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
 import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
 import { createToolArrayCache } from './tool-array-cache'
+import { applyCalibrationToMeasurement } from './calibration'
 import {
   ROLE_TOKEN_COUNTS,
   addContextMeasurementBucket,
-  applyCalibrationToMeasurement,
   estimateInputTokens,
   estimatePartPayloadTokens,
   estimatePartTokens,
   estimatePreparedContextTokens,
-  estimateToolTokens,
-  scaleCalibratedTokenCount,
-  updateTokenCalibration
-} from './context-estimator'
+  estimateToolTokens
+} from './estimator'
 
 function userMessage(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
@@ -196,24 +194,7 @@ describe('estimatePreparedContextTokens', () => {
     expect(sumBreakdown(breakdown)).toBe(estimate.estimatedInputTokens)
   })
 
-  it('user updates token calibration with provider usage when estimating requests, then EMA factor clamps to bounds and preserves breakdown sum', () => {
-    const first = updateTokenCalibration(undefined, 1_000, 1_500)
-    expect(first.factor).toBeCloseTo(1.5, 5)
-    expect(first.samples).toBe(1)
-
-    const smoothed = updateTokenCalibration(first, 1_000, 1_000, 0.3)
-    expect(smoothed.factor).toBeCloseTo(1.5 * 0.7 + 1.0 * 0.3, 5)
-    expect(smoothed.samples).toBe(2)
-
-    const clampedHigh = updateTokenCalibration(undefined, 1_000, 5_000)
-    expect(clampedHigh.factor).toBe(1.8)
-
-    const clampedLow = updateTokenCalibration(undefined, 1_000, 100)
-    expect(clampedLow.factor).toBe(0.6)
-
-    // Non-positive or non-finite samples leave calibration unchanged.
-    expect(updateTokenCalibration(smoothed, 0, 500)).toEqual(smoothed)
-
+  it('user estimates a request when calibration is enabled, then checkpoint costs scale with the total', () => {
     const messages: ChatProviderMessage[] = [
       userMessage('Historical conversation checkpoint:\n"Previous summary"'),
       userMessage('Inspect src/main.ts and fix the failing assertion.')
@@ -320,14 +301,7 @@ describe('estimatePreparedContextTokens', () => {
     expect(lowCalibrated.estimatedInputTokens).toBeLessThan(uncalibratedFirst.estimatedInputTokens)
   })
 
-  it('user scales measurements with calibration helpers when factor changes, then bounds and breakdown sums hold', () => {
-    expect(scaleCalibratedTokenCount(0, 1.8)).toBe(0)
-    expect(scaleCalibratedTokenCount(-5, 1.8)).toBe(0)
-    expect(scaleCalibratedTokenCount(100, 1)).toBe(100)
-    expect(scaleCalibratedTokenCount(100, 1.8)).toBe(180)
-    expect(scaleCalibratedTokenCount(100, 0.6)).toBe(60)
-    expect(scaleCalibratedTokenCount(1, 0.6)).toBe(1)
-
+  it('user calibrates a measurement when a breakdown is available or absent, then totals stay consistent', () => {
     const raw = estimatePreparedContextTokens([userMessage('Inspect src/index.ts')], [tool])
     const expected = estimatePreparedContextTokens([userMessage('Inspect src/index.ts')], [tool], {
       calibrationFactor: 1.5

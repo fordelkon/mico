@@ -10,8 +10,8 @@ import {
   extractFileOperations,
   type SerializedFileOperations
 } from '../context/compaction/section-parsers'
-import { estimatePreparedContextTokens } from '../context/context-estimator'
-import { toProviderReplayContext } from '../context/provider-messages'
+import { estimatePreparedContextTokens } from '../context/budget/estimator'
+import { toProviderReplayContext } from '../context/assembly/provider-messages'
 import type { JsonlSessionStore } from './jsonl-session-store'
 import { type BranchOptions, SessionTree } from './session-tree'
 import { replayToolResults } from './tool-replay'

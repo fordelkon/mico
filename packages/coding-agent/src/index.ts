@@ -42,13 +42,13 @@ export {
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection
 } from './context/compaction/section-parsers'
-export { crushLogOrDiffObservation } from './context/pipeline/log-crusher'
-export { TurnObservations } from './context/observations/observations'
+export { crushLogOrDiffObservation } from './context/pipeline/rendering/log-crusher'
+export { TurnObservations } from './context/observations/projection-state'
 export { computeYoungDalyOptimalInterval } from './governance/verification/young-daly'
 export {
   toProviderCheckpointContext,
   toProviderReplayContext
-} from './context/provider-messages'
+} from './context/assembly/provider-messages'
 export {
   type BuildVerdictReceiptInput,
   buildVerdictReceipt,

@@ -1,5 +1,5 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { estimateInputTokens } from '../context-estimator'
+import { estimateInputTokens } from '../budget/estimator'
 
 interface CutPointResult {
   cutIndex: number

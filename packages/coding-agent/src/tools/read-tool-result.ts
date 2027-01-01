@@ -1,6 +1,6 @@
 import { splitsSurrogatePair } from '@mico/protocol'
 import * as z from 'zod'
-import type { TurnObservations } from '../context/observations/observations'
+import type { TurnObservations } from '../context/observations/projection-state'
 import { defineAgentTool } from './contract'
 
 const MAX_PAGE_CHARS = 4_096

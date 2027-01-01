@@ -6,11 +6,11 @@ import type {
 } from '@mico/ai-providers'
 import { ATTRIBUTED_PREFIXES, FOLDABLE_EXPLORATION_TOOLS } from '@mico/protocol'
 import { hasMutatedWorkspaceFlag } from '@mico/protocol/schemas'
-import { estimatePartPayloadTokens } from '../context-estimator'
+import { estimatePartPayloadTokens } from '../budget/estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
-import type { TurnObservations } from '../observations/observations'
-import type { ProjectionTraceCollector } from '../projection/trace-collector'
-import { parseToolCallTargetArgs } from '../tool-call-args'
+import type { TurnObservations } from '../observations/projection-state'
+import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import { parseToolCallTargetArgs } from '../observations/tool-call-args'
 
 const MAX_SLUG_CHARS = 24
 const MAX_LABEL_ITEMS = 3

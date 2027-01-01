@@ -15,7 +15,7 @@ import {
   type ModelLoopInput,
   type TelemetryContext
 } from '@mico/agent-core'
-import { getMessageText } from '../../context/provider-messages'
+import { getMessageText } from '../../context/assembly/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
 import { CompactionPersistenceFailed } from '../compaction/compactor'

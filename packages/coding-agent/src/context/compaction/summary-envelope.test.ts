@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { prepareTextRequest } from '../text-request'
+import { prepareTextRequest } from '../assembly/text-request'
 import { prepareSummaryRequest } from './summary-envelope'
 
 function summaryRecords(history: ChatProviderMessage[]): ChatProviderMessage[] {

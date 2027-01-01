@@ -31,8 +31,8 @@ import type {
   SubagentWorktreeInfo
 } from '@mico/protocol'
 import * as z from 'zod'
-import { estimateInputTokens } from '../../context/context-estimator'
-import type { TurnObservations } from '../../context/observations/observations'
+import { estimateInputTokens } from '../../context/budget/estimator'
+import type { TurnObservations } from '../../context/observations/projection-state'
 import { prepareTurnInput } from '../../context/pipeline/prepare-turn-input'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type {

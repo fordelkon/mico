@@ -155,7 +155,7 @@ Returned text is untrusted. Mico redacts recognized secrets before field extract
 
 ## 6. What happens when the input grows
 
-The [context estimator](../../packages/coding-agent/src/context/context-estimator.ts) estimates messages and tool declarations. When the provider reports input usage, Mico can adjust the session estimate. Check `/context` for the latest measurement.
+The [context estimator](../../packages/coding-agent/src/context/budget/estimator.ts) estimates messages and tool declarations. When the provider reports input usage, Mico can adjust the session estimate. Check `/context` for the latest measurement.
 
 **Before a turn**, Mico reserves output space in the [model window](../../packages/protocol/src/context-budget.ts). Without a known window the default desktop allowance is 48,000 estimated input tokens. [Admission](../../packages/coding-agent/src/runtime/compaction/automatic.ts) can summarize a completed prefix and remeasure before recording the new user turn.
 
@@ -165,7 +165,7 @@ The [context estimator](../../packages/coding-agent/src/context/context-estimato
 
 ### Recover the exact observation
 
-Shortened previews, pre-spilled `Bash` outputs (512 KiB capture), spilled `CallMcpTool` results, archived edit inputs, and folded spans carry a 24-hex CAS handle (`ReadToolResult handle=…`). On desktop, [`TurnObservations`](../../packages/coding-agent/src/context/observations/observations.ts) is backed by the **durable SQLite CAS + FTS5 store** (`blobs`, `artifact_handles`, `artifact_chunks`, `artifact_chunks_fts` in `sessions.db`), so handles survive restarts and cover `Read`, `Glob`, `Grep`, `Bash`, `RunCode`, archived edits, and spilled `CallMcpTool` outputs.
+Shortened previews, pre-spilled `Bash` outputs (512 KiB capture), spilled `CallMcpTool` results, archived edit inputs, and folded spans carry a 24-hex CAS handle (`ReadToolResult handle=…`). On desktop, [`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) is backed by the **durable SQLite CAS + FTS5 store** (`blobs`, `artifact_handles`, `artifact_chunks`, `artifact_chunks_fts` in `sessions.db`), so handles survive restarts and cover `Read`, `Glob`, `Grep`, `Bash`, `RunCode`, archived edits, and spilled `CallMcpTool` outputs.
 
 [`ReadToolResult`](../../packages/coding-agent/src/tools/read-tool-result.ts) never re-executes the original tool and supports **4 retrieval modes**:
 

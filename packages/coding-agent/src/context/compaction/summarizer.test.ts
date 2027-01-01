@@ -7,8 +7,8 @@ import {
   fauxToolCall
 } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
-import { estimatePreparedContextTokens } from '../context-estimator'
-import { toProviderCheckpointContext } from '../provider-messages'
+import { estimatePreparedContextTokens } from '../budget/estimator'
+import { toProviderCheckpointContext } from '../assembly/provider-messages'
 import { generateCompactionSummary, validateCompactionSummary } from './summarizer'
 
 const SAMPLE_TOOLS: readonly ChatProviderTool[] = [
