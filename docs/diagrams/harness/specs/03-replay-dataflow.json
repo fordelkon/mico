@@ -301,7 +301,7 @@
         "packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts",
         "packages/coding-agent/src/tools/context/fold-context-tool.ts",
         "packages/coding-agent/src/runtime/context/turn-capture.ts",
-        "packages/coding-agent/src/memory/reference.ts",
+        "packages/coding-agent/src/knowledge/memory/reference.ts",
         "packages/coding-agent/src/context/assembly/optional-input.ts",
         "packages/coding-agent/src/context/pipeline/snip.ts",
         "packages/coding-agent/src/context/pipeline/folding.ts",

@@ -1,12 +1,12 @@
-import { createHybridBm25Index, type PreparedBm25Index } from '../search/hybrid-bm25'
-import { skillScope } from '../skills/roots'
-import { toSkillBm25Document } from '../skills/search'
+import { createHybridBm25Index, type PreparedBm25Index } from '../../knowledge/search/hybrid-bm25'
+import { skillScope } from '../../knowledge/skills/roots'
+import { toSkillBm25Document } from '../../knowledge/skills/search'
 import {
   buildL0SkillDomainMap,
   type SkillMetadata,
   type SkillSnapshot,
   type SkillSource
-} from '../skills/snapshot'
+} from '../../knowledge/skills/snapshot'
 
 const MAX_CATALOG_BYTES = 4096
 const MAX_L0_CLUSTER_BYTES = 1024

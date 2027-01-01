@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { AgentCallContext } from '../../../ports/subagent-orchestrator'
 import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
-import { redactSecrets } from '../../../security/secret-redactor'
+import { redactSecrets } from '../../../governance/security/secret-redactor'
 import { defineAgentTool, registerTool, ToolValidationError } from '../../../tools/core/contract'
 import {
   type IfcTaintFlags,

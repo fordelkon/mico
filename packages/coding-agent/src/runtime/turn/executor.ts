@@ -23,8 +23,8 @@ import {
   type TitleOptions
 } from '../session/title-generator'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
-import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
-import { projectAgentEventToTurnChunk } from '../../presentation/stream-projection'
+import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../session/presentation/display'
+import { projectAgentEventToTurnChunk } from '../../session/presentation/stream-projection'
 import { waitForSetup } from '../setup-cancellation'
 import { createTurnAdmission, type TurnAdmissionOptions } from './admission'
 import {

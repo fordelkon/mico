@@ -3,7 +3,7 @@
  *
  * Architectural rationale:
  * - Delegates single-layer decoding (`buildDecodedSafetyView`) and structured
- *   secret detection (`hasStructuredSecretMaterial`) to `../security/` instead
+ *   secret detection (`hasStructuredSecretMaterial`) to `../../governance/security/` instead
  *   of duplicating decoders or pattern tables, while layering protocol-level
  *   prompt-injection and shell-exfiltration checks (`assertSafeKnowledgeText`).
  * - Blocks both `enforcement: 'hard_guardrail'` and `pinned: true` from
@@ -19,8 +19,8 @@ import {
   type MemoryTaintLevel,
   resolveKnowledgeDefaults
 } from '@mico/protocol'
-import { hasStructuredSecretMaterial } from '../security/secret-redactor'
-import { buildDecodedSafetyView } from '../security/secret-safety-view'
+import { hasStructuredSecretMaterial } from '../../governance/security/secret-redactor'
+import { buildDecodedSafetyView } from '../../governance/security/secret-safety-view'
 
 const NO_PROJECT_WORKSPACE = '(no project workspace)'
 const MAX_ACTIVE_RECORDS_PER_SCOPE = 10_000

@@ -94,13 +94,13 @@ describe('meta-harness three-way separation write-scope gate', () => {
     const { evaluateMetaWriteScope } = await loadMetaGate()
 
     const allowedChanges = [
-      'packages/coding-agent/src/prompt/system-prompt.ts',
+      'packages/coding-agent/src/context/prompt/system-prompt.ts',
       'packages/coding-agent/src/tools/shell/bash-tool.ts',
-      'packages/coding-agent/src/search/hybrid-bm25.ts',
+      'packages/coding-agent/src/knowledge/search/hybrid-bm25.ts',
       'packages/coding-agent/src/create-agent-session.ts',
       'packages/coding-agent/src/context/provider-input.ts',
       'packages/coding-agent/src/extensions/builtin/verification-gate.ts',
-      'packages/coding-agent/src/skills/snapshot.ts',
+      'packages/coding-agent/src/knowledge/skills/snapshot.ts',
       'packages/code-mode/src/sandbox/worker-host.ts'
     ]
 
@@ -113,7 +113,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
     // Windows slashes and leading ./ prefixes normalize cleanly to the same allowed harness paths.
     expect(
       evaluateMetaWriteScope([
-        './packages/coding-agent/src/prompt/system-prompt.ts',
+        './packages/coding-agent/src/context/prompt/system-prompt.ts',
         'packages\\coding-agent\\src\\context\\budget\\estimator.ts'
       ])
     ).toEqual({
@@ -129,7 +129,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
     const forbiddenChanges = [
       'packages/eval/src/grader.ts',
       'scripts/eval/run.mjs',
-      'packages/coding-agent/src/prompt/system-prompt.test.ts',
+      'packages/coding-agent/src/context/prompt/system-prompt.test.ts',
       'src/renderer/App.test.tsx',
       'scripts/lint/architecture.test.mjs',
       'docs/formal/LeaseProtocol.tla',
@@ -151,7 +151,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
     const verdict = evaluateMetaWriteScope([
       'src/main/ai/session/session-manager.ts',
       'packages/agent-core/src/loop/model-loop.ts',
-      'packages/coding-agent/src/prompt/../../../eval/src/grader.ts',
+      'packages/coding-agent/src/context/prompt/../../../../eval/src/grader.ts',
       'packages/coding-agent-evil/src/backdoor.ts',
       '/etc/passwd',
       '../outside-repo.ts'
@@ -176,7 +176,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
         [
           'packages/eval/src/grader.ts',
           'scripts/eval/run.mjs',
-          'packages/coding-agent/src/prompt/system-prompt.test.ts'
+          'packages/coding-agent/src/context/prompt/system-prompt.test.ts'
         ],
         { allowEvalEdits: true }
       )
@@ -207,10 +207,10 @@ describe('meta-harness three-way separation write-scope gate', () => {
     // Custom allowedPrefixes narrow the permitted harness surface.
     const narrowed = evaluateMetaWriteScope(
       [
-        'packages/coding-agent/src/prompt/system-prompt.ts',
+        'packages/coding-agent/src/context/prompt/system-prompt.ts',
         'packages/coding-agent/src/context/provider-input.ts'
       ],
-      { allowedPrefixes: ['packages/coding-agent/src/prompt'] }
+      { allowedPrefixes: ['packages/coding-agent/src/context/prompt'] }
     )
     expect(narrowed.passed).toBe(false)
     expect(narrowed.outOfScopeFiles).toEqual([

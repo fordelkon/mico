@@ -2,7 +2,7 @@ import type { SteeringReceipt, TurnStreamEvent, TurnTerminalEvent } from '@mico/
 import type { TurnRunHandle } from '../../ports/thread-store'
 import { getMessageText } from '../../context/assembly/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
-import { TurnDisplayAssembler } from '../../presentation/display'
+import { TurnDisplayAssembler } from '../../session/presentation/display'
 import { ContextAdmissionError, toTurnFailure } from './failure'
 
 class StepBudgetExceeded extends ContextAdmissionError {}

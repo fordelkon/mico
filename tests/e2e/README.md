@@ -70,7 +70,7 @@ The [source specs](specs/) exercise real adapters, IPC, tools, files and SQLite 
 - [Queue responses](utils/local-provider.ts) before sending. Release held streams explicitly. `close()` ends the connection without a terminal marker and `finish()` sends one. Wait for HTTP close on stop and observe past the Retry-After deadline when testing cancellation.
 - [Chat helpers](utils/chat.ts) wait for final answer content, the copy action, a hidden Stop button and an editable composer. Locate accessible controls and named regions. Separate message content from reasoning and tools using slots and test IDs.
 - Check workspace bytes alongside visible results. Stub the [folder chooser](utils/workspace.ts) at the OS boundary. Use synthetic clipboard events to preserve the user's clipboard. Attach evidence to the report.
-- For skill discovery and containment start with [snapshot tests](../../packages/coding-agent/src/skills/snapshot.test.ts). For the settings view use [settings tests](../../src/renderer/components/settings/skills/skills-settings.test.tsx). The Electron scenarios own cross-process invocation.
+- For skill discovery and containment start with [snapshot tests](../../packages/coding-agent/src/knowledge/skills/snapshot.test.ts). For the settings view use [settings tests](../../src/renderer/components/settings/skills/skills-settings.test.tsx). The Electron scenarios own cross-process invocation.
 
 ## Failure evidence
 

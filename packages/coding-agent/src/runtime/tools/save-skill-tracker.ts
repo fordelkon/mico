@@ -1,5 +1,5 @@
 import type { RegisteredAgentTool } from '../../tools/core/contract'
-import type { SkillPreferences } from '../../skills/snapshot'
+import type { SkillPreferences } from '../../knowledge/skills/snapshot'
 import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from '../../tools/knowledge/save-skill'
 import type { WorkspaceToolOptions } from './workspace-tools'
 

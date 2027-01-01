@@ -99,9 +99,9 @@
           "end_line": 159
         },
         {
-          "path": "packages/coding-agent/src/memory/reference.ts",
-          "line": 73,
-          "end_line": 112
+          "path": "packages/coding-agent/src/knowledge/memory/reference.ts",
+          "line": 71,
+          "end_line": 108
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/step-preparer.ts",

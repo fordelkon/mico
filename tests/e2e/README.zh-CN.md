@@ -70,7 +70,7 @@ MICO_E2E_EXECUTABLE_PATH="$PWD/dist/mac-arm64/Mico.app/Contents/MacOS/Mico" pnpm
 - 发送前先[排入模拟响应](utils/local-provider.ts)。显式释放暂停的流。`close()` 直接断开连接，`finish()` 发送结束标记。停止时等待 HTTP 关闭，测试取消重试时观察到 Retry-After 截止时间之后。
 - [聊天辅助函数](utils/chat.ts)等待最终回答、复制操作、停止按钮隐藏与输入框可编辑。通过可访问控件和具名区域定位。使用插槽和测试 ID 区分消息正文、推理和工具。
 - 同时核对工作区文件内容与用户可见结果。仅在操作系统边界模拟[目录选择器](utils/workspace.ts)。使用合成剪贴板事件保留用户剪贴板。将证据附在报告中。
-- 技能发现与路径限制参见[快照测试](../../packages/coding-agent/src/skills/snapshot.test.ts)，设置视图参见[设置测试](../../src/renderer/components/settings/skills/skills-settings.test.tsx)。Electron 场景负责验证跨进程调用。
+- 技能发现与路径限制参见[快照测试](../../packages/coding-agent/src/knowledge/skills/snapshot.test.ts)，设置视图参见[设置测试](../../src/renderer/components/settings/skills/skills-settings.test.tsx)。Electron 场景负责验证跨进程调用。
 
 ## 失败证据
 

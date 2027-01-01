@@ -41,7 +41,7 @@ import type { ListSubagentRunsFilter, SubagentRunStorePort } from '../../ports/s
 import { snapshotWorkerHistory } from './state/worker-history'
 import { emitEventSafe, publishActivity } from './state/worker-events'
 import type { ToolOperation } from '../../ports/tool-contract'
-import { redactSecrets } from '../../security/secret-redactor'
+import { redactSecrets } from '../../governance/security/secret-redactor'
 import { type RegisteredAgentTool, ToolValidationError } from '../../tools/core/contract'
 import { createWorkerTree, drainWorkerTree, trackLaunches } from './state/worker-tree'
 import { inspectWorktreeDiff } from '../isolation/worktree-pool'

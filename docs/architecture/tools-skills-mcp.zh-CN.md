@@ -237,7 +237,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ## 技能发现、静态检查与信任分级
 
-技能遵循 Agent Skills 规范，跨 [`skills/roots.ts`](../../packages/coding-agent/src/skills/roots.ts) 与 [`skills/snapshot.ts`](../../packages/coding-agent/src/skills/snapshot.ts) 定义的 12 个兼容根目录按精确覆盖优先级发现：
+技能遵循 Agent Skills 规范，跨 [`knowledge/skills/roots.ts`](../../packages/coding-agent/src/knowledge/skills/roots.ts) 与 [`knowledge/skills/snapshot.ts`](../../packages/coding-agent/src/knowledge/skills/snapshot.ts) 定义的 12 个兼容根目录按精确覆盖优先级发现：
 
 | 层级 | 优先级 | Source ID | 目录 |
 | --- | --- | --- | --- |
@@ -246,13 +246,13 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ### 目录优先级与文件校验
 
-[发现流程](../../packages/coding-agent/src/skills/discovery.ts)检查路径归属、合并重复文件，并可向目录集合内额外下探一层。[快照](../../packages/coding-agent/src/skills/snapshot.ts)先确定同名条目的优先项，再应用偏好。禁用优先项不会激活被遮蔽的副本。[文档头](../../packages/coding-agent/src/skills/document.ts)描述适用性和调用方式。`allowed-tools` 不授予权限。
+[发现流程](../../packages/coding-agent/src/knowledge/skills/discovery.ts)检查路径归属、合并重复文件，并可向目录集合内额外下探一层。[快照](../../packages/coding-agent/src/knowledge/skills/snapshot.ts)先确定同名条目的优先项，再应用偏好。禁用优先项不会激活被遮蔽的副本。[文档头](../../packages/coding-agent/src/knowledge/skills/document.ts)描述适用性和调用方式。`allowed-tools` 不授予权限。
 
-[文件状态缓存](../../packages/coding-agent/src/skills/cache.ts)复用未变文件的解析结果。[文件读取](../../packages/coding-agent/src/skills/files.ts)复核身份及路径归属。指令上限为 256 KiB，相对资源上限为 48 KiB。[桌面技能管理器](../../src/main/ai/workspace/skill-manager.ts)为目录视图按需加载正文并同步 [SQLite 索引](../../src/main/data/catalog/skills-index.ts)。设置内的编辑与[导入](../../src/main/ai/workspace/skill-importer.ts)也经过该管理器。
+[文件状态缓存](../../packages/coding-agent/src/knowledge/skills/cache.ts)复用未变文件的解析结果。[文件读取](../../packages/coding-agent/src/knowledge/skills/files.ts)复核身份及路径归属。指令上限为 256 KiB，相对资源上限为 48 KiB。[桌面技能管理器](../../src/main/ai/workspace/skill-manager.ts)为目录视图按需加载正文并同步 [SQLite 索引](../../src/main/data/catalog/skills-index.ts)。设置内的编辑与[导入](../../src/main/ai/workspace/skill-importer.ts)也经过该管理器。
 
-### 静态 Linter 与冲突检测（`skills/lint.ts`）
+### 静态 Linter 与冲突检测（`knowledge/skills/lint.ts`）
 
-[`lintSkillDocument`](../../packages/coding-agent/src/skills/lint.ts) 检查 6 条静态质量规则：
+[`lintSkillDocument`](../../packages/coding-agent/src/knowledge/skills/lint.ts) 检查 6 条静态质量规则：
 
 | 规则 | 严重级别 | 触发条件 |
 | --- | --- | --- |
@@ -265,9 +265,9 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 **TF-IDF 余弦冲突检测（`detectSkillCollisions` / `checkSkillCollisionAgainstCatalog`）**：先剥离负面触发子句（`splitNegativeClauses(description).positive`），避免 `"Do not use for X, use sibling-Y"` 与 `sibling-Y` 发生误报冲突；随后基于 `name + positiveDesc + whenToUse` 构建 TF-IDF 向量，标记余弦相似度 `>= 0.45`（`DEFAULT_SKILL_COLLISION_THRESHOLD`）的同伴技能。
 
-### 静态信任分级器（`skills/trust.ts`）
+### 静态信任分级器（`knowledge/skills/trust.ts`）
 
-[`gradeSkillTrust`](../../packages/coding-agent/src/skills/trust.ts) 先检测原始文本中的零宽/双向控制字符（`U+200B–200F`、`U+202A–202E`、`U+2066–2069`），再对 NFKC 归一化文本运行 8 条规则，输出 4 个信任等级：
+[`gradeSkillTrust`](../../packages/coding-agent/src/knowledge/skills/trust.ts) 先检测原始文本中的零宽/双向控制字符（`U+200B–200F`、`U+202A–202E`、`U+2066–2069`），再对 NFKC 归一化文本运行 8 条规则，输出 4 个信任等级：
 
 | 等级 | 命中规则 | 执行策略 |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ### 技能发现与保存
 
-- [提示词选择](../../packages/coding-agent/src/prompt/skill-discovery.ts)使用[目录构建器](../../packages/coding-agent/src/skills/catalog-builder.ts)生成不超过 4 KiB 的完整或分组目录。当完整目录超限且没有项目技能或项目技能也超限时，保留 1 KiB 精简目录。最多三条排序建议另有 2 KiB 预算。
+- [提示词选择](../../packages/coding-agent/src/context/prompt/skill-discovery.ts)使用[目录构建器](../../packages/coding-agent/src/knowledge/skills/catalog-builder.ts)生成不超过 4 KiB 的完整或分组目录。当完整目录超限且没有项目技能或项目技能也超限时，保留 1 KiB 精简目录。最多三条排序建议另有 2 KiB 预算。
 - [技能工具](../../packages/coding-agent/src/tools/knowledge/skill-tools.ts)按范围、领域和信任等级搜索。手动调用允许访问指定技能的资源。设置 `disableModelInvocation` 的技能不进入自动发现。
 - [`SaveSkill`](../../packages/coding-agent/src/tools/knowledge/save-skill.ts) 需要启用建议且存在[已验证的工作区改动](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts)。审批前检查知识安全、信任等级、静态错误与冲突。获批后以独占创建方式写入 `.agents/skills/learned-<name>/SKILL.md` 并设置 `disable-model-invocation: true`。
 
@@ -309,7 +309,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ### 搜索与结果限制
 
-服务摘要先为完整服务名、读写计数和省略提示预留空间，剩余字节再分给工具名示例。[桌面连接](../../src/main/ai/mcp/connection.ts)先遮盖已绑定的凭据值和能识别的敏感信息，再将成功响应的文本预览限制在 64 KiB 内、错误详情限制在 1,536 字节内（含省略号）。[脱敏器](../../packages/coding-agent/src/security/secret-redactor.ts)合并重叠匹配区间，单个视图内的绑定值匹配超过 4,096 次时遮盖整个视图。短凭据可能误遮普通文本。主进程以 `[REDACTED_SECRET]` 标记替换位置，`redactedSecrets` 只统计工具层新增的替换。
+服务摘要先为完整服务名、读写计数和省略提示预留空间，剩余字节再分给工具名示例。[桌面连接](../../src/main/ai/mcp/connection.ts)先遮盖已绑定的凭据值和能识别的敏感信息，再将成功响应的文本预览限制在 64 KiB 内、错误详情限制在 1,536 字节内（含省略号）。[脱敏器](../../packages/coding-agent/src/governance/security/secret-redactor.ts)合并重叠匹配区间，单个视图内的绑定值匹配超过 4,096 次时遮盖整个视图。短凭据可能误遮普通文本。主进程以 `[REDACTED_SECRET]` 标记替换位置，`redactedSecrets` 只统计工具层新增的替换。
 
 在 `RunCode` 中，MCP 方法返回对象。宿主可将最多 1 MiB 的脱敏 JSON 单独保留在 `data` 中，服务同时提供文本和结构化数据时也会保留。JSON 的 null 是有效值，需检查 `data` 属性是否存在。`isTruncated` 表示内联文本是否被截断。
 

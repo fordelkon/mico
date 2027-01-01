@@ -324,8 +324,14 @@ describe('Process imports', () => {
       ['../runtime/coding-agent', 'leaf port interfaces']
     ],
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '../tools/core/contract'"],
-    ['packages/coding-agent/src/ports/tool-contract.ts', "import '../security/secret-redactor'"],
-    ['packages/coding-agent/src/ports/tool-contract.ts', "import '../search/hybrid-bm25'"],
+    [
+      'packages/coding-agent/src/ports/tool-contract.ts',
+      "import '../governance/security/secret-redactor'"
+    ],
+    [
+      'packages/coding-agent/src/ports/tool-contract.ts',
+      "import '../knowledge/search/hybrid-bm25'"
+    ],
     ['packages/coding-agent/src/ports/task-progress-store.ts', "import '../workspace/snapshot'"],
     [
       'packages/coding-agent/src/ports/observation-store.ts',
@@ -333,27 +339,64 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/ports/thread-store.ts', "import '../create-agent-session'"],
     [
-      'packages/coding-agent/src/search/hybrid-bm25.ts',
-      "import '../tools/shell/bash-tool'",
+      'packages/coding-agent/src/knowledge/search/hybrid-bm25.ts',
+      "import '../../tools/shell/bash-tool'",
       ['search', 'independent of its consumers']
     ],
-    ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../workspace/snapshot'"],
-    ['packages/coding-agent/src/security/secret-redactor.ts', "import '../tools/core/contract'"],
     [
-      'packages/coding-agent/src/memory/policy.ts',
-      "import '../tools/knowledge/memory-tools'",
-      ['packages/coding-agent/src/memory', 'low-level knowledge slice']
+      'packages/coding-agent/src/knowledge/search/hybrid-bm25.ts',
+      "import '../../workspace/snapshot'"
+    ],
+    ['packages/coding-agent/src/knowledge/search/hybrid-bm25.ts', "import '../skills/snapshot'"],
+    [
+      'packages/coding-agent/src/governance/security/secret-redactor.ts',
+      "import '../../tools/core/contract'"
     ],
     [
-      'packages/coding-agent/src/memory/evidence/filesystem.ts',
-      "import '../../workspace/fs/path-policy'"
+      'packages/coding-agent/src/governance/security/secret-redactor.ts',
+      "import '../authorization/evaluator'"
     ],
-    ['packages/coding-agent/src/memory/governance.ts', "import '../runtime/coding-agent'"],
+    [
+      'packages/coding-agent/src/knowledge/memory/policy.ts',
+      "import '../../tools/knowledge/memory-tools'",
+      ['packages/coding-agent/src/knowledge/memory', 'low-level knowledge slice']
+    ],
+    [
+      'packages/coding-agent/src/knowledge/memory/evidence/filesystem.ts',
+      "import '../../../workspace/fs/path-policy'"
+    ],
+    [
+      'packages/coding-agent/src/knowledge/memory/governance.ts',
+      "import '../../runtime/coding-agent'"
+    ],
+    [
+      'packages/coding-agent/src/knowledge/memory/governance.ts',
+      "import '../../governance/authorization/evaluator'"
+    ],
+    ['packages/coding-agent/src/knowledge/memory/policy.ts', "import '../skills/snapshot'"],
     ['packages/coding-agent/src/workspace/outline/index.ts', "import '../snapshot'"],
-    ['packages/coding-agent/src/skills/snapshot.ts', "import '../tools/knowledge/skill-tools'"],
+    [
+      'packages/coding-agent/src/knowledge/skills/snapshot.ts',
+      "import '../../tools/knowledge/skill-tools'"
+    ],
+    ['packages/coding-agent/src/knowledge/skills/snapshot.ts', "import '../memory/policy'"],
     ['packages/coding-agent/src/workspace/snapshot.ts', "import '../tools/shell/bash-tool'"],
-    ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../runtime/coding-agent'"],
-    ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../create-agent-session'"],
+    [
+      'packages/coding-agent/src/context/prompt/title-instructions.ts',
+      "import '../../runtime/coding-agent'"
+    ],
+    [
+      'packages/coding-agent/src/context/prompt/title-instructions.ts',
+      "import '../../create-agent-session'"
+    ],
+    [
+      'packages/coding-agent/src/context/prompt/system-prompt.ts',
+      "import '../assembly/context-builder'"
+    ],
+    [
+      'packages/coding-agent/src/context/assembly/context-builder.ts',
+      "import '../../knowledge/skills/snapshot'"
+    ],
     [
       'packages/coding-agent/src/governance/authorization/evaluator.ts',
       "import '../../tools/core/registry'"
@@ -376,8 +419,23 @@ describe('Process imports', () => {
       'packages/coding-agent/src/runtime/session/model-profile.ts',
       "import '../../create-agent-session'"
     ],
-    ['packages/coding-agent/src/presentation/display.ts', "import '../runtime'"],
-    ['packages/coding-agent/src/presentation/display.ts', "import '../create-agent-session'"],
+    ['packages/coding-agent/src/session/presentation/display.ts', "import '../../runtime'"],
+    [
+      'packages/coding-agent/src/session/memory-session-store.ts',
+      "import '../context/prompt/system-prompt'"
+    ],
+    [
+      'packages/coding-agent/src/session/presentation/display.ts',
+      "import '../../create-agent-session'"
+    ],
+    [
+      'packages/coding-agent/src/session/presentation/display.ts',
+      "import '../memory-session-store'"
+    ],
+    [
+      'packages/coding-agent/src/session/memory-session-store.ts',
+      "import './presentation/display'"
+    ],
     [
       'packages/coding-agent/src/context/assembly/context-builder.ts',
       "import '../../tools/core/registry'"
@@ -462,6 +520,7 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/knowledge.ts', "import './tools/core/registry'"],
     ['packages/coding-agent/src/knowledge.ts', "import './agents/orchestration'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './governance/authorization/evaluator'"],
     [
       'packages/coding-agent/src/sandbox.ts',
       "import './runtime/coding-agent'",
@@ -621,22 +680,50 @@ describe('Process imports', () => {
     ],
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import '../ports/session-store'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../session/model-profile'"],
-    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
+    [
+      'packages/coding-agent/src/runtime/turn/executor.ts',
+      "import '../../session/presentation/display'"
+    ],
+    ['packages/coding-agent/src/session/presentation/display.ts', "import './tool-trace'"],
+    [
+      'packages/coding-agent/src/context/compaction/summarizer.ts',
+      "import '../prompt/summary-instructions'"
+    ],
+    [
+      'packages/coding-agent/src/context/prompt/skill-discovery.ts',
+      "import '../../knowledge/skills/snapshot'"
+    ],
+    [
+      'packages/coding-agent/src/context/prompt/skill-discovery.ts',
+      "import '../../knowledge/search/hybrid-bm25'"
+    ],
+    ['packages/coding-agent/src/workspace/sources.ts', "import '../knowledge/skills/snapshot'"],
     ['packages/coding-agent/src/create-agent-session.ts', "import './runtime/agent-session'"],
-    ['packages/coding-agent/src/memory/evidence/verify.ts', "import '../../workspace/outline'"],
-    ['packages/coding-agent/src/memory/governance.ts', "import '../security/secret-redactor'"],
-    ['packages/coding-agent/src/memory/recall/ranking.ts', "import '../../search/text-primitives'"],
-    ['packages/coding-agent/src/knowledge.ts', "import './skills/snapshot'"],
+    [
+      'packages/coding-agent/src/knowledge/memory/evidence/verify.ts',
+      "import '../../../workspace/outline'"
+    ],
+    [
+      'packages/coding-agent/src/knowledge/memory/governance.ts',
+      "import '../../governance/security/secret-redactor'"
+    ],
+    [
+      'packages/coding-agent/src/knowledge/memory/recall/ranking.ts',
+      "import '../../search/text-primitives'"
+    ],
+    ['packages/coding-agent/src/knowledge/skills/lint.ts', "import '../search/hybrid-bm25'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './knowledge/skills/snapshot'"],
     [
       'packages/coding-agent/src/knowledge.ts',
       "export { MemoryVersionSchema } from '@mico/protocol/schemas'"
     ],
-    ['packages/coding-agent/src/knowledge.ts', "import './memory/evidence'"],
-    ['packages/coding-agent/src/knowledge.ts', "import './memory/governance'"],
-    ['packages/coding-agent/src/knowledge.ts', "import './memory/recall'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './knowledge/memory/evidence'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './knowledge/memory/governance'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './knowledge/memory/recall'"],
+    ['packages/coding-agent/src/knowledge.ts', "import './governance/security/secret-redactor'"],
     ['packages/coding-agent/src/knowledge.ts', "import './ports/mcp'"],
     ['packages/coding-agent/src/sandbox.ts', "import './tools/operations/process/bash'"],
-    ['packages/coding-agent/src/sandbox.ts', "import './security/secret-redactor'"],
+    ['packages/coding-agent/src/sandbox.ts', "import './governance/security/secret-redactor'"],
     ['packages/coding-agent/src/testing.ts', "import './create-agent-session'"],
     ['packages/coding-agent/src/index.ts', "import './create-agent-session'"],
     ['packages/coding-agent/src/index.ts', "import './ports/session-store'"],

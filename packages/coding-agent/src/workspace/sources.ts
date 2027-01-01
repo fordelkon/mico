@@ -1,5 +1,9 @@
 import { loadRootProjectGuidance, RECOMMENDED_GUIDANCE_MAX_BYTES } from './project-guidance'
-import { createSkillSnapshot, type SkillPreferences, type SkillSnapshot } from '../skills/snapshot'
+import {
+  createSkillSnapshot,
+  type SkillPreferences,
+  type SkillSnapshot
+} from '../knowledge/skills/snapshot'
 
 /** Workspace sources are captured once; consumers compose policy and execution separately. */
 interface WorkspaceSources {

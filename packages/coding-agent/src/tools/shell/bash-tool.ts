@@ -1,6 +1,6 @@
 import * as z from 'zod'
 import { formatObservationHandleRef } from '../../context/observations/handle-codec'
-import { redactSecrets } from '../../security/secret-redactor'
+import { redactSecrets } from '../../governance/security/secret-redactor'
 import {
   type AgentTool,
   type BashCommandAnalyzer,

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { extname } from 'node:path'
 import type { MemoryDriftState, MemoryEvidence, MemoryRecord } from '@mico/protocol'
-import { extractSymbolOutline, isOutlineSourceExtension } from '../../workspace/outline'
+import { extractSymbolOutline, isOutlineSourceExtension } from '../../../workspace/outline'
 import { driftSeverity } from '../policy'
 import {
   describeEvidenceChanges,

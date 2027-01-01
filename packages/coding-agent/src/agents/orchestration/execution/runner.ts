@@ -38,7 +38,7 @@ import type { SubagentEventSink } from '../../../ports/subagent-events'
 import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
 import { snapshotWorkerHistory } from '../state/worker-history'
 import { emitEventSafe, publishActivity } from '../state/worker-events'
-import { redactSecrets } from '../../../security/secret-redactor'
+import { redactSecrets } from '../../../governance/security/secret-redactor'
 import {
   type SubagentBudgetGuard,
   truncateUtf16Safe,

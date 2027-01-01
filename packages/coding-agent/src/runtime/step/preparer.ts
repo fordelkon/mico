@@ -15,7 +15,7 @@ import {
   type TurnInput
 } from '../../context/pipeline/prepare-turn-input'
 import type { TurnObservations } from '../../context/observations/projection-state'
-import type { AttemptMemory } from '../../memory/reference'
+import type { AttemptMemory } from '../../knowledge/memory/reference'
 import type { ClassifyHistoryEntryOptions } from '../../context/assembly/history-classifier'
 import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
 import type { TurnRunHandle } from '../../ports/thread-store'

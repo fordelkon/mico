@@ -2,15 +2,15 @@ import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import * as z from 'zod'
 import { unsafeKnowledgeReason } from '@mico/protocol'
-import { parseSkillDocument } from '../../skills/document'
+import { parseSkillDocument } from '../../knowledge/skills/document'
 import {
   checkSkillCollisionAgainstCatalog,
   DEFAULT_SKILL_COLLISION_THRESHOLD,
   lintSkillDocument,
   type CollisionCandidate
-} from '../../skills/lint'
-import { createSkillSnapshot } from '../../skills/snapshot'
-import { gradeSkillTrust } from '../../skills/trust'
+} from '../../knowledge/skills/lint'
+import { createSkillSnapshot } from '../../knowledge/skills/snapshot'
+import { gradeSkillTrust } from '../../knowledge/skills/trust'
 import { defineAgentTool, registerTool } from '../core/contract'
 import { withFileMutationQueue } from '../filesystem/file-mutation-queue'
 import { resolveWorkspacePath } from '../../workspace/fs/path-policy'

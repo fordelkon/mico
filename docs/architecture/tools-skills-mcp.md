@@ -237,7 +237,7 @@ Both merge paths retain a rollback snapshot through verification and the run sta
 
 ## Skills Discovery, Lint, and Trust
 
-Skills follow the Agent Skills specification across 12 compatibility roots defined in [`skills/roots.ts`](../../packages/coding-agent/src/skills/roots.ts) and [`skills/snapshot.ts`](../../packages/coding-agent/src/skills/snapshot.ts), listed in exact shadow-precedence order:
+Skills follow the Agent Skills specification across 12 compatibility roots defined in [`knowledge/skills/roots.ts`](../../packages/coding-agent/src/knowledge/skills/roots.ts) and [`knowledge/skills/snapshot.ts`](../../packages/coding-agent/src/knowledge/skills/snapshot.ts), listed in exact shadow-precedence order:
 
 | Tier | Precedence | Source ID | Directory |
 | --- | --- | --- | --- |
@@ -246,13 +246,13 @@ Skills follow the Agent Skills specification across 12 compatibility roots defin
 
 ### Directory precedence and file checks
 
-[Discovery](../../packages/coding-agent/src/skills/discovery.ts) checks containment, resolves duplicates and can descend one extra level into catalog folders. [Snapshots](../../packages/coding-agent/src/skills/snapshot.ts) apply preferences after choosing the winning entry for each name. Disabling a winner leaves shadowed copies inactive. [Frontmatter](../../packages/coding-agent/src/skills/document.ts) describes applicability and invocation. `allowed-tools` grants no permissions.
+[Discovery](../../packages/coding-agent/src/knowledge/skills/discovery.ts) checks containment, resolves duplicates and can descend one extra level into catalog folders. [Snapshots](../../packages/coding-agent/src/knowledge/skills/snapshot.ts) apply preferences after choosing the winning entry for each name. Disabling a winner leaves shadowed copies inactive. [Frontmatter](../../packages/coding-agent/src/knowledge/skills/document.ts) describes applicability and invocation. `allowed-tools` grants no permissions.
 
-The [stat cache](../../packages/coding-agent/src/skills/cache.ts) reuses parsed metadata for unchanged files. [File reads](../../packages/coding-agent/src/skills/files.ts) recheck identity and containment. Instructions have a 256 KiB limit and relative resources a 48 KiB limit. The [desktop skill manager](../../src/main/ai/workspace/skill-manager.ts) uses lazy bodies for catalog views and syncs the [SQLite index](../../src/main/data/catalog/skills-index.ts). Settings edits and [imports](../../src/main/ai/workspace/skill-importer.ts) follow this manager.
+The [stat cache](../../packages/coding-agent/src/knowledge/skills/cache.ts) reuses parsed metadata for unchanged files. [File reads](../../packages/coding-agent/src/knowledge/skills/files.ts) recheck identity and containment. Instructions have a 256 KiB limit and relative resources a 48 KiB limit. The [desktop skill manager](../../src/main/ai/workspace/skill-manager.ts) uses lazy bodies for catalog views and syncs the [SQLite index](../../src/main/data/catalog/skills-index.ts). Settings edits and [imports](../../src/main/ai/workspace/skill-importer.ts) follow this manager.
 
-### Static Linter and Collision Detection (`skills/lint.ts`)
+### Static Linter and Collision Detection (`knowledge/skills/lint.ts`)
 
-[`lintSkillDocument`](../../packages/coding-agent/src/skills/lint.ts) evaluates 6 static rules:
+[`lintSkillDocument`](../../packages/coding-agent/src/knowledge/skills/lint.ts) evaluates 6 static rules:
 
 | Rule | Severity | Condition |
 | --- | --- | --- |
@@ -265,9 +265,9 @@ The [stat cache](../../packages/coding-agent/src/skills/cache.ts) reuses parsed 
 
 **TF-IDF cosine collision detection (`detectSkillCollisions` / `checkSkillCollisionAgainstCatalog`)**: strips negative-trigger clauses first (`splitNegativeClauses(description).positive`) so `"Do not use for X, use sibling-Y"` never collides with `sibling-Y`, builds TF-IDF vectors across `name + positiveDesc + whenToUse`, and flags pairs with cosine similarity `>= 0.45` (`DEFAULT_SKILL_COLLISION_THRESHOLD`).
 
-### Static Trust Grader (`skills/trust.ts`)
+### Static Trust Grader (`knowledge/skills/trust.ts`)
 
-[`gradeSkillTrust`](../../packages/coding-agent/src/skills/trust.ts) inspects raw text for hidden zero-width/bidirectional control characters (`U+200B–200F`, `U+202A–202E`, `U+2066–2069`) and NFKC-normalized text across 8 rules yielding 4 grades:
+[`gradeSkillTrust`](../../packages/coding-agent/src/knowledge/skills/trust.ts) inspects raw text for hidden zero-width/bidirectional control characters (`U+200B–200F`, `U+202A–202E`, `U+2066–2069`) and NFKC-normalized text across 8 rules yielding 4 grades:
 
 | Grade | Rules | Enforcement |
 | --- | --- | --- |
@@ -278,7 +278,7 @@ The [stat cache](../../packages/coding-agent/src/skills/cache.ts) reuses parsed 
 
 ### Skill discovery and saving
 
-- [Prompt selection](../../packages/coding-agent/src/prompt/skill-discovery.ts) uses the [catalog builder](../../packages/coding-agent/src/skills/catalog-builder.ts) for a full or grouped map within 4 KiB. If the full map overflows and project rows are absent or too large, a compact 1 KiB map remains. Up to three ranked suggestions use a separate 2 KiB budget.
+- [Prompt selection](../../packages/coding-agent/src/context/prompt/skill-discovery.ts) uses the [catalog builder](../../packages/coding-agent/src/knowledge/skills/catalog-builder.ts) for a full or grouped map within 4 KiB. If the full map overflows and project rows are absent or too large, a compact 1 KiB map remains. Up to three ranked suggestions use a separate 2 KiB budget.
 - [Skill tools](../../packages/coding-agent/src/tools/knowledge/skill-tools.ts) search by scope, domain and trust. Manual invocation grants resource access to the named skill. A skill marked `disableModelInvocation` stays out of automatic discovery.
 - [`SaveSkill`](../../packages/coding-agent/src/tools/knowledge/save-skill.ts) requires enabled suggestions and a [verified workspace change](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts). Knowledge safety, trust, lint errors and collisions are checked before approval. An approved proposal exclusively creates `.agents/skills/learned-<name>/SKILL.md` with `disable-model-invocation: true`.
 
@@ -309,7 +309,7 @@ The [stat cache](../../packages/coding-agent/src/skills/cache.ts) reuses parsed 
 
 ### Search and bounded results
 
-The server map reserves complete names, tool counts and an omission hint before sharing remaining bytes among sample tool names. The desktop [connection](../../src/main/ai/mcp/connection.ts) masks configured binding values and recognized secrets before applying its 64 KiB text preview limit or 1,536-byte error limit. The latter includes the ellipsis. The [redactor](../../packages/coding-agent/src/security/secret-redactor.ts) merges overlapping matches and masks the entire view after 4,096 binding matches. Short bindings may also hide ordinary text. Host replacements appear as `[REDACTED_SECRET]`. The `redactedSecrets` field counts additional replacements by the tool layer.
+The server map reserves complete names, tool counts and an omission hint before sharing remaining bytes among sample tool names. The desktop [connection](../../src/main/ai/mcp/connection.ts) masks configured binding values and recognized secrets before applying its 64 KiB text preview limit or 1,536-byte error limit. The latter includes the ellipsis. The [redactor](../../packages/coding-agent/src/governance/security/secret-redactor.ts) merges overlapping matches and masks the entire view after 4,096 binding matches. Short bindings may also hide ordinary text. Host replacements appear as `[REDACTED_SECRET]`. The `redactedSecrets` field counts additional replacements by the tool layer.
 
 Inside `RunCode`, an MCP method returns an object. The host can retain up to 1 MiB of redacted JSON as `data` separately from the text preview, including when the server sends both text and structured data. Check whether `data` exists because JSON null is a valid value. The `isTruncated` flag describes the inline text.
 

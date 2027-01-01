@@ -1,12 +1,12 @@
 import * as z from 'zod'
 
 import { SkillTrustGradeSchema } from '@mico/protocol/schemas'
-import { searchHybridBm25 } from '../../search/hybrid-bm25'
+import { searchHybridBm25 } from '../../knowledge/search/hybrid-bm25'
 import { type AgentTool, defineAgentTool } from '../core/contract'
-import { MAX_SKILL_DOCUMENT_BYTES } from '../../skills/files'
-import { skillScope } from '../../skills/roots'
-import { toSkillBm25Document } from '../../skills/search'
-import type { SkillMetadata, SkillSnapshot } from '../../skills/snapshot'
+import { MAX_SKILL_DOCUMENT_BYTES } from '../../knowledge/skills/files'
+import { skillScope } from '../../knowledge/skills/roots'
+import { toSkillBm25Document } from '../../knowledge/skills/search'
+import type { SkillMetadata, SkillSnapshot } from '../../knowledge/skills/snapshot'
 
 const SKILL_APPLICABILITY_GATE_REMINDER =
   "Check scope/preconditions; apply only steps relevant to the user's task and skip unrelated optional checklists."

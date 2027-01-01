@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { lstat, readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, relative, resolve } from 'node:path'
 import { defineExtension, type Extension } from '../types'
-import { redactSecrets } from '../../security/secret-redactor'
+import { redactSecrets } from '../../governance/security/secret-redactor'
 import {
   DEFAULT_IGNORED_WORKSPACE_DIRS,
   isTier0ProtectedRelativePath,

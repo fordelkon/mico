@@ -3,8 +3,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { createSkillSnapshot } from '../../skills/snapshot'
-import { skillDiscovery } from '../../prompt/skill-discovery'
+import { createSkillSnapshot } from '../../knowledge/skills/snapshot'
+import { skillDiscovery } from '../../context/prompt/skill-discovery'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import type { ToolCall } from '@mico/agent-core'
 

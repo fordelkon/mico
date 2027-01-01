@@ -9,7 +9,7 @@ import {
 } from '../../governance/information-flow/taint-gate'
 import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
 import { analyzeShellCommand } from '../../governance/shell/analyzed-command'
-import { REDACTED_SECRET_PLACEHOLDER } from '../../security/secret-redactor'
+import { REDACTED_SECRET_PLACEHOLDER } from '../../governance/security/secret-redactor'
 import type { McpTool } from '../../ports/mcp'
 import type {
   SessionSensitivityTier,

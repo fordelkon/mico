@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import { MAX_MEMORY_EVIDENCE_FILE_BYTES } from '@mico/protocol'
-import { extractSymbolSourceBlock, type SymbolSourceBlock } from '../../workspace/outline'
+import { extractSymbolSourceBlock, type SymbolSourceBlock } from '../../../workspace/outline'
 import { NO_PROJECT_WORKSPACE } from '../governance'
 import { computeNormalizedTokenSha } from './tokens'
 

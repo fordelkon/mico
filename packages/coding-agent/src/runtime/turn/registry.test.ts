@@ -2,7 +2,7 @@ import type { TelemetryContext } from '@mico/agent-core'
 import type { ChatProvider, ProviderStreamPart } from '@mico/ai-providers'
 import type { TurnStreamEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
+import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../session/presentation/display'
 import { ActiveTurn } from './active-turn'
 import { type TrackedTurn, TurnRegistry } from './registry'
 

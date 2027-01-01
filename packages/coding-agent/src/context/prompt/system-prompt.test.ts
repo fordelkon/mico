@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 
-import { estimateTextTokens } from '../context/budget/estimator'
+import { estimateTextTokens } from '../budget/estimator'
 import { createSessionSummaryInstructions } from './summary-instructions'
 import {
   buildAttributedContextMessages,
   buildSystemPrompt,
   type ToolPromptInfo
 } from './system-prompt'
-import type { SkillMetadata, SkillSnapshot } from '../skills/snapshot'
+import type { SkillMetadata, SkillSnapshot } from '../../knowledge/skills/snapshot'
 import { skillDiscovery } from './skill-discovery'
 import { MAX_MCP_SERVER_MAP_BYTES, MEMORY_POLICY, WORKING_METHOD_POLICY } from './policy-sections'
 

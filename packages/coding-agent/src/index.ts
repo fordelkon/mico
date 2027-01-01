@@ -119,20 +119,23 @@ export type {
 export type { SessionTaskGraphPort } from './ports/task-progress-store'
 export type { PendingTurnContext, ProviderUserMessage, TurnRunHandle } from './ports/thread-store'
 export type { ActiveBashSandbox, ToolExecutionGrant, ToolInterceptors } from './ports/tool-contract'
-export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
+export {
+  type InterruptedDisplayEntry,
+  restoreInterruptedReply
+} from './session/presentation/display'
 export {
   parseToolTracePayload,
   type StoredToolTrace,
   toStoredToolTrace,
   toToolTracePart
-} from './presentation/tool-trace'
+} from './session/presentation/tool-trace'
 export {
   type AgentSessionApprovalPolicy,
   type AgentSessionAutoCompactionOptions,
   createAgentSession,
   type SessionOptions
 } from './create-agent-session'
-export type { PromptPreset } from './prompt/system-prompt'
+export type { PromptPreset } from './context/prompt/system-prompt'
 export {
   type AgentSession,
   type AgentSessionCompactionResult,
@@ -153,12 +156,12 @@ export {
 export { type ModelSelection, ModelSelectionError } from './runtime/session/model-profile'
 export type { SessionTitleUpdate } from './runtime/session/title-generator'
 export { createWorkspaceTools, type SubagentWiringOptions } from './runtime/tools/workspace-tools'
-export { searchHybridBm25 } from './search/hybrid-bm25'
-export { redactSecrets } from './security/secret-redactor'
+export { searchHybridBm25 } from './knowledge/search/hybrid-bm25'
+export { redactSecrets } from './governance/security/secret-redactor'
 export { replayToolResults } from './session/tool-replay'
-export { parseSkillDocument } from './skills/document'
-export { MAX_SKILL_DOCUMENT_BYTES } from './skills/files'
-export { checkSkillCollisionAgainstCatalog, lintSkillDocument } from './skills/lint'
+export { parseSkillDocument } from './knowledge/skills/document'
+export { MAX_SKILL_DOCUMENT_BYTES } from './knowledge/skills/files'
+export { checkSkillCollisionAgainstCatalog, lintSkillDocument } from './knowledge/skills/lint'
 export {
   buildL0SkillDomainMap,
   clearSkillSnapshotCache,
@@ -166,8 +169,8 @@ export {
   SKILL_ROOTS,
   skillCatalog,
   skillSettingsCatalog
-} from './skills/snapshot'
-export { gradeSkillTrust } from './skills/trust'
+} from './knowledge/skills/snapshot'
+export { gradeSkillTrust } from './knowledge/skills/trust'
 export { defineAgentTool, registerTool } from './tools/core/contract'
 export {
   createMcpAnnotationPredicate,

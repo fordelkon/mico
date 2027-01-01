@@ -16,9 +16,9 @@
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
-import { resolveEvidenceFiles } from '../../memory/evidence'
-import { NO_PROJECT_WORKSPACE } from '../../memory/governance'
-import { hasMemorySource } from '../../memory/projection'
+import { resolveEvidenceFiles } from '../../knowledge/memory/evidence'
+import { NO_PROJECT_WORKSPACE } from '../../knowledge/memory/governance'
+import { hasMemorySource } from '../../knowledge/memory/projection'
 import {
   MAX_MEMORY_SEARCH_BYTES,
   MemoryForgetInputSchema,

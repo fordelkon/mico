@@ -17,7 +17,7 @@ import { splitsSurrogatePair } from '@mico/protocol'
 import {
   COMPACTION_REQUEST_PREFIX,
   createSessionSummaryInstructions
-} from '../../prompt/summary-instructions'
+} from '../prompt/summary-instructions'
 import { estimatePreparedContextTokens, estimateTextTokens } from '../budget/estimator'
 import { extractPinnedConstraintsWithTriage } from './constraint-triage'
 import { extractCompactionHistoryEvidence } from './history-extractors'

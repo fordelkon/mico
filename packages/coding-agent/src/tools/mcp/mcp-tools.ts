@@ -1,7 +1,7 @@
 import { CallMcpToolOutputSchema, McpCallInputSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 import type { McpTool } from '../../ports/mcp'
-import { redactSecrets } from '../../security/secret-redactor'
+import { redactSecrets } from '../../governance/security/secret-redactor'
 import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../core/contract'
 import { createMcpCatalog, SearchInput, SearchMcpToolsOutputSchema } from './catalog'
 import {

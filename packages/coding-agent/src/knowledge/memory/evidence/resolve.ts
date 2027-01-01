@@ -5,7 +5,7 @@ import {
   MAX_MEMORY_EVIDENCE_SYMBOL_CHARS,
   type MemoryEvidence
 } from '@mico/protocol'
-import { extractSymbolOutline, isOutlineSourceExtension } from '../../workspace/outline'
+import { extractSymbolOutline, isOutlineSourceExtension } from '../../../workspace/outline'
 import {
   type ContainedFileErrorKind,
   cachedSnapshot,

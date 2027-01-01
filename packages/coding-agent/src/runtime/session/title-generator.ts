@@ -1,4 +1,4 @@
-import { SESSION_TITLE_INSTRUCTIONS } from '../../prompt/title-instructions'
+import { SESSION_TITLE_INSTRUCTIONS } from '../../context/prompt/title-instructions'
 import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
 import { resolveEffectiveThinkingEffort } from './model-profile'
 import type { SessionSummary } from '@mico/protocol'

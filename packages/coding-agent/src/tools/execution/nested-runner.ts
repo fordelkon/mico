@@ -26,7 +26,7 @@ import {
   type HybridBm25Document,
   type PreparedBm25Index,
   searchHybridBm25
-} from '../../search/hybrid-bm25'
+} from '../../knowledge/search/hybrid-bm25'
 import type { ToolExecutionContext } from '../core/contract'
 
 /** Structural host interface matching `ToolRegistry.promptApproval`. */

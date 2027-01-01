@@ -19,7 +19,7 @@ import {
   type PromptSection,
   type SystemPromptCodeModeContext,
   type ToolPromptInfo
-} from '../../prompt/system-prompt'
+} from '../../context/prompt/system-prompt'
 import { ContextBuilder } from '../../context/assembly/context-builder'
 import {
   classifyHistoryEntry,
@@ -37,10 +37,10 @@ import {
 import type { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
 import type { ActiveContextFold } from '../../context/pipeline/folding'
 import type { McpTool } from '../../ports/mcp'
-import type { SkillPreferences } from '../../skills/snapshot'
+import type { SkillPreferences } from '../../knowledge/skills/snapshot'
 import { buildL0McpServerMap } from '../../tools/mcp/mcp-tools'
 import type { StoredSessionConstraint } from '../../ports/session-store'
-import { skillDiscovery } from '../../prompt/skill-discovery'
+import { skillDiscovery } from '../../context/prompt/skill-discovery'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 
 interface ScopedConstraint extends StoredSessionConstraint {

@@ -42,7 +42,7 @@
 
 | 位置 | 具体内容 |
 | --- | --- |
-| **Ring-1 静态前缀**（历史之前） | 由 [`buildSystemPrompt`](../../packages/coding-agent/src/prompt/system-prompt.ts) 生成的系统规则（`PromptPreset`：`minimal`、`frontier` 或桌面默认 `standard`），紧随带来源归属的根目录项目指导（依次查找 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`，上限 64 KiB，超过 32 KiB 触发 Map-not-Manual 膨胀诊断）、L0 `mcpServerMap`（<= 1.5 KiB）、项目参考资料以及可选的 L0 公平注水 `SkillCatalog` 领域地图（<= 4 KiB 完整/项目行，或 <= 1 KiB 领域聚类回退）。工具定义随请求发送，每次调用由运行时校验权限。 |
+| **Ring-1 静态前缀**（历史之前） | 由 [`buildSystemPrompt`](../../packages/coding-agent/src/context/prompt/system-prompt.ts) 生成的系统规则（`PromptPreset`：`minimal`、`frontier` 或桌面默认 `standard`），紧随带来源归属的根目录项目指导（依次查找 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md`，上限 64 KiB，超过 32 KiB 触发 Map-not-Manual 膨胀诊断）、L0 `mcpServerMap`（<= 1.5 KiB）、项目参考资料以及可选的 L0 公平注水 `SkillCatalog` 领域地图（<= 4 KiB 完整/项目行，或 <= 1 KiB 领域聚类回退）。工具定义随请求发送，每次调用由运行时校验权限。 |
 | **隔离约束块** | 持久化在 MVCC 存储中的 `<session-constraints>`，置于有损检查点之外，使权威用户约束在压缩后依然生效，同时忽略用户文本或工具输出中伪造的同名标签。 |
 | **截至本轮请求** | 已固定的检查点（如果有）、未覆盖历史、本轮用户消息及显式调用的技能指令。[重放模块](../../src/main/ai/session/journal/replay.ts)以 `turnContextEnd` 标记该边界。 |
 | **本轮边界处** | 回合级动态附加项：临时性的 MCP 不可用提示（故意移出 Ring-1 以防故障击穿提示词缓存）、Hybrid BM25 技能建议、符合条件的任务交接以及作用域记忆索引。它们位于本次尝试的工具交互与纠正之前。 |
@@ -54,8 +54,8 @@
 
 Mico 将目录中的技能描述上限设为 1,024 个 UTF-16 单元，同时保留完整 `SKILL.md` 供查阅；为兼容跨客户端技能文档，接受字符串或字符串列表形式的 `allowed-tools`（实际工具权限与审批仍严格遵循 Mico 的设置与钩子）。完整契约见[工具、技能与 MCP](tools-skills-mcp.zh-CN.md)。
 
-1. [技能快照](../../packages/coding-agent/src/skills/snapshot.ts)处理重名并对选中的技能分级。项目技能优先于同名用户技能。被拒绝的技能不能自动调用。
-2. 精简的[技能目录](../../packages/coding-agent/src/skills/catalog-builder.ts)帮助模型发现技能。未显式调用技能时，可在输入预算内附加相关建议。建议不会授予权限。
+1. [技能快照](../../packages/coding-agent/src/knowledge/skills/snapshot.ts)处理重名并对选中的技能分级。项目技能优先于同名用户技能。被拒绝的技能不能自动调用。
+2. 精简的[技能目录](../../packages/coding-agent/src/knowledge/skills/catalog-builder.ts)帮助模型发现技能。未显式调用技能时，可在输入预算内附加相关建议。建议不会授予权限。
 3. [`SearchSkills`](../../packages/coding-agent/src/tools/knowledge/skill-tools.ts) 对匹配项排序，`LoadSkill` 读取指令，`ReadSkillResource` 读取技能目录中的相对路径资源。这些操作只读取内容，不运行脚本。
 4. **显式 `$` 调用。** 使用 **$** 选择允许用户调用的技能会直接附带其指令，并仅为该精确 ID 授予本次请求的手动访问权限。重试复用已接受指令，开启新回合才会读取更新。
 
@@ -211,14 +211,14 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 ### 保存的知识如何进入请求
 
 * **预览与快照隔离。** **Settings → Memory** 支持预览召回并配置自动召回、项目纳入与主题上限（0–3）。`openContext()` 固定 `snapshotCommitSeq` 提供回合快照隔离与读己之写，`checkRevisions()` 则查询实时头版本支撑 PlanFence v3。
-* [检索](../../packages/coding-agent/src/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../packages/coding-agent/src/memory/evidence/verify.ts)可以标记符号重命名及证据变更或缺失。执行前应对照工作区核实过期指导。
-* 记忆写入需要授权与[治理与安全检查](../../packages/coding-agent/src/memory/governance.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
+* [检索](../../packages/coding-agent/src/knowledge/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../packages/coding-agent/src/knowledge/memory/evidence/verify.ts)可以标记符号重命名及证据变更或缺失。执行前应对照工作区核实过期指导。
+* 记忆写入需要授权与[治理与安全检查](../../packages/coding-agent/src/knowledge/memory/governance.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
 
-[记忆契约](../../packages/protocol/src/types/memory.ts) · [校验规则](../../packages/protocol/src/schemas/memory.ts) · [版本过滤](../../packages/coding-agent/src/memory/reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
+[记忆契约](../../packages/protocol/src/types/memory.ts) · [校验规则](../../packages/protocol/src/schemas/memory.ts) · [版本过滤](../../packages/coding-agent/src/knowledge/memory/reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
 
 ## 9. 流式显示、重试与恢复
 
-[显示组装器](../../packages/coding-agent/src/presentation/display.ts)会在工具调用与生效纠正前后拆分正文，即便服务商复用同一流 ID。渲染端按最多 16 ms 或 4,096 UTF-16 单元合批文本，并以 50 ms 节流订阅[会话记录](../../src/renderer/hooks/chat/conversation-transcript.ts)；[活动状态](../../src/renderer/hooks/chat/use-chat-activity.ts)独立跟踪在途回复与压缩任务。
+[显示组装器](../../packages/coding-agent/src/session/presentation/display.ts)会在工具调用与生效纠正前后拆分正文，即便服务商复用同一流 ID。渲染端按最多 16 ms 或 4,096 UTF-16 单元合批文本，并以 50 ms 节流订阅[会话记录](../../src/renderer/hooks/chat/conversation-transcript.ts)；[活动状态](../../src/renderer/hooks/chat/use-chat-activity.ts)独立跟踪在途回复与压缩任务。
 
 | 遇到的情况 | Mico 如何处理 |
 | --- | --- |

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MemoryRecord } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { extractSymbolSourceBlock } from '../../workspace/outline'
+import { extractSymbolSourceBlock } from '../../../workspace/outline'
 import {
   applyDriftMetadataOnly,
   applyEvidenceVerification,

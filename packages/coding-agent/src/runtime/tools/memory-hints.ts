@@ -1,4 +1,4 @@
-import { formatFileMemoryHint } from '../../memory/projection'
+import { formatFileMemoryHint } from '../../knowledge/memory/projection'
 import type { MemoryContext } from '@mico/protocol'
 import type { AfterToolCallModification } from '../../ports/tool-contract'
 

@@ -86,9 +86,9 @@ const internalPackageGuards = [
   leafGuard('code-mode', 'schema'),
   leafGuard('code-mode', 'timing'),
   leafGuard('coding-agent', 'governance/ports'),
-  leafGuard('coding-agent', 'presentation'),
-  leafGuard('coding-agent', 'search'),
-  leafGuard('coding-agent', 'security'),
+  leafGuard('coding-agent', 'governance/security'),
+  leafGuard('coding-agent', 'knowledge/search'),
+  leafGuard('coding-agent', 'session/presentation'),
   leafGuard('coding-agent', 'workspace/outline'),
   leafGuard('eval', 'types'),
   {
@@ -132,36 +132,37 @@ const internalPackageGuards = [
       'Keep host and harness port contracts decoupled from concrete modules; depend only on @mico/protocol, @mico/agent-core, @mico/ai-providers, @mico/code-mode, sibling ports, or governance/ports.'
   },
   {
-    source: /^packages\/coding-agent\/src\/skills\//,
-    target: /^packages\/coding-agent\/src\/(?!skills(?:\/|$)|search(?:\/|$))/,
-    reason: 'packages/coding-agent/src/skills must stay a low-level knowledge slice',
+    source: /^packages\/coding-agent\/src\/knowledge\/skills\//,
+    target: /^packages\/coding-agent\/src\/(?!knowledge\/(?:skills|search)(?:\/|$))/,
+    reason: 'packages/coding-agent/src/knowledge/skills must stay a low-level knowledge slice',
     remediation: 'Depend only on sibling skills/ modules, ../search, or @mico/protocol.'
   },
   {
-    source: /^packages\/coding-agent\/src\/memory\//,
+    source: /^packages\/coding-agent\/src\/knowledge\/memory\//,
     target:
-      /^packages\/coding-agent\/src\/(?!memory(?:\/|$)|search(?:\/|$)|security(?:\/|$)|workspace\/outline(?:\/|$))/,
-    reason: 'packages/coding-agent/src/memory must stay a low-level knowledge slice',
+      /^packages\/coding-agent\/src\/(?!(?:knowledge\/(?:memory|search)|governance\/security|workspace\/outline)(?:\/|$))/,
+    reason: 'packages/coding-agent/src/knowledge/memory must stay a low-level knowledge slice',
     remediation:
-      'Depend only on sibling memory/ modules, ../search, ../security, ../workspace/outline, or @mico/protocol.'
+      'Depend only on knowledge/memory, knowledge/search, governance/security, workspace/outline, or @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/workspace\//,
-    target: /^packages\/coding-agent\/src\/(?!workspace(?:\/|$)|skills(?:\/|$))/,
+    target: /^packages\/coding-agent\/src\/(?!(?:workspace|knowledge\/skills)(?:\/|$))/,
     reason: 'packages/coding-agent/src/workspace must stay independent of upper harness layers',
     remediation: 'Keep workspace helpers independent of tools, governance, context, and runtime.'
   },
   {
-    source: /^packages\/coding-agent\/src\/prompt\//,
-    target: /^packages\/coding-agent\/src\/(?!prompt(?:\/|$)|search(?:\/|$)|skills(?:\/|$))/,
-    reason: 'packages/coding-agent/src/prompt must stay independent of tools, context, and runtime',
+    source: /^packages\/coding-agent\/src\/context\/prompt\//,
+    target:
+      /^packages\/coding-agent\/src\/(?!(?:context\/prompt|knowledge\/(?:search|skills))(?:\/|$))/,
+    reason:
+      'packages/coding-agent/src/context/prompt must stay independent of context assembly, tools, and runtime',
     remediation:
       'Keep prompt templates pure and reusable; pass runtime options in instead of importing upper layers.'
   },
   {
     source: /^packages\/coding-agent\/src\/governance\//,
-    target:
-      /^packages\/coding-agent\/src\/(?!governance(?:\/|$)|ports(?:\/|$)|security(?:\/|$)|workspace(?:\/|$))/,
+    target: /^packages\/coding-agent\/src\/(?!(?:governance|ports|workspace)(?:\/|$))/,
     reason:
       'packages/coding-agent/src/governance must stay independent of tools, context, and runtime',
     remediation:
@@ -174,9 +175,9 @@ const internalPackageGuards = [
     remediation: 'Inject model access and store profiles through ports/session-store.'
   },
   {
-    source: /^packages\/coding-agent\/src\/context\//,
+    source: /^packages\/coding-agent\/src\/context\/(?!prompt\/)/,
     target:
-      /^packages\/coding-agent\/src\/(?!context(?:\/|$)|ports(?:\/|$)|prompt(?:\/|$)|workspace(?:\/|$)|search(?:\/|$)|security(?:\/|$))/,
+      /^packages\/coding-agent\/src\/(?!(?:context|ports|workspace|knowledge\/search|governance\/security)(?:\/|$))/,
     reason:
       'packages/coding-agent/src/context must stay independent of tools, extensions, agents, and runtime',
     remediation:
@@ -200,17 +201,23 @@ const internalPackageGuards = [
       'Share primitives through ../observations/handle-codec, ../budget/estimator, or @mico/protocol.'
   },
   {
-    source: /^packages\/coding-agent\/src\/session\//,
-    target: /^packages\/coding-agent\/src\/(?!session(?:\/|$)|context(?:\/|$)|ports(?:\/|$))/,
+    source: /^packages\/coding-agent\/src\/session\/(?!presentation\/)/,
+    target: /^packages\/coding-agent\/src\/(?!(?:session|context|ports)(?:\/|$))/,
     reason:
-      'packages/coding-agent/src/session must not import runtime, the session factory, agents, or presentation',
+      'packages/coding-agent/src/session must not import runtime, the session factory, or agents',
     remediation:
       'Keep session stores independent of runtime orchestration. Use ../ports, ../context, and @mico/protocol.'
   },
   {
+    source: /^packages\/coding-agent\/src\/session\/(?!presentation\/)/,
+    target: /^packages\/coding-agent\/src\/(?:session\/presentation|context\/prompt)(?:\/|$)/,
+    reason: 'Session storage must stay independent of reply presentation and prompt construction',
+    remediation: 'Assemble replies and select prompts in runtime/ outside the session store.'
+  },
+  {
     source: /^packages\/coding-agent\/src\/tools\//,
     target:
-      /^packages\/coding-agent\/src\/(?:extensions|agents|session|presentation|runtime|create-agent-session|testing)(?=\/|$|\.)/,
+      /^packages\/coding-agent\/src\/(?:extensions|agents|session|runtime|create-agent-session|testing)(?=\/|$|\.)/,
     reason:
       'packages/coding-agent/src/tools must not import extensions, agents, session, runtime, or the session factory',
     remediation:
@@ -219,7 +226,7 @@ const internalPackageGuards = [
   {
     source: /^packages\/coding-agent\/src\/extensions\//,
     target:
-      /^packages\/coding-agent\/src\/(?:agents|session|presentation|runtime|create-agent-session|testing)(?=\/|$|\.)/,
+      /^packages\/coding-agent\/src\/(?:agents|session|runtime|create-agent-session|testing)(?=\/|$|\.)/,
     reason:
       'packages/coding-agent/src/extensions must not import agents, session, runtime, or the session factory',
     remediation: 'Compose extensions in runtime/ or create-agent-session.ts.'
@@ -227,7 +234,7 @@ const internalPackageGuards = [
   {
     source: /^packages\/coding-agent\/src\/agents\//,
     target:
-      /^packages\/coding-agent\/src\/(?:session|presentation|runtime|create-agent-session|testing)(?=\/|$|\.)/,
+      /^packages\/coding-agent\/src\/(?:session|runtime|create-agent-session|testing)(?=\/|$|\.)/,
     reason:
       'packages/coding-agent/src/agents must not import session, presentation, runtime, or the session factory',
     remediation:
@@ -250,20 +257,19 @@ const internalPackageGuards = [
   {
     source: /^packages\/coding-agent\/src\/knowledge(?:\.[cm]?[jt]s)?$/,
     target:
-      /^packages\/coding-agent\/src\/(?!memory(?:\/|$)|ports\/mcp(?:\.[cm]?[jt]s)?$|search(?:\/|$)|security(?:\/|$)|skills(?:\/|$)|workspace\/outline(?:\/|$))/,
+      /^packages\/coding-agent\/src\/(?!(?:knowledge\/(?:memory|search|skills)|governance\/security|workspace\/outline)(?:\/|$)|ports\/mcp(?:\.[cm]?[jt]s)?$)/,
     reason:
-      'packages/coding-agent/src/knowledge.ts must stay a pure leaf export independent of tools, governance, context, extensions, agents, session, runtime, and the session factory',
+      'packages/coding-agent/src/knowledge.ts must stay a pure leaf export independent of execution and orchestration',
     remediation:
-      'Re-export only leaf symbols from memory/, ports/mcp, search/, security/, skills/, or workspace/outline/.'
+      'Re-export only leaf symbols from knowledge/memory, knowledge/search, knowledge/skills, ports/mcp, governance/security, or workspace/outline.'
   },
   {
     source: /^packages\/coding-agent\/src\/sandbox(?:\.[cm]?[jt]s)?$/,
-    target:
-      /^packages\/coding-agent\/src\/(?!governance(?:\/|$)|security(?:\/|$)|tools\/operations(?:\/|$))/,
+    target: /^packages\/coding-agent\/src\/(?!(?:governance|tools\/operations)(?:\/|$))/,
     reason:
       'packages/coding-agent/src/sandbox.ts must stay a narrow sandbox/toolchain leaf export independent of context, extensions, agents, session, runtime, and the session factory',
     remediation:
-      'Re-export only sandbox/toolchain/redaction helpers from governance/, security/, or tools/operations/.'
+      'Re-export only sandbox/toolchain/redaction helpers from governance/ or tools/operations/.'
   },
   // Barrel self-import prevention
   {

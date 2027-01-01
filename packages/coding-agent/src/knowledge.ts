@@ -13,7 +13,7 @@ export {
   normalizeLookupFilePath,
   normalizePosixEvidencePath,
   verifyMemoryEvidence
-} from './memory/evidence'
+} from './knowledge/memory/evidence'
 export {
   assertMutationPreconditions,
   assertTombstoneAllowsRecreate,
@@ -26,7 +26,7 @@ export {
   stampWriteProvenance,
   validateSourceQuoteMatch,
   type WriteAuthority
-} from './memory/governance'
+} from './knowledge/memory/governance'
 export {
   analyzeQuery as analyzeMemoryQuery,
   ASCII_ALNUM_PATTERN,
@@ -44,35 +44,35 @@ export {
   selectRecallRecords,
   silentEStemVariant,
   stemEnglishWord
-} from './memory/recall'
-export type { TurnMemoryBinding } from './memory/reference'
+} from './knowledge/memory/recall'
+export type { TurnMemoryBinding } from './knowledge/memory/reference'
 export type { McpTool, McpToolCallResult, McpToolSource } from './ports/mcp'
 export {
   createHybridBm25Index,
   type HybridBm25Document,
   type PreparedBm25Index,
   searchHybridBm25
-} from './search/hybrid-bm25'
+} from './knowledge/search/hybrid-bm25'
 export {
   buildDecodedSafetyView,
   type DecodedSafetyView,
   hasStructuredSecretMaterial,
   redactSecrets,
   type SecretRedactionResult
-} from './security/secret-redactor'
+} from './governance/security/secret-redactor'
 export {
   catalogDescription,
   type ParsedSkillDocument,
   parseSkillDocument
-} from './skills/document'
-export { MAX_SKILL_DOCUMENT_BYTES, MAX_SKILL_RESOURCE_BYTES } from './skills/files'
+} from './knowledge/skills/document'
+export { MAX_SKILL_DOCUMENT_BYTES, MAX_SKILL_RESOURCE_BYTES } from './knowledge/skills/files'
 export {
   checkSkillCollisionAgainstCatalog,
   type CollisionCandidate,
   detectSkillCollisions,
   type LintSkillOptions,
   lintSkillDocument
-} from './skills/lint'
+} from './knowledge/skills/lint'
 export {
   buildL0SkillDomainMap,
   clearSkillSnapshotCache,
@@ -90,12 +90,12 @@ export {
   type SkillSnapshotOptions,
   type SkillSource,
   type SkillTrustPolicy
-} from './skills/snapshot'
+} from './knowledge/skills/snapshot'
 export {
   gradeSkillTrust,
   type SkillTrustAssessment,
   type SkillTrustFinding
-} from './skills/trust'
+} from './knowledge/skills/trust'
 export {
   extractSymbolOutline,
   extractSymbolSourceBlock,

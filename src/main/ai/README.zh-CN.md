@@ -17,7 +17,7 @@
 | 运行检查与用量 | [诊断](session/diagnostics.ts) | [步骤投影](session/context-projections/)、[辅助模型用量](session/auxiliary-usage.ts)、[全局用量](session/usage.ts) |
 | 模型选择或供应商编辑 | [模型](models/index.ts) | [供应商库](models/provider-library.ts)、[编解码](models/provider-library-codec.ts)、[实例缓存](models/provider-cache.ts) |
 | 项目选择与技能 | [工作区](workspace/index.ts) | [检查器](workspace/inspector/)、[技能管理](workspace/skill-manager.ts)、[导入](workspace/skill-importer.ts) |
-| 持久化记忆 | [记忆](memory/index.ts) | [回合快照](memory/context-snapshot.ts)、[仓储](memory/repository.ts)、[写入](memory/mutations.ts)、[FTS5 预过滤](memory/fts.ts)、[设置 IPC](memory/manage-dispatcher.ts)；共享[治理、证据与召回](../../../packages/coding-agent/src/memory/) |
+| 持久化记忆 | [记忆](memory/index.ts) | [回合快照](memory/context-snapshot.ts)、[仓储](memory/repository.ts)、[写入](memory/mutations.ts)、[FTS5 预过滤](memory/fts.ts)、[设置 IPC](memory/manage-dispatcher.ts)；共享[治理、证据与召回](../../../packages/coding-agent/src/knowledge/memory/) |
 | MCP 发现与派发 | [服务器](mcp/index.ts) | [目录](mcp/catalog.ts)、[连接池](mcp/pool.ts)、[重验](mcp/revalidation.ts)、[传输](mcp/connection.ts) |
 
 `SessionHost.agent` 是共享的 `CodingAgent` 实例。`SessionHost.sessions` 将同一 SQLite 存储的部分操作提供给桌面调用方。审批响应经 `SessionHost.respondToPermission` 处理，只有发起请求的窗口可以确认。定时只读回合无法完成交互式审批。

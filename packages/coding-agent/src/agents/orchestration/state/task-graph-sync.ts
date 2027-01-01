@@ -5,7 +5,7 @@ import type {
   TaskGraphNodeUpsert
 } from '@mico/protocol'
 import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
-import { redactSecrets } from '../../../security/secret-redactor'
+import { redactSecrets } from '../../../governance/security/secret-redactor'
 import { ToolValidationError } from '../../../tools/core/contract'
 import type { SharedOrchestrationTreeState, SubagentCoordinatorOptions } from '../types'
 

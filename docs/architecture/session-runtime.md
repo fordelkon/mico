@@ -42,7 +42,7 @@ The [turn context builder](../../packages/coding-agent/src/runtime/context/turn-
 
 | Position | What goes there |
 | --- | --- |
-| **Ring-1 static prefix** (before history) | System policy from [`buildSystemPrompt`](../../packages/coding-agent/src/prompt/system-prompt.ts) (`PromptPreset`: `minimal`, `frontier`, or desktop default `standard`), then attributed root project guidance (`AGENTS.override.md`, `AGENTS.md`, or `CLAUDE.md` up to 64 KiB, with a 32 KiB Map-not-Manual bloat diagnostic), L0 `mcpServerMap` (<= 1.5 KiB), project references, and the optional L0 `SkillCatalog` domain map (<= 4 KiB full/project rows, or <= 1 KiB fair water-filling domain cluster fallback). Tool definitions accompany the request; the runtime enforces permissions on every call. |
+| **Ring-1 static prefix** (before history) | System policy from [`buildSystemPrompt`](../../packages/coding-agent/src/context/prompt/system-prompt.ts) (`PromptPreset`: `minimal`, `frontier`, or desktop default `standard`), then attributed root project guidance (`AGENTS.override.md`, `AGENTS.md`, or `CLAUDE.md` up to 64 KiB, with a 32 KiB Map-not-Manual bloat diagnostic), L0 `mcpServerMap` (<= 1.5 KiB), project references, and the optional L0 `SkillCatalog` domain map (<= 4 KiB full/project rows, or <= 1 KiB fair water-filling domain cluster fallback). Tool definitions accompany the request; the runtime enforces permissions on every call. |
 | **Quarantined constraints** | Durable `<session-constraints>` persisted in MVCC storage, placed outside lossy checkpoints so authoritative user constraints survive compaction without trusting spoofed tags in user or tool text. |
 | **Through the current request** | The pinned checkpoint (if any), uncovered history, the current user message, and any explicitly invoked skill instructions. The [replay assembler](../../src/main/ai/session/journal/replay.ts) marks this boundary with `turnContextEnd`. |
 | **At the boundary** | Turn-local dynamic extras: transient MCP unavailability warning (kept out of Ring-1 so outages never bust the prompt cache), Hybrid BM25 skill suggestions, an eligible task handoff, and the scoped memory index. These precede the current attempt's tool exchanges and corrections. |
@@ -54,8 +54,8 @@ The first step includes memory in its base estimate, then uses remaining space f
 
 Mico caps catalog descriptions at 1,024 UTF-16 units while preserving the full `SKILL.md` for inspection, and accepts `allowed-tools` as a string or string list for cross-client compatibility (tool access and approvals still follow Mico's settings and hooks). See [Tools, skills, and MCP](tools-skills-mcp.md) for the full skill contract.
 
-1. The [snapshot](../../packages/coding-agent/src/skills/snapshot.ts) resolves duplicate names and grades the winning skill. Project skills take precedence over user copies. A rejected skill cannot be invoked automatically.
-2. A compact [catalog](../../packages/coding-agent/src/skills/catalog-builder.ts) helps the model find available skills. A request without explicit invocation can receive relevant suggestions within the input budget. Suggestions grant no permissions.
+1. The [snapshot](../../packages/coding-agent/src/knowledge/skills/snapshot.ts) resolves duplicate names and grades the winning skill. Project skills take precedence over user copies. A rejected skill cannot be invoked automatically.
+2. A compact [catalog](../../packages/coding-agent/src/knowledge/skills/catalog-builder.ts) helps the model find available skills. A request without explicit invocation can receive relevant suggestions within the input budget. Suggestions grant no permissions.
 3. [`SearchSkills`](../../packages/coding-agent/src/tools/knowledge/skill-tools.ts) ranks matches, `LoadSkill` reads instructions and `ReadSkillResource` reads resources relative to that skill. These tools read content without running scripts.
 4. **Explicit `$` invocation.** Selecting a user-invocable skill with **$** attaches its instructions directly and authorizes manual-only access for that exact ID on this request. Retries reuse accepted instructions; start a new turn to pick up edits.
 
@@ -211,14 +211,14 @@ With an active plan, the [pre-action check](../../packages/coding-agent/src/runt
 ### How saved knowledge enters a request
 
 * **Preview & snapshot isolation.** **Settings → Memory** previews recall and configures automatic recall, project inclusion, and topic limit (0–3). `openContext()` pins `snapshotCommitSeq` for turn snapshot isolation with read-your-own-writes while `checkRevisions()` inspects live head revisions for PlanFence v3.
-* [Recall](../../packages/coding-agent/src/memory/recall/index.ts) ranks records for the task and fits them into a bounded index. The [evidence check](../../packages/coding-agent/src/memory/evidence/verify.ts) can flag renamed symbols and changed or missing evidence. Verify stale guidance against the workspace.
-* Memory writes require authorization and [governance and safety checks](../../packages/coding-agent/src/memory/governance.ts). Use **Settings → Memory** to review sources or forget a record. See [memory and source review](context-and-memory.md#memory-sources-and-review).
+* [Recall](../../packages/coding-agent/src/knowledge/memory/recall/index.ts) ranks records for the task and fits them into a bounded index. The [evidence check](../../packages/coding-agent/src/knowledge/memory/evidence/verify.ts) can flag renamed symbols and changed or missing evidence. Verify stale guidance against the workspace.
+* Memory writes require authorization and [governance and safety checks](../../packages/coding-agent/src/knowledge/memory/governance.ts). Use **Settings → Memory** to review sources or forget a record. See [memory and source review](context-and-memory.md#memory-sources-and-review).
 
-[Memory contract](../../packages/protocol/src/types/memory.ts) · [Schemas](../../packages/protocol/src/schemas/memory.ts) · [Revision filtering](../../packages/coding-agent/src/memory/reference.ts) · [Memory store](../../src/main/ai/memory/memories.ts)
+[Memory contract](../../packages/protocol/src/types/memory.ts) · [Schemas](../../packages/protocol/src/schemas/memory.ts) · [Revision filtering](../../packages/coding-agent/src/knowledge/memory/reference.ts) · [Memory store](../../src/main/ai/memory/memories.ts)
 
 ## 9. Streaming, retries and recovery
 
-The [display assembler](../../packages/coding-agent/src/presentation/display.ts) splits text around tool calls and applied corrections even when providers reuse a stream ID. The renderer batches text for up to 16 ms or 4,096 UTF-16 units and subscribes to the [transcript](../../src/renderer/hooks/chat/conversation-transcript.ts) with a 50 ms throttle; [chat activity](../../src/renderer/hooks/chat/use-chat-activity.ts) tracks pending replies and compactions independently.
+The [display assembler](../../packages/coding-agent/src/session/presentation/display.ts) splits text around tool calls and applied corrections even when providers reuse a stream ID. The renderer batches text for up to 16 ms or 4,096 UTF-16 units and subscribes to the [transcript](../../src/renderer/hooks/chat/conversation-transcript.ts) with a 50 ms throttle; [chat activity](../../src/renderer/hooks/chat/use-chat-activity.ts) tracks pending replies and compactions independently.
 
 | What happened | What Mico does |
 | --- | --- |

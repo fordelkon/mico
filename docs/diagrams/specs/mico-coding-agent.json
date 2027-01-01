@@ -276,9 +276,9 @@
           "end_line": 247
         },
         {
-          "path": "packages/coding-agent/src/memory/reference.ts",
-          "line": 73,
-          "end_line": 111
+          "path": "packages/coding-agent/src/knowledge/memory/reference.ts",
+          "line": 71,
+          "end_line": 108
         }
       ],
       "icon": "search"

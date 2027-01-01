@@ -13,7 +13,7 @@ import {
   createHybridBm25Index,
   type PreparedBm25Index,
   searchHybridBm25
-} from '../../search/hybrid-bm25'
+} from '../../knowledge/search/hybrid-bm25'
 import { isJsonObject } from '../output/structured-json'
 import { MAX_MCP_OUTPUT_BYTES } from './presenter'
 import {

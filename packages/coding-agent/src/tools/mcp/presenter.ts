@@ -2,7 +2,7 @@ import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import { type McpCallResult, sliceUtf16Safe, sliceUtf8Start } from '@mico/protocol'
 import * as z from 'zod'
 import type { McpToolCallResult } from '../../ports/mcp'
-import { redactSecrets } from '../../security/secret-redactor'
+import { redactSecrets } from '../../governance/security/secret-redactor'
 import { isJsonObject, parseStructuredJson } from '../output/structured-json'
 import { applyJsonFieldProjection, MAX_JSON_TRAVERSAL_DEPTH } from './projection'
 

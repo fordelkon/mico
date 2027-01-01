@@ -3,7 +3,7 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { computeNormalizedTokenSha } from '../../memory/evidence/tokens'
+import { computeNormalizedTokenSha } from '../../knowledge/memory/evidence/tokens'
 import type {
   MemoryContext,
   MemoryQueryOptions,

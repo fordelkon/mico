@@ -1,4 +1,4 @@
-import { redactSecrets } from '../../../security/secret-redactor'
+import { redactSecrets } from '../../../governance/security/secret-redactor'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import * as z from 'zod'
 import { truncateUtf16Safe } from '../policies/budget-guard'

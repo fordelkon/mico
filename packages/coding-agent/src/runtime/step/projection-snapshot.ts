@@ -16,8 +16,8 @@ import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-
 import type { ContextBuilder } from '../../context/assembly/context-builder'
 import type { ReplayAnchorReconcileResult } from '../../context/replay/replay-anchors'
 import type { TurnRunHandle } from '../../ports/thread-store'
-import type { PromptPreset } from '../../prompt/system-prompt'
-import { redactSecrets } from '../../security/secret-redactor'
+import type { PromptPreset } from '../../context/prompt/system-prompt'
+import { redactSecrets } from '../../governance/security/secret-redactor'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import {
   formatStepOptionalDecision,
