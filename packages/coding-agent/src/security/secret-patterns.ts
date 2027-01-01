@@ -45,27 +45,6 @@ const FAST_SECRET_CANDIDATE_RE =
 const BASIC_AUTH_CANDIDATE_RE = /basic[ \t]/i
 const ASSIGNMENT_KEYWORD_GLOBAL_RE = /key|secret|token|pass|credential/gi
 
-const TOKEN_PATTERNS: readonly RegExp[] = [
-  /(?<![A-Za-z0-9_-])[Bb][Ee][Aa][Rr][Ee][Rr][ \t]+[A-Za-z0-9._~+/=-]{16,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])sk-ant-[A-Za-z0-9_-]{6,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])sk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])(?:sk|rk)_live_[A-Za-z0-9]{12,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])whsec_[A-Za-z0-9]{16,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])gh[pousr]_[A-Za-z0-9]{12,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{12,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])glpat-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])hf_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])gsk_[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])xai-[A-Za-z0-9]{20,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])npm_[A-Za-z0-9]{12,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])pypi-[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g,
-  /(?<![A-Za-z0-9_-])xox[baprs]-[A-Za-z0-9-]{10,}(?![A-Za-z0-9_-])/g
-]
-
 const BASIC_AUTH_HEADER_RE =
   /(?<![A-Za-z0-9_-])(?:Proxy-)?Authorization["']?[ \t]*[:=][ \t]*["']?([Bb][Aa][Ss][Ii][Cc][ \t]+[A-Za-z0-9+/]{16,}={0,2})(?![A-Za-z0-9+/=_-])/gi
 const BASIC_AUTH_STANDALONE_RE =
@@ -276,6 +255,5 @@ export {
   PUTTY_BASE64_LINE_RE,
   PUTTY_HEADER_RE,
   PUTTY_PREAMBLE_TO_PRIVATE_RE,
-  PUTTY_PRIVATE_MAC_RE,
-  TOKEN_PATTERNS
+  PUTTY_PRIVATE_MAC_RE
 }

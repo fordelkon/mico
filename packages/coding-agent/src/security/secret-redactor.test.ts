@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildDecodedSafetyView,
-  hasEncodedSecretMaterial,
   hasStructuredSecretMaterial,
   REDACTED_SECRET_PLACEHOLDER,
   redactSecrets
@@ -349,7 +348,7 @@ describe('secret redactor', () => {
 
     expect(result.redactedCount).toBe(0)
     expect(result.text).toBe(benign)
-    expect(hasEncodedSecretMaterial(benign)).toBe(false)
+    expect(hasStructuredSecretMaterial(benign)).toBe(false)
   })
 
   it('user scans CJK prose and ellipsis text when building decoded safety views, then fast path avoids transforms and false positives', () => {
@@ -376,7 +375,7 @@ describe('secret redactor', () => {
     const result = redactSecrets(benignProse)
     expect(result.redactedCount).toBe(0)
     expect(result.text).toBe(benignProse)
-    expect(hasEncodedSecretMaterial(benignProse)).toBe(false)
+    expect(hasStructuredSecretMaterial(benignProse)).toBe(false)
   })
 
   it('user encounters percent, unicode escape, zero-width, or fullwidth obfuscated secrets when redacting, then original spans are scrubbed', () => {
@@ -390,27 +389,27 @@ describe('secret redactor', () => {
     const urlResult = redactSecrets(urlEncoded)
     expect(urlResult.redactedCount).toBe(1)
     expect(urlResult.text).toBe(`url=${REDACTED_SECRET_PLACEHOLDER}`)
-    expect(hasEncodedSecretMaterial(urlEncoded)).toBe(true)
+    expect(hasStructuredSecretMaterial(urlEncoded)).toBe(true)
 
     const jsonResult = redactSecrets(jsonEscaped)
     expect(jsonResult.redactedCount).toBe(1)
     expect(JSON.parse(jsonResult.text)).toEqual({ token: REDACTED_SECRET_PLACEHOLDER })
-    expect(hasEncodedSecretMaterial(jsonEscaped)).toBe(true)
+    expect(hasStructuredSecretMaterial(jsonEscaped)).toBe(true)
 
     const zwResult = redactSecrets(zeroWidthSplit)
     expect(zwResult.redactedCount).toBe(1)
     expect(zwResult.text).toBe(`key=${REDACTED_SECRET_PLACEHOLDER}`)
-    expect(hasEncodedSecretMaterial(zeroWidthSplit)).toBe(true)
+    expect(hasStructuredSecretMaterial(zeroWidthSplit)).toBe(true)
 
     const fwResult = redactSecrets(fullwidth)
     expect(fwResult.redactedCount).toBe(1)
     expect(fwResult.text).toBe(`leak=${REDACTED_SECRET_PLACEHOLDER}`)
-    expect(hasEncodedSecretMaterial(fullwidth)).toBe(true)
+    expect(hasStructuredSecretMaterial(fullwidth)).toBe(true)
 
     const pemResult = redactSecrets(encodedPem)
     expect(pemResult.redactedCount).toBe(1)
     expect(pemResult.text).toBe(REDACTED_SECRET_PLACEHOLDER)
-    expect(hasEncodedSecretMaterial(encodedPem)).toBe(true)
+    expect(hasStructuredSecretMaterial(encodedPem)).toBe(true)
   })
 
   it('user scans encoded and unicode-obfuscated secrets when building safety views, then compact spans map exact original ranges', () => {
@@ -446,7 +445,7 @@ describe('secret redactor', () => {
 
     expect(result.redactedCount).toBe(0)
     expect(result.text).toBe(doubleEncoded)
-    expect(hasEncodedSecretMaterial(doubleEncoded)).toBe(false)
+    expect(hasStructuredSecretMaterial(doubleEncoded)).toBe(false)
   })
 
   it('user redacts adjacent tokens and CRLF secrets when prefiltering runs, then spans match', () => {
@@ -572,6 +571,8 @@ describe('secret redactor', () => {
     expect(hasStructuredSecretMaterial('sk_live_1234567890abcdef', 'sanitized-placeholder')).toBe(
       true
     )
+    expect(hasStructuredSecretMaterial('sk_live_1234567890abcdef', '')).toBe(true)
+    expect(hasStructuredSecretMaterial('', 'sk_live_1234567890abcdef')).toBe(true)
 
     // Realistic benign developer notes, heuristic assignments, and connection URIs do not trigger structured detection.
     const benignNotes = [
