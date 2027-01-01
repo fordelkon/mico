@@ -480,8 +480,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 542,
-          "end_line": 552
+          "line": 522,
+          "end_line": 531
         }
       ],
       "width": 144
@@ -908,8 +908,8 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/turn/executor.ts",
-          "line": 544,
-          "end_line": 552
+          "line": 522,
+          "end_line": 531
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/settlement.ts",

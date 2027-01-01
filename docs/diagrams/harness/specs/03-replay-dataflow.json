@@ -194,7 +194,7 @@
       "code": "buildReplayBindings / ReplayAnchors",
       "sources": [
         "packages/coding-agent/src/session/session-tree.ts",
-        "packages/coding-agent/src/context/replay-anchors.ts",
+        "packages/coding-agent/src/context/projection/replay-anchors.ts",
         "src/main/ai/session/journal/replay.ts",
         "src/main/ai/session/journal/checkpoints.ts",
         "packages/coding-agent/src/context/provider-messages.ts",
@@ -290,17 +290,20 @@
       },
       "code": "prepareTurnInput / updateTokenCalibration",
       "sources": [
-        "packages/coding-agent/src/context/provider-input.ts",
+        "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts",
         "packages/coding-agent/src/context/observations/observations.ts",
         "packages/coding-agent/src/context/context-estimator.ts",
         "packages/protocol/src/types/context-measurement.ts",
-        "packages/coding-agent/src/context/observations/smart-crusher.ts",
-        "packages/coding-agent/src/context/observations/log-crusher.ts",
+        "packages/coding-agent/src/context/pipeline/smart-crusher.ts",
+        "packages/coding-agent/src/context/pipeline/log-crusher.ts",
         "packages/coding-agent/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/runtime/turn/turn-capture.ts",
         "packages/coding-agent/src/memory/reference.ts",
-        "packages/coding-agent/src/context/optional-input.ts",
-        "packages/coding-agent/src/context/compression/snip-and-archive.ts",
+        "packages/coding-agent/src/context/projection/optional-input.ts",
+        "packages/coding-agent/src/context/pipeline/snip.ts",
+        "packages/coding-agent/src/context/pipeline/folding.ts",
+        "packages/coding-agent/src/context/pipeline/write-archival.ts",
+        "packages/coding-agent/src/context/pipeline/budget-enforcer.ts",
         "packages/coding-agent/src/runtime/turn/step-preparer.ts"
       ],
       "symbols": [
@@ -318,12 +321,12 @@
       "invariants": {
         "en": [
           "Provider-calibrated EMA multiplier (clamped [0.6, 1.8], alpha 0.3) scales estimates alongside an exact 8-bucket breakdown summing to estimatedInputTokens.",
-          "4-stage pressure pipeline: Stage 1–2 ingest cap + smart-crusher (JSON) & log-crusher (diffs/grep/logs) + 2-turn hot window, Stage 3 snipSupersededExplorations, Stage 4 model-initiated FoldContext overlays.",
+          "5-pass zero-LLM pressure pipeline: Pass 1 FoldContext overlays, Pass 2 ingest cap + smart-crusher (JSON) & log-crusher (diffs/grep/logs) + 2-turn hot window & idle-TTL, Pass 3 snipSupersededExplorations, Pass 4 sawtooth eviction & write archival, Pass 5 Responses anchor hygiene.",
           "Monotonic TurnObservations.latchBudget prevents idleTtlExpired or snipped/folded handles from re-expanding and busting KV prompt cache prefixes."
         ],
         "zh": [
           "基于厂商上报用量的 EMA 校准系数（限定 [0.6, 1.8]，alpha 0.3）与精确 8 桶归因（严格累加等于 estimatedInputTokens）共同驱动预算。",
-          "四阶段零 LLM 压力流水线：阶段 1–2 摄取上限、smart-crusher（JSON）/log-crusher（日志/diff）与 2 轮热窗，阶段 3 snipSupersededExplorations，阶段 4 模型主动 FoldContext 覆盖。",
+          "五阶段零 LLM 压力流水线：阶段 1 FoldContext 折叠覆盖，阶段 2 摄取上限、smart-crusher（JSON）/log-crusher（日志/diff）、2 轮热窗与空闲 TTL，阶段 3 snipSupersededExplorations，阶段 4 锯齿回收与写入归档，阶段 5 Responses 锚点清洗。",
           "TurnObservations.latchBudget 单调锁存收缩预算，防止过期回收或折叠句柄反向膨胀击穿前缀缓存。"
         ]
       },
@@ -478,7 +481,7 @@
       "code": "openai-responses.ts",
       "sources": [
         "packages/ai-providers/src/adapters/openai-responses.ts",
-        "packages/coding-agent/src/context/replay-anchors.ts"
+        "packages/coding-agent/src/context/projection/replay-anchors.ts"
       ],
       "symbols": [
         "createOpenAIResponsesProvider",

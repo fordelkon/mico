@@ -510,8 +510,8 @@
         "packages/agent-core/src/loop/tool-batch.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/extensions/runner.ts",
-        "packages/coding-agent/src/context/observations/log-crusher.ts",
-        "packages/coding-agent/src/context/observations/smart-crusher.ts",
+        "packages/coding-agent/src/context/pipeline/log-crusher.ts",
+        "packages/coding-agent/src/context/pipeline/smart-crusher.ts",
         "packages/coding-agent/src/tools/read-tool-result.ts",
         "src/main/data/cas-blob-store.ts",
         "packages/coding-agent/src/workspace/file-activity.ts",
@@ -661,11 +661,13 @@
         "packages/coding-agent/src/runtime/turn/response-validation.ts",
         "packages/coding-agent/src/runtime/turn/step-preparer.ts",
         "packages/coding-agent/src/runtime/compaction/automatic.ts",
-        "packages/coding-agent/src/context/compression/snip-and-archive.ts",
+        "packages/coding-agent/src/context/pipeline/snip.ts",
+        "packages/coding-agent/src/context/pipeline/folding.ts",
+        "packages/coding-agent/src/context/pipeline/write-archival.ts",
         "packages/coding-agent/src/tools/fold-context-tool.ts",
         "packages/coding-agent/src/extensions/runner.ts",
         "packages/coding-agent/src/extensions/builtin/reasoning-sandwich.ts",
-        "packages/coding-agent/src/context/provider-input.ts"
+        "packages/coding-agent/src/context/pipeline/prepare-turn-input.ts"
       ],
       "symbols": [
         "prepareStep",

@@ -286,8 +286,8 @@
         },
         {
           "path": "packages/coding-agent/src/tools/mcp/mcp-tools.ts",
-          "line": 1345,
-          "end_line": 1369
+          "line": 1290,
+          "end_line": 1324
         }
       ],
       "icon": "tool"

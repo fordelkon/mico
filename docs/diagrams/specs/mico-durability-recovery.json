@@ -591,8 +591,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-          "line": 401,
-          "end_line": 418
+          "line": 315,
+          "end_line": 331
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/automatic.ts",

@@ -159,7 +159,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 **回合开始前**，Mico 在[模型窗口](../../packages/protocol/src/context-budget.ts)中预留输出空间。未知窗口时桌面默认输入额度为 48,000 个估算 token。[准入阶段](../../packages/coding-agent/src/runtime/compaction/automatic.ts)可在记录新用户回合前对已完成前缀生成摘要并重新估算。
 
-**回合执行期间**，[请求投影](../../packages/coding-agent/src/context/provider-input.ts)缩短历史副本。[压缩逻辑](../../packages/coding-agent/src/context/compression/)限制单条观察结果的大小，精简重复或过时的读取，并可将已结算的写入参数替换为引用。[`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 可摘要一段已完成的调查。日志保留原始执行事实。
+**回合执行期间**，[请求投影](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts)缩短历史副本。[上下文管线](../../packages/coding-agent/src/context/pipeline/)限制单条观察结果的大小，精简重复或过时的读取，并可将已结算的写入参数替换为引用。[`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 可摘要一段已完成的调查。日志保留原始执行事实。
 
 **步骤之间**，若已启用回合内压缩，历史含工具结果、没有未决结果且请求估算超出预算，[回合内压缩控制器](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts)最多尝试一次回合内压缩，保留尾部纠正。必要输入仍无法放入预算时停止派发。先检查已完成操作，再压缩或缩小下一次请求范围。详见[上下文与记忆](context-and-memory.zh-CN.md#观察生命周期确定性压缩与上下文折叠)。
 
@@ -191,7 +191,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 *无头会话使用会话树。桌面端根据 SQLite 历史记录检查点。两者均确保切点两侧的工具调用和结果成对。*
 
 1. [切点逻辑](../../packages/coding-agent/src/context/compaction/cut-point.ts)选择安全前缀。自动压缩达到软阈值后，如果后续步骤节省的用量不足以抵消重建缓存的成本，[成本检查](../../packages/coding-agent/src/context/compaction/economics.ts)可以推迟摘要。模型窗口硬上限优先。
-2. 摘要生成器为约束、文件活动与重要观察结果的句柄保留空间。它可复用兼容的热缓存提示词，或发送去除推理的[有序批次](../../packages/coding-agent/src/context/compaction/summary-input.ts)。
+2. 摘要生成器为约束、文件活动与重要观察结果的句柄保留空间。它可复用兼容的热缓存提示词，或发送去除推理的[有序批次](../../packages/coding-agent/src/context/compaction/summary-input-plan.ts)。
 3. 校验阶段检查遗漏的约束与误报成功的陈述。Windows 测试失败的信息在摘要后仍需可见。接受和失败规则详见[压缩与知识分级](context-and-memory.zh-CN.md#压缩与知识分级治理)。
 4. **原子提交。** 桌面端复核覆盖范围、源摘要值与执行配置后，经[检查点日志](../../src/main/ai/session/journal/checkpoints.ts)写入检查点。失败或取消保持原检查点不变；重放清除可能拉回已覆盖历史的续接 ID，同时保留合法签名推理。
 
