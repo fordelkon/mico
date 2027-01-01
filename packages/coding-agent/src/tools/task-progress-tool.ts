@@ -13,7 +13,7 @@ import {
   type TaskProgress,
   TaskProgressSchema
 } from '@mico/protocol/schemas'
-import type { MemoryContext } from '../memory/schema'
+import type { MemoryContext } from '@mico/protocol'
 import { extractSymbolSourceBlock } from '../workspace/outline'
 import { type AgentTool, defineAgentTool } from './contract'
 

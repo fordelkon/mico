@@ -64,7 +64,7 @@ interface KnowledgeDefaults {
   enforcement: MemoryEnforcement
 }
 
-/** Resolves default `knowledgeClass` and `enforcement` from legacy `category` when omitted. */
+/** Resolves default `knowledgeClass` and `enforcement` from `category` when omitted. */
 function resolveKnowledgeDefaults(
   category: MemoryCategory,
   knowledgeClass?: MemoryKnowledgeClass,
@@ -74,6 +74,33 @@ function resolveKnowledgeDefaults(
     knowledgeClass: knowledgeClass ?? CATEGORY_DEFAULT_CLASS[category],
     enforcement: enforcement ?? CATEGORY_DEFAULT_ENFORCEMENT[category]
   }
+}
+
+type PolicyInput = Pick<
+  MemoryRecord,
+  'category' | 'knowledgeClass' | 'enforcement' | 'pinned' | 'verificationState'
+>
+
+interface MemoryPolicy extends KnowledgeDefaults {
+  priority: 'guardrail' | 'pinned' | 'normal'
+  group: 'pinned_guardrails' | 'preferences' | 'topics'
+}
+
+/** Apply category defaults before routing or ranking a record. */
+function resolveMemoryPolicy(record: PolicyInput): MemoryPolicy {
+  const defaults = resolveKnowledgeDefaults(
+    record.category,
+    record.knowledgeClass,
+    record.enforcement
+  )
+  if (record.verificationState === 'rejected')
+    return { ...defaults, priority: 'normal', group: 'topics' }
+  if (defaults.enforcement === 'hard_guardrail')
+    return { ...defaults, priority: 'guardrail', group: 'pinned_guardrails' }
+  if (record.pinned) return { ...defaults, priority: 'pinned', group: 'pinned_guardrails' }
+  const background =
+    defaults.knowledgeClass === 'preference' || defaults.knowledgeClass === 'constraint'
+  return { ...defaults, priority: 'normal', group: background ? 'preferences' : 'topics' }
 }
 
 type MemoryEvidence = {
@@ -116,7 +143,10 @@ type MemoryRememberInput = {
   taintLevel?: MemoryTaintLevel
 }
 
-type MemoryToolRememberInput = Omit<MemoryRememberInput, 'provenance' | 'taintLevel'>
+interface MemoryToolRememberInput
+  extends Omit<MemoryRememberInput, 'provenance' | 'taintLevel' | 'evidence'> {
+  evidencePaths?: string[]
+}
 
 type MemoryForgetInput = {
   scope: MemoryScope
@@ -155,7 +185,6 @@ interface MemorySearchResult {
   records: MemoryRecord[]
   truncated: boolean
   abstained?: boolean
-  unmatchedTerms?: string[]
   corpusMissing?: string[]
   termFrequencies?: Record<string, number>
   perRecordMissingTerms?: Record<string, string[]>
@@ -215,6 +244,7 @@ export type {
   MemoryEvidence,
   MemoryForgetInput,
   MemoryKnowledgeClass,
+  MemoryPolicy,
   MemoryProvenance,
   MemoryQueryOptions,
   MemoryReceipt,
@@ -256,5 +286,6 @@ export {
   MEMORY_TAINT_LEVELS,
   MEMORY_TASK_PHASES,
   MEMORY_VERIFICATION_STATES,
-  resolveKnowledgeDefaults
+  resolveKnowledgeDefaults,
+  resolveMemoryPolicy
 }

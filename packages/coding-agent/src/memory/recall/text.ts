@@ -1,28 +1,17 @@
-import type { MemoryDriftState } from '@mico/protocol'
 import {
   ASCII_ALNUM_PATTERN,
   ASCII_ALPHA_PATTERN,
-  damerauLevenshteinAtMostOne,
   extractHanRuns,
   FUZZY_MIN_TOKEN_LENGTH,
-  HAN_BIGRAM_PATTERN,
   splitCamelAndCaseText
 } from '../../search/text-primitives'
 
-export {
-  ASCII_ALNUM_PATTERN,
-  ASCII_ALPHA_PATTERN,
-  damerauLevenshteinAtMostOne as isWithinEditDistanceOne,
-  extractHanRuns,
-  HAN_BIGRAM_PATTERN,
-  splitCamelAndCaseText as normalizeMemoryText
-}
+export { ASCII_ALNUM_PATTERN, extractHanRuns, splitCamelAndCaseText as normalizeMemoryText }
 
 export const MIN_FUZZY_TERM_LENGTH = FUZZY_MIN_TOKEN_LENGTH
-export const MIN_FUZZY_CANDIDATE_LENGTH = 4
 const HAS_VOWEL = /[aeiouy]/
 
-export const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
+const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 
 export const commonWords = new Set([
   'the',
@@ -97,20 +86,10 @@ export const commonWords = new Set([
   '那里'
 ])
 
-export interface QueryWordSpec {
+interface QueryWordSpec {
   word: string
   stem: string
   altStem?: string
-}
-
-/**
- * Returns the ranking score multiplier for a record's evidence drift state.
- * `changed`/`unresolved` receive 0.5x; `missing` receives 0.2x.
- */
-export function driftRankingMultiplier(driftState?: MemoryDriftState): number {
-  if (driftState === 'changed' || driftState === 'unresolved') return 0.5
-  if (driftState === 'missing') return 0.2
-  return 1
 }
 
 function normalizeVerbStem(stem: string): string {
@@ -191,20 +170,26 @@ export function queryWordSpec(word: string): QueryWordSpec {
   return altStem ? { word, stem, altStem } : { word, stem }
 }
 
-export function extractWordFrequencies(
+export function* segmentWords(normalized: string, minLength: number, filterCommon: boolean) {
+  // Keep offsets aligned with normalized identifiers for proximity scoring.
+  const prose = normalized.replace(/[._\-\p{Script=Han}]/gu, ' ')
+  for (const token of wordSegmenter.segment(prose)) {
+    if (!token.isWordLike || token.segment.length < minLength) continue
+    if (filterCommon && commonWords.has(token.segment)) continue
+    yield token
+  }
+}
+
+export function distinctWords(
   normalized: string,
   minLength: number,
   filterCommon: boolean
-): Map<string, number> {
-  const freqs = new Map<string, number>()
-  // Match ordinary language to technical identifiers such as cache_policy, cache-policy or cachePolicy.
-  const prose = normalized.replace(/[._\-\p{Script=Han}]/gu, ' ')
-  for (const { segment, isWordLike } of wordSegmenter.segment(prose)) {
-    if (!isWordLike || segment.length < minLength) continue
-    if (filterCommon && commonWords.has(segment)) continue
-    freqs.set(segment, (freqs.get(segment) ?? 0) + 1)
+): Set<string> {
+  const words = new Set<string>()
+  for (const { segment } of segmentWords(normalized, minLength, filterCommon)) {
+    words.add(segment)
   }
-  return freqs
+  return words
 }
 
 /**
@@ -213,7 +198,7 @@ export function extractWordFrequencies(
 export function extractDistinctiveTerms(text: string): string[] {
   const normalized = splitCamelAndCaseText(text)
   const terms = new Set<string>()
-  for (const word of extractWordFrequencies(normalized, 3, true).keys()) {
+  for (const word of distinctWords(normalized, 3, true)) {
     const stem = stemEnglishWord(word)
     if (stem.length >= 3 && !commonWords.has(stem)) {
       terms.add(stem)

@@ -2,22 +2,21 @@ import { createHash } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { MemoryRecord } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
-import { extractSymbolSourceBlock } from '../workspace/outline'
+import { extractSymbolSourceBlock } from '../../workspace/outline'
 import {
   applyDriftMetadataOnly,
   applyEvidenceVerification,
   applyStaleAnnotation,
   buildBannerMap,
-  computeNormalizedTokenSha,
-  computeTokenJaccard,
   enrichEvidenceMetadata,
   normalizeLookupFilePath,
   normalizePosixEvidencePath,
   resolveEvidenceFiles,
   verifyMemoryEvidence
-} from './evidence'
-import type { MemoryRecord } from './schema'
+} from './index'
+import { computeNormalizedTokenSha } from './tokens'
 
 function sha256(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
@@ -82,21 +81,6 @@ describe('Evidence 6-state verification and resolution', () => {
       }
     ])
 
-    // Add comments and reformat across multiple lines: raw SHA changes, normalized token SHA matches!
-    const reformatted = [
-      '/* Added block documentation */',
-      'export function validateToken(',
-      '  token: string',
-      '): boolean {',
-      '  // Inline explanation comment',
-      '  return (',
-      '    token.startsWith("tok_") &&',
-      '    token.length > 8',
-      '  )',
-      '}',
-      ''
-    ].join('\n')
-    // Without parens around return expression, exact tokens match:
     const reformattedSameTokens = [
       '/* Added block documentation */',
       'export function validateToken(',
@@ -113,14 +97,6 @@ describe('Evidence 6-state verification and resolution', () => {
     const freshMap = await verifyMemoryEvidence([record], workspace)
     expect(freshMap.get('project/token-check')).toEqual({ driftState: 'fresh' })
     expect(applyEvidenceVerification(record, freshMap).summary).toBe('Summary for token-check.')
-
-    // Verify Jaccard detects high similarity even with minor syntax wrapper change.
-    const movedJaccard = computeTokenJaccard(original, reformatted, {
-      ext: '.ts',
-      leftSymbol: 'validateToken',
-      rightSymbol: 'validateToken'
-    })
-    expect(movedJaccard).toBeGreaterThan(0.85)
   })
 
   it('user renames a bound symbol in the same file when body is preserved, then driftState is moved with resolvedSymbol', async () => {
@@ -180,6 +156,28 @@ describe('Evidence 6-state verification and resolution', () => {
     expect(metadataOnly.resolvedSymbol).toBe('verifyBearerToken')
     const banners = buildBannerMap(map)
     expect(applyStaleAnnotation(record, banners).summary).toBe(applied.summary)
+  })
+
+  it('user quotes different code when a symbol disappears, then it stays missing', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-evidence-quote-'))
+    directories.push(workspace)
+    const file = join(workspace, 'auth.ts')
+    await writeFile(file, 'export function checkToken() { return true }\n')
+    const evidence = await resolveEvidenceFiles(
+      workspace,
+      ['auth.ts#checkToken'],
+      new AbortController().signal,
+      true
+    )
+    const record = makeProjectRecord(
+      'auth-check',
+      evidence,
+      'export function checkToken() { return false }'
+    )
+    await writeFile(file, 'export function unrelatedCheck() { return false }\n')
+
+    const results = await verifyMemoryEvidence([record], workspace)
+    expect(results.get('project/auth-check')?.driftState).toBe('missing')
   })
 
   it('user duplicates a renamed symbol when original name disappears, then driftState is unresolved', async () => {
@@ -292,6 +290,30 @@ describe('Evidence 6-state verification and resolution', () => {
     expect(missingFileMap.get('project/sym-edit')?.driftState).toBe('missing')
   })
 
+  it('user saves a snippet hash when the file changes, then new code cannot validate old evidence', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'mico-evidence-snippet-'))
+    directories.push(workspace)
+    const original = 'export function ttl() { return 30 }'
+    await writeFile(join(workspace, 'cache.ts'), 'export function ttl() { return 120 }')
+    const enriched = await enrichEvidenceMetadata(
+      [
+        {
+          filePath: 'cache.ts',
+          symbol: 'ttl',
+          sha256: sha256(original),
+          snippetSha256: sha256(original)
+        }
+      ],
+      workspace
+    )
+    const record = makeProjectRecord(
+      'ttl',
+      enriched.map(({ evidence }) => evidence)
+    )
+    const results = await verifyMemoryEvidence([record], workspace)
+    expect(results.get('project/ttl')?.driftState).toBe('changed')
+  })
+
   it('user resolves and enriches symbol evidence when LRU is warm, then enrichment avoids re-reading', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'mico-evidence-lru-'))
     directories.push(workspace)
@@ -400,20 +422,11 @@ describe('Evidence 6-state verification and resolution', () => {
       await chmod(largeFile, 0o644)
     }
 
-    // Raw caller omitting normalizedTokenSha still reads and computes normalizedTokenSha + line bounds.
-    const rawEnriched = await enrichEvidenceMetadata(
-      [{ filePath: 'src/cache.ts', sha256: sha256(smallSource), symbol: 'computeTtl' }],
-      workspace
-    )
-    expect(rawEnriched[0]).toMatchObject({
-      evidence: {
-        filePath: 'src/cache.ts',
-        symbol: 'computeTtl',
-        normalizedTokenSha: expectedSmallNormSha
-      },
-      startLine: expectedSmallBlock?.startLine,
-      endLine: expectedSmallBlock?.endLine
-    })
+    // Cached locations must never add a missing code fingerprint to a saved record.
+    const fileOnly = { filePath: 'src/cache.ts', sha256: sha256(smallSource), symbol: 'computeTtl' }
+    const [located] = await enrichEvidenceMetadata([fileOnly], workspace)
+    expect(located.evidence).toEqual(fileOnly)
+    expect(located.evidence.normalizedTokenSha).toBeUndefined()
   })
 
   it('user normalizes lookup paths when workspace paths vary, then POSIX paths return or outside paths reject', async () => {

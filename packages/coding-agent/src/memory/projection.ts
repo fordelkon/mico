@@ -1,43 +1,13 @@
-/**
- * Unified prompt-safe memory projection helpers for recall JSONL summaries and
- * per-file edit/read hints.
- *
- * Architectural rationale:
- * - Centralizes trust-signal projection (`hasMemorySource`, `hasMemoryEvidence`,
- *   `isStaleMemoryDrift`), `<` escaping for prompt-injected JSON, compact recall
- *   JSONL projection (`projectRecallSummary`), and bounded file-hint formatting
- *   (`formatFileMemoryHint`) so recall, tools, and runtime stay consistent.
- */
 import {
   CATEGORY_DEFAULT_CLASS,
   CATEGORY_DEFAULT_ENFORCEMENT,
-  type MemoryDriftState,
-  type MemoryRecord,
-  type MemorySourceKind
+  type MemoryRecord
 } from '@mico/protocol'
+import type { MemoryRecallSummary } from '@mico/protocol/schemas'
 import { applyStaleAnnotation } from './evidence'
+import { isStaleMemoryDrift } from './policy'
 
 const MAX_FILE_MEMORY_HINT_BYTES = 1024
-
-interface SerializedRecallSummary {
-  scope: MemoryRecord['scope']
-  projectId?: string
-  key: string
-  revision: number
-  category: MemoryRecord['category']
-  summary: string
-  verificationState?: MemoryRecord['verificationState']
-  sourceKind?: MemorySourceKind
-  hasSource?: true
-  hasEvidence?: true
-  taintLevel?: MemoryRecord['taintLevel']
-  conditions?: MemoryRecord['conditions']
-  exceptions?: MemoryRecord['exceptions']
-  knowledgeClass?: MemoryRecord['knowledgeClass']
-  enforcement?: MemoryRecord['enforcement']
-  pinned?: boolean
-  driftState?: MemoryRecord['driftState']
-}
 
 function hasMemorySource(record: Pick<MemoryRecord, 'sourceQuote' | 'provenance'>): boolean {
   return Boolean(record.sourceQuote || record.provenance?.sourceSessionId)
@@ -45,10 +15,6 @@ function hasMemorySource(record: Pick<MemoryRecord, 'sourceQuote' | 'provenance'
 
 function hasMemoryEvidence(record: Pick<MemoryRecord, 'evidence'>): boolean {
   return Boolean(record.evidence?.length)
-}
-
-function isStaleMemoryDrift(driftState: MemoryDriftState | undefined): boolean {
-  return driftState === 'changed' || driftState === 'missing' || driftState === 'unresolved'
 }
 
 function escapeMemoryPromptJson(json: string): string {
@@ -68,10 +34,10 @@ function projectRecallSummary(
   record: MemoryRecord,
   staleAnnotations?: ReadonlyMap<string, string>,
   lookupOnly = false
-): SerializedRecallSummary {
+): MemoryRecallSummary {
   const annotated = staleAnnotations ? applyStaleAnnotation(record, staleAnnotations) : record
   // Keep receipt identity and trust signals compact; omit redundant defaults to stay within tight budgets.
-  const payload: SerializedRecallSummary = {
+  const payload: MemoryRecallSummary = {
     scope: annotated.scope,
     key: annotated.key,
     revision: annotated.revision,
@@ -103,17 +69,12 @@ function projectRecallSummary(
     payload.enforcement = annotated.enforcement
   }
   if (annotated.pinned) payload.pinned = true
-  if (
-    annotated.driftState &&
-    annotated.driftState !== 'fresh' &&
-    annotated.driftState !== 'unverified'
-  ) {
-    payload.driftState = annotated.driftState
-  }
+  // A claim's verification state cannot reconstruct whether its evidence was checked.
+  if (annotated.driftState) payload.driftState = annotated.driftState
   return payload
 }
 
-function serializeRecallSummaryLine(payload: SerializedRecallSummary): string {
+function serializeRecallSummaryLine(payload: MemoryRecallSummary): string {
   return escapeMemoryPromptJson(JSON.stringify(payload))
 }
 
@@ -162,14 +123,12 @@ function formatFileMemoryHint(relativePath: string, record: MemoryRecord): strin
   return Buffer.byteLength(lookup) + 1 <= MAX_FILE_MEMORY_HINT_BYTES ? lookup : undefined
 }
 
-export type { SerializedRecallSummary }
 export {
   escapeMemoryPromptJson,
   escapeMemoryPromptLabel,
   formatFileMemoryHint,
   hasMemoryEvidence,
   hasMemorySource,
-  isStaleMemoryDrift,
   MAX_FILE_MEMORY_HINT_BYTES,
   projectRecallSummary,
   serializeRecallSummaryLine

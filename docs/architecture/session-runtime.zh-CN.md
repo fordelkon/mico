@@ -211,7 +211,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 ### 保存的知识如何进入请求
 
 * **预览与快照隔离。** **Settings → Memory** 支持预览召回并配置自动召回、项目纳入与主题上限（0–3）。`openContext()` 固定 `snapshotCommitSeq` 提供回合快照隔离与读己之写，`checkRevisions()` 则查询实时头版本支撑 PlanFence v3。
-* [检索](../../packages/coding-agent/src/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../packages/coding-agent/src/memory/evidence.ts)可以标记移动、变更或丢失的源文件。执行前应对照工作区核实过期指导。
+* [检索](../../packages/coding-agent/src/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../packages/coding-agent/src/memory/evidence/verify.ts)可以标记符号重命名及证据变更或缺失。执行前应对照工作区核实过期指导。
 * 记忆写入需要授权与[治理与安全检查](../../packages/coding-agent/src/memory/governance.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
 
 [记忆契约](../../packages/protocol/src/types/memory.ts) · [校验规则](../../packages/protocol/src/schemas/memory.ts) · [版本过滤](../../packages/coding-agent/src/memory/reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)

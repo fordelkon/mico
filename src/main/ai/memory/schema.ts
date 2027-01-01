@@ -13,8 +13,6 @@ import type {
   MemoryVerificationState
 } from '@mico/protocol'
 
-const MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE = 10_000
-
 interface SnapshotVisibility {
   pinnedCommitSeq: number
   latestOwnCommit?: ReadonlyMap<string, number>
@@ -51,4 +49,3 @@ interface MemoryVersionRecord {
 }
 
 export type { MemoryVersionRecord, SnapshotVisibility }
-export { MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE }

@@ -48,11 +48,14 @@ const MemoryKeySchema = z
 
 const MemoryRevisionSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 
-const MemoryVersionSchema = z.object({
+const memoryVersionFields = {
   scope: MemoryScopeSchema,
   key: MemoryKeySchema,
   revision: MemoryRevisionSchema
-}) satisfies z.ZodType<MemoryRevisionDependency>
+}
+const MemoryVersionSchema = z.object(
+  memoryVersionFields
+) satisfies z.ZodType<MemoryRevisionDependency>
 
 const Sha256HexSchema = z.string().regex(/^[a-f0-9]{64}$/)
 
@@ -84,6 +87,26 @@ const MemoryProvenanceSchema = z.strictObject({
 const MemoryClauseListSchema = z
   .array(z.string().trim().min(1).max(200))
   .max(MAX_MEMORY_CLAUSE_ITEMS)
+
+/** A projected summary can include an evidence notice beyond the stored summary limit. */
+const MemoryRecallSummarySchema = z.strictObject({
+  ...memoryVersionFields,
+  projectId: z.string().optional(),
+  category: MemoryCategorySchema,
+  summary: z.string(),
+  verificationState: MemoryVerificationStateSchema.optional(),
+  sourceKind: MemorySourceKindSchema.optional(),
+  hasSource: z.boolean().optional(),
+  hasEvidence: z.boolean().optional(),
+  taintLevel: MemoryTaintLevelSchema.optional(),
+  conditions: MemoryClauseListSchema.optional(),
+  exceptions: MemoryClauseListSchema.optional(),
+  knowledgeClass: MemoryKnowledgeClassSchema.optional(),
+  enforcement: MemoryEnforcementSchema.optional(),
+  pinned: z.boolean().optional(),
+  driftState: MemoryDriftStateSchema.optional()
+})
+type MemoryRecallSummary = z.infer<typeof MemoryRecallSummarySchema>
 
 const MemorySearchInputSchema = z.strictObject({
   query: z.string().trim().min(1).max(256),
@@ -124,14 +147,15 @@ const MemoryRememberInputSchema = z.strictObject({
   taintLevel: MemoryTaintLevelSchema.optional()
 }) satisfies z.ZodType<MemoryRememberInput>
 
-/**
- * Model-facing tool schema for `RememberMemory`. Strictly omits `provenance`
- * and `taintLevel` so model tool calls cannot spoof `sourceKind: 'user'` or
- * clear untrusted taint; the host stamps provenance and taint authoritatively.
- */
+/** The model supplies paths. The host computes evidence and stamps provenance and taint. */
 const MemoryToolRememberInputSchema = MemoryRememberInputSchema.omit({
+  evidence: true,
   provenance: true,
   taintLevel: true
+}).extend({
+  evidencePaths: MemoryEvidencePathsSchema.optional().describe(
+    'Project scope only. Optional workspace-relative files ("path/to/file.ts") or symbols ("path/to/file.ts#symbolName") bound as drift-checked evidence.'
+  )
 }) satisfies z.ZodType<MemoryToolRememberInput>
 
 const MemoryForgetInputSchema = z.strictObject({
@@ -146,12 +170,13 @@ export {
   MemoryContentSchema,
   MemoryDriftStateSchema,
   MemoryEnforcementSchema,
-  MemoryEvidencePathsSchema,
   MemoryEvidenceSchema,
   MemoryForgetInputSchema,
   MemoryKeySchema,
   MemoryKnowledgeClassSchema,
   MemoryProvenanceSchema,
+  type MemoryRecallSummary,
+  MemoryRecallSummarySchema,
   MemoryRememberInputSchema,
   MemoryRevisionSchema,
   MemoryScopeSchema,

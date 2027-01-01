@@ -2,14 +2,11 @@ import {
   applyEvidenceVerification,
   type BoundScope,
   bindMemoryScopes,
-  MemoryForgetInputSchema,
-  type MemoryReceipt,
-  type MemoryRememberInput,
-  MemoryRememberInputSchema,
   verifyMemoryEvidence,
   type WriteAuthority
 } from '@mico/coding-agent/knowledge'
-import type { MemoryScope } from '@mico/protocol'
+import type { MemoryReceipt, MemoryRememberInput, MemoryScope } from '@mico/protocol'
+import { MemoryForgetInputSchema, MemoryRememberInputSchema } from '@mico/protocol/schemas'
 import {
   type MemoryDriftResult,
   MemoryPreviewSchema,

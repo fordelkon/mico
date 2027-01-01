@@ -16,13 +16,14 @@ import {
   type MemoryRememberInput,
   type MemoryScope,
   type MemorySourceKind,
-  type MemoryTaintLevel
+  type MemoryTaintLevel,
+  resolveKnowledgeDefaults
 } from '@mico/protocol'
 import { hasStructuredSecretMaterial } from '../security/secret-redactor'
 import { buildDecodedSafetyView } from '../security/secret-safety-view'
 
 const NO_PROJECT_WORKSPACE = '(no project workspace)'
-const DEFAULT_MAX_ACTIVE_RECORDS_PER_SCOPE = 10_000
+const MAX_ACTIVE_RECORDS_PER_SCOPE = 10_000
 
 interface BoundScope {
   scope: MemoryScope
@@ -140,16 +141,32 @@ function assertWriteAuthorityAllowed(
   taintLevel: MemoryTaintLevel
 ): void {
   assertSafeMemoryWrite(remembered)
+  resolveMemoryWritePolicy(remembered, taintLevel)
+}
+
+/** Check requested and inherited pins even if the current verification state suppresses recall. */
+function resolveMemoryWritePolicy(
+  remembered: Pick<MemoryRememberInput, 'category' | 'knowledgeClass' | 'enforcement' | 'pinned'>,
+  taintLevel: MemoryTaintLevel,
+  previousPinned = false
+) {
+  const { knowledgeClass, enforcement } = resolveKnowledgeDefaults(
+    remembered.category,
+    remembered.knowledgeClass,
+    remembered.enforcement
+  )
+  const pinned = remembered.pinned ?? previousPinned
   if (taintLevel === 'untrusted_context') {
-    if (remembered.enforcement === 'hard_guardrail') {
+    if (enforcement === 'hard_guardrail') {
       throw new Error(
         'Memory write blocked: untrusted context cannot save hard_guardrail enforcement memories.'
       )
     }
-    if (remembered.pinned === true) {
+    if (pinned) {
       throw new Error('Memory write blocked: untrusted context cannot save pinned memories.')
     }
   }
+  return { knowledgeClass, enforcement, pinned }
 }
 
 function assertMutationPreconditions(params: {
@@ -158,19 +175,16 @@ function assertMutationPreconditions(params: {
   scope: BoundScope
   input: MemoryRememberInput | MemoryForgetInput
   activeCount?: number
-  maxActiveRecords?: number
 }): void {
-  const {
-    existing,
-    deleted,
-    scope,
-    input,
-    activeCount,
-    maxActiveRecords = DEFAULT_MAX_ACTIVE_RECORDS_PER_SCOPE
-  } = params
-  if (!existing && !deleted && activeCount !== undefined && activeCount >= maxActiveRecords) {
+  const { existing, deleted, scope, input, activeCount } = params
+  if (
+    !existing &&
+    !deleted &&
+    activeCount !== undefined &&
+    activeCount >= MAX_ACTIVE_RECORDS_PER_SCOPE
+  ) {
     throw new Error(
-      `This memory scope has reached its ${maxActiveRecords}-record active limit. Update or forget an existing key instead.`
+      `This memory scope has reached its ${MAX_ACTIVE_RECORDS_PER_SCOPE}-record active limit. Update or forget an existing key instead.`
     )
   }
 
@@ -229,13 +243,7 @@ function stampWriteProvenance(
   return { sourceKind, sessionId, eventSeq, taintLevel }
 }
 
-export type {
-  BoundScope,
-  BoundScopes,
-  ExistingEntryPrecondition,
-  StampedProvenance,
-  WriteAuthority
-}
+export type { BoundScope, WriteAuthority }
 export {
   assertMutationPreconditions,
   assertSafeMemoryWrite,
@@ -244,8 +252,8 @@ export {
   bindMemoryScopes,
   computeContentSha256,
   computeRejectedFingerprint,
-  DEFAULT_MAX_ACTIVE_RECORDS_PER_SCOPE,
   NO_PROJECT_WORKSPACE,
+  resolveMemoryWritePolicy,
   stampWriteProvenance,
   validateSourceQuoteMatch
 }

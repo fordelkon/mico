@@ -1,5 +1,5 @@
 import { formatFileMemoryHint } from '../../memory/projection'
-import type { MemoryContext } from '../../memory/schema'
+import type { MemoryContext } from '@mico/protocol'
 import type { AfterToolCallModification } from '../../ports/tool-contract'
 
 const MAX_MEMORY_HINT_LINES_PER_EDIT = 2

@@ -9,6 +9,7 @@ import {
   type CodeModeLoadout,
   canDelegateAtDepth,
   hasMutatingSubagentTool,
+  type MemoryContext,
   type SandboxMode,
   type SandboxNetworkPolicy
 } from '@mico/protocol'
@@ -17,7 +18,6 @@ import type { TurnObservations } from '../context/observations/projection-state'
 import { rememberDenials } from '../governance/policy'
 import type { SandboxPosture } from '../governance/sandbox/sandbox-posture'
 import { defaultShellAnalyzer } from '../governance/shell'
-import type { MemoryContext } from '../memory/schema'
 import type { ToolProfile } from '../ports/execution-policy'
 import type { McpTool } from '../ports/mcp'
 import type { AgentOrchestrationPort } from '../ports/subagent-orchestrator'

@@ -47,6 +47,14 @@ const ATTRIBUTED_PREFIXES = {
   compactionRequest: 'Compaction checkpoint request — respond with text ONLY.'
 } as const
 
+const MEMORY_UNAVAILABLE_NOTICE =
+  'Saved memory is unavailable. Use SearchMemory to inspect the error before relying on it.'
+
+/** Match the standalone notice without interpreting JSON summary text as a status signal. */
+function isMemoryUnavailableNotice(text: string): boolean {
+  return text.endsWith(`\n${MEMORY_UNAVAILABLE_NOTICE}`)
+}
+
 /** Matches both single-tool and multi-tool oscillation failure notices from `RepeatedToolFailures`. */
 const REPEATED_TOOL_OSCILLATION_PATTERN =
   /^The tools? "[^"]+"(?:, "[^"]+")* (?:has|have) failed with identical arguments \d+ times recently\./
@@ -479,10 +487,12 @@ function isAttributedOrSyntheticUserText(text: string): boolean {
 export {
   ATTRIBUTED_CONTEXT_REGISTRY,
   ATTRIBUTED_PREFIXES,
+  MEMORY_UNAVAILABLE_NOTICE,
   PROJECT_GUIDANCE_WRAPPER_PREFIX,
   REPEATED_TOOL_OSCILLATION_PATTERN,
   VERIFICATION_GATE_UNVERIFIED_PATTERN,
   isAttributedOrSyntheticUserText,
+  isMemoryUnavailableNotice,
   matchAttributedUserText,
   stripGuidanceWrapper
 }

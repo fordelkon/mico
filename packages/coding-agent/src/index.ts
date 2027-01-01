@@ -92,20 +92,6 @@ export {
   type ToolPermissionOptions
 } from './governance/policy'
 export { analyzeGitCommandAccess, classifyBashCommandIntent } from './governance/shell'
-export {
-  MAX_MEMORY_SEARCH_BYTES,
-  type MemoryContext,
-  type MemoryForgetInput,
-  MemoryForgetInputSchema,
-  type MemoryReceipt,
-  type MemoryRecord,
-  type MemoryRememberInput,
-  MemoryRememberInputSchema,
-  type MemoryScope,
-  MemorySearchInputSchema,
-  type MemorySearchResult,
-  MemoryVerificationStateSchema
-} from './memory/schema'
 export { type ModelSelection, ModelSelectionError } from './models/model-selection'
 export type {
   ActiveBashSandbox,

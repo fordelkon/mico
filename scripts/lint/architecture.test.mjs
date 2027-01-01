@@ -340,11 +340,14 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/search/hybrid-bm25.ts', "import '../workspace/snapshot'"],
     ['packages/coding-agent/src/security/secret-redactor.ts', "import '../tools/contract'"],
     [
-      'packages/coding-agent/src/memory/schema.ts',
+      'packages/coding-agent/src/memory/policy.ts',
       "import '../tools/memory-tools'",
       ['packages/coding-agent/src/memory', 'low-level knowledge slice']
     ],
-    ['packages/coding-agent/src/memory/evidence.ts', "import '../workspace/fs/path-policy'"],
+    [
+      'packages/coding-agent/src/memory/evidence/filesystem.ts',
+      "import '../../workspace/fs/path-policy'"
+    ],
     ['packages/coding-agent/src/memory/governance.ts', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/workspace/outline/index.ts', "import '../snapshot'"],
     ['packages/coding-agent/src/skills/snapshot.ts', "import '../tools/skill-tools'"],
@@ -608,11 +611,14 @@ describe('Process imports', () => {
       'packages/coding-agent/src/presets/create-agent-session.ts',
       "import '../runtime/agent-session'"
     ],
-    ['packages/coding-agent/src/memory/evidence.ts', "import '../workspace/outline'"],
+    ['packages/coding-agent/src/memory/evidence/verify.ts', "import '../../workspace/outline'"],
     ['packages/coding-agent/src/memory/governance.ts', "import '../security/secret-redactor'"],
-    ['packages/coding-agent/src/memory/recall/scorer.ts', "import '../../search/text-primitives'"],
+    ['packages/coding-agent/src/memory/recall/ranking.ts', "import '../../search/text-primitives'"],
     ['packages/coding-agent/src/knowledge.ts', "import './skills/snapshot'"],
-    ['packages/coding-agent/src/knowledge.ts', "import './memory/schema'"],
+    [
+      'packages/coding-agent/src/knowledge.ts',
+      "export { MemoryVersionSchema } from '@mico/protocol/schemas'"
+    ],
     ['packages/coding-agent/src/knowledge.ts', "import './memory/evidence'"],
     ['packages/coding-agent/src/knowledge.ts', "import './memory/governance'"],
     ['packages/coding-agent/src/knowledge.ts', "import './memory/recall'"],

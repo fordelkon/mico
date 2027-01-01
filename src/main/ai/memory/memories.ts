@@ -11,13 +11,10 @@ import {
   type BoundScope,
   bindMemoryScopes,
   enrichEvidenceMetadata,
-  type MemoryContext,
-  type MemoryReceipt,
-  type MemoryRecord,
   type TurnMemoryBinding,
   type WriteAuthority
 } from '@mico/coding-agent/knowledge'
-import type { MemoryScope } from '@mico/protocol'
+import type { MemoryContext, MemoryReceipt, MemoryRecord, MemoryScope } from '@mico/protocol'
 import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
 import { createMemoryContextSnapshot } from './context-snapshot'
 import type { RecallSettings } from './ipc-mappers'
@@ -192,7 +189,7 @@ class Memories {
       await this.initialize()
       signal?.throwIfAborted()
 
-      // Best-effort workspace evidence enrichment (normalizedTokenSha + line bounds) outside SQLite tx.
+      // Attach file stats and cached symbol locations before the SQLite transaction.
       const enrichedEvidence = remembered?.evidence?.length
         ? await enrichEvidenceMetadata(remembered.evidence, authority.cwd)
         : []

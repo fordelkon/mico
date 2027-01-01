@@ -1,30 +1,33 @@
 import {
-  applyDriftMetadataOnly,
   applyEvidenceVerification,
   type BoundScope,
   bindMemoryScopes,
   compareFileLookupPriority,
-  MAX_MEMORY_SEARCH_BYTES,
-  type MemoryContext,
-  MemoryForgetInputSchema,
-  type MemoryQueryOptions,
-  type MemoryReceipt,
-  type MemoryRecord,
-  MemoryRememberInputSchema,
-  type MemoryRevisionCheckResult,
-  type MemoryRevisionDependency,
-  MemorySearchInputSchema,
-  type MemorySearchResult,
-  type MemoryTaintLevel,
-  type MemoryTaskPhase,
   normalizeLookupFilePath,
   normalizePosixEvidencePath,
-  rankSearchRecordsDetailed,
+  rankSearchRecords,
   type TurnMemoryBinding,
   validateSourceQuoteMatch,
   verifyMemoryEvidence,
   type WriteAuthority
 } from '@mico/coding-agent/knowledge'
+import {
+  MAX_MEMORY_SEARCH_BYTES,
+  type MemoryContext,
+  type MemoryQueryOptions,
+  type MemoryReceipt,
+  type MemoryRecord,
+  type MemoryRevisionCheckResult,
+  type MemoryRevisionDependency,
+  type MemorySearchResult,
+  type MemoryTaintLevel,
+  type MemoryTaskPhase
+} from '@mico/protocol'
+import {
+  MemoryForgetInputSchema,
+  MemoryRememberInputSchema,
+  MemorySearchInputSchema
+} from '@mico/protocol/schemas'
 import type { RecallSettings } from './ipc-mappers'
 import type { CommittedMutation, MemoryMutationCommand } from './mutations'
 import type { MemoryRepository } from './repository'
@@ -72,45 +75,32 @@ async function searchMemorySnapshot(
     candidates = repository.queryRecords(scopes, visibility)
   }
 
-  // Verify evidence on candidates so drift penalties apply cleanly without
-  // polluting BM25 text with synthetic `[Stale memory: ...]` banners.
-  const preRanked = rankSearchRecordsDetailed(candidates, query)
-  if (preRanked.abstained || preRanked.records.length === 0) {
+  const ranked = await rankSearchRecords(candidates, query, cwd)
+  if (ranked.abstained) {
     const abstainedResult: MemorySearchResult = {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: preRanked.unmatchedTerms,
-      corpusMissing: preRanked.corpusMissing,
-      termFrequencies: preRanked.termFrequencies
+      corpusMissing: ranked.corpusMissing,
+      termFrequencies: ranked.termFrequencies
     }
-    if (Object.keys(preRanked.perRecordMissingTerms).length > 0) {
-      abstainedResult.perRecordMissingTerms = preRanked.perRecordMissingTerms
+    if (Object.keys(ranked.perRecordMissingTerms).length > 0) {
+      abstainedResult.perRecordMissingTerms = ranked.perRecordMissingTerms
     }
     return abstainedResult
   }
 
-  const verifications = await verifyMemoryEvidence(preRanked.records, cwd)
-  const driftEnriched = preRanked.records.map((record) =>
-    applyDriftMetadataOnly(record, verifications)
-  )
-  // Re-rank with verified driftState so fresh/moved outrank changed/unresolved/missing.
-  const finalRanked = verifications.size
-    ? rankSearchRecordsDetailed(driftEnriched, query)
-    : preRanked
-
   const result: MemorySearchResult = { records: [], truncated: false }
-  if (Object.keys(finalRanked.termFrequencies).length > 0) {
-    result.termFrequencies = finalRanked.termFrequencies
+  if (Object.keys(ranked.termFrequencies).length > 0) {
+    result.termFrequencies = ranked.termFrequencies
   }
   // Reserve the longer 'false' flag. An untruncated response must fit too.
   let bytes = Buffer.byteLength(JSON.stringify(result))
-  for (const rawRecord of finalRanked.records) {
+  for (const record of ranked.records) {
     if (result.records.length >= limit) {
       result.truncated = true
       break
     }
-    const record = applyEvidenceVerification(rawRecord, verifications)
     const size = Buffer.byteLength(JSON.stringify(record)) + (result.records.length ? 1 : 0)
     if (bytes + size > MAX_MEMORY_SEARCH_BYTES) {
       result.truncated = true

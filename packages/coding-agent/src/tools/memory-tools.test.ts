@@ -3,13 +3,13 @@ import { mkdir, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { computeNormalizedTokenSha } from '../memory/evidence'
+import { computeNormalizedTokenSha } from '../memory/evidence/tokens'
 import type {
   MemoryContext,
   MemoryQueryOptions,
   MemoryRememberInput,
   MemorySearchInput
-} from '../memory/schema'
+} from '@mico/protocol'
 import { extractSymbolSourceBlock } from '../workspace/outline/block-extractor'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { createWorkspaceTools } from '../runtime/workspace-tools'

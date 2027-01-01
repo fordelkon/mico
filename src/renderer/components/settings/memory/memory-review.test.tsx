@@ -212,6 +212,7 @@ it('user tests recall when a memory has conditions and exceptions, then the prev
             {
               scope: 'project',
               key: 'build',
+              category: 'project',
               summary: 'Build command',
               revision: 3,
               sourceKind: 'assistant',

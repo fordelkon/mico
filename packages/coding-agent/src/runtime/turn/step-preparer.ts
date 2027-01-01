@@ -1,7 +1,11 @@
 import type { ExtensionRunner } from '../../extensions/runner'
 import type { FileActivity } from '../../workspace/file-activity'
 import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
-import type { ContextProjectionCompactionDecision } from '@mico/protocol'
+import type {
+  ContextProjectionCompactionDecision,
+  MemoryContext,
+  MemoryTaskPhase
+} from '@mico/protocol'
 import * as z from 'zod'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
@@ -14,7 +18,6 @@ import {
 } from '../../context/pipeline/prepare-turn-input'
 import type { TurnObservations } from '../../context/observations/projection-state'
 import type { AttemptMemory } from '../../memory/reference'
-import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
 import type { ClassifyHistoryEntryOptions } from '../../context/assembly/history-classifier'
 import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
 import type { TurnRunHandle } from '../../ports'

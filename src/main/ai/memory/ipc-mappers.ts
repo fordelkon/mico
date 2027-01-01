@@ -1,4 +1,4 @@
-import type { MemoryEvidence, MemoryRecord } from '@mico/coding-agent/knowledge'
+import type { MemoryEvidence, MemoryRecord } from '@mico/protocol'
 import {
   MAX_RECALLED_TOPICS,
   type MemoryItem,

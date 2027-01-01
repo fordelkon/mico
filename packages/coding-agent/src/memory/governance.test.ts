@@ -1,3 +1,4 @@
+import type { MemoryRememberInput } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 import {
   assertMutationPreconditions,
@@ -7,12 +8,10 @@ import {
   bindMemoryScopes,
   computeContentSha256,
   computeRejectedFingerprint,
-  DEFAULT_MAX_ACTIVE_RECORDS_PER_SCOPE,
   NO_PROJECT_WORKSPACE,
   stampWriteProvenance,
   validateSourceQuoteMatch
 } from './governance'
-import type { MemoryRememberInput } from './schema'
 
 function makeRememberInput(overrides: Partial<MemoryRememberInput> = {}): MemoryRememberInput {
   return {
@@ -123,7 +122,6 @@ describe('Memory governance', () => {
 
   it('user binds scopes and validates quotes when preparing memory mutations, then invalid projects and mismatched quotes fail cleanly', () => {
     expect(NO_PROJECT_WORKSPACE).toBe('(no project workspace)')
-    expect(DEFAULT_MAX_ACTIVE_RECORDS_PER_SCOPE).toBe(10_000)
 
     const bound = bindMemoryScopes('proj-alpha')
     expect(bound.user).toEqual({ scope: 'user', projectId: '' })
@@ -162,10 +160,9 @@ describe('Memory governance', () => {
         deleted: false,
         scope,
         input,
-        activeCount: 2,
-        maxActiveRecords: 2
+        activeCount: 10_000
       })
-    ).toThrow(/reached its 2-record active limit/)
+    ).toThrow(/reached its 10000-record active limit/)
 
     // Stale revision on active record
     expect(() =>

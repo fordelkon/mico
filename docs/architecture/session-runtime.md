@@ -211,7 +211,7 @@ With an active plan, the [pre-action check](../../packages/coding-agent/src/runt
 ### How saved knowledge enters a request
 
 * **Preview & snapshot isolation.** **Settings → Memory** previews recall and configures automatic recall, project inclusion, and topic limit (0–3). `openContext()` pins `snapshotCommitSeq` for turn snapshot isolation with read-your-own-writes while `checkRevisions()` inspects live head revisions for PlanFence v3.
-* [Recall](../../packages/coding-agent/src/memory/recall/index.ts) ranks records for the task and fits them into a bounded index. The [evidence check](../../packages/coding-agent/src/memory/evidence.ts) can flag moved, changed or missing source files. Verify stale guidance against the workspace.
+* [Recall](../../packages/coding-agent/src/memory/recall/index.ts) ranks records for the task and fits them into a bounded index. The [evidence check](../../packages/coding-agent/src/memory/evidence/verify.ts) can flag renamed symbols and changed or missing evidence. Verify stale guidance against the workspace.
 * Memory writes require authorization and [governance and safety checks](../../packages/coding-agent/src/memory/governance.ts). Use **Settings → Memory** to review sources or forget a record. See [memory and source review](context-and-memory.md#memory-sources-and-review).
 
 [Memory contract](../../packages/protocol/src/types/memory.ts) · [Schemas](../../packages/protocol/src/schemas/memory.ts) · [Revision filtering](../../packages/coding-agent/src/memory/reference.ts) · [Memory store](../../src/main/ai/memory/memories.ts)

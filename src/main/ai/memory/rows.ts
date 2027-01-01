@@ -1,4 +1,4 @@
-import type { MemoryEvidence, MemoryRecord } from '@mico/coding-agent/knowledge'
+import type { MemoryEvidence, MemoryRecord } from '@mico/protocol'
 import {
   MemoryCategorySchema,
   MemoryEnforcementSchema,
@@ -168,7 +168,7 @@ export function rowToMemoryRecord(
   if (row.scope === 'project' && row.project_id) {
     record.projectId = row.project_id
   }
-  // Legacy versions assigned the save timestamp even if nobody marked the claim verified.
+  // Only a verified claim has a meaningful verification time.
   if (row.verification_state === 'verified' && row.last_verified_at !== null) {
     record.lastVerifiedAt = new Date(row.last_verified_at).toISOString()
   }

@@ -7,13 +7,11 @@ import {
   computeContentSha256,
   computeRejectedFingerprint,
   type EnrichedEvidenceMetadata,
-  type MemoryForgetInput,
-  type MemoryReceipt,
-  type MemoryRememberInput,
+  resolveMemoryWritePolicy,
   stampWriteProvenance,
   type WriteAuthority
 } from '@mico/coding-agent/knowledge'
-import { resolveKnowledgeDefaults } from '@mico/protocol'
+import type { MemoryForgetInput, MemoryReceipt, MemoryRememberInput } from '@mico/protocol'
 import * as z from 'zod'
 import type { MemoryRepository } from './repository'
 import {
@@ -24,7 +22,6 @@ import {
   JoinedRecordRowSchema,
   TombstoneRowSchema
 } from './rows'
-import { MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE } from './schema'
 
 export function commitMemoryRollback(
   database: MemoryDatabase,
@@ -225,8 +222,7 @@ export function commitMemoryMutation(params: {
       deleted,
       scope,
       input,
-      activeCount,
-      maxActiveRecords: MAX_SQLITE_ACTIVE_RECORDS_PER_SCOPE
+      activeCount
     })
 
     const revision = existing?.current_revision ?? 0
@@ -327,6 +323,12 @@ export function commitMemoryMutation(params: {
     }
 
     const remembered = command.input
+    const { knowledgeClass, enforcement, pinned } = resolveMemoryWritePolicy(
+      remembered,
+      authority.taintLevel,
+      existing?.pinned === 1
+    )
+    const pinnedValue = Number(pinned)
 
     // Remember (create, update, or recreate from tombstone)
     const commitSeq = repository.insertCommit(
@@ -337,13 +339,6 @@ export function commitMemoryMutation(params: {
     )
     const entryId = existing?.id ?? randomUUID()
     const newVersionId = randomUUID()
-    const { knowledgeClass, enforcement } = resolveKnowledgeDefaults(
-      remembered.category,
-      remembered.knowledgeClass,
-      remembered.enforcement
-    )
-    const pinnedValue =
-      remembered.pinned !== undefined ? (remembered.pinned ? 1 : 0) : (existing?.pinned ?? 0)
     const stamped = stampWriteProvenance(remembered, authority)
 
     if (existing) {

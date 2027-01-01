@@ -2,6 +2,7 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import {
   ATTRIBUTED_PREFIXES,
   formatPreviewLine,
+  isMemoryUnavailableNotice,
   matchAttributedUserText,
   stripGuidanceWrapper,
   type AttributedMessageDescriptor,
@@ -201,7 +202,7 @@ function resolveAttributedDisplay(
     case 'recalled_memory':
       return {
         label: 'Recalled memory (4-slot)',
-        detail: candidate.includes('Saved memory is unavailable')
+        detail: isMemoryUnavailableNotice(candidate)
           ? 'Saved memory unavailable notice'
           : 'MVCC TypeRetrieve snapshot'
       }

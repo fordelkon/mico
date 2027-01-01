@@ -564,7 +564,10 @@
         "packages/coding-agent/src/search/text-primitives.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
         "packages/coding-agent/src/memory/governance.ts",
-        "packages/coding-agent/src/memory/evidence.ts",
+        "packages/coding-agent/src/memory/policy.ts",
+        "packages/coding-agent/src/memory/evidence/resolve.ts",
+        "packages/coding-agent/src/memory/evidence/verify.ts",
+        "packages/coding-agent/src/memory/recall/ranking.ts",
         "packages/coding-agent/src/memory/projection.ts",
         "packages/coding-agent/src/memory/recall/index.ts",
         "packages/coding-agent/src/governance/sandbox/sandbox-posture.ts"

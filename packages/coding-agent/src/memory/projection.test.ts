@@ -1,16 +1,16 @@
+import type { MemoryRecord } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
+import { isStaleMemoryDrift } from './policy'
 import {
   escapeMemoryPromptJson,
   escapeMemoryPromptLabel,
   formatFileMemoryHint,
   hasMemoryEvidence,
   hasMemorySource,
-  isStaleMemoryDrift,
   MAX_FILE_MEMORY_HINT_BYTES,
   projectRecallSummary,
   serializeRecallSummaryLine
 } from './projection'
-import type { MemoryRecord } from './schema'
 
 function makeRecord(overrides: Partial<MemoryRecord> = {}): MemoryRecord {
   return {
@@ -55,7 +55,7 @@ describe('Memory prompt projection', () => {
   })
 
   it('user projects recall summaries when records carry defaults, overrides, stale banners, or lookup-only mode, then JSONL stays compact and safe', () => {
-    // Default knowledgeClass/enforcement for 'feedback' ('constraint'/'default_policy'), 'clean' taint, and 'fresh' drift are omitted.
+    // Preserve evidence status independently of verification and compact category defaults.
     const defaultRecord = makeRecord({
       knowledgeClass: 'constraint',
       enforcement: 'default_policy',
@@ -75,7 +75,18 @@ describe('Memory prompt projection', () => {
       projectId: 'proj-a',
       sourceKind: 'user',
       hasSource: true,
+      driftState: 'fresh',
       hasEvidence: true
+    })
+    expect(
+      projectRecallSummary({
+        ...defaultRecord,
+        verificationState: 'verified',
+        driftState: 'unverified'
+      })
+    ).toMatchObject({
+      verificationState: 'verified',
+      driftState: 'unverified'
     })
 
     // Non-default overrides, untrusted taint, pinned, conditions, exceptions, non-fresh drift, and stale banner are preserved.

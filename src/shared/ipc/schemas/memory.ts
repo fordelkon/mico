@@ -8,6 +8,7 @@ import {
   MemoryEnforcementSchema,
   MemoryKeySchema,
   MemoryKnowledgeClassSchema,
+  MemoryRecallSummarySchema,
   MemoryRevisionSchema,
   MemoryScopeSchema,
   MemorySourceKindSchema,
@@ -111,22 +112,8 @@ const MemoryVersionViewSchema = z.strictObject({
   supersededAt: z.number().int().nonnegative().nullable()
 })
 
-const MemoryPreviewItemSchema = z.strictObject({
-  verificationState: MemoryVerificationStateSchema.optional(),
-  sourceKind: MemorySourceKindSchema.optional(),
-  hasSource: z.boolean().optional(),
-  hasEvidence: z.boolean().optional(),
-  conditions: MemoryClauseListSchema.optional(),
-  exceptions: MemoryClauseListSchema.optional(),
-  taintLevel: MemoryTaintLevelSchema.optional(),
-  ...identity,
-  summary: z.string(),
-  category: MemoryCategorySchema.optional(),
-  knowledgeClass: MemoryKnowledgeClassSchema.optional(),
-  enforcement: MemoryEnforcementSchema.optional(),
-  pinned: z.boolean().optional(),
-  driftState: MemoryDriftStateSchema.optional(),
-  revision: revision.optional()
+const MemoryPreviewItemSchema = MemoryRecallSummarySchema.omit({ projectId: true }).extend({
+  revision
 })
 const MemoryPreviewSchema = z.array(MemoryPreviewItemSchema).max(128)
 

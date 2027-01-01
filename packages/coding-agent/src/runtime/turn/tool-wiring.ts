@@ -3,6 +3,7 @@ import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
 import type {
   ChatSkillInvocationPart,
   CodeModeExecutionEvent,
+  MemoryContext,
   SubagentRunRecord
 } from '@mico/protocol'
 import * as z from 'zod'
@@ -17,7 +18,6 @@ import type { FileActivity } from '../../workspace/file-activity'
 import { type ActiveContextFold, computeFoldableSpans } from '../../context/pipeline/folding'
 import type { TurnObservations } from '../../context/observations/projection-state'
 import { createReadToolResult } from '../../tools/read-tool-result'
-import type { MemoryContext } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'
 import { isVerificationInput } from '../../extensions/builtin/verification-command'
 import type {

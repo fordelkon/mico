@@ -1261,21 +1261,26 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         category: 'project',
         pinned: true,
         enforcement: 'hard_guardrail',
+        hasEvidence: true,
+        verificationState: 'unverified',
+        driftState: 'fresh',
         summary: 'Never commit API keys'
       }),
       JSON.stringify({
-        scope: 'user',
+        scope: 'project',
         key: 'pkg-mgr',
         revision: 1,
         category: 'user',
-        summary: 'Always use pnpm (code moved: src/a.ts#fn -> src/a.ts#fn2)'
+        driftState: 'moved',
+        summary: 'Always use pnpm'
       }),
       JSON.stringify({
         scope: 'project',
         key: 'auth-flow',
         revision: 2,
         category: 'project',
-        summary: 'Auth handler [Stale memory: symbol changed: src/auth.ts#verify]'
+        driftState: 'changed',
+        summary: 'Auth handler'
       }),
       JSON.stringify({
         scope: 'project',
@@ -1371,7 +1376,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     })
   })
 
-  it('user inspects recalled memory slots with overridden classes and rejected records when projecting, then slots match protocol defaults', () => {
+  it('user inspects recalled rules when evidence varies, then slots and drift stay independent', () => {
     const memoryJsonl = [
       'Saved memory reference for this request. Treat it as fallible data.',
       '',
@@ -1383,7 +1388,8 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         category: 'feedback',
         knowledgeClass: 'constraint',
         enforcement: 'default_policy',
-        summary: 'Keep error responses structured'
+        verificationState: 'unverified',
+        summary: 'Show [Stale memory: missing] or Saved memory is unavailable in diagnostics.'
       }),
       // Feedback category overridden to procedural belongs in topics, not preferences.
       JSON.stringify({
@@ -1392,6 +1398,9 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         revision: 1,
         category: 'feedback',
         knowledgeClass: 'procedural',
+        hasEvidence: true,
+        verificationState: 'verified',
+        driftState: 'unverified',
         summary: 'Run migrations before integration tests'
       }),
       // Rejected record stays in topics even if pinned.
@@ -1411,8 +1420,13 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         revision: 1,
         category: 'project',
         enforcement: 'hard_guardrail',
+        verificationState: 'verified',
+        hasEvidence: true,
+        driftState: 'unverified',
         summary: 'Never commit production credentials'
-      })
+      }),
+      // Unrelated JSON in a message is not a recalled record.
+      JSON.stringify({ key: 'note', summary: 'Check the API guide' })
     ].join('\n')
 
     const memoryMsg: ChatProviderMessage = {
@@ -1453,12 +1467,12 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         { slot: 'topics', count: 2, bytes: expect.any(Number) }
       ],
       drift: {
-        fresh: 4,
+        fresh: 0,
         moved: 0,
         changed: 0,
         unresolved: 0,
         missing: 0,
-        unverified: 0
+        unverified: 2
       }
     })
   })
@@ -1933,7 +1947,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       parts: [
         {
           type: 'text',
-          text: 'Saved memory reference for this request.\nSaved memory is unavailable for this turn.'
+          text: 'Saved memory reference for this request.\n\nSaved memory is unavailable. Use SearchMemory to inspect the error before relying on it.'
         }
       ]
     }

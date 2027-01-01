@@ -1,12 +1,8 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
 import {
   formatPreviewLine,
-  MEMORY_CATEGORIES,
-  MEMORY_DRIFT_STATES,
-  MEMORY_ENFORCEMENTS,
-  MEMORY_KNOWLEDGE_CLASSES,
-  MEMORY_VERIFICATION_STATES,
-  resolveKnowledgeDefaults,
+  isMemoryUnavailableNotice,
+  resolveMemoryPolicy,
   sliceUtf16Safe,
   type ContextMeasurement,
   type ContextProjectionCheckpointSections,
@@ -15,7 +11,7 @@ import {
   type ContextProjectionMemorySlots,
   type ContextProjectionTool
 } from '@mico/protocol'
-import * as z from 'zod'
+import { type MemoryRecallSummary, MemoryRecallSummarySchema } from '@mico/protocol/schemas'
 import {
   decodeCheckpointPayload,
   extractPriorCheckpointSections
@@ -28,18 +24,6 @@ const MAX_PROJECTION_PART_CHARS = 32_768
 const REDACT_SCAN_OVERHEAD_CHARS = 512
 const MAX_TOOL_DESCRIPTION_PREVIEW_CHARS = 220
 const MAX_USER_PROMPT_PREVIEW_CHARS = 180
-
-const MemorySummaryLineSchema = z.object({
-  scope: z.string().optional(),
-  key: z.string().optional(),
-  category: z.enum(MEMORY_CATEGORIES).optional().catch(undefined),
-  summary: z.string().optional(),
-  verificationState: z.enum(MEMORY_VERIFICATION_STATES).optional().catch(undefined),
-  knowledgeClass: z.enum(MEMORY_KNOWLEDGE_CLASSES).optional().catch(undefined),
-  enforcement: z.enum(MEMORY_ENFORCEMENTS).optional().catch(undefined),
-  pinned: z.boolean().optional(),
-  driftState: z.enum(MEMORY_DRIFT_STATES).optional().catch(undefined)
-})
 
 type MessagePart = ChatProviderMessage['parts'][number]
 
@@ -230,32 +214,11 @@ function parseRecalledMemorySlots(
     .map((part) => part.text)
     .join('\n')
 
-  if (textParts.includes('Saved memory is unavailable')) {
-    return {
-      totalRecords: 0,
-      totalBytes: 0,
-      slots: [
-        { slot: 'pinned_guardrails', count: 0, bytes: 0 },
-        { slot: 'preferences', count: 0, bytes: 0 },
-        { slot: 'topics', count: 0, bytes: 0 }
-      ],
-      drift: {
-        fresh: 0,
-        moved: 0,
-        changed: 0,
-        unresolved: 0,
-        missing: 0,
-        unverified: 0
-      },
-      unavailable: true
-    }
-  }
-
+  const unavailable = isMemoryUnavailableNotice(textParts)
   const slotCounts = {
     pinned_guardrails: { count: 0, bytes: 0 },
     preferences: { count: 0, bytes: 0 },
-    topics: { count: 0, bytes: 0 },
-    other: { count: 0, bytes: 0 }
+    topics: { count: 0, bytes: 0 }
   }
   const drift: ContextProjectionMemoryDriftCounts = {
     fresh: 0,
@@ -268,100 +231,37 @@ function parseRecalledMemorySlots(
   let totalRecords = 0
   let totalBytes = 0
 
-  for (const rawLine of textParts.split(/\r?\n/)) {
+  for (const rawLine of unavailable ? [] : textParts.split(/\r?\n/)) {
     const trimmed = rawLine.trim()
     if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue
-    let parsedJson: z.infer<typeof MemorySummaryLineSchema>
+    let record: MemoryRecallSummary
     try {
-      const checked = MemorySummaryLineSchema.safeParse(JSON.parse(trimmed))
-      if (!checked.success) continue
-      parsedJson = checked.data
+      record = MemoryRecallSummarySchema.parse(JSON.parse(trimmed))
     } catch {
       continue
     }
-    if (!parsedJson.key && !parsedJson.summary && !parsedJson.category) continue
 
     const lineBytes = Buffer.byteLength(trimmed, 'utf8')
     totalRecords += 1
     totalBytes += lineBytes
 
-    const isRejected = parsedJson.verificationState === 'rejected'
-    const resolved = parsedJson.category
-      ? resolveKnowledgeDefaults(
-          parsedJson.category,
-          parsedJson.knowledgeClass,
-          parsedJson.enforcement
-        )
-      : {
-          knowledgeClass: parsedJson.knowledgeClass,
-          enforcement: parsedJson.enforcement
-        }
-
-    if (!isRejected && (parsedJson.pinned === true || resolved.enforcement === 'hard_guardrail')) {
-      slotCounts.pinned_guardrails.count += 1
-      slotCounts.pinned_guardrails.bytes += lineBytes
-    } else if (isRejected) {
-      slotCounts.topics.count += 1
-      slotCounts.topics.bytes += lineBytes
-    } else if (
-      resolved.knowledgeClass === 'preference' ||
-      resolved.knowledgeClass === 'constraint' ||
-      (resolved.knowledgeClass === undefined &&
-        (resolved.enforcement === 'default_policy' || resolved.enforcement === 'soft_style'))
-    ) {
-      slotCounts.preferences.count += 1
-      slotCounts.preferences.bytes += lineBytes
-    } else if (
-      resolved.knowledgeClass === 'procedural' ||
-      resolved.knowledgeClass === 'belief' ||
-      resolved.knowledgeClass === 'episodic'
-    ) {
-      slotCounts.topics.count += 1
-      slotCounts.topics.bytes += lineBytes
-    } else {
-      slotCounts.other.count += 1
-      slotCounts.other.bytes += lineBytes
-    }
-
-    const summary = parsedJson.summary ?? ''
-    let state: keyof ContextProjectionMemoryDriftCounts
-    if (parsedJson.driftState !== undefined) {
-      state = parsedJson.driftState
-    } else if (summary.includes('[Stale memory:')) {
-      if (/\b(?:missing|deleted|outside workspace|not found)\b/i.test(summary)) {
-        state = 'missing'
-      } else if (/\b(?:ambiguous|unresolved)\b/i.test(summary)) {
-        state = 'unresolved'
-      } else {
-        state = 'changed'
-      }
-    } else if (summary.includes('(code moved:')) {
-      state = 'moved'
-    } else if (parsedJson.verificationState === 'unverified') {
-      state = 'unverified'
-    } else {
-      state = 'fresh'
-    }
-    drift[state] += 1
+    const slot = slotCounts[resolveMemoryPolicy(record).group]
+    slot.count += 1
+    slot.bytes += lineBytes
+    if (record.driftState) drift[record.driftState] += 1
   }
 
-  if (totalRecords === 0) return undefined
+  if (!unavailable && totalRecords === 0) return undefined
 
   const slots: ContextProjectionMemorySlotEntry[] = [
     { slot: 'pinned_guardrails', ...slotCounts.pinned_guardrails },
     { slot: 'preferences', ...slotCounts.preferences },
     { slot: 'topics', ...slotCounts.topics }
   ]
-  if (slotCounts.other.count > 0) {
-    slots.push({ slot: 'other', ...slotCounts.other })
-  }
 
-  return {
-    totalRecords,
-    totalBytes,
-    slots,
-    drift
-  }
+  const result: ContextProjectionMemorySlots = { totalRecords, totalBytes, slots, drift }
+  if (unavailable) result.unavailable = true
+  return result
 }
 
 function parseCheckpointSections(

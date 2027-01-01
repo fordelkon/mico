@@ -1,10 +1,12 @@
 import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
-import type {
-  ContextProjectionCompactionDecision,
-  ContextProjectionOptionalDecision,
-  ContextProjectionPlanFence,
-  ContextProjectionSnapshot,
-  ContextProjectionYoungDaly
+import {
+  isMemoryUnavailableNotice,
+  type ContextProjectionCompactionDecision,
+  type ContextProjectionOptionalDecision,
+  type ContextProjectionPlanFence,
+  type ContextProjectionSnapshot,
+  type ContextProjectionYoungDaly,
+  type MemoryTaskPhase
 } from '@mico/protocol'
 import type { SessionTurnState } from '../session-runtime'
 import { clampCalibrationFactor, scaleCalibratedTokenCount } from '../../context/budget/calibration'
@@ -13,7 +15,6 @@ import type { FoldableSpan } from '../../context/pipeline/folding'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import type { ContextBuilder } from '../../context/assembly/context-builder'
 import type { ReplayAnchorReconcileResult } from '../../context/replay/replay-anchors'
-import type { MemoryTaskPhase } from '../../memory/schema'
 import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import { redactSecrets } from '../../security/secret-redactor'
@@ -84,9 +85,7 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
   const { midTurnCompactedCount } = state
   const recalledMemoryTokens = estimateInputTokens(input.memoryMessages)
   const memoryUnavailable = input.memoryMessages.some((msg) =>
-    msg.parts.some(
-      (part) => part.type === 'text' && part.text.includes('Saved memory is unavailable')
-    )
+    msg.parts.some((part) => part.type === 'text' && isMemoryUnavailableNotice(part.text))
   )
   const scopedGuidanceTokens = estimateInputTokens(
     sessionState.latchedScopedGuidance.map((item) => item.message)

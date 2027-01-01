@@ -4,25 +4,16 @@ import {
   MAX_SLOT0_GUARDRAIL_BYTES,
   type MemoryRecord
 } from '@mico/protocol'
-import {
-  projectRecallSummary,
-  type SerializedRecallSummary,
-  serializeRecallSummaryLine
-} from '../projection'
-import {
-  type SelectedRecallRecords,
-  type SelectRecallOptions,
-  selectRecallRecords
-} from './slot-selector'
+import type { MemoryRecallSummary } from '@mico/protocol/schemas'
+import { projectRecallSummary, serializeRecallSummaryLine } from '../projection'
+import { type SelectedRecallRecords, selectRecallRecords } from './selection'
 
 const RESERVED_SLOT3_TOPIC_BYTES = 1_536
-
-export type { SerializedRecallSummary }
 
 export interface PackedRecall {
   output: string
   records: readonly MemoryRecord[]
-  summaries: readonly SerializedRecallSummary[]
+  summaries: readonly MemoryRecallSummary[]
 }
 
 /**
@@ -36,7 +27,7 @@ export function packRecallSummaries(
 ): PackedRecall {
   const lines: string[] = []
   const records: MemoryRecord[] = []
-  const summaries: SerializedRecallSummary[] = []
+  const summaries: MemoryRecallSummary[] = []
   let bytes = 0
   const limit = Math.min(MAX_RECALLED_TOPICS, topicLimit)
 
@@ -64,7 +55,7 @@ export function packRecallSummaries(
   }
 
   // Slot 0: Pinned constraints / hard guardrails (reserved up to 2.5 KiB slice).
-  for (const record of selected.pinnedGuardrails ?? []) {
+  for (const record of selected.pinnedGuardrails) {
     append(record, MAX_SLOT0_GUARDRAIL_BYTES, true)
   }
 
@@ -102,20 +93,6 @@ export function packRecallSummaries(
   return { output: lines.join('\n'), records, summaries }
 }
 
-export function formatRecallSummaries(
-  selected: SelectedRecallRecords,
-  staleAnnotations?: ReadonlyMap<string, string>,
-  topicLimit = MAX_RECALLED_TOPICS
-): string {
-  return packRecallSummaries(selected, staleAnnotations, topicLimit).output
-}
-
-/** A pinned guardrail or named topic gets first claim on space, followed by preferences and relevant topics. */
-export function recallSummaries(
-  records: MemoryRecord[],
-  requestText: string,
-  staleAnnotations?: ReadonlyMap<string, string>,
-  options?: SelectRecallOptions
-): string {
-  return formatRecallSummaries(selectRecallRecords(records, requestText, options), staleAnnotations)
+export function recallSummaries(records: readonly MemoryRecord[], requestText: string): string {
+  return packRecallSummaries(selectRecallRecords(records, requestText)).output
 }

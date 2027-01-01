@@ -3,14 +3,13 @@ import { mkdir, mkdtemp, readdir, rm, stat, symlink, writeFile } from 'node:fs/p
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryDatabase } from '@main/data/memory/database'
+import { extractSymbolSourceBlock, stemEnglishWord } from '@mico/coding-agent/knowledge'
 import {
-  extractSymbolSourceBlock,
+  MAX_MEMORY_PREFERENCES_BYTES,
   MAX_MEMORY_SEARCH_BYTES,
   type MemoryContext,
-  type MemoryRememberInput,
-  stemEnglishWord
-} from '@mico/coding-agent/knowledge'
-import { MAX_MEMORY_PREFERENCES_BYTES } from '@mico/protocol'
+  type MemoryRememberInput
+} from '@mico/protocol'
 import { MemoryResultSchema } from '@shared/ipc/schemas/memory'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from './index'
@@ -1090,6 +1089,51 @@ describe('Memories', () => {
     )
   })
 
+  it('user searches when evidence drifts, then term counts still include partial matches', async () => {
+    const { context, directory } = await createOwner()
+    await context.remember({
+      scope: 'project',
+      key: 'ttl',
+      category: 'reference',
+      summary: 'Redis cache',
+      content: 'Expire after 60s.',
+      evidence: [{ filePath: 'removed.ts', sha256: 'a'.repeat(64) }]
+    })
+    await context.remember({
+      scope: 'user',
+      key: 'cache',
+      category: 'reference',
+      summary: 'Cache policy',
+      content: 'Rebuild on demand.'
+    })
+
+    expect(await context.search({ query: 'redis cache' }, { cwd: directory })).toMatchObject({
+      records: [{ key: 'ttl', driftState: 'missing' }],
+      termFrequencies: { redis: 1, cache: 2 }
+    })
+  })
+
+  it('user searches with a typo when the only weak match lost its evidence, then search abstains', async () => {
+    const { context, directory } = await createOwner()
+    await context.remember({
+      scope: 'project',
+      key: 'config',
+      category: 'reference',
+      summary: 'Config format',
+      content: 'Use the unified configuration.',
+      evidence: [{ filePath: 'removed.ts', sha256: 'a'.repeat(64) }]
+    })
+
+    const query = 'unifed'
+    expect((await context.search({ query })).records).toHaveLength(1)
+    expect(await context.search({ query }, { cwd: directory })).toMatchObject({
+      records: [],
+      abstained: true,
+      termFrequencies: { unifed: 1 },
+      corpusMissing: []
+    })
+  })
+
   it('user searches with inflected words or 1-edit typos when memories exist, then exact hits rank ahead of stemmed and fuzzy hits', async () => {
     expect(stemEnglishWord('caches')).toBe('cache')
     expect(stemEnglishWord('boxes')).toBe('box')
@@ -1149,7 +1193,6 @@ describe('Memories', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['vxlidaton'],
       corpusMissing: ['vxlidaton'],
       termFrequencies: { vxlidaton: 0 }
     })
@@ -1206,7 +1249,6 @@ describe('Memories', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['kubernetes', 'ingress'],
       corpusMissing: ['kubernetes', 'ingress'],
       termFrequencies: { kubernetes: 0, ingress: 0 }
     })
@@ -1216,7 +1258,6 @@ describe('Memories', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['kubernetes'],
       corpusMissing: ['kubernetes'],
       termFrequencies: { cache: 1, kubernetes: 0 },
       perRecordMissingTerms: { 'project/cache-invalidation': ['kubernetes'] }
@@ -1227,7 +1268,6 @@ describe('Memories', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: [],
       corpusMissing: [],
       termFrequencies: { cache: 1, oauth: 1 },
       perRecordMissingTerms: {
@@ -1241,7 +1281,6 @@ describe('Memories', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['the', 'and', 'for'],
       corpusMissing: ['the', 'and', 'for'],
       termFrequencies: { the: 0, and: 0, for: 0 }
     })
@@ -1252,7 +1291,6 @@ describe('Memories', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['tion'],
       corpusMissing: ['tion'],
       termFrequencies: { tion: 0 }
     })
@@ -1797,6 +1835,49 @@ describe('Memories', () => {
     ).rejects.toThrow(/untrusted context cannot save pinned memories/i)
     expect(await readdir(directory)).toEqual([])
   })
+
+  it.each(['active', 'deleted'])(
+    'user revises a pinned %s memory when context is untrusted, then an inherited pin blocks the write',
+    async (status) => {
+      const { owner, context } = await createOwner()
+      const { scope, key } = preference
+      const saved = await context.remember({ ...preference, pinned: true })
+      const head =
+        status === 'deleted'
+          ? await context.forget({ scope, key, expectedRevision: saved.revision })
+          : saved
+      const untrusted = owner.openContext({ taintLevel: 'untrusted_context' })
+      const replacement = {
+        ...preference,
+        expectedRevision: head.revision,
+        content: 'Use a different reply language.'
+      }
+
+      await expect(untrusted.remember(replacement)).rejects.toThrow(
+        /untrusted context cannot save pinned memories/i
+      )
+      expect(await owner.manage({ action: 'list' })).toMatchObject({
+        records:
+          status === 'deleted'
+            ? []
+            : [{ revision: saved.revision, pinned: true, content: preference.content }]
+      })
+
+      await untrusted.remember({ ...replacement, pinned: false })
+      expect(await owner.manage({ action: 'list' })).toMatchObject({
+        records: [
+          {
+            revision: head.revision + 1,
+            taintLevel: 'untrusted_context',
+            content: replacement.content
+          }
+        ]
+      })
+      expect(await owner.manage({ action: 'list', pinnedOnly: true })).toMatchObject({
+        records: []
+      })
+    }
+  )
 
   it('user looks up file memories when guardrails and classes mix, then priority keeps defaults', async () => {
     const workspace = await mkdtemp(join(tmpdir(), 'mico-memory-file-priority-'))

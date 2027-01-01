@@ -3,13 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ToolExecution } from '@mico/agent-core'
 import type { JsonObject } from '@mico/ai-providers'
-import {
-  createWorkspaceTools,
-  type MemoryContext,
-  type MemoryRememberInput,
-  type ToolApprovalRequest
-} from '@mico/coding-agent'
-import type { ApprovalMode } from '@mico/protocol'
+import { createWorkspaceTools, type ToolApprovalRequest } from '@mico/coding-agent'
+import type { ApprovalMode, MemoryContext, MemoryRememberInput } from '@mico/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { Memories } from './index'
@@ -140,7 +135,6 @@ describe('Memory tools', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['chinese'],
       corpusMissing: ['chinese'],
       termFrequencies: { chinese: 0 },
       hints: expect.arrayContaining([expect.stringContaining('chinese')])
@@ -248,7 +242,6 @@ describe('Memory tools', () => {
       records: [],
       truncated: false,
       abstained: true,
-      unmatchedTerms: ['confidential'],
       corpusMissing: ['confidential'],
       termFrequencies: { confidential: 0 },
       hints: expect.arrayContaining([expect.stringContaining('confidential')])

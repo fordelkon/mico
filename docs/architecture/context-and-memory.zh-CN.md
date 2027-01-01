@@ -9,7 +9,7 @@
 | 回合开始时有哪些输入？ | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/turn-capture.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/turn/ring-assembly.ts) |
 | 某条引用为什么被保留或跳过？ | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/turn/optional-references.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) |
 | 哪些内容被缩短，缓存前缀从何处发生变化？ | [投影记录](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts) → [块对比](../../packages/coding-agent/src/context/diagnostics/projection-diff.ts) → [桌面查询](../../src/main/ai/session/context-projections/queries.ts) |
-| 某条记忆为什么入选或消失？ | [快照](../../src/main/ai/memory/context-snapshot.ts) → [排序](../../packages/coding-agent/src/memory/recall/scorer.ts) → [提示词筛选](../../packages/coding-agent/src/memory/recall/slot-selector.ts) |
+| 某条记忆为什么入选或消失？ | [快照](../../src/main/ai/memory/context-snapshot.ts) → [共享排序逻辑](../../packages/coding-agent/src/memory/recall/ranking.ts) → [主动搜索](../../packages/coding-agent/src/memory/recall/search.ts)或[自动召回](../../packages/coding-agent/src/memory/recall/selection.ts) |
 
 ## 提示词封装与前缀稳定性
 
@@ -144,23 +144,27 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ## 混合 BM25 检索
 
-[混合排序器](../../packages/coding-agent/src/search/hybrid-bm25.ts)用于技能建议、`SearchSkills` 和 `SearchMcpTools`。它拆分标识符、规范化 Unicode、提取英文词干并索引相邻汉字，并与额外计入证据漂移的[记忆排序器](../../packages/coding-agent/src/memory/recall/scorer.ts)共用 [`text-primitives.ts`](../../packages/coding-agent/src/search/text-primitives.ts) 中的文本规整、汉字提取、一次编辑模糊匹配、BM25 与邻近度原语。精确标识符和相邻正向词获得加权。仅出现在排除字段中的词会受到惩罚。足够长的 ASCII 词允许一次编辑距离。`abstained` 表示证据不足或缺失，`corpusMissing` 表示语料中没有匹配词，`disambiguationHints` 可指向相关条目。
+[混合排序器](../../packages/coding-agent/src/search/hybrid-bm25.ts)用于技能建议、`SearchSkills` 和 `SearchMcpTools`。它拆分标识符、规范化 Unicode、提取英文词干并索引相邻汉字，并与[记忆排序器](../../packages/coding-agent/src/memory/recall/ranking.ts)共用 [`text-primitives.ts`](../../packages/coding-agent/src/search/text-primitives.ts) 中的文本规整、汉字提取、一次编辑模糊匹配、BM25 与邻近度原语。精确标识符和相邻正向词获得加权。仅出现在排除字段中的词会受到惩罚。足够长的 ASCII 词允许一次编辑距离。`abstained` 表示证据不足或缺失，`corpusMissing` 表示语料中没有匹配词，`disambiguationHints` 可指向相关条目。
 
 ## 双时态 MVCC 记忆
 
-记忆枚举、常量、`resolveKnowledgeDefaults`、纯契约与基础 Zod Schema 统一定义于 [`@mico/protocol`](../../packages/protocol/src/types/memory.ts) 与 [`@mico/protocol/schemas`](../../packages/protocol/src/schemas/memory.ts)（经 [`memory/schema.ts`](../../packages/coding-agent/src/memory/schema.ts) 转发）。共享的写入治理、证据校验、召回排序与装槽、提示词投影及回合引用集中在 [`packages/coding-agent/src/memory/`](../../packages/coding-agent/src/memory/)，通过 [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 暴露给桌面适配器而不引入回合运行时。
+[`@mico/protocol`](../../packages/protocol/src/types/memory.ts) 定义记忆类型、限制和分类规则，[`@mico/protocol/schemas`](../../packages/protocol/src/schemas/memory.ts) 校验输入。`resolveMemoryPolicy` 使用 `category` 补全缺失的 `knowledgeClass` 和 `enforcement`，并结合置顶与否定状态确定召回优先级和分组。提示词投影、设置页预览和上下文诊断共用 `MemoryRecallSummarySchema`。诊断也使用 `resolveMemoryPolicy`，仅统计显式给出的 `driftState`。[记忆模块](../../packages/coding-agent/src/memory/)负责写入治理、证据校验、排序、预算分配、提示词投影和回合引用。桌面适配器通过 [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 复用这些功能，无需加载回合运行时。
 
 [`Memories`](../../src/main/ai/memory/memories.ts) 负责管理 [SQLite 存储](../../src/main/data/memory/migrations.ts)与桌面设置 IPC（[`manage-dispatcher.ts`](../../src/main/ai/memory/manage-dispatcher.ts)、[`ipc-mappers.ts`](../../src/main/ai/memory/ipc-mappers.ts)）。[版本查询](../../src/main/ai/memory/repository.ts)区分事实生效时间和宿主记录时间。[回合快照](../../src/main/ai/memory/context-snapshot.ts)固定提交序号并包含本回合自己的后续写入。对同一条目，本回合最后一次写入覆盖快照，即使中间有其他写入者。删除也会隐藏快照中的旧版。`asOf` 重建历史视图，回滚则追加新版本。
 
 ### 写入治理、防投毒与防伪造
 
-[`governance.ts`](../../packages/coding-agent/src/memory/governance.ts) 统一承担写入权限校验、引文匹配、作用域绑定、CAS/墓碑前置条件、已拒绝内容指纹、来源打标与防投毒扫描。`assertSafeMemoryWrite` 复用 [`security/`](../../packages/coding-agent/src/security/secret-redactor.ts) 的 `buildDecodedSafetyView` 与 `hasStructuredSecretMaterial`，并叠加[共享知识规则](../../packages/protocol/src/knowledge-safety.ts)中的 `assertSafeKnowledgeText` 审查原始字段与单层解码后的文本。来源和污点由宿主权威标记：助手无法通过 [`MemoryToolRememberInputSchema`](../../packages/protocol/src/schemas/memory.ts)（由 [`memory/schema.ts`](../../packages/coding-agent/src/memory/schema.ts) 转发）设置这两个字段，且 `untrusted_context` 会同时阻断写入 `hard_guardrail` 与 `pinned` 记忆，防止不可信内容提权进入 Slot 0。[变更逻辑](../../src/main/ai/memory/mutations.ts)在 SQLite 落库前执行这些守卫，保留版本历史，删除时写入墓碑，并找出相关活跃键供复核。
+[`governance.ts`](../../packages/coding-agent/src/memory/governance.ts) 校验作用域、用户原文、版本和删除墓碑。`assertSafeMemoryWrite` 结合[单层解码](../../packages/coding-agent/src/security/secret-safety-view.ts)、[凭证检测](../../packages/coding-agent/src/security/secret-redactor.ts)与[共享知识规则](../../packages/protocol/src/knowledge-safety.ts)，检查原始和解码后的文本。宿主标记来源和污点，[`MemoryToolRememberInputSchema`](../../packages/protocol/src/schemas/memory.ts) 允许助手提供工作区证据路径。文件哈希、来源和污点均由宿主提供。
+
+`untrusted_context` 不能写入 `hard_guardrail` 或 `pinned` 记忆。[写入事务](../../src/main/ai/memory/mutations.ts)会按当前数据库中的条目复核最终生效的属性，涵盖更新或重建时继承的置顶状态。删除会保留历史、写入墓碑，并列出仍然有效的相关键供复核。
 
 ### 非对称 FTS5 预过滤、TypeRetrieve 4 槽预算与 `taskPhase` 路由
 
-超过 64 条活跃记录时，搜索可使用 SQLite [FTS5 预过滤](../../src/main/ai/memory/fts.ts)。索引只覆盖当前版本。历史快照或其他回合的并发写入需要按快照可见性读取，避免遗漏旧版本。搜索先验证证据，再由 [`scorer.ts`](../../packages/coding-agent/src/memory/recall/scorer.ts) 重新排序并附加警告。
+超过 64 条活跃记录时，搜索可使用 SQLite [FTS5 预过滤](../../src/main/ai/memory/fts.ts)。索引只覆盖当前版本。历史快照或其他回合的并发写入需要按快照可见性读取，避免遗漏旧版本。
 
-[`packRecallSummaries`](../../packages/coding-agent/src/memory/recall/slot-assembler.ts) 将 [`projection.ts`](../../packages/coding-agent/src/memory/projection.ts) 生成的 JSONL 摘要（将 `<` 转义为 `\u003c`）装入 8 KiB 预算。[筛选逻辑](../../packages/coding-agent/src/memory/recall/slot-selector.ts)排序前优先使用同键的项目版本。
+[主动搜索](../../packages/coding-agent/src/memory/recall/search.ts)和[自动召回](../../packages/coding-agent/src/memory/recall/selection.ts)共用[查询解析、字段匹配和 BM25 评分](../../packages/coding-agent/src/memory/recall/ranking.ts)。主动搜索匹配键、摘要与正文。它在初始候选集上统计词频并评分，再校验命中项的证据，用漂移权重调整分数、应用匹配阈值并排序。警告在评分后附加。`abstained` 表示没有合格的记录，`corpusMissing` 列出所有候选均未命中的词。自动召回按任务阶段筛选，以键和摘要匹配主题。同键时项目版本优先，与输入顺序无关。
+
+[`packRecallSummaries`](../../packages/coding-agent/src/memory/recall/packing.ts) 将 [`projection.ts`](../../packages/coding-agent/src/memory/projection.ts) 生成的 JSONL 摘要（将 `<` 转义为 `\u003c`）装入 8 KiB 预算。
 
 1. 固定记录和硬性护栏享有 2,560 字节（2.5 KiB）的 Slot 0 专用预算。
 2. 其次加入显式提及的主题键。
@@ -175,16 +179,18 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ### 6 态代码证据校验与编辑前路径绑定提示
 
-[`evidence.ts`](../../packages/coding-agent/src/memory/evidence.ts) 统一写入期解析（`resolveEvidenceFiles`，单次读取计算 `normalizedTokenSha`）与读取期校验（`verifyMemoryEvidence`），并基于 [`workspace/outline/`](../../packages/coding-agent/src/workspace/outline/) 维护共享有界 LRU 缓存，在工作区规范边界与 `1 MiB` 上限内将项目证据校验为 6 种按严重程度递增的状态：
+[写入解析](../../packages/coding-agent/src/memory/evidence/resolve.ts)与[读取校验](../../packages/coding-agent/src/memory/evidence/verify.ts)共用[文件访问和有界 LRU 缓存](../../packages/coding-agent/src/memory/evidence/filesystem.ts)，只处理工作区内不超过 1 MiB 的项目证据。绑定符号时记录[标准化词元哈希](../../packages/coding-agent/src/memory/evidence/tokens.ts)，后续保存保留原始证据。判定符号重命名需要这份已保存的哈希，`sourceQuote` 只用于追溯来源。[漂移策略](../../packages/coding-agent/src/memory/policy.ts)定义以下六种状态的严重程度和排序权重。
 
 | `driftState` | 判定条件 | 排序 / 自动召回影响 |
 | --- | --- | --- |
 | `unverified` | 无可用工作区 `cwd` | `1.0x` |
 | `fresh` | 整文件 SHA-256 命中，或符号 `snippetSha256` / 去注释空白后的 `normalizedTokenSha` 命中 | `1.0x`（格式化与注释改动保持 `fresh`） |
-| `moved` | 原符号名缺失，但同文件中恰有 `1` 个顶层符号匹配 `normalizedTokenSha` 或多集词元 Jaccard `>= 0.92`（`MOVED_TOKEN_JACCARD_THRESHOLD`） | `1.0x`；填充 `resolvedFilePath`、`resolvedSymbol` 与 `(code moved: ...)` 标注 |
+| `moved` | 原符号名缺失，同文件中恰有一个顶层符号匹配 `normalizedTokenSha` | `1.0x`，提供 `resolvedFilePath`、`resolvedSymbol` 与 `(code moved: ...)` 标注 |
 | `changed` | 文件内容变更或同名符号的规整词元哈希变更 | `0.5x` 降权 + `[Stale memory: ...]` 横幅 |
 | `unresolved` | 存在 `>= 2` 个歧义迁移候选符号 | `0.5x` 降权 + `[Stale memory: ...]` 横幅 |
-| `missing` | 文件已删除/越界，或找到 `0` 个符号候选 | 搜索 `0.2x`；除非为钉选/护栏或显式提及，否则从自动召回中排除 |
+| `missing` | 无法在工作区内安全读取证据文件，或未找到匹配符号 | 搜索权重 `0.2x`。自动召回仅保留置顶、硬性护栏或显式点名的条目 |
+
+[上下文诊断](../../packages/coding-agent/src/context/diagnostics/part-preview.ts)按证据状态统计漂移。`verificationState` 描述知识结论，`driftState` 描述代码证据。缺少证据和漂移信号的记忆仍计入召回总数，不计入漂移统计。
 
 - **路径绑定提示**。[轮次上下文](../../packages/coding-agent/src/runtime/turn/memory-hints.ts)在读取文件时查询最多三条经漂移检查并按 `compareFileLookupPriority` 排序的项目候选，编辑或写入时也会补查。每个会话按路径去重，最多输出两条由 [`projection.ts`](../../packages/coding-agent/src/memory/projection.ts) 的 `formatFileMemoryHint` 格式化且经转义的提示（每条不超过 1 KiB），携带键、版本及信任标识。文件已改变、缺失或定位有歧义时，只提示复核，不复述旧规则。
 

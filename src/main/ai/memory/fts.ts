@@ -1,13 +1,13 @@
 import {
   ASCII_ALNUM_PATTERN,
+  analyzeMemoryQuery,
   commonWords,
   extractHanRuns,
-  extractWordFrequencies,
   MIN_FUZZY_TERM_LENGTH,
   normalizeMemoryText,
+  segmentMemoryWords,
   silentEStemVariant,
-  stemEnglishWord,
-  wordSegmenter
+  stemEnglishWord
 } from '@mico/coding-agent/knowledge'
 
 /**
@@ -28,9 +28,7 @@ export function buildWideFtsTokens(text: string): string {
   }
 
   const normalized = normalizeMemoryText(text)
-  const prose = normalized.replace(/[._\-\p{Script=Han}]/gu, ' ')
-  for (const { segment, isWordLike } of wordSegmenter.segment(prose)) {
-    if (!isWordLike || segment.length < 1) continue
+  for (const { segment } of segmentMemoryWords(normalized, 1, false)) {
     tokens.push(segment)
     const stem = stemEnglishWord(segment)
     if (stem !== segment) tokens.push(stem)
@@ -62,10 +60,7 @@ function escapeFtsLiteral(token: string): string {
  * prefix wildcards for 1-edit typo recall, and CJK Han bigrams).
  */
 export function buildFtsMatchQuery(query: string): string | null {
-  const normalized = normalizeMemoryText(query)
-  const allWords = [...extractWordFrequencies(normalized, 1, false).keys()]
-  const words = allWords.filter((word) => !commonWords.has(word))
-  const runs = extractHanRuns(normalized)
+  const { words, hanTerms } = analyzeMemoryQuery(query, 'search')
 
   const clauses = new Set<string>()
   const compactKey = query.normalize('NFKC').trim().toLowerCase()
@@ -73,34 +68,17 @@ export function buildFtsMatchQuery(query: string): string | null {
     clauses.add(escapeFtsLiteral(compactKey))
   }
 
-  for (const word of words) {
+  for (const { word, stem, altStem } of words) {
     clauses.add(escapeFtsLiteral(word))
-    const stem = stemEnglishWord(word)
     if (stem !== word) clauses.add(escapeFtsLiteral(stem))
-    const altStem = silentEStemVariant(word, stem)
     if (altStem && altStem !== stem) clauses.add(escapeFtsLiteral(altStem))
-    if (word.length >= 3 && ASCII_ALNUM_PATTERN.test(word)) {
-      clauses.add(`${word}*`)
-    }
-    if (word.length >= MIN_FUZZY_TERM_LENGTH && ASCII_ALNUM_PATTERN.test(word)) {
-      const prefix = word.slice(0, 3)
-      if (ASCII_ALNUM_PATTERN.test(prefix)) {
-        clauses.add(`${prefix}*`)
-      }
-    }
+    if (!ASCII_ALNUM_PATTERN.test(word)) continue
+    if (word.length >= 3) clauses.add(`${word}*`)
+    if (word.length >= MIN_FUZZY_TERM_LENGTH) clauses.add(`${word.slice(0, 3)}*`)
   }
 
-  for (const run of runs) {
-    if (run.length === 1) {
-      clauses.add(escapeFtsLiteral(run))
-      continue
-    }
-    for (let index = 0; index <= run.length - 2; index++) {
-      const pair = run.slice(index, index + 2)
-      if (!commonWords.has(pair)) {
-        clauses.add(escapeFtsLiteral(pair))
-      }
-    }
+  for (const term of hanTerms) {
+    if (!commonWords.has(term)) clauses.add(escapeFtsLiteral(term))
   }
 
   if (clauses.size === 0) return null

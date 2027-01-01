@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   compareFileLookupPriority,
-  formatRecallSummaries,
-  rankSearchRecordsDetailed,
+  packRecallSummaries,
+  rankSearchRecords,
   recallSummaries,
   selectRecallRecords
 } from './index'
@@ -23,6 +23,25 @@ function makeRecord(overrides: Partial<MemoryRecord> & { key: string }): MemoryR
 }
 
 describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
+  it('user recalls a shared key when project data arrives last, then the project wins', () => {
+    const shared = makeRecord({
+      key: 'test-runner',
+      scope: 'user',
+      projectId: undefined,
+      pinned: true,
+      summary: 'Use Jest.'
+    })
+    const project = makeRecord({ key: shared.key, summary: 'Use Vitest.' })
+    const records = [shared, project]
+    expect(selectRecallRecords(records, shared.key)).toMatchObject({
+      pinnedGuardrails: [],
+      exactTopics: [project]
+    })
+    expect(
+      recallSummaries([shared, { ...project, verificationState: 'rejected' }], shared.key)
+    ).toBe('')
+  })
+
   it('user recalls similar rules when exceptions differ, then both keep their qualifiers and sources stay private', () => {
     const first = makeRecord({
       key: 'deploy-weekend',
@@ -162,8 +181,8 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
       records.map((record) => record.key)
     )
     const unrelated = selectRecallRecords(records, 'project log')
-    expect(formatRecallSummaries(unrelated)).not.toContain('layout-11')
-    expect(formatRecallSummaries(unrelated, undefined, 0)).toEqual(
+    expect(packRecallSummaries(unrelated).output).not.toContain('layout-11')
+    expect(packRecallSummaries(unrelated, undefined, 0).output).toEqual(
       recallSummaries(styles, 'project log')
     )
   })
@@ -247,7 +266,7 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
     // planning_or_qa runs full TypeRetrieve (includes episodic, belief, procedural, preferences; excludes rejected).
     const planning = selectRecallRecords(records, 'cache', { taskPhase: 'planning_or_qa' })
     const planningKeys = [
-      ...(planning.pinnedGuardrails ?? []),
+      ...planning.pinnedGuardrails,
       ...planning.exactTopics,
       ...planning.preferences,
       ...planning.relatedTopics
@@ -273,7 +292,7 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
     expect(verification.relatedTopics.map((r) => r.key)).not.toContain('episodic-retro')
   })
 
-  it('user queries drifted memories when evidence decays, then stale records are penalized and missing ones omitted unless pinned', () => {
+  it('user queries drifted memories when evidence decays, then stale records are penalized and missing ones omitted unless pinned', async () => {
     const fresh = makeRecord({
       key: 'cache-fresh',
       summary: 'Cache policy for Redis cluster primary.',
@@ -303,7 +322,7 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
     })
 
     // Search ranks fresh (1.0x) ahead of changed (0.5x) ahead of missing (0.2x).
-    const ranked = rankSearchRecordsDetailed([missing, changed, fresh], 'cache policy redis')
+    const ranked = await rankSearchRecords([missing, changed, fresh], 'cache policy redis')
     expect(ranked.records.map((r) => r.key)).toEqual([
       'cache-fresh',
       'cache-changed',
@@ -316,8 +335,8 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
       'cache policy redis'
     )
     expect(selected.relatedTopics.map((r) => r.key)).toEqual(['cache-fresh', 'cache-changed'])
-    expect(selected.pinnedGuardrails?.map((r) => r.key)).toEqual(['guardrail-missing'])
-    expect(formatRecallSummaries(selected)).toContain('guardrail-missing')
+    expect(selected.pinnedGuardrails.map((r) => r.key)).toEqual(['guardrail-missing'])
+    expect(packRecallSummaries(selected).output).toContain('guardrail-missing')
   })
 
   it('user recalls episodic feedback when execution focuses, then it routes as a topic and stays suppressed', () => {
@@ -367,7 +386,7 @@ describe('TypeRetrieve recall, taskPhase routing, and drift penalties', () => {
     const defaultProject = makeRecord({ key: 'b-proj', category: 'project', updatedAt: 200 })
     const defaultFeedback = makeRecord({ key: 'a-fb', category: 'feedback', updatedAt: 100 })
 
-    // Default categories preserve legacy feedback > project > reference > user order.
+    // Default classes order feedback before project, reference and user records.
     const defaultSorted = [defaultUser, defaultRef, defaultProject, defaultFeedback].sort(
       compareFileLookupPriority
     )

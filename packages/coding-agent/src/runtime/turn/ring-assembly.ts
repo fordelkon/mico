@@ -1,5 +1,9 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { ATTRIBUTED_PREFIXES, type ContextProjectionPromptSection } from '@mico/protocol'
+import {
+  ATTRIBUTED_PREFIXES,
+  type ContextProjectionPromptSection,
+  type MemoryTaskPhase
+} from '@mico/protocol'
 import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
 import {
@@ -32,7 +36,6 @@ import {
 } from '../../context/assembly/ring-taggers'
 import type { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
 import type { ActiveContextFold } from '../../context/pipeline/folding'
-import type { MemoryTaskPhase } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'
 import type { SkillPreferences } from '../../skills/snapshot'
 import { buildL0McpServerMap } from '../../tools/mcp/mcp-tools'

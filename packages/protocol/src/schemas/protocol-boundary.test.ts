@@ -1035,6 +1035,42 @@ describe('memory protocol contracts and knowledge defaults', () => {
     ).toBe(false)
   })
 
+  it('user binds symbol evidence when saving a memory, then the host accepts valid hashes and rejects malformed evidence and claim states', () => {
+    const input = {
+      scope: 'project',
+      key: 'auth-flow',
+      category: 'feedback',
+      summary: 'Validate tokens before checking roles.',
+      content: 'Run validateToken before authorization.',
+      knowledgeClass: 'constraint',
+      enforcement: 'hard_guardrail',
+      conditions: ['Authenticated routes'],
+      exceptions: ['Test fixtures'],
+      pinned: true,
+      verificationState: 'verified'
+    }
+    const evidence = {
+      filePath: 'src/auth.ts',
+      sha256: 'a'.repeat(64),
+      symbol: 'validateToken',
+      snippetSha256: 'b'.repeat(64),
+      normalizedTokenSha: 'c'.repeat(64),
+      gitBranch: 'main'
+    }
+    const record = { ...input, evidence: [evidence] }
+    expect(MemoryRememberInputSchema.parse(record)).toEqual(record)
+    expect(MemoryToolRememberInputSchema.safeParse(record).success).toBe(false)
+    const toolInput = { ...input, evidencePaths: ['src/auth.ts#validateToken'] }
+    expect(MemoryToolRememberInputSchema.parse(toolInput)).toEqual(toolInput)
+    for (const field of ['sha256', 'snippetSha256', 'normalizedTokenSha']) {
+      const malformed = { ...input, evidence: [{ ...evidence, [field]: 'invalid' }] }
+      expect(MemoryRememberInputSchema.safeParse(malformed).success).toBe(false)
+    }
+    expect(
+      MemoryRememberInputSchema.safeParse({ ...record, verificationState: 'stale' }).success
+    ).toBe(false)
+  })
+
   it('user invokes RememberMemory when provenance or taintLevel is supplied, then authority fields are rejected', () => {
     const baseInput = {
       scope: 'project' as const,
