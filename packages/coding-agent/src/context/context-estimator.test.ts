@@ -1,10 +1,18 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
+import { createToolArrayCache } from './tool-array-cache'
 import {
+  ROLE_TOKEN_COUNTS,
   addContextMeasurementBucket,
+  applyCalibrationToMeasurement,
   estimateInputTokens,
+  estimatePartPayloadTokens,
+  estimatePartTokens,
   estimatePreparedContextTokens,
+  estimateToolTokens,
+  estimateToolsTokens,
+  scaleCalibratedTokenCount,
   updateTokenCalibration
 } from './context-estimator'
 
@@ -311,5 +319,102 @@ describe('estimatePreparedContextTokens', () => {
       uncalibratedFirst.estimatedInputTokens
     )
     expect(lowCalibrated.estimatedInputTokens).toBeLessThan(uncalibratedFirst.estimatedInputTokens)
+  })
+
+  it('user scales measurements with calibration helpers when factor changes, then bounds and breakdown sums hold', () => {
+    expect(scaleCalibratedTokenCount(0, 1.8)).toBe(0)
+    expect(scaleCalibratedTokenCount(-5, 1.8)).toBe(0)
+    expect(scaleCalibratedTokenCount(100, 1)).toBe(100)
+    expect(scaleCalibratedTokenCount(100, 1.8)).toBe(180)
+    expect(scaleCalibratedTokenCount(100, 0.6)).toBe(60)
+    expect(scaleCalibratedTokenCount(1, 0.6)).toBe(1)
+
+    const raw = estimatePreparedContextTokens([userMessage('Inspect src/index.ts')], [tool])
+    const expected = estimatePreparedContextTokens([userMessage('Inspect src/index.ts')], [tool], {
+      calibrationFactor: 1.5
+    })
+    applyCalibrationToMeasurement(raw, 1.5)
+    expect(raw).toEqual(expected)
+    expect(sumBreakdown(raw.breakdown!)).toBe(raw.estimatedInputTokens)
+
+    const legacy: ContextMeasurement = {
+      policyId: 'unicode-heuristic-v1',
+      estimatedInputTokens: 200
+    }
+    applyCalibrationToMeasurement(legacy, 0.6)
+    expect(legacy.estimatedInputTokens).toBe(120)
+  })
+
+  it('user includes branch summary, subagent checkpoint, and folded span when estimating context, then canonical registry buckets apply', () => {
+    const branchMsg = userMessage('[Branch summary]\nEarlier branch explored auth.')
+    const subagentMsg = userMessage(
+      '[Subagent compaction checkpoint — earlier steps summarized]\nVerified parser.'
+    )
+    const foldedMsg = userMessage('[Folded span explore-1: inspected 3 files]')
+
+    const branchEst = estimatePreparedContextTokens([branchMsg])
+    expect(branchEst.breakdown?.compactionCheckpoint).toBe(branchEst.estimatedInputTokens)
+    expect(branchEst.breakdown?.conversationText).toBe(0)
+
+    const subagentEst = estimatePreparedContextTokens([subagentMsg])
+    expect(subagentEst.breakdown?.compactionCheckpoint).toBe(subagentEst.estimatedInputTokens)
+    expect(subagentEst.breakdown?.conversationText).toBe(0)
+
+    const foldedEst = estimatePreparedContextTokens([foldedMsg])
+    expect(foldedEst.breakdown?.toolObservations).toBe(foldedEst.estimatedInputTokens)
+    expect(foldedEst.breakdown?.conversationText).toBe(0)
+  })
+
+  it('user queries part, role, and tool token helpers when estimating context, then memoized counts match full measurement', () => {
+    expect(ROLE_TOKEN_COUNTS.user).toBe(1)
+    expect(ROLE_TOKEN_COUNTS.system).toBe(2)
+    expect(ROLE_TOKEN_COUNTS.assistant).toBe(3)
+    expect(ROLE_TOKEN_COUNTS.tool).toBe(1)
+
+    const textPart = { type: 'text' as const, text: 'abcdefgh' }
+    expect(estimatePartTokens(textPart)).toBe(2)
+    expect(estimatePartPayloadTokens(textPart)).toBe(2)
+
+    const toolResultPart = {
+      type: 'tool-result' as const,
+      toolCallId: 'c1',
+      toolName: 'Read',
+      output: 'abcdefgh',
+      isError: false
+    }
+    expect(estimatePartPayloadTokens(toolResultPart)).toBe(2)
+    expect(estimatePartTokens(toolResultPart)).toBe(3)
+
+    const singleToolTokens = estimateToolTokens(tool)
+    expect(singleToolTokens).toBeGreaterThan(0)
+    expect(estimateToolsTokens([])).toBe(0)
+    expect(estimateToolsTokens([tool])).toBe(singleToolTokens)
+    expect(estimateToolsTokens([tool, tool])).toBe(singleToolTokens * 2)
+  })
+
+  it('user reuses cloned tool arrays when caching with createToolArrayCache, then hits avoid recompute until a field changes', () => {
+    const cache = createToolArrayCache<number>()
+    let calls = 0
+    const compute = vi.fn<(snapshot: readonly ChatProviderTool[]) => number>((snapshot) => {
+      calls += 1
+      return snapshot.length * 10 + calls
+    })
+    const mutableTool: ChatProviderTool = {
+      name: 'Alpha',
+      description: 'First description',
+      inputSchema: { type: 'object', properties: {} }
+    }
+    const list1 = [mutableTool]
+    const list2 = [mutableTool]
+
+    const first = cache.getOrCompute(list1, compute)
+    expect(cache.getOrCompute(list1, compute)).toBe(first)
+    expect(cache.getOrCompute(list2, compute)).toBe(first)
+    expect(compute).toHaveBeenCalledTimes(1)
+
+    mutableTool.description = 'Updated description'
+    const recomputed = cache.getOrCompute(list2, compute)
+    expect(recomputed).not.toBe(first)
+    expect(compute).toHaveBeenCalledTimes(2)
   })
 })

@@ -4,6 +4,11 @@ import type {
   CanonicalApprovalCommandKey,
   PrecomputedShellCommandFacts
 } from '../../ports/tool-contract'
+import {
+  NON_VERIFY_LEADING_CMDS,
+  NOOP_VERIFY_FLAGS,
+  VERIFY_SUITE_CMD_PATTERN
+} from '../../workspace/verification-patterns'
 import { INTERPRETER_PROGRAMS, normalizeProgramName, SHELL_C_INTERPRETERS } from './command-catalog'
 import { detectDangerousProgram } from './danger-analyzer'
 import {
@@ -26,37 +31,14 @@ import type {
   BashCommandIntentResult,
   BashNetworkDirection,
   GitCommandAnalysis,
-  ShellProgram
+  ShellProgram,
+  ShellSimpleCommand
 } from './types'
 
 const MAX_ANALYZED_SHELL_CACHE_ENTRIES = 512
 const MAX_CACHEABLE_COMMAND_CHARS = 16_384
 const LITERAL_HEREDOC_TOKEN_PLACEHOLDER = '__mico_literal_heredoc__'
 
-const VERIFY_SUITE_CMD_PATTERN =
-  /\b(?:node\s+--test|(?:pnpm|npm|yarn|bun)\b[^\n;&|]*\b(?:test|lint|typecheck|check|build)\b|vitest|jest|pytest|mocha|ava|mypy|ruff|cargo\s+(?:test|check|clippy)|go\s+(?:test|vet|build)|tsc\b|eslint|oxlint|make\s+(?:test|check))\b/i
-
-const NON_VERIFY_LEADING_CMDS = new Set([
-  'echo',
-  'printf',
-  'true',
-  'false',
-  ':',
-  'which',
-  'type',
-  'command',
-  'cat',
-  'head',
-  'tail',
-  'grep',
-  'rg',
-  'ls',
-  'wc',
-  'stat',
-  'file'
-])
-
-const NOOP_VERIFY_FLAGS = new Set(['--version', '--help', '-v', '-h'])
 const NODE_INLINE_EVAL_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-c', '--check'])
 const NODE_ALLOWED_FLAG_RE = /^(?:--[a-z0-9-]+(?:=\S+)?|-[a-df-oq-z]+)$/i
 const NODE_TEST_FILE_RE = /^[^\s"']+\.(?:test|spec)\.[cm]?[jt]sx?$/i
@@ -364,29 +346,37 @@ function isDirectNodeTestCommand(
   return Boolean(target && NODE_TEST_FILE_RE.test(target.value))
 }
 
+function isVerificationCandidateSimpleCommand(cmd: ShellSimpleCommand): boolean {
+  if (cmd.words.length === 0) return false
+  const head = cmd.words[0]
+  if (head.hasQuotes) return false
+  const leadLower = head.value.toLowerCase()
+  if (!leadLower || leadLower.startsWith('#') || NON_VERIFY_LEADING_CMDS.has(leadLower)) {
+    return false
+  }
+  if (cmd.words.some((w) => !w.hasQuotes && NOOP_VERIFY_FLAGS.has(w.value))) {
+    return false
+  }
+  return true
+}
+
+function isAnalyzedVerificationSimpleCommand(cmd: ShellSimpleCommand): boolean {
+  if (!isVerificationCandidateSimpleCommand(cmd)) return false
+  const unquotedSegment = cmd.words
+    .map((w) => (w.hasQuotes ? ' ' : w.value))
+    .join(' ')
+    .trim()
+  if (VERIFY_SUITE_CMD_PATTERN.test(unquotedSegment)) {
+    return true
+  }
+  const leadLower = cmd.words[0].value.toLowerCase()
+  return leadLower === 'node' && isDirectNodeTestCommand(cmd.words)
+}
+
 function detectVerificationSuiteFromProgram(program: ShellProgram): boolean {
   for (const pipeline of program.pipelines) {
     for (const cmd of pipeline.commands) {
-      if (cmd.words.length === 0) continue
-      const head = cmd.words[0]
-      if (head.hasQuotes) continue
-      const leadLower = head.value.toLowerCase()
-      if (!leadLower || leadLower.startsWith('#') || NON_VERIFY_LEADING_CMDS.has(leadLower)) {
-        continue
-      }
-      if (cmd.words.some((w) => !w.hasQuotes && NOOP_VERIFY_FLAGS.has(w.value))) {
-        continue
-      }
-      const unquotedSegment = cmd.words
-        .map((w) => (w.hasQuotes ? ' ' : w.value))
-        .join(' ')
-        .trim()
-      if (VERIFY_SUITE_CMD_PATTERN.test(unquotedSegment)) {
-        return true
-      }
-      if (leadLower === 'node' && isDirectNodeTestCommand(cmd.words)) {
-        return true
-      }
+      if (isAnalyzedVerificationSimpleCommand(cmd)) return true
     }
   }
   return false
@@ -572,7 +562,9 @@ export {
   extractBashNetworkDirection,
   formatBashGrantToken,
   getShellAnalysisCacheStats,
+  isAnalyzedVerificationSimpleCommand,
   isReadOnlyBashCommand,
+  isVerificationCandidateSimpleCommand,
   isZeroLocalReadBashCommand,
   MAX_ANALYZED_SHELL_CACHE_ENTRIES,
   MAX_CACHEABLE_COMMAND_CHARS,

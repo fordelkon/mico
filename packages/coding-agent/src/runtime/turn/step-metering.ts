@@ -2,21 +2,23 @@ import type {
   CacheRetention,
   ChatProviderMessage,
   ChatProviderTool,
+  ChatProviderToolCallPart,
+  ChatProviderToolResultPart,
   ProviderUsage
 } from '@mico/ai-providers'
-import type { ContextMeasurement, ContextProjectionOptionalDecision } from '@mico/protocol'
-import type { SessionTurnState } from '../session-runtime'
-import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
-import { updateTokenCalibration } from '../../context/context-estimator'
-import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
-import { type FoldableSpan } from '../../context/observations/foldable-spans'
-import { repeatedFileChanges } from '../../context/observations/observations'
-import { computeYoungDalyOptimalInterval } from '../../context/observations/young-daly'
-import type { ContextBuilder } from '../../context/context-builder'
-import { appendRuntimeMeter, optionalReference } from '../../context/optional-input'
-import type { PreparedProviderInput } from '../../context/compression/budget-projection'
+import { ATTRIBUTED_PREFIXES, type ContextProjectionOptionalDecision } from '@mico/protocol'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
+import type { HotCacheCompactionContext } from '../../context/compaction/summarizer'
+import { scaleCalibratedTokenCount, updateTokenCalibration } from '../../context/context-estimator'
+import type { FoldableSpan } from '../../context/pipeline/folding'
+import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
+import type { ContextBuilder } from '../../context/projection/context-builder'
+import { buildRuntimeMeter, optionalReference } from '../../context/projection/optional-input'
+import { computeYoungDalyOptimalInterval } from '../../governance/verification/young-daly'
+import { parseFilePathArgument } from '../../workspace/fs/tracked-path'
+import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
+import type { SessionTurnState } from '../session-runtime'
 import { tryAdmitOptionalReference } from './optional-references'
 import type { Ring1PrefixBundle } from './ring-assembly'
 import type { TurnStepContext } from './turn-types'
@@ -190,25 +192,62 @@ function enrichStepRequestAndMeasurement(input: EnrichStepRequestAndMeasurementI
   if (sessionId !== undefined) prepared.request.sessionId = sessionId
 }
 
+const REPEATED_EDITS = 3
+
+function settledWriteFilePath(
+  call: ChatProviderToolCallPart,
+  result?: ChatProviderToolResultPart
+): string | undefined {
+  if (
+    !result ||
+    result.isError ||
+    call.toolName !== result.toolName ||
+    call.toolCallId !== result.toolCallId ||
+    (call.toolName !== 'Write' && call.toolName !== 'Edit')
+  ) {
+    return undefined
+  }
+  return parseFilePathArgument(call.argumentsJson)
+}
+
+/**
+ * Consecutive single-file mutations without an intervening check are a
+ * signal to verify, never a reason to grant permissions or stop the loop.
+ */
+function repeatedFileChanges(history: readonly ChatProviderMessage[], boundary: number): boolean {
+  const start = history.length - 2 * REPEATED_EDITS
+  if (start < boundary) return false
+  let path: string | undefined
+  for (let index = history.length - 1; index > start; index -= 2) {
+    const results = history[index]
+    const assistant = history[index - 1]
+    if (results.role !== 'tool' || results.parts.length !== 1 || assistant.role !== 'assistant') {
+      return false
+    }
+    const call = assistant.parts.find((part) => part.type === 'tool-call')
+    if (!call) return false
+    const target = settledWriteFilePath(call, results.parts[0])
+    if (!target || (path && target !== path)) return false
+    path = target
+  }
+  return true
+}
+
 const verifyChanges = optionalReference(
-  'Repeated file changes without an intervening check. Inspect the current diff and verify the requested behavior before another edit. If the same issue persists, reconsider the approach.',
+  `${ATTRIBUTED_PREFIXES.verifyNudge} Inspect the current diff and verify the requested behavior before another edit. If the same issue persists, reconsider the approach.`,
   'conversationText'
 )
 
 function applyVerifyNudge(
-  messages: ChatProviderMessage[],
-  measurement: ContextMeasurement,
+  stepBuilder: ContextBuilder,
   history: readonly ChatProviderMessage[],
   effectiveBoundary: number,
-  stepToolsAllowed: boolean,
-  stepBuilder: ContextBuilder | undefined
+  stepToolsAllowed: boolean
 ): ContextProjectionOptionalDecision | undefined {
   if (!stepToolsAllowed || !repeatedFileChanges(history, effectiveBoundary)) return undefined
   return tryAdmitOptionalReference({
-    messages,
-    measurement,
-    item: verifyChanges,
     builder: stepBuilder,
+    item: verifyChanges,
     ring: 'tail',
     source: 'verify_nudge',
     entrySource: 'runtime_warning',
@@ -228,7 +267,8 @@ interface ApplyRuntimeMeterInput {
   readonly unverifiedModifiedFiles: number
   readonly foldableSpans: readonly FoldableSpan[] | undefined
   readonly foldContextAvailable: boolean
-  readonly stepBuilder: ContextBuilder | undefined
+  readonly stepBuilder: ContextBuilder
+  readonly calibrationFactor?: number
 }
 
 function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): ContextProjectionOptionalDecision {
@@ -246,7 +286,7 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): ContextProjecti
     input.maxDurationMs !== undefined && input.stepContext?.elapsedMs !== undefined
       ? Math.max(0, input.maxDurationMs - input.stepContext.elapsedMs)
       : undefined
-  const meterResult = appendRuntimeMeter(input.prepared.request, input.prepared.measurement, {
+  const built = buildRuntimeMeter(input.prepared.request, input.prepared.measurement, {
     history: input.history,
     step: input.stepContext?.step,
     maxSteps: input.stepContext?.maxSteps,
@@ -258,34 +298,44 @@ function applyRuntimeMeterToStep(input: ApplyRuntimeMeterInput): ContextProjecti
     cacheHitRate: input.sessionState.lastCacheHitRate,
     unverifiedModifiedFiles: input.unverifiedModifiedFiles,
     foldableSpans: input.foldableSpans,
-    foldContextAvailable: input.foldContextAvailable
+    foldContextAvailable: input.foldContextAvailable,
+    calibrationFactor: input.calibrationFactor
   })
-  if (meterResult.appended) {
-    const meterMessage = input.prepared.request.messages[input.prepared.request.messages.length - 1]
-    if (meterMessage) {
-      input.stepBuilder?.add({
-        message: meterMessage,
-        ring: 'tail',
-        source: 'runtime_meter',
-        bucket: 'conversationText',
-        label: 'Transient runtime meter',
-        detail: meterResult.reason
-      })
+  if (!built.item) {
+    return {
+      source: 'runtime_meter',
+      label: 'Transient runtime meter',
+      status: 'skipped_policy',
+      tokens: 0,
+      reason: built.reason
     }
+  }
+  const effectiveCost = scaleCalibratedTokenCount(built.item.cost, input.calibrationFactor)
+  const admitted = input.stepBuilder.tryAdmit({
+    item: built.item,
+    meta: {
+      ring: 'tail',
+      source: 'runtime_meter',
+      bucket: built.item.bucket,
+      label: 'Transient runtime meter',
+      detail: built.reason
+    }
+  })
+  if (admitted) {
     return {
       source: 'runtime_meter',
       label: 'Transient runtime meter',
       status: 'admitted',
-      tokens: meterResult.cost ?? 0,
-      reason: meterResult.reason
+      tokens: effectiveCost,
+      reason: built.reason
     }
   }
   return {
     source: 'runtime_meter',
     label: 'Transient runtime meter',
-    status: meterResult.cost !== undefined ? 'skipped_budget' : 'skipped_policy',
-    tokens: meterResult.cost ?? 0,
-    reason: meterResult.reason
+    status: 'skipped_budget',
+    tokens: effectiveCost,
+    reason: 'Skipped: exceeds remaining input budget'
   }
 }
 

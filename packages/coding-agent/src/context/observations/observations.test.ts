@@ -1,13 +1,14 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import {
-  TurnObservations,
-  type ObservationBackingStore,
-  type ObservationLineSlice,
-  type ObservationRegexMatch,
-  type ObservationSearchHit,
-  type ObservationStoreMeta
-} from './observations'
+import type {
+  ObservationBackingStore,
+  ObservationLineSlice,
+  ObservationRegexMatch,
+  ObservationSearchHit,
+  ObservationStoreMeta
+} from '../../ports/observation-store'
+import { archiveSettledWrites, reapplyArchivedWrites } from '../pipeline/write-archival'
+import { TurnObservations } from './observations'
 
 function createInMemoryBackingStore() {
   const blobs = new Map<string, { text: string; meta?: ObservationStoreMeta }>()
@@ -223,7 +224,7 @@ describe('TurnObservations durable CAS and in-memory operations', () => {
     ]
 
     const first = makeMessages()
-    const archivedCount = observations.archiveWrites(first, 500)
+    const archivedCount = archiveSettledWrites(first, observations, 500)
     expect(archivedCount).toBe(1)
     const call0 = first[0].parts[0]
     if (call0.type !== 'tool-call') throw new Error('Expected tool-call part.')
@@ -233,7 +234,38 @@ describe('TurnObservations durable CAS and in-memory operations', () => {
 
     // Subsequent step over a cloned fresh history must re-apply the latched archive monotonically.
     const cloned = structuredClone(makeMessages())
-    expect(observations.applyLatchedArchivedWrites(cloned)).toBe(1)
+    expect(reapplyArchivedWrites(cloned, observations)).toBe(1)
     expect(cloned[0]).toEqual(first[0])
+  })
+
+  it('user marks, unmarks, forks, and clears applied fold keys when projecting, then fold latches stay isolated', () => {
+    const observations = new TurnObservations()
+
+    // First application returns true; repeated application returns false.
+    expect(observations.markFoldApplied('span-a')).toBe(true)
+    expect(observations.markFoldApplied('span-a')).toBe(false)
+
+    // forkForEstimate inherits existing keys without mutating the parent set.
+    const preview = observations.forkForEstimate()
+    expect(preview.markFoldApplied('span-a')).toBe(false)
+    expect(preview.markFoldApplied('span-b')).toBe(true)
+    expect(preview.markFoldApplied('span-b')).toBe(false)
+    expect(observations.markFoldApplied('span-b')).toBe(true)
+    expect(observations.markFoldApplied('span-b')).toBe(false)
+
+    // unmarkFoldApplied clears only the targeted span key.
+    observations.unmarkFoldApplied('span-a')
+    expect(observations.markFoldApplied('span-a')).toBe(true)
+    expect(observations.markFoldApplied('span-b')).toBe(false)
+
+    // clear() resets all applied fold keys.
+    observations.clear()
+    expect(observations.markFoldApplied('span-a')).toBe(true)
+    expect(observations.markFoldApplied('span-b')).toBe(true)
+
+    // pruneRetaining() also resets applied fold keys across compaction boundaries.
+    observations.pruneRetaining(new Set())
+    expect(observations.markFoldApplied('span-a')).toBe(true)
+    expect(observations.markFoldApplied('span-b')).toBe(true)
   })
 })

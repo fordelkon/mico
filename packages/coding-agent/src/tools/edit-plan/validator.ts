@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
+import { sliceUtf8Start } from '@mico/protocol'
 import { MAX_WRITE_BYTES } from '../contract'
 import { generateWindowedDiff, type WindowedDiffResult } from '../filesystem/edit-diff'
 import { assertEditSize, EditSizeLimitError } from '../filesystem/edit-size'
@@ -38,12 +39,6 @@ function compareStringsLexical(left: string, right: string): number {
   return 0
 }
 
-function sliceUtf8Prefix(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return ''
-  const prefix = Buffer.from(text, 'utf8').subarray(0, maxBytes)
-  return new TextDecoder().decode(prefix, { stream: true })
-}
-
 function truncateUtf8(text: string, maxBytes: number, marker: string): TruncatedUtf8Result {
   if (Buffer.byteLength(text, 'utf8') <= maxBytes) {
     return { text, truncated: false }
@@ -51,7 +46,7 @@ function truncateUtf8(text: string, maxBytes: number, marker: string): Truncated
   const markerBytes = Buffer.byteLength(marker, 'utf8')
   const budget = Math.max(0, maxBytes - markerBytes)
   return {
-    text: sliceUtf8Prefix(text, budget) + marker,
+    text: sliceUtf8Start(text, budget) + marker,
     truncated: true
   }
 }

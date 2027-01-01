@@ -33,7 +33,7 @@ import type {
 import * as z from 'zod'
 import { estimateInputTokens } from '../../context/context-estimator'
 import type { TurnObservations } from '../../context/observations/observations'
-import { prepareTurnInput } from '../../context/provider-input'
+import { prepareTurnInput } from '../../context/pipeline/prepare-turn-input'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type {
   SubagentRunStorePort,

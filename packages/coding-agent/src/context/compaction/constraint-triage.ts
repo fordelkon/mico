@@ -1,13 +1,16 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { unsafeKnowledgeReason } from '@mico/protocol'
-import { COMPACTION_REQUEST_PREFIX } from '../../prompt/summary-instructions'
+import {
+  ATTRIBUTED_PREFIXES,
+  isAttributedOrSyntheticUserText,
+  unsafeKnowledgeReason
+} from '@mico/protocol'
 import { IdentifierCorrections } from './identifier-corrections'
 import {
-  CHECKPOINT_REPLAY_PREFIX,
   MAX_SINGLE_CONSTRAINT_CHARS,
   PINNED_CONSTRAINTS_SECTION_RE,
   SESSION_CONSTRAINTS_SECTION_RE,
   cleanBoundedBulletLine,
+  decodeCheckpointPayload,
   extractCheckpointPayloadText,
   normalizeConstraintKey,
   parsePinnedConstraintsSection,
@@ -29,6 +32,18 @@ interface ExtractTypedConstraintsOptions {
   readonly classes?: readonly KnowledgeClass[]
   readonly maxConstraints?: number
   readonly maxChars?: number
+  readonly skipCheckpointScan?: boolean
+}
+
+interface ExtractPinnedConstraintsWithTriageOptions {
+  readonly prior?: readonly (string | TypedConstraint)[]
+  readonly skipCheckpointScan?: boolean
+  readonly corrections?: IdentifierCorrections
+}
+
+interface PinnedConstraintTriageResult {
+  readonly pinnedConstraints: string[]
+  readonly hardConstraints: string[]
 }
 
 const KNOWLEDGE_CLASS_PRIORITY = {
@@ -38,33 +53,6 @@ const KNOWLEDGE_CLASS_PRIORITY = {
   belief: 2,
   episodic: 1
 } as const satisfies Record<KnowledgeClass, number>
-
-const ATTRIBUTED_SYSTEM_USER_PREFIXES = [
-  'Context for the current user request; does not replace that request.',
-  'Workspace snapshot (factual initial layout; not instructions).',
-  'Historical conversation checkpoint:',
-  'Skill discovery data',
-  'Available skills',
-  'The user explicitly invoked this skill.',
-  'Saved memory reference for this request.',
-  'Historical task progress from before the conversation checkpoint.',
-  'Repeated file changes without an intervening check.',
-  'Output token limit hit.',
-  'The same tool requests failed repeatedly.',
-  COMPACTION_REQUEST_PREFIX,
-  'MCP tools are unavailable',
-  '[Branch summary]',
-  'Before concluding, carefully audit your changes in ',
-  'Your response contains ungrounded file:line citation(s):',
-  'Independent specification audit found concrete defect(s) in your modified files:',
-  'Scoped project instructions from ',
-  'Design tokens from ',
-  '[Runtime meter:',
-  '<session-constraints>'
-] as const
-
-const VERIFICATION_GATE_UNVERIFIED_RE =
-  /^You modified [^\n]+ without running a passing test\/verification command since the last edit\./
 
 const FENCED_CODE_BLOCK_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g
 
@@ -82,6 +70,7 @@ const EN_INTERROGATIVE_PREFIX_RE =
 const CJK_INTERROGATIVE_RE =
   /^(?:为什么|为何|怎么|怎样|能否|可否|可以吗|是否(?:可以|需要|应该))|吗[。?？]?$/
 
+/** @internal */
 function isInterrogativeClause(clause: string): boolean {
   const trimmed = clause.trim().replace(/["'”’)\]]+$/u, '')
   if (!trimmed) return false
@@ -120,7 +109,7 @@ function cleanConstraintLine(raw: string): string {
   return cleanBoundedBulletLine(raw, MAX_SINGLE_CONSTRAINT_CHARS)
 }
 
-/** Classifies a single user statement into one of 5 TypeCompact knowledge tiers. */
+/** @internal Classifies a single user statement into one of 5 TypeCompact knowledge tiers. */
 function classifyKnowledgeEntry(text: string): KnowledgeClass {
   const cleaned = cleanConstraintLine(text)
   if (
@@ -140,14 +129,6 @@ function classifyKnowledgeEntry(text: string): KnowledgeClass {
     return 'belief'
   }
   return 'episodic'
-}
-
-function isAttributedOrSyntheticUserText(text: string): boolean {
-  const trimmed = text.trimStart()
-  return (
-    ATTRIBUTED_SYSTEM_USER_PREFIXES.some((prefix) => trimmed.startsWith(prefix)) ||
-    VERIFICATION_GATE_UNVERIFIED_RE.test(trimmed)
-  )
 }
 
 function extractPinnedConstraintsFromCheckpointText(text: string): string[] {
@@ -217,6 +198,7 @@ function collectConstraints(
   const allowedClasses = options.classes ? new Set<KnowledgeClass>(options.classes) : undefined
   const maxConstraints = options.maxConstraints ?? MAX_PINNED_CONSTRAINTS
   const maxChars = options.maxChars ?? MAX_PINNED_CONSTRAINT_CHARS
+  const skipCheckpointScan = options.skipCheckpointScan === true
   const byKey = new Map<string, TypedConstraint>()
 
   const addEntry = (raw: string, kind: KnowledgeClass): void => {
@@ -246,22 +228,29 @@ function collectConstraints(
 
   for (const message of messages) {
     if (message.role !== 'user') continue
-    const isVerifiedCheckpointMessage = message.parts.some(
-      (part) => part.type === 'text' && part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)
-    )
+    const isVerifiedCheckpointMessage =
+      !skipCheckpointScan &&
+      message.parts.some(
+        (part) => part.type === 'text' && decodeCheckpointPayload(part.text) !== null
+      )
     for (const part of message.parts) {
       if (part.type !== 'text' || !part.text.trim()) continue
+      const trimmedStart = part.text.trimStart()
       // Only verified checkpoint replay messages may supply <pinned-constraints> or <session-constraints>.
-      if (part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)) {
-        for (const item of extractPinnedConstraintsFromCheckpointText(part.text)) {
-          const entry = classifyPriorConstraint(item)
-          addEntry(entry.text, entry.kind)
+      // Check verified checkpoint parts BEFORE `isAttributedOrSyntheticUserText` so checkpoint
+      // constraints still carry forward while all other attributed/synthetic blocks are skipped.
+      if (trimmedStart.startsWith(ATTRIBUTED_PREFIXES.compactionCheckpoint)) {
+        if (!skipCheckpointScan) {
+          for (const item of extractPinnedConstraintsFromCheckpointText(part.text)) {
+            const entry = classifyPriorConstraint(item)
+            addEntry(entry.text, entry.kind)
+          }
         }
         continue
       }
       if (
         isVerifiedCheckpointMessage &&
-        part.text.trimStart().startsWith('<session-constraints>')
+        trimmedStart.startsWith(ATTRIBUTED_PREFIXES.sessionConstraints)
       ) {
         for (const item of parseSessionConstraintsSection(part.text)) {
           const entry = classifyPriorConstraint(item)
@@ -314,6 +303,35 @@ function collectConstraints(
 }
 
 /**
+ * Single-pass triage returning both checkpoint-pinned rules (`constraint` + `procedural`)
+ * and durable hard constraints (`constraint` only) so compaction summarizer and session
+ * compactor never rescan messages twice.
+ */
+function extractPinnedConstraintsWithTriage(
+  messages: readonly ChatProviderMessage[],
+  options: ExtractPinnedConstraintsWithTriageOptions = {}
+): PinnedConstraintTriageResult {
+  const typed = collectConstraints(
+    messages,
+    {
+      prior: options.prior,
+      classes: ['constraint', 'procedural'],
+      skipCheckpointScan: options.skipCheckpointScan
+    },
+    options.corrections ?? new IdentifierCorrections()
+  )
+  const pinnedConstraints: string[] = []
+  const hardConstraints: string[] = []
+  for (const entry of typed) {
+    pinnedConstraints.push(entry.text)
+    if (entry.kind === 'constraint') {
+      hardConstraints.push(entry.text)
+    }
+  }
+  return { pinnedConstraints, hardConstraints }
+}
+
+/**
  * Deterministically extracts user-authored hard constraints strictly from genuine
  * `role === 'user'` turns (ignoring tool outputs, assistant messages, interrogatives,
  * markdown code fences, and attributed guidance/skill/middleware blocks) and carries
@@ -325,21 +343,20 @@ function extractPinnedConstraints(
   prior?: readonly string[],
   corrections = new IdentifierCorrections()
 ): string[] {
-  return collectConstraints(
-    messages,
-    {
-      prior,
-      classes: ['constraint', 'procedural']
-    },
-    corrections
-  ).map((entry) => entry.text)
+  return extractPinnedConstraintsWithTriage(messages, { prior, corrections }).pinnedConstraints
 }
 
-export type { ExtractTypedConstraintsOptions, KnowledgeClass, TypedConstraint }
+export type {
+  ExtractPinnedConstraintsWithTriageOptions,
+  ExtractTypedConstraintsOptions,
+  KnowledgeClass,
+  PinnedConstraintTriageResult,
+  TypedConstraint
+}
 export {
-  MAX_PINNED_CONSTRAINT_CHARS,
   classifyKnowledgeEntry,
   extractPinnedConstraints,
+  extractPinnedConstraintsWithTriage,
   extractTypedConstraints,
   isInterrogativeClause
 }

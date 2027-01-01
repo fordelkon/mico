@@ -1,5 +1,11 @@
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
-import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
+import {
+  matchAttributedUserText,
+  stripGuidanceWrapper,
+  type ContextMeasurement,
+  type ContextTokenBreakdown
+} from '@mico/protocol'
+import { createToolArrayCache } from './tool-array-cache'
 
 const MAX_SCHEMA_NODES = 100_000
 
@@ -7,46 +13,14 @@ const TOKEN_CALIBRATION_MIN_FACTOR = 0.6
 const TOKEN_CALIBRATION_MAX_FACTOR = 1.8
 const DEFAULT_TOKEN_CALIBRATION_ALPHA = 0.3
 
-const PROJECT_GUIDANCE_WRAPPER_PREFIX =
-  'Context for the current user request; does not replace that request.'
-
-const WORKSPACE_GUIDANCE_PREFIXES: readonly string[] = [
-  'Project instructions supplied by the user',
-  'Project instruction diagnostic for ',
-  'Scoped project instructions from ',
-  'Design tokens from ',
-  'Workspace context snapshot',
-  'Workspace snapshot ('
-]
-
-const SKILLS_AND_MCP_PREFIXES: readonly string[] = [
-  'Available skills',
-  'Skill instructions',
-  'Skill discovery data for this request.',
-  'The user explicitly invoked this skill.',
-  'MCP server capability map',
-  'MCP tools are available',
-  'MCP tools are unavailable',
-  'MCP servers are unavailable',
-  'Available MCP'
-]
-
-const COMPACTION_CHECKPOINT_PREFIXES: readonly string[] = ['Historical conversation checkpoint']
-
-const RECALLED_MEMORY_PREFIXES: readonly string[] = [
-  'Remembered user and project context',
-  'Saved memory reference for this request.',
-  'Historical task progress from before the conversation checkpoint.',
-  'Saved task handoff'
-]
-
 type ContextTokenBucket = keyof ContextTokenBreakdown
 type MessagePart = ChatProviderMessage['parts'][number]
 
 interface CachedPartTokenCount {
   readonly rawText: string
   readonly toolName?: string
-  readonly tokens: number
+  readonly payloadTokens: number
+  readonly totalTokens: number
 }
 
 interface CachedUserBucketAttribution {
@@ -65,7 +39,6 @@ interface CachedToolTokenProfile {
 }
 
 interface CachedToolsArrayProfile {
-  readonly snapshot: readonly ChatProviderTool[]
   readonly profiles: readonly CachedToolTokenProfile[]
   readonly totalTokens: number
   readonly schemaTruncated: boolean
@@ -74,8 +47,7 @@ interface CachedToolsArrayProfile {
 const partTokenCache = new WeakMap<MessagePart, CachedPartTokenCount>()
 const userBucketCache = new WeakMap<ChatProviderMessage, CachedUserBucketAttribution>()
 const singleToolProfileCache = new WeakMap<ChatProviderTool, CachedToolTokenProfile>()
-const toolsArrayProfileByRef = new WeakMap<readonly ChatProviderTool[], CachedToolsArrayProfile>()
-const toolsArrayProfileByFirstTool = new WeakMap<ChatProviderTool, CachedToolsArrayProfile>()
+const toolsArrayProfileCache = createToolArrayCache<CachedToolsArrayProfile>()
 
 interface UsageCalibrationState {
   readonly factor: number
@@ -145,13 +117,9 @@ function createEmptyBreakdown(): ContextTokenBreakdown {
   }
 }
 
-function startsWithAny(text: string, prefixes: readonly string[]): boolean {
-  return prefixes.some((prefix) => text.startsWith(prefix))
-}
-
 /**
  * Attributes injected `role: 'user'` context messages to their `claude-devtools` / `agentlint`
- * waterfall bucket based on Mico's untrusted-attribution headers.
+ * waterfall bucket based on Mico's canonical attributed-context registry.
  */
 function classifyAttributedUserBucket(message: ChatProviderMessage): ContextTokenBucket | null {
   if (message.role !== 'user') return null
@@ -170,18 +138,10 @@ function classifyAttributedUserBucket(message: ChatProviderMessage): ContextToke
     return null
   }
 
-  const trimmed = firstText.trimStart()
-  const hasGuidanceWrapper = trimmed.startsWith(PROJECT_GUIDANCE_WRAPPER_PREFIX)
-  const candidate = hasGuidanceWrapper
-    ? trimmed.slice(PROJECT_GUIDANCE_WRAPPER_PREFIX.length).trimStart()
-    : trimmed
-
-  let bucket: ContextTokenBucket | null = null
-  if (startsWithAny(candidate, WORKSPACE_GUIDANCE_PREFIXES)) bucket = 'workspaceGuidance'
-  else if (startsWithAny(candidate, SKILLS_AND_MCP_PREFIXES)) bucket = 'skillsAndMcpCatalog'
-  else if (startsWithAny(candidate, COMPACTION_CHECKPOINT_PREFIXES)) bucket = 'compactionCheckpoint'
-  else if (startsWithAny(candidate, RECALLED_MEMORY_PREFIXES)) bucket = 'recalledMemory'
-  else if (hasGuidanceWrapper) bucket = 'workspaceGuidance'
+  const { hadWrapper } = stripGuidanceWrapper(firstText)
+  const matched = matchAttributedUserText(firstText)
+  const bucket: ContextTokenBucket | null =
+    matched?.estimatorBucket ?? (hadWrapper ? 'workspaceGuidance' : null)
 
   userBucketCache.set(message, { firstTextPart, firstText, bucket })
   return bucket
@@ -256,69 +216,103 @@ function addContextMeasurementBucket(
   measurement.estimatedInputTokens = Math.max(0, measurement.estimatedInputTokens + delta)
 }
 
-function scaleBucketValue(tokens: number, factor: number): number {
-  if (tokens <= 0) return 0
-  return Math.max(1, Math.round(tokens * factor))
+function scaleCalibratedTokenCount(tokens: number, rawFactor: number | undefined): number {
+  if (!Number.isFinite(tokens) || tokens <= 0) return 0
+  const factor = clampCalibrationFactor(rawFactor)
+  return factor === 1 ? Math.round(tokens) : Math.max(1, Math.round(tokens * factor))
 }
 
 function applyCalibrationToMeasurement(
-  breakdown: ContextTokenBreakdown,
-  toolDefinitions: ContextMeasurement['toolDefinitions'],
+  measurement: ContextMeasurement,
   rawFactor: number | undefined
-): number {
+): ContextMeasurement {
   const factor = clampCalibrationFactor(rawFactor)
-  breakdown.systemAndTools = scaleBucketValue(breakdown.systemAndTools, factor)
-  breakdown.workspaceGuidance = scaleBucketValue(breakdown.workspaceGuidance, factor)
-  breakdown.skillsAndMcpCatalog = scaleBucketValue(breakdown.skillsAndMcpCatalog, factor)
-  breakdown.recalledMemory = scaleBucketValue(breakdown.recalledMemory, factor)
-  breakdown.conversationText = scaleBucketValue(breakdown.conversationText, factor)
-  breakdown.toolObservations = scaleBucketValue(breakdown.toolObservations, factor)
-  breakdown.reasoning = scaleBucketValue(breakdown.reasoning, factor)
-  if (breakdown.compactionCheckpoint !== undefined && breakdown.compactionCheckpoint > 0) {
-    breakdown.compactionCheckpoint = scaleBucketValue(breakdown.compactionCheckpoint, factor)
+  if (factor === 1) return measurement
+  const { breakdown, toolDefinitions } = measurement
+  if (breakdown) {
+    breakdown.systemAndTools = scaleCalibratedTokenCount(breakdown.systemAndTools, factor)
+    breakdown.workspaceGuidance = scaleCalibratedTokenCount(breakdown.workspaceGuidance, factor)
+    breakdown.skillsAndMcpCatalog = scaleCalibratedTokenCount(breakdown.skillsAndMcpCatalog, factor)
+    breakdown.recalledMemory = scaleCalibratedTokenCount(breakdown.recalledMemory, factor)
+    breakdown.conversationText = scaleCalibratedTokenCount(breakdown.conversationText, factor)
+    breakdown.toolObservations = scaleCalibratedTokenCount(breakdown.toolObservations, factor)
+    breakdown.reasoning = scaleCalibratedTokenCount(breakdown.reasoning, factor)
+    if (breakdown.compactionCheckpoint !== undefined && breakdown.compactionCheckpoint > 0) {
+      breakdown.compactionCheckpoint = scaleCalibratedTokenCount(
+        breakdown.compactionCheckpoint,
+        factor
+      )
+    }
+    measurement.estimatedInputTokens =
+      breakdown.systemAndTools +
+      breakdown.workspaceGuidance +
+      breakdown.skillsAndMcpCatalog +
+      breakdown.recalledMemory +
+      (breakdown.compactionCheckpoint ?? 0) +
+      breakdown.conversationText +
+      breakdown.toolObservations +
+      breakdown.reasoning
+  } else {
+    measurement.estimatedInputTokens = scaleCalibratedTokenCount(
+      measurement.estimatedInputTokens,
+      factor
+    )
   }
   if (toolDefinitions) {
     for (const def of toolDefinitions) {
-      def.tokens = scaleBucketValue(def.tokens, factor)
+      def.tokens = scaleCalibratedTokenCount(def.tokens, factor)
     }
   }
-  return (
-    breakdown.systemAndTools +
-    breakdown.workspaceGuidance +
-    breakdown.skillsAndMcpCatalog +
-    breakdown.recalledMemory +
-    (breakdown.compactionCheckpoint ?? 0) +
-    breakdown.conversationText +
-    breakdown.toolObservations +
-    breakdown.reasoning
-  )
+  return measurement
 }
 
-const ROLE_TOKEN_COUNTS = {
+const ROLE_TOKEN_COUNTS = Object.freeze({
   system: estimateTextTokens('system'),
   user: estimateTextTokens('user'),
   assistant: estimateTextTokens('assistant'),
   tool: estimateTextTokens('tool')
-} satisfies Record<ChatProviderMessage['role'], number>
+} satisfies Record<ChatProviderMessage['role'], number>)
 
-function getMemoizedPartTokens(part: MessagePart): number {
+function getMemoizedPartTokenEntry(part: MessagePart): CachedPartTokenCount {
   if (part.type === 'text' || part.type === 'reasoning') {
     const cached = partTokenCache.get(part)
     if (cached !== undefined && cached.rawText === part.text && cached.toolName === undefined) {
-      return cached.tokens
+      return cached
     }
     const tokens = estimateTextTokens(part.text)
-    partTokenCache.set(part, { rawText: part.text, tokens })
-    return tokens
+    const entry: CachedPartTokenCount = {
+      rawText: part.text,
+      payloadTokens: tokens,
+      totalTokens: tokens
+    }
+    partTokenCache.set(part, entry)
+    return entry
   }
   const rawPayload = part.type === 'tool-call' ? part.argumentsJson : part.output
   const cached = partTokenCache.get(part)
   if (cached !== undefined && cached.rawText === rawPayload && cached.toolName === part.toolName) {
-    return cached.tokens
+    return cached
   }
-  const tokens = estimateTextTokens(part.toolName) + estimateTextTokens(rawPayload)
-  partTokenCache.set(part, { rawText: rawPayload, toolName: part.toolName, tokens })
-  return tokens
+  const payloadTokens = estimateTextTokens(rawPayload)
+  const totalTokens = estimateTextTokens(part.toolName) + payloadTokens
+  const entry: CachedPartTokenCount = {
+    rawText: rawPayload,
+    toolName: part.toolName,
+    payloadTokens,
+    totalTokens
+  }
+  partTokenCache.set(part, entry)
+  return entry
+}
+
+/** Estimates total tokens for one message part (including `toolName` for tool parts). */
+function estimatePartTokens(part: MessagePart): number {
+  return getMemoizedPartTokenEntry(part).totalTokens
+}
+
+/** Estimates payload-only tokens for one message part (excluding `toolName` for tool parts). */
+function estimatePartPayloadTokens(part: MessagePart): number {
+  return getMemoizedPartTokenEntry(part).payloadTokens
 }
 
 function getMemoizedToolTokenProfile(tool: ChatProviderTool): CachedToolTokenProfile {
@@ -368,60 +362,33 @@ function getMemoizedToolTokenProfile(tool: ChatProviderTool): CachedToolTokenPro
   return computed
 }
 
-function matchesCachedToolsArrayProfile(
-  tools: readonly ChatProviderTool[],
-  cached: CachedToolsArrayProfile
-): boolean {
-  if (cached.snapshot.length !== tools.length) return false
-  for (let i = 0; i < tools.length; i += 1) {
-    const tool = tools[i]
-    const profile = cached.profiles[i]
-    if (
-      tool !== cached.snapshot[i] ||
-      tool.name !== profile.name ||
-      tool.description !== profile.description ||
-      tool.inputSchema !== profile.inputSchema
-    ) {
-      return false
+function resolveToolsArrayProfile(tools: readonly ChatProviderTool[]): CachedToolsArrayProfile {
+  return toolsArrayProfileCache.getOrCompute(tools, (snapshot) => {
+    const profiles: CachedToolTokenProfile[] = []
+    let totalTokens = 0
+    let schemaTruncated = false
+    for (const tool of snapshot) {
+      const profile = getMemoizedToolTokenProfile(tool)
+      profiles.push(profile)
+      totalTokens += profile.tokens
+      if (profile.schemaTruncated) schemaTruncated = true
     }
-  }
-  return true
+    return {
+      profiles,
+      totalTokens,
+      schemaTruncated
+    }
+  })
 }
 
-function resolveToolsArrayProfile(tools: readonly ChatProviderTool[]): CachedToolsArrayProfile {
-  const byRef = toolsArrayProfileByRef.get(tools)
-  if (byRef !== undefined && matchesCachedToolsArrayProfile(tools, byRef)) {
-    return byRef
-  }
-  const first = tools[0]
-  if (first !== undefined) {
-    const byFirst = toolsArrayProfileByFirstTool.get(first)
-    if (byFirst !== undefined && matchesCachedToolsArrayProfile(tools, byFirst)) {
-      toolsArrayProfileByRef.set(tools, byFirst)
-      return byFirst
-    }
-  }
-  const snapshot = [...tools]
-  const profiles: CachedToolTokenProfile[] = []
-  let totalTokens = 0
-  let schemaTruncated = false
-  for (const tool of snapshot) {
-    const profile = getMemoizedToolTokenProfile(tool)
-    profiles.push(profile)
-    totalTokens += profile.tokens
-    if (profile.schemaTruncated) schemaTruncated = true
-  }
-  const computed: CachedToolsArrayProfile = {
-    snapshot,
-    profiles,
-    totalTokens,
-    schemaTruncated
-  }
-  toolsArrayProfileByRef.set(tools, computed)
-  if (first !== undefined) {
-    toolsArrayProfileByFirstTool.set(first, computed)
-  }
-  return computed
+/** Estimates bounded heuristic tokens for a single tool definition (memoized per tool). */
+function estimateToolTokens(tool: ChatProviderTool): number {
+  return getMemoizedToolTokenProfile(tool).tokens
+}
+
+/** Estimates bounded heuristic tokens for a tool definition array (memoized per array/first tool). */
+function estimateToolsTokens(tools: readonly ChatProviderTool[]): number {
+  return tools.length > 0 ? resolveToolsArrayProfile(tools).totalTokens : 0
 }
 
 /**
@@ -453,11 +420,11 @@ function estimatePreparedContextTokens(
 
     for (const part of message.parts) {
       if (part.type === 'text') {
-        addTokens(roleBucket, getMemoizedPartTokens(part))
+        addTokens(roleBucket, estimatePartTokens(part))
       } else if (part.type === 'reasoning') {
-        addTokens('reasoning', getMemoizedPartTokens(part))
+        addTokens('reasoning', estimatePartTokens(part))
       } else {
-        addTokens('toolObservations', getMemoizedPartTokens(part))
+        addTokens('toolObservations', estimatePartTokens(part))
       }
     }
   }
@@ -477,14 +444,6 @@ function estimatePreparedContextTokens(
     }
   }
 
-  if (options?.calibrationFactor !== undefined && options.calibrationFactor !== 1) {
-    estimatedInputTokens = applyCalibrationToMeasurement(
-      breakdown,
-      toolDefinitions,
-      options.calibrationFactor
-    )
-  }
-
   const measurement: ContextMeasurement = {
     policyId: 'unicode-heuristic-v1',
     estimatedInputTokens,
@@ -492,6 +451,9 @@ function estimatePreparedContextTokens(
   }
   if (schemaTruncated) measurement.schemaTruncated = true
   if (toolDefinitions) measurement.toolDefinitions = toolDefinitions
+  if (options?.calibrationFactor !== undefined && options.calibrationFactor !== 1) {
+    applyCalibrationToMeasurement(measurement, options.calibrationFactor)
+  }
   return measurement
 }
 
@@ -505,15 +467,20 @@ function estimateInputTokens(
 }
 
 export {
-  DEFAULT_TOKEN_CALIBRATION_ALPHA,
+  ROLE_TOKEN_COUNTS,
   TOKEN_CALIBRATION_MAX_FACTOR,
-  TOKEN_CALIBRATION_MIN_FACTOR,
   addContextMeasurementBucket,
+  applyCalibrationToMeasurement,
   clampCalibrationFactor,
   createUsageCalibrationState,
   estimateInputTokens,
+  estimatePartPayloadTokens,
+  estimatePartTokens,
   estimatePreparedContextTokens,
   estimateTextTokens,
+  estimateToolTokens,
+  estimateToolsTokens,
+  scaleCalibratedTokenCount,
   updateTokenCalibration
 }
 export type { EstimateContextOptions, UsageCalibrationState }

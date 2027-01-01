@@ -6,16 +6,17 @@ import * as z from 'zod'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
 import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
-import { computeFoldableSpans } from '../../context/observations/foldable-spans'
+import { computeFoldableSpans } from '../../context/pipeline/folding'
+import {
+  estimateTurnInput,
+  prepareTurnInput,
+  type TurnInput
+} from '../../context/pipeline/prepare-turn-input'
 import type { TurnObservations } from '../../context/observations/observations'
 import type { AttemptMemory } from '../../memory/reference'
 import type { MemoryContext, MemoryTaskPhase } from '../../memory/schema'
-import {
-  type ClassifyHistoryEntryOptions,
-  ProjectionTraceCollector
-} from '../../context/context-builder'
-import type { TurnInput } from '../../context/compression/budget-projection'
-import { estimateTurnInput, prepareTurnInput } from '../../context/provider-input'
+import type { ClassifyHistoryEntryOptions } from '../../context/projection/history-classifier'
+import { ProjectionTraceCollector } from '../../context/projection/trace-collector'
 import type { TurnRunHandle } from '../../ports'
 import type { ToolRegistry } from '../../tools/registry'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
@@ -145,7 +146,7 @@ function createPreparedTurnContext(
     sessionState
   }
 
-  const keepToolsForCache = effectiveCacheRetention !== 'none'
+  const keepToolsForCache = effectiveCacheRetention !== 'none' && wireProtocol !== 'ollama'
 
   // Both candidate and selected histories use the same compression policy and insertion slots.
   const stepInput = (
@@ -178,7 +179,8 @@ function createPreparedTurnContext(
     const assemble = (
       messages: readonly ChatProviderMessage[],
       mapHistoryIndex?: (index: number) => number,
-      classifyOptions?: ClassifyHistoryEntryOptions
+      classifyOptions?: ClassifyHistoryEntryOptions,
+      trace?: ProjectionTraceCollector
     ) =>
       assembleRingContext(rings, {
         history: messages,
@@ -187,7 +189,8 @@ function createPreparedTurnContext(
         dynamicExtras: [...dynamicExtras, ...memoryMessages],
         mapHistoryIndex,
         classifyOptions,
-        tailNotices: latchedTailNotices
+        tailNotices: latchedTailNotices,
+        trace
       })
     return { input, assemble, now, boundary, idleElapsedMs, idleTtlExpired }
   }
@@ -393,46 +396,49 @@ function createPreparedTurnContext(
       let assembled: ReturnType<typeof assemble> | undefined
       const prepared = prepareTurnInput({
         ...input,
+        anchors: sessionState.anchors,
         stepIndex,
         trace,
         prepareMessages: (messages, mapHistoryIndex) => {
-          assembled = assemble(messages, mapHistoryIndex, diagnostics)
-          return assembled.builder.getMessages()
+          assembled = assemble(messages, mapHistoryIndex, diagnostics, trace)
+          return assembled.builder.toMessages()
         }
       })
-      const stepBuilder = assembled?.builder
+      if (!assembled) {
+        throw new Error('prepareTurnInput completed without assembling context messages.')
+      }
+      const stepBuilder = assembled.builder
+      stepBuilder.bindProjected(prepared.request.messages, prepared.measurement, {
+        calibrationFactor: prepared.calibrationFactor,
+        rawEstimatedInputTokens: prepared.rawEstimatedInputTokens
+      })
       const toolsPinnedForCache = Boolean(
         !stepToolsAllowed && keepToolsForCache && prepared.request.tools?.length
       )
-      if (toolsPinnedForCache) prepared.request.toolChoice = 'none'
+      if (toolsPinnedForCache || (!stepToolsAllowed && wireProtocol === 'ollama')) {
+        prepared.request.toolChoice = 'none'
+      }
 
-      const { messages } = prepared.request
-      if (admission.referencesPending && assembled) {
+      const calibrationFactor = prepared.calibrationFactor
+      if (admission.referencesPending) {
         admitOptionalReferences({
           state: admission,
-          prepared,
-          ...assembled,
+          history: assembled.history,
+          boundary: assembled.boundary,
           toolsAllowed: stepToolsAllowed,
           stepNumber: stepContext?.step ?? 1,
           ring1: rings.ring1,
           handoff,
           staticExtras,
           dynamicExtras,
-          trace
+          builder: stepBuilder
         })
       }
-      const verifyNudgeDecision = applyVerifyNudge(
-        messages,
-        prepared.measurement,
-        history,
-        boundary,
-        stepToolsAllowed,
-        stepBuilder
-      )
+      const verifyNudgeDecision = applyVerifyNudge(stepBuilder, history, boundary, stepToolsAllowed)
       const resolvedToolChoice: 'auto' | 'none' =
         prepared.request.toolChoice === 'none' ? 'none' : 'auto'
-      const anchorReconcile = sessionState.anchors.reconcile(
-        messages,
+      const anchorReconcile = stepBuilder.reconcileAnchors(
+        sessionState.anchors,
         prepared.request.tools,
         Boolean(workspace.sources || workspace.memory),
         {
@@ -488,17 +494,18 @@ function createPreparedTurnContext(
         unverifiedModifiedFiles: workspace.activity.unverifiedCount,
         foldableSpans,
         foldContextAvailable: tools.foldContextAvailable,
-        stepBuilder
+        stepBuilder,
+        calibrationFactor
       })
+      prepared.rawEstimatedInputTokens = stepBuilder.rawEstimatedInputTokens
 
-      if (captureProjection && stepBuilder && trace) {
+      if (captureProjection) {
         prepared.projection = recordStepProjectionSnapshot({
           turn: projectionTurn,
           stepNum: stepContext.step,
           now,
           stepBuilder,
           prepared,
-          trace,
           memoryMessages,
           thinkingEffort,
           diagnostics,
@@ -529,7 +536,7 @@ function createPreparedTurnContext(
       }
 
       lastStepFinalEstimatedTokens = prepared.measurement.estimatedInputTokens
-      sessionState.lastEstimatedInputTokens = lastStepFinalEstimatedTokens
+      sessionState.lastEstimatedInputTokens = stepBuilder.rawEstimatedInputTokens
       return prepared
     }
   }

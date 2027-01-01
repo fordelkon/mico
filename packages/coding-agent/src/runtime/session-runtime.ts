@@ -25,8 +25,8 @@ import {
   DEFAULT_MAX_ACTIVE_WORKERS,
   type SharedOrchestrationTreeState
 } from '../agents/orchestration/types'
-import type { ActiveContextFold } from '../context/compression/snip-and-archive'
-import { ReplayAnchors } from '../context/replay-anchors'
+import type { ActiveContextFold } from '../context/pipeline/folding'
+import { ReplayAnchors } from '../context/projection/replay-anchors'
 import { ActiveToolController } from '../tools/active-tools'
 
 /**

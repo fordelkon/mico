@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { DEFAULT_IGNORED_WORKSPACE_DIRS } from './fs/path-policy'
 
 const MAX_MEMORY_SNAPSHOT_FILE_BYTES = 4 * 1024 * 1024
 const GIT_COMMAND_TIMEOUT_MS = 30_000
@@ -48,15 +49,8 @@ async function mapSnapshotConcurrent<T, R>(
   return results
 }
 
-const CHECKPOINT_IGNORED_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'out',
-  'coverage',
-  '.next',
-  '.turbo',
-  '.cache',
+const CHECKPOINT_IGNORED_DIRS = new Set<string>([
+  ...DEFAULT_IGNORED_WORKSPACE_DIRS,
   '__pycache__',
   '.venv',
   'venv',

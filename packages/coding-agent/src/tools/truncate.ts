@@ -1,3 +1,5 @@
+import { sliceUtf8End, sliceUtf8HeadTail, sliceUtf8Start } from '@mico/protocol'
+
 const DEFAULT_TRUNCATE_MAX_LINES = 2_000
 const DEFAULT_TRUNCATE_MAX_BYTES = 50 * 1024
 const DEFAULT_HEAD_TAIL_MARKER = '\n\n[Output truncated.]\n\n'
@@ -26,82 +28,6 @@ function countLines(text: string): number {
     if (text.charCodeAt(index) === 10) lines++
   }
   return lines
-}
-
-/**
- * Returns the longest UTF-8 prefix of `text` whose byte length is <= `maxBytes`
- * without splitting a multi-byte UTF-8 sequence or UTF-16 surrogate pair,
- * scanning only up to `maxBytes` without allocating a full-string `Buffer`.
- */
-function sliceUtf8Start(text: string, maxBytes: number): string {
-  if (maxBytes <= 0 || text.length === 0) return ''
-  if (text.length * 3 <= maxBytes) return text
-  let index = 0
-  let usedBytes = 0
-  while (index < text.length) {
-    const code = text.charCodeAt(index)
-    let charBytes: number
-    let charUnits = 1
-    if (code < 0x80) {
-      charBytes = 1
-    } else if (code < 0x800) {
-      charBytes = 2
-    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
-      const next = text.charCodeAt(index + 1)
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        charBytes = 4
-        charUnits = 2
-      } else {
-        charBytes = 3
-      }
-    } else {
-      charBytes = 3
-    }
-    if (usedBytes + charBytes > maxBytes) {
-      return text.slice(0, index)
-    }
-    usedBytes += charBytes
-    index += charUnits
-  }
-  return text
-}
-
-/**
- * Returns the longest UTF-8 suffix of `text` whose byte length is <= `maxBytes`
- * without splitting a multi-byte UTF-8 sequence or UTF-16 surrogate pair,
- * scanning backward up to `maxBytes` without allocating a full-string `Buffer`.
- */
-function sliceUtf8End(text: string, maxBytes: number): string {
-  if (maxBytes <= 0 || text.length === 0) return ''
-  if (text.length * 3 <= maxBytes) return text
-  let index = text.length
-  let usedBytes = 0
-  while (index > 0) {
-    const code = text.charCodeAt(index - 1)
-    let charBytes: number
-    let charUnits = 1
-    if (code < 0x80) {
-      charBytes = 1
-    } else if (code < 0x800) {
-      charBytes = 2
-    } else if (code >= 0xdc00 && code <= 0xdfff && index - 2 >= 0) {
-      const prev = text.charCodeAt(index - 2)
-      if (prev >= 0xd800 && prev <= 0xdbff) {
-        charBytes = 4
-        charUnits = 2
-      } else {
-        charBytes = 3
-      }
-    } else {
-      charBytes = 3
-    }
-    if (usedBytes + charBytes > maxBytes) {
-      return text.slice(index)
-    }
-    usedBytes += charBytes
-    index -= charUnits
-  }
-  return text
 }
 
 function truncateHead(text: string, limits: TruncateLimits = {}): TruncationResult {
@@ -273,12 +199,16 @@ function truncateHeadTail(
   maxBytes: number,
   marker: string = DEFAULT_HEAD_TAIL_MARKER
 ): TruncationResult {
-  const safeMaxBytes = Math.max(0, maxBytes)
   const totalBytes = Buffer.byteLength(text, 'utf8')
   const totalLines = countLines(text)
-  if (totalBytes <= safeMaxBytes) {
+  const result = sliceUtf8HeadTail(text, maxBytes, {
+    marker,
+    headRatio: 0.25,
+    tightBudgetFallback: 'slice-text'
+  })
+  if (!result.truncated) {
     return {
-      content: text,
+      content: result.text,
       truncated: false,
       truncatedBy: null,
       totalLines,
@@ -287,47 +217,14 @@ function truncateHeadTail(
       outputBytes: totalBytes
     }
   }
-  if (safeMaxBytes === 0) {
-    return {
-      content: '',
-      truncated: true,
-      truncatedBy: 'bytes',
-      totalLines,
-      totalBytes,
-      outputLines: 0,
-      outputBytes: 0
-    }
-  }
-
-  const markerBytes = Buffer.byteLength(marker, 'utf8')
-  if (safeMaxBytes <= markerBytes) {
-    const content = sliceUtf8Start(text, safeMaxBytes)
-    return {
-      content,
-      truncated: true,
-      truncatedBy: 'bytes',
-      totalLines,
-      totalBytes,
-      outputLines: countLines(content),
-      outputBytes: Buffer.byteLength(content, 'utf8')
-    }
-  }
-
-  const available = safeMaxBytes - markerBytes
-  const headBudget = Math.floor(available / 4)
-  const head = sliceUtf8Start(text, headBudget)
-  const tailBudget = available - Buffer.byteLength(head, 'utf8')
-  const tail = sliceUtf8End(text, tailBudget)
-  const content = head + marker + tail
-
   return {
-    content,
+    content: result.text,
     truncated: true,
     truncatedBy: 'bytes',
     totalLines,
     totalBytes,
-    outputLines: countLines(content),
-    outputBytes: Buffer.byteLength(content, 'utf8')
+    outputLines: countLines(result.text),
+    outputBytes: Buffer.byteLength(result.text, 'utf8')
   }
 }
 

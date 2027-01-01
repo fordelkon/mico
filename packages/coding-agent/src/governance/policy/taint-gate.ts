@@ -1,3 +1,4 @@
+import { WORKSPACE_READ_TOOLS } from '@mico/protocol'
 import type { SessionSensitivityTier } from '../ports/session-taint'
 import type { ToolOperation } from '../../ports/tool-contract'
 import { isNetworkContained, type SandboxPosture } from '../sandbox/sandbox-posture'
@@ -51,8 +52,6 @@ const SENSITIVITY_RANK = {
   workspace_source: 1,
   sensitive_secret: 2
 } as const satisfies Readonly<Record<SessionSensitivityTier, number>>
-
-const WORKSPACE_READ_TOOLS = new Set(['Read', 'Grep', 'RunCode', 'ReadToolResult'])
 
 function maxSensitivityTier(
   left: SessionSensitivityTier,

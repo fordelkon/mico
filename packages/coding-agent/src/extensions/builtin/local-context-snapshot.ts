@@ -4,6 +4,7 @@ import { extname, join, relative, resolve } from 'node:path'
 import { defineExtension, type Extension } from '../types'
 import { redactSecrets } from '../../security/secret-redactor'
 import {
+  DEFAULT_IGNORED_WORKSPACE_DIRS,
   isTier0ProtectedRelativePath,
   prepareWorkspaceReadDenials,
   resolveDefaultDeniedHostReadPaths
@@ -18,15 +19,8 @@ const MAX_SNAPSHOT_SESSIONS = 64
 const MAX_OUTLINE_FILE_BYTES = 64 * 1024
 const OUTLINE_TRUNCATION_SUFFIX = ', …'
 
-const IGNORED_SNAPSHOT_DIRS = new Set([
-  '.git',
-  'node_modules',
-  'dist',
-  'out',
-  'coverage',
-  '.next',
-  '.turbo',
-  '.cache',
+const IGNORED_SNAPSHOT_DIRS = new Set<string>([
+  ...DEFAULT_IGNORED_WORKSPACE_DIRS,
   '__pycache__',
   '.venv',
   'venv',

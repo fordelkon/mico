@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import type { JsonObject } from '@mico/ai-providers'
+import { READ_ONLY_TOOLS } from '@mico/protocol'
 import * as z from 'zod'
 import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
 import { defineExtension, type Extension } from '../types'
@@ -10,8 +11,8 @@ import {
   scanModifiedFilesForAntiCheat,
   type AntiCheatRule,
   type AntiCheatViolation
-} from '../../context/verification/anti-cheat'
-import { findBrokenFileLineCitations } from '../../context/verification/citation-check'
+} from '../../governance/verification/anti-cheat'
+import { findBrokenFileLineCitations } from '../../governance/verification/citation-check'
 import {
   buildPassedVerificationReceipt,
   findMatchingExpectedChecks,
@@ -20,7 +21,7 @@ import {
   listMissingExpectedCheckNames,
   recordExpectedChecksPass,
   type ExpectedVerificationCheck
-} from '../../context/verification/expected-checks'
+} from '../../governance/verification/expected-checks'
 import {
   captureLockedTestBaselineIfMatched,
   captureLockedTestBaselines,
@@ -28,20 +29,22 @@ import {
   findTamperedLockedTestFiles,
   refreshLockedTestBaselinesAfterIdle,
   type LockedTestBaseline
-} from '../../context/verification/locked-tests'
+} from '../../governance/verification/locked-tests'
 import {
   buildBudgetUrgencyNotice,
   clearReadDriftTracker,
   createReadDriftTrackerState,
-  READ_ONLY_TOOLS,
   recordReadOnlyExploration,
   recordVerificationFailureStall,
   recordWorkingTreeOscillation,
   resetReadDriftTracker,
   type BudgetUrgencyMode,
   type ReadDriftTrackerState
-} from '../../context/verification/oscillation-detector'
-import type { RuntimeVerdictReceipt, VerdictReceiptCheck } from '../../context/verification/receipt'
+} from '../../governance/verification/oscillation-detector'
+import type {
+  RuntimeVerdictReceipt,
+  VerdictReceiptCheck
+} from '../../governance/verification/receipt'
 import {
   captureModifiedFileHashes,
   capturePreEditBaselineIfAbsent,
@@ -54,7 +57,7 @@ import {
   resolveVerificationTreeSha,
   syncWorkspaceSnapshotEntry,
   type WorkspaceSnapshotState
-} from '../../context/verification/workspace-hash'
+} from '../../governance/verification/workspace-hash'
 import { resolveSessionKey } from './session-key'
 import { FilePathInputSchema, formatDisplayPath } from './tracked-path'
 import {
@@ -537,7 +540,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
               )
             } else if (
               bashChangedPaths.length > 0 &&
-              hasTrailingNonVerificationSegment(command, expectedChecks, isVerificationSuiteCommand)
+              hasTrailingNonVerificationSegment(command, expectedChecks)
             ) {
               invalidateVerificationProgress(state)
               notices.push(
@@ -600,7 +603,8 @@ export function createVerificationGateExtension(options: VerificationGateOptions
             event.toolName,
             event.input,
             event.cwd,
-            readDriftThreshold
+            readDriftThreshold,
+            event.details
           )
           if (driftNotice !== null) notices.push(driftNotice)
         }

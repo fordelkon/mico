@@ -3,22 +3,12 @@ import type { ChatProvider, ChatProviderMessage, ChatProviderTool } from '@mico/
 import { findSafeCutPoint } from '../../context/compaction/cut-point'
 import { generateCompactionSummary } from '../../context/compaction/summarizer'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
+import { toProviderCheckpointContext } from '../../context/provider-messages'
 import { DEFAULT_COMPACTION_MIN_REMAINING_STEPS, DEFAULT_COMPACTION_THRESHOLD_RATIO } from './types'
 
 const SUBAGENT_KEEP_RECENT_RATIO = 0.3
 const SUBAGENT_MAX_SUMMARY_CHARS = 8_000
 const MAX_CONSECUTIVE_SUBAGENT_COMPACTION_FAILURES = 2
-
-const toolSchemaTokenCache = new WeakMap<readonly ChatProviderTool[], number>()
-
-function getCachedToolTokens(tools: readonly ChatProviderTool[] | undefined): number {
-  if (!tools || tools.length === 0) return 0
-  const cached = toolSchemaTokenCache.get(tools)
-  if (cached !== undefined) return cached
-  const computed = estimatePreparedContextTokens([], tools).estimatedInputTokens
-  toolSchemaTokenCache.set(tools, computed)
-  return computed
-}
 
 /**
  * O(parts) strict upper bound on message token estimates without scanning characters:
@@ -99,8 +89,10 @@ async function maybeCompactSubagentHistory(
   }
 
   const thresholdTokens = input.maxInputTokens * thresholdRatio
-  const upperBoundTokens =
-    getCachedToolTokens(input.tools) + computeMessagesTokenUpperBound(input.history)
+  const toolTokens = input.tools?.length
+    ? estimatePreparedContextTokens([], input.tools).estimatedInputTokens
+    : 0
+  const upperBoundTokens = toolTokens + computeMessagesTokenUpperBound(input.history)
   if (upperBoundTokens <= thresholdTokens) {
     return { compacted: false, tokensBefore: upperBoundTokens }
   }
@@ -142,15 +134,11 @@ async function maybeCompactSubagentHistory(
       telemetry: input.telemetry
     })
 
-    const checkpointMessage: ChatProviderMessage = {
-      role: 'user',
-      parts: [
-        {
-          type: 'text',
-          text: `[Subagent compaction checkpoint — earlier steps summarized]\n${generated.summary}`
-        }
-      ]
-    }
+    const checkpointMessage = toProviderCheckpointContext(
+      generated.summary,
+      generated.pinnedConstraints,
+      generated.activeFacts
+    )
     const nextMessages: ChatProviderMessage[] = [...leadingSystem, checkpointMessage, ...cut.toKeep]
     const tokensAfter = estimatePreparedContextTokens(
       nextMessages,

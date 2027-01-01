@@ -1,7 +1,7 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from '../context-estimator'
-import { SummaryInputPlan } from './summary-input'
+import { SummaryInputPlan } from './summary-input-plan'
 
 interface RecordEvidence {
   role: string

@@ -778,6 +778,39 @@ describe('SessionCompactor', () => {
     })
     expect(recorded).toEqual([])
   })
+
+  it('user compacts history when hard constraints and procedural notes coexist, then only hard constraints persist durably', async () => {
+    const hardRule = 'Must never modify src/wire-protocol.ts.'
+    const proceduralRule = 'Always use pnpm for workspace scripts.'
+    const recorded: Array<{ sessionId: string; kind?: string; content: string }> = []
+    const { compactor, runtime } = setup({
+      stream: async () => summaryStream('Continued refactoring cleanly.')
+    })
+    runtime.getCompactionSource.mockReturnValue({
+      throughSequence: 6,
+      sourceDigest: 'source-hard-vs-proc',
+      messages: [
+        { role: 'user', parts: [{ type: 'text', text: `${hardRule} ${proceduralRule}` }] },
+        { role: 'assistant', parts: [{ type: 'text', text: 'Understood.' }] }
+      ]
+    })
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'ckpt-hard-only' })
+    Object.assign(runtime, {
+      listConstraints: vi.fn<NonNullable<Dependencies['runtime']['listConstraints']>>(() => []),
+      recordConstraint: vi.fn<NonNullable<Dependencies['runtime']['recordConstraint']>>((input) => {
+        recorded.push(input)
+      })
+    })
+
+    const outcome = await compactor.compact(sessionId)
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: 'ckpt-hard-only' })
+    expect(recorded).toEqual([{ sessionId, kind: 'constraint', content: hardRule }])
+    expect(runtime.acceptContextCheckpoint).toHaveBeenCalledWith(
+      expect.objectContaining({
+        summary: expect.stringContaining(proceduralRule)
+      })
+    )
+  })
 })
 
 describe('CodingAgent compaction extensions', () => {

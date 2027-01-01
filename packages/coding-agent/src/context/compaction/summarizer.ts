@@ -14,33 +14,38 @@ import {
   safeParseJsonObject,
   type ThinkingSelection
 } from '@mico/ai-providers'
+import { splitsSurrogatePair } from '@mico/protocol'
 import * as z from 'zod'
 import {
   COMPACTION_REQUEST_PREFIX,
   createSessionSummaryInstructions
 } from '../../prompt/summary-instructions'
-import { estimatePreparedContextTokens, estimateTextTokens } from '../context-estimator'
-import { extractPinnedConstraints } from './constraint-triage'
-import { extractEvictionLandmarks, extractVerifiedDeadEnds } from './history-extractors'
 import {
-  CHECKPOINT_REPLAY_PREFIX,
-  extractCheckpointPayloadText,
+  BASH_NONZERO_EXIT_RE,
+  VERIFY_SUITE_CMD_PATTERN
+} from '../../workspace/verification-patterns'
+import { estimatePreparedContextTokens, estimateTextTokens } from '../context-estimator'
+import { extractPinnedConstraintsWithTriage } from './constraint-triage'
+import { extractEvictionLandmarks, extractVerifiedDeadEnds } from './history-extractors'
+import { IdentifierCorrections } from './identifier-corrections'
+import {
   extractFileOperations,
+  extractPriorCheckpointSections,
+  formatCheckpointFactsSection,
   formatEvictionLandmarksSection,
   formatFileOperationsSection,
   formatPinnedConstraintsSection,
   formatVerifiedDeadEndsSection,
-  parseFileOperationsSection,
+  stripAnalysisSection,
+  stripCheckpointFactsSection,
   stripEvictionLandmarksSection,
   stripFileOperationsSection,
   stripPinnedConstraintsSection,
   stripVerifiedDeadEndsSection,
   type SerializedFileOperations
 } from './section-parsers'
-import { IdentifierCorrections } from './identifier-corrections'
-import { SummaryInputPlan } from './summary-input'
-import { ProviderInputLimitExceeded } from './text-input'
-import { splitsPair } from './text-utils'
+import { ProviderInputLimitExceeded } from './summary-envelope'
+import { SummaryInputPlan } from './summary-input-plan'
 
 /** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
 const DEFAULT_MAX_SUMMARY_CHARS = 20_000
@@ -60,12 +65,8 @@ const RETRYABLE_COLD_REJECTIONS = new Set<TextGenerationRejected['reason']>([
   'finish',
   'incomplete'
 ])
-const CHECKPOINT_FACTS_SECTION_RE = /<checkpoint-facts>([\s\S]*?)<\/checkpoint-facts>/g
 
 const BashCommandArgSchema = z.object({ command: z.string().min(1) })
-const BASH_NONZERO_EXIT_RE = /\bexit(?:ed with)?\s+code\s+[1-9]\d*\b/i
-const VERIFICATION_CHECK_CMD_RE =
-  /\b(?:vitest|jest|pytest|cargo\s+test|go\s+test|pnpm\s+(?:run\s+)?(?:test|lint|typecheck|check|build)|npm\s+(?:run\s+)?(?:test|lint|typecheck|build)|yarn\s+(?:test|lint|typecheck|build)|tsc\b|oxlint\b|eslint\b|biome\b|node\s+--test)\b/i
 
 const GENERIC_PASS_CLAIM_RE =
   /\b(?:all\s+tests?\s+(?:passed|pass|passing|succeeded|are\s+green)|test\s+suite\s+(?:passed|passes|succeeded|is\s+green)|verification\s+(?:passed|succeeded)|build\s+(?:passed|succeeded)|typecheck\s+(?:passed|succeeded)|checks?\s+(?:all\s+)?passed|everything\s+passed)\b/i
@@ -75,11 +76,7 @@ const FAILURE_OR_NEGATION_RE =
   /\b(?:fail(?:ed|ing|ure|s)?|error(?:s)?|broken|not|no\s+longer|never|didn't|did\s+not|has\s+not|hasn't|unverified|unresolved|still\s+fail|except|but|timed\s+out)\b/i
 
 type CompactionSummaryViolationKind =
-  | 'empty_summary'
-  | 'missing_constraint'
-  | 'missing_modified_file'
-  | 'false_pass_claim'
-  | 'unknown_file_path'
+  'empty_summary' | 'missing_constraint' | 'missing_modified_file' | 'false_pass_claim'
 
 interface CompactionSummaryViolation {
   readonly kind: CompactionSummaryViolationKind
@@ -91,7 +88,6 @@ interface CompactionSummaryValidationEvidence {
   readonly requiredConstraints?: readonly string[]
   readonly modifiedFiles?: readonly string[]
   readonly failedChecks?: readonly string[]
-  readonly knownPaths?: ReadonlySet<string>
 }
 
 interface CompactionSummaryValidationResult {
@@ -131,6 +127,7 @@ interface CompactionSummaryResult {
   summary: string
   fileOps: SerializedFileOperations
   pinnedConstraints: string[]
+  hardConstraints: readonly string[]
   activeFacts?: string[]
   evictionLandmarks?: string[]
   retainedObservationHandles?: string[]
@@ -141,44 +138,44 @@ function normalizeTextForMatch(text: string): string {
   return text.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 
-function formatCheckpointFactsSection(facts: readonly string[]): string {
-  if (facts.length === 0) return ''
-  const lines = facts.map((item) => `- ${item}`)
-  return `<checkpoint-facts>\n${lines.join('\n')}\n</checkpoint-facts>`
+function mergeFileOperations(
+  first?: SerializedFileOperations,
+  second?: SerializedFileOperations
+): SerializedFileOperations | undefined {
+  const read = new Set<string>()
+  const modified = new Set<string>()
+  for (const ops of [first, second]) {
+    if (!ops) continue
+    for (const filePath of ops.readFiles) {
+      if (filePath.length > 0) read.add(filePath)
+    }
+    for (const filePath of ops.modifiedFiles) {
+      if (filePath.length > 0) modified.add(filePath)
+    }
+  }
+  if (read.size === 0 && modified.size === 0) return undefined
+  const modifiedFiles = [...modified].sort()
+  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
+  return { readFiles, modifiedFiles }
 }
 
-function stripCheckpointFactsSection(text: string): string {
-  const stripped = text.replace(CHECKPOINT_FACTS_SECTION_RE, '')
-  if (stripped === text) return text
-  return stripped
-    .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-}
-
-function seedPriorCheckpointFacts(
-  messages: readonly ChatProviderMessage[],
-  corrections: IdentifierCorrections
-): void {
-  for (const message of messages) {
-    if (message.role !== 'user') continue
-    for (const part of message.parts) {
-      if (part.type !== 'text' || !part.text.trimStart().startsWith(CHECKPOINT_REPLAY_PREFIX)) {
-        continue
-      }
-      const payload = extractCheckpointPayloadText(part.text)
-      if (!payload) continue
-      for (const match of payload.matchAll(CHECKPOINT_FACTS_SECTION_RE)) {
-        const body = match[1]
-        if (!body) continue
-        for (const rawLine of body.split(/\r?\n/)) {
-          const line = rawLine.trim()
-          if (!line) continue
-          corrections.observePriorFact(line)
-        }
+function mergeStringLists(
+  first?: readonly string[],
+  second?: readonly string[]
+): string[] | undefined {
+  if (!first?.length && !second?.length) return undefined
+  const merged: string[] = []
+  const seen = new Set<string>()
+  for (const list of [first, second]) {
+    if (!list) continue
+    for (const item of list) {
+      if (!seen.has(item)) {
+        seen.add(item)
+        merged.push(item)
       }
     }
   }
+  return merged.length > 0 ? merged : undefined
 }
 
 function withColdRetryCorrectiveSuffix(request: ChatProviderStreamInput): ChatProviderStreamInput {
@@ -196,9 +193,7 @@ function stripAllStructuralTags(text: string): string {
   return stripEvictionLandmarksSection(
     stripVerifiedDeadEndsSection(
       stripCheckpointFactsSection(
-        stripPinnedConstraintsSection(
-          stripFileOperationsSection(text.replace(/<analysis>[\s\S]*?<\/analysis>/gi, ''))
-        )
+        stripPinnedConstraintsSection(stripFileOperationsSection(stripAnalysisSection(text)))
       )
     )
   )
@@ -231,12 +226,12 @@ function sentenceFalselyClaimsPass(
 }
 
 /**
+ * @internal
  * Post-compaction deterministic validator (`Slipstream` + `SoL-Pi` pattern):
  * 1. Verifies substantive prose remains after stripping fabricated/reserved XML sections.
  * 2. Verifies every required active constraint is preserved verbatim/normalized.
  * 3. Verifies every modified file is referenced in the summary.
  * 4. Rejects false-pass claims contradicting known unresolved failed verification commands.
- * 5. When `knownPaths` is supplied, rejects fabricated paths inside `<read-files>` / `<modified-files>`.
  */
 function validateCompactionSummary(
   summary: string,
@@ -297,19 +292,6 @@ function validateCompactionSummary(
     }
   }
 
-  if (evidence.knownPaths && evidence.knownPaths.size > 0) {
-    const parsedOps = parseFileOperationsSection(summary)
-    for (const listedPath of [...parsedOps.modifiedFiles, ...parsedOps.readFiles]) {
-      if (!evidence.knownPaths.has(listedPath)) {
-        violations.push({
-          kind: 'unknown_file_path',
-          item: listedPath,
-          detail: `Summary lists file path not present in knownPaths: ${listedPath}`
-        })
-      }
-    }
-  }
-
   return {
     valid: violations.length === 0,
     violations
@@ -331,7 +313,7 @@ function extractUnresolvedFailedChecks(messages: readonly ChatProviderMessage[])
         const parsed = BashCommandArgSchema.safeParse(safeParseJsonObject(part.argumentsJson))
         if (!parsed.success) continue
         const firstLine = (parsed.data.command.split(/\r?\n/)[0] ?? parsed.data.command).trim()
-        if (VERIFICATION_CHECK_CMD_RE.test(firstLine)) {
+        if (VERIFY_SUITE_CMD_PATTERN.test(firstLine)) {
           commandByCallId.set(part.toolCallId, firstLine)
         }
       }
@@ -399,7 +381,7 @@ function buildHotCacheInstruction(instructions: string): string {
 
 /** Strips any `<analysis>` scratchpad block and unwraps `<summary>` if present. */
 function extractHotCacheSummary(raw: string): string {
-  const withoutAnalysis = raw.replace(/<analysis>[\s\S]*?<\/analysis>/gi, '').trim()
+  const withoutAnalysis = stripAnalysisSection(raw).trim()
   const summaryMatch = /<summary>([\s\S]*)<\/summary>/i.exec(withoutAnalysis)
   if (summaryMatch) {
     return summaryMatch[1].trim()
@@ -467,7 +449,7 @@ function truncateSummaryProse(text: string, limit: number): string {
   if (text.length <= limit) return text
   const cut = (maxChars: number): string => {
     let end = Math.max(0, Math.min(maxChars, text.length))
-    if (end > 0 && end < text.length && splitsPair(text, end)) end -= 1
+    if (end > 0 && end < text.length && splitsSurrogatePair(text, end)) end -= 1
     return text.slice(0, end).trimEnd()
   }
   if (limit > SUMMARY_TRUNCATION_MARKER.length + 16) {
@@ -645,12 +627,22 @@ async function generateCompactionSummary(
   input.signal.throwIfAborted()
   // Constraint pinning (https://arxiv.org/abs/2606.22528) only helps if the
   // complete extracted section survives replay. Refuse before spending a call.
+  const prior = extractPriorCheckpointSections(input.messages)
   const corrections = new IdentifierCorrections()
-  seedPriorCheckpointFacts(input.messages, corrections)
-  const pinnedConstraints = extractPinnedConstraints(
-    input.messages,
+  for (const fact of prior.checkpointFacts) {
+    corrections.observePriorFact(fact)
+  }
+  const mergedPriorConstraints = mergeStringLists(
     input.priorPinnedConstraints,
-    corrections
+    prior.pinnedConstraints
+  )
+  const { pinnedConstraints, hardConstraints } = extractPinnedConstraintsWithTriage(
+    input.messages,
+    {
+      prior: mergedPriorConstraints,
+      skipCheckpointScan: true,
+      corrections
+    }
   )
   const activeFacts = corrections.activeFacts()
   const pinnedSection = formatPinnedConstraintsSection(pinnedConstraints)
@@ -779,14 +771,21 @@ async function generateCompactionSummary(
     throw new TextGenerationRejected('The model returned empty text.', 'empty')
   }
 
-  const fileOps = extractFileOperations(input.messages, input.priorFileOps)
-  const { landmarks: evictionLandmarks, retainedHandles: retainedObservationHandles } =
-    extractEvictionLandmarks(input.messages, undefined, input.priorEvictionLandmarks)
-  const verifiedDeadEnds = extractVerifiedDeadEnds(
-    input.messages,
-    undefined,
-    input.priorVerifiedDeadEnds
+  const mergedPriorFileOps = mergeFileOperations(input.priorFileOps, prior.fileOps)
+  const mergedPriorLandmarks = mergeStringLists(
+    input.priorEvictionLandmarks,
+    prior.evictionLandmarks
   )
+  const mergedPriorDeadEnds = mergeStringLists(input.priorVerifiedDeadEnds, prior.verifiedDeadEnds)
+
+  const fileOps = extractFileOperations(input.messages, mergedPriorFileOps)
+  const { landmarks: evictionLandmarks, retainedHandles: retainedObservationHandles } =
+    extractEvictionLandmarks(input.messages, undefined, mergedPriorLandmarks, {
+      skipCheckpointScan: true
+    })
+  const verifiedDeadEnds = extractVerifiedDeadEnds(input.messages, undefined, mergedPriorDeadEnds, {
+    skipCheckpointScan: true
+  })
   const unresolvedFailedChecks = extractUnresolvedFailedChecks(input.messages)
   const sourceChars = measureSourceEvidenceChars(input.messages)
 
@@ -859,6 +858,7 @@ async function generateCompactionSummary(
     summary: finalSummary,
     fileOps,
     pinnedConstraints,
+    hardConstraints,
     activeFacts,
     evictionLandmarks,
     retainedObservationHandles,
@@ -866,15 +866,7 @@ async function generateCompactionSummary(
   }
 }
 
-export {
-  DEFAULT_HOT_CACHE_MAX_INPUT_TOKENS,
-  DEFAULT_MAX_SUMMARY_CHARS,
-  generateCompactionSummary,
-  MAX_OVERFLOW_RETRIES,
-  MAX_SUMMARY_REQUESTS,
-  SUMMARY_INPUT_BUDGET_TOKENS,
-  validateCompactionSummary
-}
+export { DEFAULT_MAX_SUMMARY_CHARS, generateCompactionSummary, validateCompactionSummary }
 export type {
   CompactionSummaryInput,
   CompactionSummaryResult,

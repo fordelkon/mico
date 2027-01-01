@@ -1,17 +1,12 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
-  ContextMeasurement,
   ContextProjectionDecisionSource,
   ContextProjectionOptionalDecision
 } from '@mico/protocol'
-import type {
-  ContextBuilder,
-  ContextDraftEntry,
-  ProjectionTraceCollector
-} from '../../context/context-builder'
-import { insertOptionalReference } from '../../context/optional-input'
-import type { PreparedProviderInput } from '../../context/compression/budget-projection'
-import { needsHandoff, type OptionalReferenceItem } from './plan-fence-gate'
+import type { ContextBuilder } from '../../context/projection/context-builder'
+import type { OptionalReferenceItem } from '../../context/projection/optional-input'
+import type { ContextDraftEntry } from '../../context/projection/ring-taggers'
+import { needsHandoff } from './plan-fence-gate'
 import type { Ring1PrefixBundle } from './ring-assembly'
 
 interface OptionalReferenceAdmissionState {
@@ -116,12 +111,9 @@ const BUDGET_SKIPPED_REASON = 'Skipped: exceeds remaining input budget'
 type SharedOptionalReferenceSource = ContextProjectionDecisionSource & ContextDraftEntry['source']
 
 type TryAdmitOptionalReferenceInput = {
-  readonly messages: ChatProviderMessage[]
-  readonly measurement: ContextMeasurement | undefined
+  readonly builder: ContextBuilder
   readonly item: OptionalReferenceItem
-  readonly builder: ContextBuilder | undefined
   readonly index?: number
-  readonly trace?: ProjectionTraceCollector | undefined
   readonly onAdmitted?: (message: ChatProviderMessage) => void
   readonly ring: ContextDraftEntry['ring']
   readonly label: string
@@ -138,12 +130,19 @@ type TryAdmitOptionalReferenceInput = {
 function tryAdmitOptionalReference(
   input: TryAdmitOptionalReferenceInput
 ): ContextProjectionOptionalDecision {
-  const { messages, measurement, item, index, builder, trace, onAdmitted, source, label } = input
-  const inserted =
-    index === undefined
-      ? insertOptionalReference(messages, measurement, item)
-      : insertOptionalReference(messages, measurement, item, index)
-  if (!inserted) {
+  const { builder, item, index, onAdmitted, source, label } = input
+  const admitted = builder.tryAdmit({
+    item,
+    index,
+    meta: {
+      ring: input.ring,
+      source: input.entrySource ?? input.source,
+      bucket: item.bucket,
+      label,
+      detail: input.detail
+    }
+  })
+  if (!admitted) {
     return {
       source,
       label,
@@ -153,20 +152,6 @@ function tryAdmitOptionalReference(
     }
   }
   onAdmitted?.(item.message)
-  const entry: ContextDraftEntry = {
-    message: item.message,
-    ring: input.ring,
-    source: input.entrySource ?? input.source,
-    bucket: item.bucket,
-    label,
-    detail: input.detail
-  }
-  if (index === undefined) {
-    builder?.add(entry)
-  } else {
-    builder?.insertAt(index, entry)
-    trace?.shiftFrom(index, 1)
-  }
   return {
     source,
     label,
@@ -178,7 +163,6 @@ function tryAdmitOptionalReference(
 
 interface AdmitOptionalReferencesInput {
   readonly state: OptionalReferenceAdmissionState
-  readonly prepared: PreparedProviderInput
   readonly history: readonly ChatProviderMessage[]
   readonly boundary: number
   readonly toolsAllowed: boolean
@@ -188,20 +172,17 @@ interface AdmitOptionalReferencesInput {
   readonly staticExtras: ChatProviderMessage[]
   readonly dynamicExtras: ChatProviderMessage[]
   readonly builder: ContextBuilder
-  readonly trace: ProjectionTraceCollector | undefined
 }
 
 /**
  * Choose once per attempt. The handoff gets space first, then skill matches
  * unshift ahead of handoff so Step 1 and Step 2 emit the exact same order:
  * `[matches?, handoff?, ...initialDynamicExtras, ...memoryMessages]`.
+ * All message splices, trace shifts, measurement deltas, and raw token updates
+ * execute atomically through `builder.tryAdmit`.
  */
 function admitOptionalReferences({
   state,
-  prepared: {
-    request: { messages },
-    measurement
-  },
   history,
   boundary,
   toolsAllowed,
@@ -210,18 +191,14 @@ function admitOptionalReferences({
   handoff,
   staticExtras,
   dynamicExtras,
-  builder,
-  trace
+  builder
 }: AdmitOptionalReferencesInput): void {
   const prefixEnd = ring1.prefix.length + ring1.staticWorkspaceContext.length
   if (ring1.catalog) {
     state.catalogDecision = tryAdmitOptionalReference({
-      messages,
-      measurement,
+      builder,
       item: ring1.catalog,
       index: prefixEnd,
-      builder,
-      trace,
       onAdmitted: (message) => {
         staticExtras.push(message)
       },
@@ -245,12 +222,9 @@ function admitOptionalReferences({
     } else {
       // Unshift so handoff stays ahead of initialDynamicExtras identically on Step 1 & Step 2.
       state.handoffDecision = tryAdmitOptionalReference({
-        messages,
-        measurement,
+        builder,
         item: handoff,
         index: turnStart,
-        builder,
-        trace,
         onAdmitted: (message) => {
           dynamicExtras.unshift(message)
         },
@@ -273,12 +247,9 @@ function admitOptionalReferences({
       }
     } else {
       state.matchesDecision = tryAdmitOptionalReference({
-        messages,
-        measurement,
+        builder,
         item: ring1.matches,
         index: turnStart,
-        builder,
-        trace,
         onAdmitted: (message) => {
           dynamicExtras.unshift(message)
         },

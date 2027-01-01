@@ -7,17 +7,12 @@ import type {
   ContextProjectionYoungDaly
 } from '@mico/protocol'
 import type { SessionTurnState } from '../session-runtime'
-import {
-  buildContextProjectionSnapshot,
-  type BuildContextProjectionInput,
-  type ContextBuilder,
-  type ProjectionTraceCollector
-} from '../../context/context-builder'
 import { estimateInputTokens } from '../../context/context-estimator'
-import type { FoldableSpan } from '../../context/observations/foldable-spans'
+import type { FoldableSpan } from '../../context/pipeline/folding'
+import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
+import type { ContextBuilder } from '../../context/projection/context-builder'
+import type { ReplayAnchorReconcileResult } from '../../context/projection/replay-anchors'
 import type { MemoryTaskPhase } from '../../memory/schema'
-import type { PreparedProviderInput } from '../../context/compression/budget-projection'
-import type { ReplayAnchorReconcileResult } from '../../context/replay-anchors'
 import type { TurnRunHandle } from '../../ports'
 import type { PromptPreset } from '../../prompt/system-prompt'
 import { redactSecrets } from '../../security/secret-redactor'
@@ -54,7 +49,6 @@ interface RecordStepProjectionInput {
   readonly now: number
   readonly stepBuilder: ContextBuilder
   readonly prepared: PreparedProviderInput
-  readonly trace: ProjectionTraceCollector
   readonly memoryMessages: readonly ChatProviderMessage[]
   readonly thinkingEffort: ThinkingSelection
   readonly diagnostics: StepPrepareDiagnostics | undefined
@@ -199,19 +193,17 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
     input.diagnostics?.activeExtensions ??
     (turn.extensionNames?.length ? [...turn.extensionNames] : undefined)
 
-  const projectionInput: BuildContextProjectionInput = {
+  const snapshot = input.stepBuilder.buildSnapshot({
     stepIndex: stepNum,
     createdAt: input.now,
     runId: turn.acceptedHandle.runId,
     modelId: turn.acceptedHandle.profile.modelId,
     providerId: turn.acceptedHandle.profile.providerId,
     userPromptText: turn.userRequestText,
-    entries: input.stepBuilder.getEntries(),
-    messages: input.prepared.request.messages,
     tools: input.prepared.request.tools,
     toolChoice: input.tools.choice,
     toolsAllowed: input.tools.allowed,
-    toolsPinnedForCache: turn.wireProtocol === 'ollama' ? false : input.tools.pinnedForCache,
+    toolsPinnedForCache: input.tools.pinnedForCache,
     thinkingEffort: input.thinkingEffort,
     thinkingEffortOriginal: input.diagnostics?.thinkingEffortOriginal,
     thinkingEffortOverrideReason: input.diagnostics?.thinkingEffortOverrideReason,
@@ -220,8 +212,6 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
     taskPhase: turn.taskPhase,
     cacheRetention: turn.effectiveCacheRetention,
     wireProtocol: turn.wireProtocol,
-    measurement: input.prepared.measurement,
-    trace: input.trace,
     decisions,
     idleTtlExpired: input.idle.expired,
     idleElapsedMs: input.idle.elapsedMs,
@@ -246,9 +236,7 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
     planFence: state.planFence,
     youngDaly,
     redactText: redactSecrets
-  }
-
-  const snapshot = buildContextProjectionSnapshot(projectionInput)
+  })
   const cm = sessionState.codeModeMetrics
   if (cm.invocations > 0) {
     const note = `Code Mode ran ${cm.invocations} time(s) with ${cm.liveRpcCalls} live RPCs, ${cm.replayedRpcCalls} replays and ${cm.blockedRpcCalls} blocked calls. Results measured ${cm.rawResultBytes} bytes before selection and ${cm.selectedResultBytes} bytes inline.`

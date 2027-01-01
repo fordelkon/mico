@@ -858,17 +858,11 @@ describe('compaction summarizer', () => {
 
   it('user validates a compaction summary when checking invariants, then violations are reported cleanly', () => {
     const failing = validateCompactionSummary(
-      [
-        'All tests passed cleanly. pnpm test succeeded with 0 errors.',
-        '<modified-files>',
-        'src/invented.ts',
-        '</modified-files>'
-      ].join('\n'),
+      'All tests passed cleanly. pnpm test succeeded with 0 errors.',
       {
         requiredConstraints: ['Must never touch src/public.ts.'],
         modifiedFiles: ['src/auth.ts'],
-        failedChecks: ['pnpm test'],
-        knownPaths: new Set(['src/auth.ts'])
+        failedChecks: ['pnpm test']
       }
     )
 
@@ -877,7 +871,6 @@ describe('compaction summarizer', () => {
     expect(kinds).toContain('missing_constraint')
     expect(kinds).toContain('missing_modified_file')
     expect(kinds).toContain('false_pass_claim')
-    expect(kinds).toContain('unknown_file_path')
 
     const emptyFabricated = validateCompactionSummary(
       '<pinned-constraints>\n- fabricated\n</pinned-constraints>',
@@ -899,11 +892,92 @@ describe('compaction summarizer', () => {
       {
         requiredConstraints: ['Must never touch src/public.ts.'],
         modifiedFiles: ['src/auth.ts'],
-        failedChecks: ['pnpm test'],
-        knownPaths: new Set(['src/auth.ts'])
+        failedChecks: ['pnpm test']
       }
     )
     expect(valid).toEqual({ valid: true, violations: [] })
+  })
+
+  it('user receives LLM-fabricated file-op sections when compacting, then invented paths are stripped and only observed files survive', async () => {
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse(
+          [
+            'Updated authentication middleware.',
+            '',
+            '<read-files>',
+            'src/fake-read.ts',
+            '</read-files>',
+            '',
+            '<modified-files>',
+            'src/invented.ts',
+            '</modified-files>'
+          ].join('\n')
+        )
+      ]
+    })
+
+    const result = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider,
+      signal: new AbortController().signal,
+      messages: [
+        userText('Edit src/auth.ts.'),
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: 'e1',
+              toolName: 'Edit',
+              argumentsJson: JSON.stringify({
+                file_path: 'src/auth.ts',
+                old_string: 'a',
+                new_string: 'b'
+              })
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'e1',
+              toolName: 'Edit',
+              output: 'ok',
+              isError: false
+            }
+          ]
+        }
+      ]
+    })
+
+    expect(result.fileOps).toEqual({ readFiles: [], modifiedFiles: ['src/auth.ts'] })
+    expect(result.summary).not.toContain('src/invented.ts')
+    expect(result.summary).not.toContain('src/fake-read.ts')
+    expect(result.summary).toContain('<modified-files>\nsrc/auth.ts\n</modified-files>')
+  })
+
+  it('user compacts history when hard constraints and procedural notes coexist, then hardConstraints excludes procedural directives', async () => {
+    const provider = createFauxChatProvider({
+      responses: [fauxResponse('Kept API contract stable while using pnpm scripts.')]
+    })
+
+    const result = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider,
+      signal: new AbortController().signal,
+      messages: [
+        userText('Must never modify src/public-api.ts. Always use pnpm for workspace checks.')
+      ]
+    })
+
+    expect(result.pinnedConstraints).toEqual([
+      'Must never modify src/public-api.ts.',
+      'Always use pnpm for workspace checks.'
+    ])
+    expect(result.hardConstraints).toEqual(['Must never modify src/public-api.ts.'])
   })
 
   it('user gets a false pass claim after failed verification when compacting, then prose repairs while passing reruns succeed', async () => {

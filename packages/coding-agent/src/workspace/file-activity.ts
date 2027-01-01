@@ -1,10 +1,8 @@
 import { realpath } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
-import * as z from 'zod'
+import { FilePathArgumentSchema } from './fs/tracked-path'
 import { loadScopedGuidanceForPath } from './project-guidance'
-
-const FilePathInputSchema = z.object({ file_path: z.string().min(1) })
 
 // This path identifies observations only. Authorization still resolves and
 // revalidates the target independently before any file operation.
@@ -49,7 +47,7 @@ class FileActivity {
 
   async observe(cwd: string, tool: string, input: JsonObject) {
     if (tool !== 'Read' && tool !== 'Write' && tool !== 'Edit') return
-    const filePath = FilePathInputSchema.safeParse(input).data?.file_path
+    const filePath = FilePathArgumentSchema.safeParse(input).data?.file_path
     if (!filePath) return
     const path = await relativeFile(cwd, filePath)
     const modified = tool !== 'Read'

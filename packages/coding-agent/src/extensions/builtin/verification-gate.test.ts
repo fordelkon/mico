@@ -1,14 +1,15 @@
 import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
-import { scanAddedAntiCheatViolations } from '../../context/verification/anti-cheat'
-import { findBrokenFileLineCitations } from '../../context/verification/citation-check'
+import { scanAddedAntiCheatViolations } from '../../governance/verification/anti-cheat'
+import { findBrokenFileLineCitations } from '../../governance/verification/citation-check'
 import {
   type RuntimeVerdictReceipt,
   verifyVerdictReceipt
-} from '../../context/verification/receipt'
+} from '../../governance/verification/receipt'
 import { createEditFeedbackAndBreakerExtension } from './edit-feedback'
 import { createFrontierHarnessExtensions } from './frontier'
 import { createVerificationGateExtension } from './verification-gate'
+import { createExtensionRunner } from '../runner'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createTestHarness } from '../../testing'
 import { writeFile } from 'node:fs/promises'
@@ -1621,6 +1622,159 @@ describe('verification-gate', () => {
       expect(testHarness.eventsOfType('continuation_injected')).toHaveLength(0)
     } finally {
       await testHarness.cleanup()
+    }
+  })
+
+  it('user runs mutating or read-only RunCode when reading consecutively, then only read-only streaks emit notice', async () => {
+    const cwd = await createTemporaryWorkspace('mico-read-drift-details-')
+    const signal = new AbortController().signal
+
+    try {
+      // 1. threshold - 1 Reads + mutating RunCode + Read -> NO [Exploration notice:
+      const mutateRunner = await createExtensionRunner([
+        createVerificationGateExtension({ readDriftThreshold: 4, maxUnverifiedNudges: 0 })
+      ])
+      for (let i = 1; i <= 3; i += 1) {
+        const res = await mutateRunner.runToolResult({
+          sessionId: 'sess-mutate-runcode',
+          toolCallId: `r-${i}`,
+          toolName: 'Read',
+          input: { file_path: 'src/a.ts' },
+          output: 'const a = 1',
+          isError: false,
+          cwd,
+          signal
+        })
+        expect(res.output).not.toContain('[Exploration notice:')
+      }
+      const mutatingRunCode = await mutateRunner.runToolResult({
+        sessionId: 'sess-mutate-runcode',
+        toolCallId: 'rc-mut',
+        toolName: 'RunCode',
+        input: { code: 'await tools.edit({ file_path: "src/a.ts" })' },
+        output: '{"ok":true}',
+        details: { mutatedWorkspace: true },
+        isError: false,
+        cwd,
+        signal
+      })
+      expect(mutatingRunCode.output).not.toContain('[Exploration notice:')
+      const readAfterMutate = await mutateRunner.runToolResult({
+        sessionId: 'sess-mutate-runcode',
+        toolCallId: 'r-after',
+        toolName: 'Read',
+        input: { file_path: 'src/a.ts' },
+        output: 'const a = 2',
+        isError: false,
+        cwd,
+        signal
+      })
+      expect(readAfterMutate.output).not.toContain('[Exploration notice:')
+
+      // Same reset holds for RunToolProgram with mutatedWorkspace: true.
+      for (let i = 1; i <= 2; i += 1) {
+        await mutateRunner.runToolResult({
+          sessionId: 'sess-mutate-runcode',
+          toolCallId: `r-prog-${i}`,
+          toolName: 'Read',
+          input: { file_path: 'src/a.ts' },
+          output: 'const a = 2',
+          isError: false,
+          cwd,
+          signal
+        })
+      }
+      const mutatingProgram = await mutateRunner.runToolResult({
+        sessionId: 'sess-mutate-runcode',
+        toolCallId: 'rtp-mut',
+        toolName: 'RunToolProgram',
+        input: { code: 'await tools.write({ file_path: "src/b.ts" })' },
+        output: '{"ok":true}',
+        details: { mutatedWorkspace: true },
+        isError: false,
+        cwd,
+        signal
+      })
+      expect(mutatingProgram.output).not.toContain('[Exploration notice:')
+      const readAfterProgramMutate = await mutateRunner.runToolResult({
+        sessionId: 'sess-mutate-runcode',
+        toolCallId: 'r-after-prog',
+        toolName: 'Read',
+        input: { file_path: 'src/a.ts' },
+        output: 'const a = 2',
+        isError: false,
+        cwd,
+        signal
+      })
+      expect(readAfterProgramMutate.output).not.toContain('[Exploration notice:')
+
+      // 2. threshold read-only RunCode calls (mutatedWorkspace: false) -> [Exploration notice: IS emitted.
+      const readOnlyRunner = await createExtensionRunner([
+        createVerificationGateExtension({ readDriftThreshold: 4, maxUnverifiedNudges: 0 })
+      ])
+      for (let i = 1; i <= 3; i += 1) {
+        const res = await readOnlyRunner.runToolResult({
+          sessionId: 'sess-ro-runcode',
+          toolCallId: `rc-ro-${i}`,
+          toolName: 'RunCode',
+          input: { code: 'return await tools.read({ file_path: "src/a.ts" })' },
+          output: '{"content":"const a = 1"}',
+          details: { mutatedWorkspace: false },
+          isError: false,
+          cwd,
+          signal
+        })
+        expect(res.output).not.toContain('[Exploration notice:')
+      }
+      const fourthReadOnly = await readOnlyRunner.runToolResult({
+        sessionId: 'sess-ro-runcode',
+        toolCallId: 'rc-ro-4',
+        toolName: 'RunCode',
+        input: { code: 'return await tools.read({ file_path: "src/a.ts" })' },
+        output: '{"content":"const a = 1"}',
+        details: { mutatedWorkspace: false },
+        isError: false,
+        cwd,
+        signal
+      })
+      expect(fourthReadOnly.output).toContain(
+        '[Exploration notice: 4 consecutive read-only calls without edits or verification.'
+      )
+
+      // Read-only RunToolProgram calls also count toward read-drift threshold.
+      const readOnlyProgramRunner = await createExtensionRunner([
+        createVerificationGateExtension({ readDriftThreshold: 3, maxUnverifiedNudges: 0 })
+      ])
+      for (let i = 1; i <= 2; i += 1) {
+        const res = await readOnlyProgramRunner.runToolResult({
+          sessionId: 'sess-ro-program',
+          toolCallId: `rtp-ro-${i}`,
+          toolName: 'RunToolProgram',
+          input: { code: 'return 1' },
+          output: '1',
+          details: { mutatedWorkspace: false },
+          isError: false,
+          cwd,
+          signal
+        })
+        expect(res.output).not.toContain('[Exploration notice:')
+      }
+      const thirdProgram = await readOnlyProgramRunner.runToolResult({
+        sessionId: 'sess-ro-program',
+        toolCallId: 'rtp-ro-3',
+        toolName: 'RunToolProgram',
+        input: { code: 'return 1' },
+        output: '1',
+        details: { mutatedWorkspace: false },
+        isError: false,
+        cwd,
+        signal
+      })
+      expect(thirdProgram.output).toContain(
+        '[Exploration notice: 3 consecutive read-only calls without edits or verification.'
+      )
+    } finally {
+      await removeTemporaryPaths()
     }
   })
 })

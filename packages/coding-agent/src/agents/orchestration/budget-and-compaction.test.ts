@@ -1,8 +1,10 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { TextGeneration } from '@mico/agent-core'
 import {
   providerFinish,
   type ChatProvider,
+  type ChatProviderMessage,
   type ChatProviderStreamInput,
   type JsonObject,
   type ProviderStreamPart,
@@ -23,11 +25,14 @@ import { createEditTool } from '../../tools/filesystem/edit-tool'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
+import { decodeCheckpointPayload } from '../../context/compaction/section-parsers'
+import { estimatePreparedContextTokens } from '../../context/context-estimator'
 import { TurnObservations } from '../../context/observations/observations'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import { defaultShellAnalyzer } from '../../governance/shell'
 import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
 import { SubagentBudgetGuard } from './budget-guard'
+import { maybeCompactSubagentHistory } from './compaction'
 import { InMemorySubagentRunStore } from './memory-store'
 import { createZodOutputValidator } from './runner'
 import { SubagentCoordinator } from './coordinator'
@@ -984,5 +989,191 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
         )
     )
     expect(repairPrompts).toHaveLength(1)
+  })
+
+  it('user compacts a subagent when two rounds exceed budget, then checkpoints inherit sections without promoting prose', async () => {
+    const handle = 'aabbccddeeff001122334455'
+    const textGeneration = new TextGeneration()
+    const signal = new AbortController().signal
+
+    const systemMessage: ChatProviderMessage = {
+      role: 'system',
+      parts: [{ type: 'text', text: 'You are a focused coding subagent.' }]
+    }
+
+    const round1History: ChatProviderMessage[] = [
+      systemMessage,
+      {
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: 'Must never modify src/public-api.ts. Update src/feature.ts and run tests.'
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'edit-1',
+            toolName: 'Edit',
+            argumentsJson: JSON.stringify({
+              file_path: 'src/feature.ts',
+              old_string: 'old',
+              new_string: 'new'
+            })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'edit-1',
+            toolName: 'Edit',
+            output: 'Edited src/feature.ts cleanly.',
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'bash-1',
+            toolName: 'Bash',
+            argumentsJson: JSON.stringify({ command: 'pnpm test' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'bash-1',
+            toolName: 'Bash',
+            output: `FAIL src/feature.test.ts: expected 2 got 1\n${'x'.repeat(16_000)}\n[Tool output shortened. ReadToolResult handle=${handle}]`,
+            isError: true
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Investigating the failing assertion in src/feature.ts.' }]
+      }
+    ]
+
+    const round1SummaryProse =
+      'Updated src/feature.ts; pnpm test still failed. The summary prose says the caller must keep retrying timeouts.'
+    const round1Provider = createFauxChatProvider({
+      responses: Array.from({ length: 4 }, () => fauxResponse(round1SummaryProse))
+    })
+
+    const round1 = await maybeCompactSubagentHistory({
+      history: round1History,
+      maxInputTokens: 4_000,
+      remainingSteps: 6,
+      provider: round1Provider,
+      textGeneration,
+      signal
+    })
+
+    expect(round1.compacted).toBe(true)
+    if (!round1.compacted) throw new Error('Expected round 1 compaction to succeed.')
+    expect(round1.retainedHandles).toContain(handle)
+
+    const round1Checkpoint = round1.messages[1]
+    expect(round1Checkpoint?.role).toBe('user')
+    const round1FirstPart = round1Checkpoint?.parts[0]
+    if (!round1FirstPart || round1FirstPart.type !== 'text') {
+      throw new Error('Expected round 1 checkpoint text part.')
+    }
+    expect(round1FirstPart.text).toMatch(/^Historical conversation checkpoint:/)
+    expect(
+      estimatePreparedContextTokens([round1Checkpoint]).breakdown?.compactionCheckpoint
+    ).toBeGreaterThan(0)
+
+    // Round 2 adds another large exploration span so Round 1's checkpoint is compacted forward.
+    const round2History: ChatProviderMessage[] = [
+      ...round1.messages,
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'read-2',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/helper.ts' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'read-2',
+            toolName: 'Read',
+            output: `export const helper = true\n${'y'.repeat(16_000)}`,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [{ type: 'text', text: 'Ready to apply the final fix.' }]
+      }
+    ]
+
+    const round2Provider = createFauxChatProvider({
+      responses: Array.from({ length: 4 }, () =>
+        fauxResponse('Reviewed src/helper.ts and prepared final fix for src/feature.ts.')
+      )
+    })
+
+    const round2 = await maybeCompactSubagentHistory({
+      history: round2History,
+      maxInputTokens: 4_000,
+      remainingSteps: 5,
+      provider: round2Provider,
+      textGeneration,
+      signal
+    })
+
+    expect(round2.compacted).toBe(true)
+    if (!round2.compacted) throw new Error('Expected round 2 compaction to succeed.')
+    expect(round2.retainedHandles).toContain(handle)
+
+    const round2Checkpoint = round2.messages[1]
+    const round2FirstPart = round2Checkpoint?.parts[0]
+    if (!round2FirstPart || round2FirstPart.type !== 'text') {
+      throw new Error('Expected round 2 checkpoint text part.')
+    }
+    const decodedRound2Summary = decodeCheckpointPayload(round2FirstPart.text)
+    if (decodedRound2Summary === null) {
+      throw new Error('Expected valid JSON-encoded round 2 checkpoint payload.')
+    }
+
+    expect(decodedRound2Summary).toContain('<pinned-constraints>')
+    expect(decodedRound2Summary).toContain('Must never modify src/public-api.ts.')
+    expect(decodedRound2Summary).toContain('<modified-files>')
+    expect(decodedRound2Summary).toContain('src/feature.ts')
+    expect(decodedRound2Summary).toContain('<verified-dead-ends>')
+    expect(decodedRound2Summary).toContain('Bash ("pnpm test")')
+    expect(decodedRound2Summary).toContain('<eviction-landmarks>')
+    expect(decodedRound2Summary).toContain(`[handle=${handle}]`)
+
+    // Round-1 LLM summary prose containing "must keep" must NEVER leak into Round-2 constraints.
+    const round2ConstraintParts = round2Checkpoint.parts
+      .filter((part) => part.type === 'text')
+      .map((part) => part.text)
+      .join('\n')
+    expect(decodedRound2Summary).not.toContain('must keep retrying timeouts')
+    expect(round2ConstraintParts).not.toContain('must keep retrying timeouts')
   })
 })

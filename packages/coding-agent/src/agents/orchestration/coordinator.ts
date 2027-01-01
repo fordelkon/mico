@@ -16,6 +16,7 @@ import {
   hasMutatingSubagentTool,
   type IfcTaintFlags,
   intersectAllowedTools,
+  LOCAL_OBSERVATIONS,
   MAX_DELEGATION_DEPTH,
   MAX_OWNED_PATHS,
   resolveEffectiveMaxDelegationDepth,
@@ -40,7 +41,7 @@ import {
 } from '@mico/protocol'
 import { SendAgentInputSchema, SubagentOwnedPathSchema } from '@mico/protocol/schemas'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
-import { LOCAL_OBSERVATIONS, TurnObservations } from '../../context/observations/observations'
+import { TurnObservations } from '../../context/observations/observations'
 import type { SubagentEventSink } from '../../ports/subagent-events'
 import type {
   AgentCallContext,

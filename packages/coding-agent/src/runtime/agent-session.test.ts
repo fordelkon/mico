@@ -745,7 +745,7 @@ describe('AgentSession', () => {
     expect(result.toolTraces.map((t) => t.errorKind)).toEqual(['denied'])
     expect(result.usage.stepsWithUsage).toBe(3)
     const repair = testSession.provider.getState().requests[2]
-    expect(repair?.toolChoice).toBe('none')
+    expect(repair?.tools).toBeUndefined()
     expect(repair?.messages.at(-1)?.parts[0]).toMatchObject({
       type: 'text',
       text: expect.stringContaining('format')

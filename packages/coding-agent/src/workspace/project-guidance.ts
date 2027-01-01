@@ -1,6 +1,7 @@
 import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { truncateUtf8Prefix } from '@mico/protocol'
 
 // Discovery order and write approval must agree about sources of future instructions.
 const INSTRUCTION_FILES = ['AGENTS.override.md', 'AGENTS.md', 'CLAUDE.md'] as const
@@ -96,9 +97,12 @@ function decodeUtf8Capped(
 }
 
 function truncateUtf8String(text: string, maxBytes: number, truncationNote: string): string {
-  const raw = Buffer.from(text, 'utf8')
-  if (raw.byteLength <= maxBytes) return text
-  return decodeUtf8Capped(raw, raw.byteLength, maxBytes, truncationNote)
+  const truncated = truncateUtf8Prefix(text, maxBytes, truncationNote)
+  if (!truncated.truncated || !truncated.text.endsWith(truncationNote)) {
+    return truncated.text
+  }
+  const prefix = truncated.text.slice(0, truncated.text.length - truncationNote.length)
+  return `${prefix.trimEnd()}${truncationNote}`
 }
 
 interface HardenedReadResult {

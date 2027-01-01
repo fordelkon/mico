@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import * as z from 'zod'
-import { extractFileOperations } from '../context/compaction/cut-point'
+import { extractFileOperations } from '../context/compaction/section-parsers'
 import type { SessionTreeEntry } from './types'
 
 /** Deterministic summary of an abandoned branch ready for `appendBranchSummary`. */

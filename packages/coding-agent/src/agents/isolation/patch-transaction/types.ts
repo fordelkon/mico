@@ -1,5 +1,5 @@
-import type { AntiCheatViolation } from '../../../context/verification/anti-cheat'
-import type { VerdictReceipt } from '../../../context/verification/receipt'
+import type { AntiCheatViolation } from '../../../governance/verification/anti-cheat'
+import type { VerdictReceipt } from '../../../governance/verification/receipt'
 import type { LocalBashSandboxMode } from '../../../tools/operations/types'
 
 const DEFAULT_VERIFY_TIMEOUT_MS = 300_000

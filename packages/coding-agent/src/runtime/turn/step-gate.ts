@@ -1,5 +1,5 @@
 import type { TurnStreamEvent } from '@mico/protocol'
-import type { PreparedProviderInput } from '../../context/compression/budget-projection'
+import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import type { TurnRunHandle } from '../../ports'
 import { StepBudgetExceeded } from './settlement'
 

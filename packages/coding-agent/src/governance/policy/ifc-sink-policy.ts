@@ -1,4 +1,4 @@
-import type { IfcTaintFlags } from '@mico/protocol'
+import { type IfcTaintFlags, PRIVATE_LOCAL_READ_TOOLS } from '@mico/protocol'
 import type { ToolOperation } from '../../ports/tool-contract'
 import { isNetworkContained, type SandboxPosture } from '../sandbox/sandbox-posture'
 import { type BashNetworkDirection, extractBashNetworkDirection } from '../shell'
@@ -49,15 +49,6 @@ type IfcSinkPolicyDecision =
       readonly sinkClass: IfcSinkClass
       readonly reason: string
     }
-
-const PRIVATE_LOCAL_READ_TOOLS = new Set([
-  'Read',
-  'Grep',
-  'ReadToolResult',
-  'SearchMemory',
-  'PlanEdits',
-  'RunCode'
-])
 
 function isBashCall(input: ClassifyIfcSinkInput): boolean {
   return input.operation?.kind === 'command' || input.toolName === 'Bash'

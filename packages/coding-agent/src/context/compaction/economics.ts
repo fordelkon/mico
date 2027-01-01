@@ -164,11 +164,10 @@ function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
   return true
 }
 
-export type { CompactionEconomicsDecision, CompactionEconomicsInput, ShouldTriggerCompactionInput }
+export type { CompactionEconomicsInput, ShouldTriggerCompactionInput }
 export {
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   MIN_COMPACTION_ROI_REMAINING_STEPS,
-  evaluateCompactionEconomics,
   resolveCacheWriteReadRatio,
   resolveCompactionLimits,
   shouldTriggerCompaction

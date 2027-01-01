@@ -1,4 +1,5 @@
 import * as z from 'zod'
+import { formatObservationHandleRef } from '../context/observations/handle-codec'
 import { redactSecrets } from '../security/secret-redactor'
 import {
   type AgentTool,
@@ -308,8 +309,8 @@ async function executeShell(
         : sliceUtf8End(redactSecrets(stripAnsi(tailBuffer)).text, tailBudget)
     const handleNotice = outputHandle
       ? captureCapped
-        ? ` First ${Math.round(MAX_BASH_CAPTURE_BYTES / 1024)} KiB saved; use ReadToolResult handle=${outputHandle} to inspect omitted sections.`
-        : ` Full output saved; use ReadToolResult handle=${outputHandle} to inspect omitted sections.`
+        ? ` First ${Math.round(MAX_BASH_CAPTURE_BYTES / 1024)} KiB saved; use ${formatObservationHandleRef(outputHandle)} to inspect omitted sections.`
+        : ` Full output saved; use ${formatObservationHandleRef(outputHandle)} to inspect omitted sections.`
       : ''
     const marker = `\n\n[Output truncated (${totalBytes.toLocaleString('en-US')} total bytes). Showing head and tail within ${Math.round(MAX_BASH_OUTPUT_BYTES / 1024)} KiB limit.${handleNotice}]\n\n`
     const markerBytes = Buffer.byteLength(marker, 'utf8')

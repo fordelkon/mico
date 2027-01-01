@@ -349,12 +349,53 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../runtime/coding-agent'"],
     ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../presets'"],
     ['packages/coding-agent/src/governance/policy/evaluator.ts', "import '../../tools/registry'"],
+    [
+      'packages/coding-agent/src/governance/verification/expected-checks.ts',
+      "import '../../context/projection/context-builder'",
+      ['governance', 'verification']
+    ],
+    [
+      'packages/coding-agent/src/governance/verification/receipt.ts',
+      "import '../../tools/registry'"
+    ],
+    [
+      'packages/coding-agent/src/governance/verification/young-daly.ts',
+      "import '../../runtime/coding-agent'"
+    ],
     ['packages/coding-agent/src/models/model-profile.ts', "import '../runtime/turn/executor'"],
     ['packages/coding-agent/src/models/model-profile.ts', "import '../presets'"],
     ['packages/coding-agent/src/presentation/display.ts', "import '../runtime'"],
     ['packages/coding-agent/src/presentation/display.ts', "import '../presets'"],
-    ['packages/coding-agent/src/context/context-builder.ts', "import '../tools/registry'"],
-    ['packages/coding-agent/src/context/context-builder.ts', "import '../runtime/coding-agent'"],
+    [
+      'packages/coding-agent/src/context/projection/context-builder.ts',
+      "import '../../tools/registry'"
+    ],
+    [
+      'packages/coding-agent/src/context/projection/context-builder.ts',
+      "import '../../runtime/coding-agent'"
+    ],
+    [
+      'packages/coding-agent/src/context/observations/observations.ts',
+      "import '../pipeline/prepare-turn-input'",
+      ['context/observations', 'pipeline, projection, and compaction']
+    ],
+    [
+      'packages/coding-agent/src/context/observations/observations.ts',
+      "import '../projection/replay-anchors'"
+    ],
+    [
+      'packages/coding-agent/src/context/observations/handle-codec.ts',
+      "import '../compaction/summary-envelope'"
+    ],
+    [
+      'packages/coding-agent/src/context/compaction/summarizer.ts',
+      "import '../pipeline/prepare-turn-input'",
+      ['context/compaction', 'pipeline and projection']
+    ],
+    [
+      'packages/coding-agent/src/context/compaction/history-extractors.ts',
+      "import '../projection/context-builder'"
+    ],
     [
       'packages/coding-agent/src/session/memory-session-store.ts',
       "import '../models/model-profile'"
@@ -528,7 +569,27 @@ describe('Process imports', () => {
       'packages/coding-agent/src/governance/policy/evaluator.ts',
       "import '../ports/approval-grants'"
     ],
+    [
+      'packages/coding-agent/src/governance/verification/expected-checks.ts',
+      "import '../shell/analyzed-command'"
+    ],
+    [
+      'packages/coding-agent/src/governance/verification/workspace-hash.ts',
+      "import '../../workspace/fs/tracked-path'"
+    ],
     ['packages/coding-agent/src/tools/contract.ts', "import '../ports/tool-contract'"],
+    [
+      'packages/coding-agent/src/context/compaction/history-extractors.ts',
+      "import '../observations/handle-codec'"
+    ],
+    [
+      'packages/coding-agent/src/context/pipeline/prepare-turn-input.ts',
+      "import '../observations/observations'"
+    ],
+    [
+      'packages/coding-agent/src/context/pipeline/prepare-turn-input.ts',
+      "import '../projection/replay-anchors'"
+    ],
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import '../ports'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../presentation/display'"],

@@ -22,6 +22,17 @@ type WorkspacePath = {
   revalidate: () => Promise<void>
 }
 
+const DEFAULT_IGNORED_WORKSPACE_DIRS = [
+  '.git',
+  'node_modules',
+  'dist',
+  'out',
+  'coverage',
+  '.next',
+  '.turbo',
+  '.cache'
+] as const
+
 const TIER0_PROTECTED_DIRECTORY_NAMES = [
   '.git',
   '.husky',
@@ -677,6 +688,7 @@ async function resolveWorkspacePath(
 
 export {
   DEFAULT_HOST_CREDENTIAL_RELATIVE_PATHS,
+  DEFAULT_IGNORED_WORKSPACE_DIRS,
   PROTECTED_DIRECTORY_NAMES,
   PROTECTED_FILE_NAMES,
   PROTECTED_SEGMENT_SEQUENCES,

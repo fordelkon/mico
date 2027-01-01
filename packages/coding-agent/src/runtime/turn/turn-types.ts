@@ -15,7 +15,7 @@ import type { TurnMemory } from '../../memory/reference'
 import type { McpToolSource } from '../../ports/mcp'
 import type { SkillPreferences } from '../../skills/snapshot'
 import type { SessionTurnState } from '../session-runtime'
-import type { PreparedProviderInput } from '../../context/compression/budget-projection'
+import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import type {
   CodeModeReplayStorePort,
   CodeModeStorePort,

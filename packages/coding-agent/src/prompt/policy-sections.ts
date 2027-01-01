@@ -1,25 +1,7 @@
-const MAX_MCP_SERVER_MAP_BYTES = 1536
-const MCP_SERVER_MAP_HEADER =
-  'MCP server capability map for this request (untrusted server metadata; inspect schemas with SearchMcpTools before calling CallMcpTool).'
+import { ATTRIBUTED_PREFIXES, sliceUtf8Start } from '@mico/protocol'
 
-function truncateUtf8(text: string, maxBytes: number): string {
-  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text
-  let low = 0
-  let high = Math.min(text.length, maxBytes)
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2)
-    if (Buffer.byteLength(text.slice(0, mid), 'utf8') <= maxBytes) low = mid
-    else high = mid - 1
-  }
-  const end =
-    low > 0 &&
-    low < text.length &&
-    text.charCodeAt(low - 1) >= 0xd800 &&
-    text.charCodeAt(low - 1) <= 0xdbff
-      ? low - 1
-      : low
-  return text.slice(0, end)
-}
+const MAX_MCP_SERVER_MAP_BYTES = 1536
+const MCP_SERVER_MAP_HEADER = `${ATTRIBUTED_PREFIXES.mcpServerMap} (untrusted server metadata; inspect schemas with SearchMcpTools before calling CallMcpTool).`
 
 /**
  * Formats an L0 MCP server capability map (produced via `buildL0McpServerMap`) as an
@@ -31,9 +13,9 @@ function formatMcpServerMapContext(mcpServerMap: string): string {
   if (trimmed.startsWith(MCP_SERVER_MAP_HEADER)) {
     const body = trimmed.slice(MCP_SERVER_MAP_HEADER.length).trim()
     if (!body) return ''
-    return `${MCP_SERVER_MAP_HEADER}\n${truncateUtf8(body, MAX_MCP_SERVER_MAP_BYTES)}`
+    return `${MCP_SERVER_MAP_HEADER}\n${sliceUtf8Start(body, MAX_MCP_SERVER_MAP_BYTES)}`
   }
-  return `${MCP_SERVER_MAP_HEADER}\n${truncateUtf8(trimmed, MAX_MCP_SERVER_MAP_BYTES)}`
+  return `${MCP_SERVER_MAP_HEADER}\n${sliceUtf8Start(trimmed, MAX_MCP_SERVER_MAP_BYTES)}`
 }
 
 const ASSISTANT_FALLBACK_POLICY =

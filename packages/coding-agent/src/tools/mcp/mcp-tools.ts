@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import { canonicalizeJson } from '@mico/protocol'
+import { canonicalizeJson, sliceUtf8Start } from '@mico/protocol'
 import {
   CallMcpToolOutputSchema,
   McpCallInputSchema,
@@ -855,26 +855,7 @@ function truncateStructuredJsonArrays(
 function sliceUtf8ToMaxBytes(text: string, maxBytes: number): BoundedUtf8Result {
   const safe = text.toWellFormed()
   if (Buffer.byteLength(safe) <= maxBytes) return { text: safe, isTruncated: false }
-  const sliceAt = (end: number): string => {
-    // Do not leave half a supplementary character at the truncation boundary.
-    const split =
-      end > 0 &&
-      end < safe.length &&
-      safe.charCodeAt(end - 1) >= 0xd800 &&
-      safe.charCodeAt(end - 1) <= 0xdbff
-    return safe.slice(0, split ? end - 1 : end).toWellFormed()
-  }
-  let low = 0
-  let high = Math.min(safe.length, maxBytes)
-  if (Buffer.byteLength(sliceAt(high)) <= maxBytes) {
-    return { text: sliceAt(high), isTruncated: true }
-  }
-  while (low + 1 < high) {
-    const mid = Math.floor((low + high) / 2)
-    if (Buffer.byteLength(sliceAt(mid)) <= maxBytes) low = mid
-    else high = mid
-  }
-  return { text: sliceAt(low), isTruncated: true }
+  return { text: sliceUtf8Start(safe, maxBytes), isTruncated: true }
 }
 
 /**

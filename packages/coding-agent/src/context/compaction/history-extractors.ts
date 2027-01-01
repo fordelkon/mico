@@ -1,5 +1,9 @@
 import { type ChatProviderMessage, safeParseJsonObject } from '@mico/ai-providers'
+import { SEARCH_LANDMARK_TOOLS } from '@mico/protocol'
 import * as z from 'zod'
+import { parseFilePathArgument } from '../../workspace/fs/tracked-path'
+import { BASH_NONZERO_EXIT_RE } from '../../workspace/verification-patterns'
+import { extractObservationHandles, formatLandmarkHandleTag } from '../observations/handle-codec'
 import {
   MAX_EVICTION_LANDMARKS,
   MAX_SINGLE_DEAD_END_CHARS,
@@ -13,9 +17,6 @@ import {
   parseVerifiedDeadEndsSection
 } from './section-parsers'
 
-const FilePathArgumentSchema = z.object({
-  file_path: z.string().min(1)
-})
 const PathArgumentSchema = z.object({
   path: z.string().min(1)
 })
@@ -37,47 +38,26 @@ interface EvictionLandmarksResult {
   retainedHandles: string[]
 }
 
+interface HistoryExtractionOptions {
+  readonly skipCheckpointScan?: boolean
+}
+
 interface ToolTargetSummary {
   readonly target?: string
   readonly archivedHandle?: string
 }
 
 const LANDMARK_LARGE_OUTPUT_BYTES = 4 * 1024
-const OBSERVATION_HANDLE_RE = /ReadToolResult\s+handle=([a-f0-9]{24})/gi
-const LANDMARK_HANDLE_TAG_RE = /\[handle=([a-f0-9]{24})\]/gi
-const BASH_NONZERO_EXIT_RE = /\bexit(?:ed with)?\s+code\s+[1-9]\d*\b/i
 const DEAD_END_ERROR_LINE_RE =
   /\b(?:error|fail(?:ed|ure)?|exception|denied|blocked|not found|enoent|syntax|exit code|cannot|invalid|mismatch|assertion)\b/i
-const SEARCH_LANDMARK_TOOLS = new Set([
-  'Grep',
-  'Glob',
-  'SearchMemory',
-  'SearchMcpTools',
-  'SearchSkills'
-])
-
-function extractObservationHandles(text: string): string[] {
-  const handles: string[] = []
-  const seen = new Set<string>()
-  for (const pattern of [OBSERVATION_HANDLE_RE, LANDMARK_HANDLE_TAG_RE]) {
-    for (const match of text.matchAll(pattern)) {
-      const handle = match[1]?.toLowerCase()
-      if (handle && !seen.has(handle)) {
-        seen.add(handle)
-        handles.push(handle)
-      }
-    }
-  }
-  return handles
-}
 
 function extractToolTargetSummary(argumentsJson: string): ToolTargetSummary {
   const parsed = safeParseJsonObject(argumentsJson)
   if (!parsed) return {}
   let target: string | undefined
-  const filePath = FilePathArgumentSchema.safeParse(parsed)
-  if (filePath.success) {
-    target = cleanBoundedBulletLine(filePath.data.file_path, 80)
+  const filePath = parseFilePathArgument(argumentsJson)
+  if (filePath !== undefined) {
+    target = cleanBoundedBulletLine(filePath, 80)
   } else {
     const pathArg = PathArgumentSchema.safeParse(parsed)
     if (pathArg.success) {
@@ -110,9 +90,9 @@ function extractToolTargetSummary(argumentsJson: string): ToolTargetSummary {
 
 /**
  * QwenPaw Scroll eviction landmarks: deterministically indexes compacted tool executions
- * carrying archived `ReadToolResult handle=<24-hex>` pointers, large reads (>= 4 KiB),
- * failing commands/tools, and searches so the model can selectively pull back exact
- * evidence after compaction without re-reading the entire workspace.
+ * carrying archived `ReadToolResult` handles, large reads (>= 4 KiB), failing commands/tools,
+ * and searches so the model can selectively pull back exact evidence after compaction without
+ * re-reading the entire workspace.
  *
  * Anti-injection invariant: prior `<eviction-landmarks>` blocks are carried forward
  * strictly from verified `Historical conversation checkpoint:` replay payloads, never
@@ -121,10 +101,12 @@ function extractToolTargetSummary(argumentsJson: string): ToolTargetSummary {
 function extractEvictionLandmarks(
   messages: readonly ChatProviderMessage[],
   maxLandmarks = MAX_EVICTION_LANDMARKS,
-  prior?: readonly string[]
+  prior?: readonly string[],
+  options?: HistoryExtractionOptions
 ): EvictionLandmarksResult {
   const limit = Number.isFinite(maxLandmarks) ? Math.max(0, Math.floor(maxLandmarks)) : 0
   if (limit === 0) return { landmarks: [], retainedHandles: [] }
+  const skipCheckpointScan = options?.skipCheckpointScan === true
 
   const byKey = new Map<string, { text: string; handles: string[] }>()
   const addLandmark = (raw: string, explicitHandles: readonly string[] = []): void => {
@@ -148,6 +130,7 @@ function extractEvictionLandmarks(
   for (let index = 0; index < messages.length; index += 1) {
     const message = messages[index]
     if (message.role === 'user') {
+      if (skipCheckpointScan) continue
       for (const part of message.parts) {
         if (part.type !== 'text') continue
         const payload = extractCheckpointPayloadText(part.text)
@@ -172,7 +155,7 @@ function extractEvictionLandmarks(
         if (archivedHandle !== undefined) {
           const targetPart = target ? ` ${target}` : ''
           addLandmark(
-            `msg ${index + 1}: ${part.toolName}${targetPart} (archived args) [handle=${archivedHandle}]`,
+            `msg ${index + 1}: ${part.toolName}${targetPart} (archived args) ${formatLandmarkHandleTag(archivedHandle)}`,
             [archivedHandle]
           )
         }
@@ -207,7 +190,7 @@ function extractEvictionLandmarks(
             : handles.length > 0
               ? ' (truncated)'
               : ' (search)'
-        const handleSuffix = handles.length > 0 ? ` [handle=${handles[0]}]` : ''
+        const handleSuffix = handles.length > 0 ? ` ${formatLandmarkHandleTag(handles[0])}` : ''
         addLandmark(`${span}: ${part.toolName}${targetPart}${statusPart}${handleSuffix}`, handles)
       }
     }
@@ -251,10 +234,12 @@ function extractFailureSnippet(output: string): string {
 function extractVerifiedDeadEnds(
   messages: readonly ChatProviderMessage[],
   maxDeadEnds = MAX_VERIFIED_DEAD_ENDS,
-  prior?: readonly string[]
+  prior?: readonly string[],
+  options?: HistoryExtractionOptions
 ): string[] {
   const limit = Number.isFinite(maxDeadEnds) ? Math.max(0, Math.floor(maxDeadEnds)) : 0
   if (limit === 0) return []
+  const skipCheckpointScan = options?.skipCheckpointScan === true
 
   const byKey = new Map<string, string>()
   const addDeadEnd = (raw: string): void => {
@@ -274,6 +259,7 @@ function extractVerifiedDeadEnds(
 
   for (const message of messages) {
     if (message.role === 'user') {
+      if (skipCheckpointScan) continue
       for (const part of message.parts) {
         if (part.type !== 'text') continue
         const payload = extractCheckpointPayloadText(part.text)
@@ -311,5 +297,5 @@ function extractVerifiedDeadEnds(
   return collected.length > limit ? collected.slice(collected.length - limit) : collected
 }
 
-export type { EvictionLandmarksResult }
+export type { EvictionLandmarksResult, HistoryExtractionOptions }
 export { extractEvictionLandmarks, extractVerifiedDeadEnds }

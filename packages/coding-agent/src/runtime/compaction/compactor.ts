@@ -1,25 +1,16 @@
 import { type TelemetryContext, TextGeneration, TextGenerationRejected } from '@mico/agent-core'
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import type { ExecutionProfileSnapshot } from '@mico/protocol'
-import * as z from 'zod'
-import { extractTypedConstraints } from '../../context/compaction/constraint-triage'
 import { MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES } from '../../context/compaction/economics'
-import {
-  parseEvictionLandmarksSection,
-  parseFileOperationsSection,
-  parsePinnedConstraintsSection,
-  parseVerifiedDeadEndsSection,
-  type SerializedFileOperations
-} from '../../context/compaction/section-parsers'
+import type { SerializedFileOperations } from '../../context/compaction/section-parsers'
 import {
   DEFAULT_MAX_SUMMARY_CHARS,
   generateCompactionSummary,
   type HotCacheCompactionContext
 } from '../../context/compaction/summarizer'
+import { ProviderInputLimitExceeded } from '../../context/compaction/summary-envelope'
 import { estimatePreparedContextTokens } from '../../context/context-estimator'
-import { toProviderCheckpointContext } from '../../context/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
-import { ProviderInputLimitExceeded } from '../../context/compaction/text-input'
 import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
 import type { ModelSelection } from '../../models/model-selection'
 import type { CompactionNoticeReason, SessionCompactionStore, SessionStore } from '../../ports'
@@ -28,12 +19,6 @@ const MAX_NOTICE_MESSAGE_CHARS = 2_000
 const MAX_PERSISTENCE_FAILURE_SAMPLES = 10
 const MAX_RETAINED_TURN_TOKENS = 8_000
 const MAX_TRACKED_CIRCUIT_SESSIONS = 1_024
-const CheckpointSummarySchema = z.string()
-const CHECKPOINT_CONTEXT_PREFIX = (() => {
-  const sample = toProviderCheckpointContext('')
-  const part = sample.parts[0]
-  return part?.type === 'text' ? part.text.slice(0, -2) : ''
-})()
 
 function resolveCompactionThinkingEffort(
   sessionEffort: ThinkingSelection | undefined
@@ -59,85 +44,6 @@ async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promis
   } finally {
     signal.removeEventListener('abort', abort)
   }
-}
-
-function extractPriorFileOperations(
-  messages: readonly ChatProviderMessage[]
-): SerializedFileOperations | undefined {
-  if (!CHECKPOINT_CONTEXT_PREFIX) return undefined
-  const read = new Set<string>()
-  const modified = new Set<string>()
-
-  for (const message of messages) {
-    if (message.role !== 'user') continue
-    for (const part of message.parts) {
-      if (part.type !== 'text' || !part.text.startsWith(CHECKPOINT_CONTEXT_PREFIX)) continue
-      const encoded = part.text.slice(CHECKPOINT_CONTEXT_PREFIX.length)
-      try {
-        const parsed = CheckpointSummarySchema.safeParse(JSON.parse(encoded))
-        if (!parsed.success) continue
-        const ops = parseFileOperationsSection(parsed.data)
-        for (const filePath of ops.readFiles) read.add(filePath)
-        for (const filePath of ops.modifiedFiles) modified.add(filePath)
-      } catch {
-        // Ignore malformed checkpoint payloads and rely on tool-call extraction.
-      }
-    }
-  }
-
-  if (read.size === 0 && modified.size === 0) return undefined
-  const modifiedFiles = [...modified].sort()
-  const readFiles = [...read].filter((filePath) => !modified.has(filePath)).sort()
-  return { readFiles, modifiedFiles }
-}
-
-function extractPriorSectionItems(
-  messages: readonly ChatProviderMessage[],
-  parser: (checkpointSummary: string) => string[]
-): string[] | undefined {
-  if (!CHECKPOINT_CONTEXT_PREFIX) return undefined
-  const items: string[] = []
-  const seen = new Set<string>()
-
-  for (const message of messages) {
-    if (message.role !== 'user') continue
-    for (const part of message.parts) {
-      if (part.type !== 'text' || !part.text.startsWith(CHECKPOINT_CONTEXT_PREFIX)) continue
-      const encoded = part.text.slice(CHECKPOINT_CONTEXT_PREFIX.length)
-      try {
-        const parsed = CheckpointSummarySchema.safeParse(JSON.parse(encoded))
-        if (!parsed.success) continue
-        for (const item of parser(parsed.data)) {
-          if (!seen.has(item)) {
-            seen.add(item)
-            items.push(item)
-          }
-        }
-      } catch {
-        // Ignore malformed checkpoint payloads.
-      }
-    }
-  }
-
-  return items.length > 0 ? items : undefined
-}
-
-function extractPriorPinnedConstraints(
-  messages: readonly ChatProviderMessage[]
-): string[] | undefined {
-  return extractPriorSectionItems(messages, parsePinnedConstraintsSection)
-}
-
-function extractPriorEvictionLandmarks(
-  messages: readonly ChatProviderMessage[]
-): string[] | undefined {
-  return extractPriorSectionItems(messages, parseEvictionLandmarksSection)
-}
-
-function extractPriorVerifiedDeadEnds(
-  messages: readonly ChatProviderMessage[]
-): string[] | undefined {
-  return extractPriorSectionItems(messages, parseVerifiedDeadEndsSection)
 }
 
 export type CompactionFailureReason = Exclude<CompactionNoticeReason, 'cancelled'>
@@ -497,28 +403,15 @@ class SessionCompactor {
           sessionId,
           options.untrustedExternalIngested
         )
-        const priorPinnedConstraints = extractPriorPinnedConstraints(source.messages)
         const storedConstraintTexts =
           this.dependencies.runtime
             .listConstraints?.(sessionId)
             .filter((entry) => entry.kind === 'constraint')
             .map((entry) => entry.content) ?? []
-        const mergedPriorConstraints =
-          storedConstraintTexts.length > 0 || priorPinnedConstraints?.length
-            ? [...new Set([...storedConstraintTexts, ...(priorPinnedConstraints ?? [])])]
-            : undefined
-        // Guard against indirect prompt injection escalating across compaction boundaries
-        // (arXiv:2611.32194 & arXiv:2609.01222): tainted sessions preserve existing clean
-        // constraints without extracting or persisting new `session_constraints`.
-        const typedConstraints = untrustedBefore
-          ? []
-          : extractTypedConstraints(source.messages, {
-              prior: mergedPriorConstraints
-            })
         const compactionThinkingEffort = resolveCompactionThinkingEffort(
           options.thinkingEffort ?? capturedProfile?.thinkingEffort
         )
-        const { summary, fileOps, pinnedConstraints, retainedObservationHandles } =
+        const { summary, fileOps, pinnedConstraints, hardConstraints, retainedObservationHandles } =
           await generateCompactionSummary({
             telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile),
             textGeneration: this.textGeneration,
@@ -527,10 +420,8 @@ class SessionCompactor {
             messages: source.messages,
             signal,
             maxSummaryChars: this.maxSummaryChars,
-            priorFileOps: extractPriorFileOperations(source.messages),
-            priorPinnedConstraints: mergedPriorConstraints,
-            priorEvictionLandmarks: extractPriorEvictionLandmarks(source.messages),
-            priorVerifiedDeadEnds: extractPriorVerifiedDeadEnds(source.messages),
+            priorPinnedConstraints:
+              storedConstraintTexts.length > 0 ? storedConstraintTexts : undefined,
             customInstructions,
             thinkingEffort: compactionThinkingEffort,
             hotCacheContext,
@@ -551,24 +442,26 @@ class SessionCompactor {
           coverage: { throughSequence: source.throughSequence },
           sourceDigest: source.sourceDigest
         })
-        // Persist newly discovered durable constraints into MVCC constraint storage so
+        // Persist newly discovered durable hard constraints into MVCC constraint storage so
         // they stay quarantined outside lossy checkpoints across future compactions.
-        // Never promote new constraints if untrusted external output has tainted the session.
+        // Guard against indirect prompt injection escalating across compaction boundaries
+        // (arXiv:2611.32194 & arXiv:2609.01222): never promote new constraints if untrusted
+        // external output has tainted the session.
         if (
           !untrustedBefore &&
           !this.isUntrustedSession(sessionId, options.untrustedExternalIngested) &&
           this.dependencies.runtime.recordConstraint &&
-          typedConstraints.length > 0
+          hardConstraints.length > 0
         ) {
           const existingSet = new Set(storedConstraintTexts)
-          for (const item of typedConstraints) {
-            if (item.kind === 'constraint' && !existingSet.has(item.text)) {
-              existingSet.add(item.text)
+          for (const content of hardConstraints) {
+            if (!existingSet.has(content)) {
+              existingSet.add(content)
               try {
                 this.dependencies.runtime.recordConstraint({
                   sessionId,
                   kind: 'constraint',
-                  content: item.text
+                  content
                 })
               } catch {
                 // Best-effort durable constraint pinning never invalidates an accepted checkpoint.
@@ -672,43 +565,36 @@ class SessionCompactor {
           sessionId,
           options.untrustedExternalIngested
         )
-        const priorPinnedConstraints = extractPriorPinnedConstraints(options.messagesToSummarize)
         const storedConstraintTexts =
           this.dependencies.runtime
             .listConstraints?.(sessionId)
             .filter((entry) => entry.kind === 'constraint')
             .map((entry) => entry.content) ?? []
-        const mergedPriorConstraints =
-          storedConstraintTexts.length > 0 || priorPinnedConstraints?.length
-            ? [...new Set([...storedConstraintTexts, ...(priorPinnedConstraints ?? [])])]
-            : undefined
-        const typedConstraints = untrustedBefore
-          ? []
-          : extractTypedConstraints(options.messagesToSummarize, {
-              prior: mergedPriorConstraints
-            })
 
         const compactionThinkingEffort = resolveCompactionThinkingEffort(
           options.thinkingEffort ?? capturedProfile?.thinkingEffort
         )
-        const { summary, retainedObservationHandles } = await generateCompactionSummary({
-          telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile, options.runId),
-          textGeneration: this.textGeneration,
-          provider: selection.provider,
-          modelInputBudget: modelInputBudget(selection.configuration),
-          messages: options.messagesToSummarize,
-          signal,
-          maxSummaryChars: this.maxSummaryChars,
-          priorFileOps: extractPriorFileOperations(options.messagesToSummarize),
-          priorPinnedConstraints: mergedPriorConstraints,
-          priorEvictionLandmarks: extractPriorEvictionLandmarks(options.messagesToSummarize),
-          priorVerifiedDeadEnds: extractPriorVerifiedDeadEnds(options.messagesToSummarize),
-          thinkingEffort: compactionThinkingEffort,
-          hotCacheContext,
-          onBeforeBatch: (batchIndex) => {
-            if (batchIndex > 0) checkProfile()
-          }
-        })
+        const { summary, hardConstraints, retainedObservationHandles } =
+          await generateCompactionSummary({
+            telemetry: this.dependencies.createTelemetry?.(
+              sessionId,
+              providerProfile,
+              options.runId
+            ),
+            textGeneration: this.textGeneration,
+            provider: selection.provider,
+            modelInputBudget: modelInputBudget(selection.configuration),
+            messages: options.messagesToSummarize,
+            signal,
+            maxSummaryChars: this.maxSummaryChars,
+            priorPinnedConstraints:
+              storedConstraintTexts.length > 0 ? storedConstraintTexts : undefined,
+            thinkingEffort: compactionThinkingEffort,
+            hotCacheContext,
+            onBeforeBatch: (batchIndex) => {
+              if (batchIndex > 0) checkProfile()
+            }
+          })
         signal.throwIfAborted()
         checkProfile()
         if (this.dependencies.runtime.hasUnsettledToolOutcomes?.(sessionId)) {
@@ -771,17 +657,17 @@ class SessionCompactor {
           !untrustedBefore &&
           !this.isUntrustedSession(sessionId, options.untrustedExternalIngested) &&
           this.dependencies.runtime.recordConstraint &&
-          typedConstraints.length > 0
+          hardConstraints.length > 0
         ) {
           const existingSet = new Set(storedConstraintTexts)
-          for (const item of typedConstraints) {
-            if (item.kind === 'constraint' && !existingSet.has(item.text)) {
-              existingSet.add(item.text)
+          for (const content of hardConstraints) {
+            if (!existingSet.has(content)) {
+              existingSet.add(content)
               try {
                 this.dependencies.runtime.recordConstraint({
                   sessionId,
                   kind: 'constraint',
-                  content: item.text
+                  content
                 })
               } catch {
                 // Best-effort durable constraint pinning.

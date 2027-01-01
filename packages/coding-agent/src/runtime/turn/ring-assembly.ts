@@ -1,7 +1,8 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import type { ContextProjectionPromptSection } from '@mico/protocol'
+import { ATTRIBUTED_PREFIXES, type ContextProjectionPromptSection } from '@mico/protocol'
 import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
 import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
+import { formatSessionConstraintsBlock } from '../../context/compaction/section-parsers'
 import { estimateInputTokens, estimateTextTokens } from '../../context/context-estimator'
 import type { PromptSection } from '../../extensions/types'
 import {
@@ -11,18 +12,22 @@ import {
   type PromptPreset,
   type SystemPromptCodeModeContext
 } from '../../prompt/system-prompt'
+import { ContextBuilder } from '../../context/projection/context-builder'
 import {
   classifyHistoryEntry,
-  ContextBuilder,
   type ClassifyHistoryEntryOptions
-} from '../../context/context-builder'
+} from '../../context/projection/history-classifier'
+import {
+  optionalReference,
+  type OptionalReferenceItem
+} from '../../context/projection/optional-input'
 import {
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
   createTaggedStaticEntry
-} from '../../context/world-state/ring-taggers'
-import { optionalReference } from '../../context/optional-input'
-import type { ActiveContextFold } from '../../context/compression/snip-and-archive'
+} from '../../context/projection/ring-taggers'
+import type { ProjectionTraceCollector } from '../../context/projection/trace-collector'
+import type { ActiveContextFold } from '../../context/pipeline/folding'
 import type { MemoryTaskPhase } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'
 import type { SkillPreferences } from '../../skills/snapshot'
@@ -50,7 +55,7 @@ function buildInitialDynamicExtras(
     ? [
         textMessage(
           'user',
-          'MCP tools are unavailable for this turn. If relevant, ask the user to check MCP settings before retrying.'
+          `${ATTRIBUTED_PREFIXES.mcpToolsUnavailable} for this turn. If relevant, ask the user to check MCP settings before retrying.`
         )
       ]
     : []
@@ -58,7 +63,7 @@ function buildInitialDynamicExtras(
     extras.push(
       textMessage(
         'user',
-        `[Convergence warning: the previous ${sessionState.consecutiveStepLimitTurns} turns reached their step/time limit without converging. Summarize root cause and blockers via RecordTaskProgress, verify assumptions, or ask the user to narrow the scope before making broad edits.]`
+        `${ATTRIBUTED_PREFIXES.convergenceWarning} the previous ${sessionState.consecutiveStepLimitTurns} turns reached their step/time limit without converging. Summarize root cause and blockers via RecordTaskProgress, verify assumptions, or ask the user to narrow the scope before making broad edits.]`
       )
     )
   }
@@ -227,8 +232,8 @@ interface Ring1PrefixBundle {
   readonly prefix: readonly ChatProviderMessage[]
   readonly staticWorkspaceContext: readonly ChatProviderMessage[]
   readonly quarantinedConstraints: ChatProviderMessage | undefined
-  readonly catalog: ReturnType<typeof optionalReference> | null
-  readonly matches: ReturnType<typeof optionalReference> | null
+  readonly catalog: OptionalReferenceItem | null
+  readonly matches: OptionalReferenceItem | null
   readonly rootGuidanceTokens: number
   readonly mcpMapTokens: number
   readonly projectRefTokens: number
@@ -284,13 +289,13 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
   ]
   const references = input.cwd && input.projectId && input.getProjectReferences?.(input.projectId)
   if (references) staticWorkspaceContext.push(textMessage('user', references))
-  const quarantinedConstraints =
-    input.persistedConstraints.length > 0
-      ? textMessage(
-          'user',
-          `<session-constraints>\n${input.persistedConstraints.map((item) => `- ${item.content}`).join('\n')}\n</session-constraints>`
-        )
-      : undefined
+  const formattedConstraints = formatSessionConstraintsBlock(
+    input.persistedConstraints.map((item) => item.content),
+    { includePreamble: false }
+  )
+  const quarantinedConstraints = formattedConstraints
+    ? textMessage('user', formattedConstraints)
+    : undefined
   // Hoist immutable Ring-1 token counts once per turn so prepareStep() stays fast on steps 2..N.
   const rootGuidanceTokens = input.workspace?.projectInstructions?.trim()
     ? estimateTextTokens(input.workspace.projectInstructions)
@@ -332,6 +337,7 @@ interface StepRings {
   readonly mapHistoryIndex?: (originalIndex: number) => number
   readonly classifyOptions?: ClassifyHistoryEntryOptions
   readonly tailNotices?: readonly LatchedScopedGuidance[]
+  readonly trace?: ProjectionTraceCollector
 }
 
 function assembleRingContext(
@@ -349,10 +355,11 @@ function assembleRingContext(
     dynamicExtras,
     mapHistoryIndex,
     classifyOptions,
-    tailNotices = []
+    tailNotices = [],
+    trace
   }: StepRings
 ) {
-  const builder = new ContextBuilder()
+  const builder = new ContextBuilder({ trace })
   for (const msg of ring1.prefix) {
     builder.add({
       message: msg,

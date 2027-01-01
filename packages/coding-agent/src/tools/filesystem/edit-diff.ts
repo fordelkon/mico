@@ -1,3 +1,4 @@
+import { diffLineArrays, formatUnifiedHunk, type LineDiffOp } from '@mico/protocol'
 import { assertEditSize } from './edit-size'
 
 type EditSpan = {
@@ -31,13 +32,6 @@ type GraphemeMapEntry = {
   rawEnd: number
 }
 
-type DiffOp = {
-  kind: 'equal' | 'remove' | 'add'
-  line: string
-  oldLine: number
-  newLine: number
-}
-
 type BomSplitResult = {
   bom: string
   content: string
@@ -53,7 +47,6 @@ const SMART_DOUBLE_QUOTES = /[\u201C\u201D\u201E\u201F]/g
 const UNICODE_DASHES = /[\u2010\u2011\u2012\u2013\u2014\u2015\u2212]/g
 const UNICODE_SPACES = /[\u00A0\u2002-\u200A\u202F\u205F\u3000]/g
 const TRAILING_SPACES = /[ \t\u00A0\u2002-\u200A\u202F\u205F\u3000]+$/
-const MAX_MYERS_DISTANCE = 2_000
 
 const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
@@ -299,179 +292,8 @@ function findEditMatches(sourceLf: string, targetLf: string): EditMatchResult {
   return { mode: 'fuzzy', spans: fuzzySpans }
 }
 
-function backtrackMyers(
-  trace: readonly Int32Array[],
-  before: readonly string[],
-  after: readonly string[],
-  finalDistance: number,
-  baseOldLine: number,
-  baseNewLine: number
-): DiffOp[] {
-  const reversed: DiffOp[] = []
-  let x = before.length
-  let y = after.length
-
-  for (let d = finalDistance; d > 0; d--) {
-    const prevV = trace[d]
-    const k = x - y
-    const prevK = k === -d || (k !== d && prevV[k - 1 + d] < prevV[k + 1 + d]) ? k + 1 : k - 1
-    const prevX = prevV[prevK + d]
-    const prevY = prevX - prevK
-
-    while (x > prevX && y > prevY) {
-      reversed.push({
-        kind: 'equal',
-        line: before[x - 1],
-        oldLine: baseOldLine + x,
-        newLine: baseNewLine + y
-      })
-      x--
-      y--
-    }
-
-    if (x === prevX) {
-      reversed.push({
-        kind: 'add',
-        line: after[y - 1],
-        oldLine: baseOldLine + x,
-        newLine: baseNewLine + y
-      })
-      y--
-    } else {
-      reversed.push({
-        kind: 'remove',
-        line: before[x - 1],
-        oldLine: baseOldLine + x,
-        newLine: baseNewLine + y
-      })
-      x--
-    }
-  }
-
-  while (x > 0 && y > 0) {
-    reversed.push({
-      kind: 'equal',
-      line: before[x - 1],
-      oldLine: baseOldLine + x,
-      newLine: baseNewLine + y
-    })
-    x--
-    y--
-  }
-
-  reversed.reverse()
-  return reversed
-}
-
-function diffLineSlice(
-  before: readonly string[],
-  after: readonly string[],
-  baseOldLine: number,
-  baseNewLine: number
-): DiffOp[] {
-  const n = before.length
-  const m = after.length
-  if (n === 0) {
-    return after.map((line, index) => ({
-      kind: 'add',
-      line,
-      oldLine: baseOldLine,
-      newLine: baseNewLine + index + 1
-    }))
-  }
-  if (m === 0) {
-    return before.map((line, index) => ({
-      kind: 'remove',
-      line,
-      oldLine: baseOldLine + index + 1,
-      newLine: baseNewLine
-    }))
-  }
-
-  const maxD = Math.min(n + m, MAX_MYERS_DISTANCE)
-  const offset = maxD
-  const v = new Int32Array(2 * maxD + 1)
-  const trace: Int32Array[] = []
-
-  for (let d = 0; d <= maxD; d++) {
-    trace.push(v.slice(offset - d, offset + d + 1))
-    for (let k = -d; k <= d; k += 2) {
-      let x =
-        k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1])
-          ? v[offset + k + 1]
-          : v[offset + k - 1] + 1
-      let y = x - k
-      while (x < n && y < m && before[x] === after[y]) {
-        x++
-        y++
-      }
-      v[offset + k] = x
-      if (x === n && y === m) {
-        return backtrackMyers(trace, before, after, d, baseOldLine, baseNewLine)
-      }
-    }
-  }
-
-  // Fallback for very large rewrites exceeding MAX_MYERS_DISTANCE edits: stay O(N).
-  const fallback: DiffOp[] = []
-  for (let index = 0; index < n; index++) {
-    fallback.push({
-      kind: 'remove',
-      line: before[index],
-      oldLine: baseOldLine + index + 1,
-      newLine: baseNewLine
-    })
-  }
-  for (let index = 0; index < m; index++) {
-    fallback.push({
-      kind: 'add',
-      line: after[index],
-      oldLine: baseOldLine + n,
-      newLine: baseNewLine + index + 1
-    })
-  }
-  return fallback
-}
-
 function splitDiffLines(textLf: string): string[] {
   return textLf.length === 0 ? [] : textLf.split('\n')
-}
-
-function formatHunk(ops: readonly DiffOp[]): string {
-  let oldStart = 0
-  let newStart = 0
-  let oldCount = 0
-  let newCount = 0
-
-  for (const op of ops) {
-    if (op.kind === 'equal') {
-      if (oldCount === 0) oldStart = op.oldLine
-      if (newCount === 0) newStart = op.newLine
-      oldCount++
-      newCount++
-    } else if (op.kind === 'remove') {
-      if (oldCount === 0) oldStart = op.oldLine
-      oldCount++
-    } else {
-      if (newCount === 0) newStart = op.newLine
-      newCount++
-    }
-  }
-
-  if (oldCount === 0) {
-    oldStart = ops[0]?.oldLine ?? 0
-  }
-  if (newCount === 0) {
-    newStart = ops[0]?.newLine ?? 0
-  }
-
-  const lines = [`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`]
-  for (const op of ops) {
-    if (op.kind === 'equal') lines.push(`  ${op.line}`)
-    else if (op.kind === 'remove') lines.push(`- ${op.line}`)
-    else lines.push(`+ ${op.line}`)
-  }
-  return lines.join('\n')
 }
 
 /**
@@ -487,32 +309,16 @@ function generateWindowedDiff(
   const beforeLines = splitDiffLines(bothEndWithNewline ? beforeLf.slice(0, -1) : beforeLf)
   const afterLines = splitDiffLines(bothEndWithNewline ? afterLf.slice(0, -1) : afterLf)
 
-  let prefix = 0
-  const maxPrefix = Math.min(beforeLines.length, afterLines.length)
-  while (prefix < maxPrefix && beforeLines[prefix] === afterLines[prefix]) {
-    prefix++
-  }
-
-  if (prefix === beforeLines.length && prefix === afterLines.length) {
+  const { prefixCount, suffixCount, ops: middleOps } = diffLineArrays(beforeLines, afterLines)
+  if (prefixCount === beforeLines.length && prefixCount === afterLines.length) {
     return { diff: '', firstChangedLine: 0, addedLines: 0, removedLines: 0 }
   }
 
-  let suffix = 0
-  const maxSuffix = Math.min(beforeLines.length - prefix, afterLines.length - prefix)
-  while (
-    suffix < maxSuffix &&
-    beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]
-  ) {
-    suffix++
-  }
+  const leadingStart = Math.max(0, prefixCount - safeContext)
+  const trailingCount = Math.min(suffixCount, safeContext)
 
-  const leadingStart = Math.max(0, prefix - safeContext)
-  const trailingCount = Math.min(suffix, safeContext)
-  const middleBefore = beforeLines.slice(prefix, beforeLines.length - suffix)
-  const middleAfter = afterLines.slice(prefix, afterLines.length - suffix)
-
-  const ops: DiffOp[] = []
-  for (let index = leadingStart; index < prefix; index++) {
+  const ops: LineDiffOp[] = []
+  for (let index = leadingStart; index < prefixCount; index++) {
     ops.push({
       kind: 'equal',
       line: beforeLines[index],
@@ -520,10 +326,10 @@ function generateWindowedDiff(
       newLine: index + 1
     })
   }
-  ops.push(...diffLineSlice(middleBefore, middleAfter, prefix, prefix))
+  ops.push(...middleOps)
 
-  const suffixOldStart = beforeLines.length - suffix
-  const suffixNewStart = afterLines.length - suffix
+  const suffixOldStart = beforeLines.length - suffixCount
+  const suffixNewStart = afterLines.length - suffixCount
   for (let offset = 0; offset < trailingCount; offset++) {
     ops.push({
       kind: 'equal',
@@ -559,18 +365,18 @@ function generateWindowedDiff(
     } else if (nextStart <= hunkEnd + 1) {
       hunkEnd = nextEnd
     } else {
-      hunks.push(formatHunk(ops.slice(hunkStart, hunkEnd + 1)))
+      hunks.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1), 'spaced'))
       hunkStart = nextStart
       hunkEnd = nextEnd
     }
   }
   if (hunkStart !== -1) {
-    hunks.push(formatHunk(ops.slice(hunkStart, hunkEnd + 1)))
+    hunks.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1), 'spaced'))
   }
 
   return {
     diff: hunks.join('\n'),
-    firstChangedLine: prefix + 1,
+    firstChangedLine: prefixCount + 1,
     addedLines,
     removedLines
   }

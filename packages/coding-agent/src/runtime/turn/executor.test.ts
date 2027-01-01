@@ -716,9 +716,31 @@ describe('TurnExecutor event delivery', () => {
       ]
     })
     const runner = await createExtensionRunner([extension])
+    const baseModels = createTestModels(provider)
+    const anthropicConfig = {
+      provider: 'anthropic-compatible' as const,
+      baseUrl: 'https://api.anthropic.example',
+      apiKey: 'test-key',
+      modelId: 'claude-sonnet',
+      maxTokens: 4_096
+    }
+    const anthropicModels = {
+      ...baseModels,
+      resolveForSession: () => ({
+        provider,
+        configuration: anthropicConfig,
+        modelEntryId: TEST_PROFILE.modelEntryId
+      }),
+      resolveForProfile: () => ({
+        provider,
+        configuration: anthropicConfig,
+        modelEntryId: TEST_PROFILE.modelEntryId
+      }),
+      getChatConfigurationForModelEntry: () => anthropicConfig
+    }
     const agent = new CodingAgent({
       runtime: store,
-      models: createTestModels(provider),
+      models: anthropicModels,
       requestApproval: async () => true,
       toolProfile: 'minimal',
       getExtensionRunner: () => Promise.resolve(runner)

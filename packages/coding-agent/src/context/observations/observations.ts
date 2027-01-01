@@ -1,10 +1,6 @@
 import { createHash } from 'node:crypto'
-import type {
-  ChatProviderMessage,
-  ChatProviderToolCallPart,
-  ChatProviderToolResultPart
-} from '@mico/ai-providers'
-import * as z from 'zod'
+import type { ChatProviderToolCallPart, ChatProviderToolResultPart } from '@mico/ai-providers'
+import { INDEXABLE_OBSERVATIONS, sliceUtf16Safe } from '@mico/protocol'
 import type {
   ObservationBackingStore,
   ObservationLineSlice,
@@ -12,131 +8,8 @@ import type {
   ObservationSearchHit,
   ObservationStoreMeta
 } from '../../ports/observation-store'
-import { splitsPair } from '../compaction/text-utils'
-import { estimateTextTokens } from '../context-estimator'
-import { crushStructuredJsonObservation } from './smart-crusher'
 
-// Only local workspace observations (and explicitly spilled MCP outputs) already
-// available to this session can be addressed. Never restore deleted memories or
-// a different session's history.
-const LOCAL_OBSERVATIONS = new Set(['Read', 'Glob', 'Grep', 'Bash', 'RunCode', 'RunToolProgram'])
-const INDEXABLE_OBSERVATIONS = new Set([...LOCAL_OBSERVATIONS, 'CallMcpTool'])
-const writeTarget = z.object({ file_path: z.string().min(1) })
 type Observation = ChatProviderToolCallPart | ChatProviderToolResultPart
-
-function settledFile(
-  call: ChatProviderToolCallPart,
-  result?: ChatProviderToolResultPart
-): string | undefined {
-  if (
-    !result ||
-    result.isError ||
-    call.toolName !== result.toolName ||
-    call.toolCallId !== result.toolCallId ||
-    (call.toolName !== 'Write' && call.toolName !== 'Edit')
-  )
-    return
-  try {
-    return writeTarget.parse(JSON.parse(call.argumentsJson)).file_path
-  } catch {
-    return undefined
-  }
-}
-
-function parseWriteFilePath(argumentsJson: string): string | undefined {
-  try {
-    return writeTarget.parse(JSON.parse(argumentsJson)).file_path
-  } catch {
-    return undefined
-  }
-}
-
-const REPEATED_EDITS = 3
-
-/** Consecutive single-file mutations without an intervening check are a
- * signal to verify, never a reason to grant permissions or stop the loop. */
-function repeatedFileChanges(history: readonly ChatProviderMessage[], boundary: number): boolean {
-  const start = history.length - 2 * REPEATED_EDITS
-  if (start < boundary) return false
-  let path: string | undefined
-  for (let index = history.length - 1; index > start; index -= 2) {
-    const results = history[index]
-    const assistant = history[index - 1]
-    if (results.role !== 'tool' || results.parts.length !== 1 || assistant.role !== 'assistant')
-      return false
-    const call = assistant.parts.find((part) => part.type === 'tool-call')
-    if (!call) return false
-    const target = settledFile(call, results.parts[0])
-    if (!target || (path && target !== path)) return false
-    path = target
-  }
-  return true
-}
-
-const PageSchema = z.object({
-  offset: z.number().int().nonnegative(),
-  text: z.string(),
-  nextOffset: z.number().int().nonnegative().nullable()
-})
-
-/** A partially rendered schema or memory record can change its meaning.
- * A continuation offset for the uncut page would skip withheld entries. */
-function searchPreview(result: ChatProviderToolResultPart) {
-  const field =
-    result.toolName === 'SearchMemory'
-      ? 'records'
-      : result.toolName === 'SearchMcpTools'
-        ? 'tools'
-        : result.toolName === 'SearchSkills'
-          ? 'skills'
-          : undefined
-  if (!field) return
-  try {
-    const entries = z
-      .array(z.unknown())
-      .parse(JSON.parse(result.output)[field])
-      .map((entry) => JSON.stringify(entry))
-    const prefix = `{"${field}":[`
-    const suffix = '],"truncated":true,"hint":"Narrow the search to recover omitted entries."}'
-    const sizes = entries.map((entry) => Buffer.byteLength(entry) + 1)
-    return (bytes: number): ChatProviderToolResultPart => {
-      let remaining = bytes - prefix.length - suffix.length + 1
-      let count = 0
-      while (count < sizes.length && remaining >= sizes[count]) remaining -= sizes[count++]
-      return { ...result, output: prefix + entries.slice(0, count).join(',') + suffix }
-    }
-  } catch {
-    return undefined
-  }
-}
-
-/** Shrink a retrieved page without breaking JSON or advancing past hidden text. */
-function pagePreview(result: ChatProviderToolResultPart) {
-  try {
-    const page = PageSchema.parse(JSON.parse(result.output))
-    return (bytes: number): ChatProviderToolResultPart => {
-      let low = 0
-      let high = Math.min(bytes, page.text.length)
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2)
-        if (Buffer.byteLength(JSON.stringify(page.text.slice(0, mid))) + 64 <= bytes) low = mid
-        else high = mid - 1
-      }
-      if (low === page.text.length) return result
-      if (splitsPair(page.text, low)) low--
-      return {
-        ...result,
-        output: JSON.stringify({
-          offset: page.offset,
-          text: page.text.slice(0, low),
-          nextOffset: page.offset + low
-        })
-      }
-    }
-  } catch {
-    return undefined
-  }
-}
 
 function splitObservationLines(text: string): string[] {
   if (text.length === 0) return []
@@ -161,13 +34,10 @@ function tokenizeSearchQuery(query: string): string[] {
 function trimSnippet(line: string, maxChars = 220): string {
   const collapsed = line.replace(/\s+/g, ' ').trim()
   if (collapsed.length <= maxChars) return collapsed
-  let end = maxChars - 1
-  if (end > 0 && splitsPair(collapsed, end)) end -= 1
-  return `${collapsed.slice(0, end)}…`
+  return `${sliceUtf16Safe(collapsed, maxChars - 1)}…`
 }
 
 const MAX_LATCHED_BUDGETS = 2_048
-const MAX_INVALIDATED_RESPONSE_IDS = 2_048
 const DEFAULT_MAX_RETAINED_HANDLES = 16
 const DEFAULT_SEARCH_LIMIT = 10
 const MAX_SEARCH_LIMIT = 100
@@ -196,26 +66,10 @@ interface BudgetLatch {
   readonly kind: BudgetLatchKind
 }
 
-interface ArchiveWritesOptions {
-  /** Skip archiving settled writes whose adjacent tool message is the last tool message. */
-  excludeLastBatch?: boolean
-  /** Only archive arguments larger than `minBytes` UTF-8 bytes. */
-  minBytes?: number
-  /** Optional callback receiving the assistant message index whenever a write is archived. */
-  onArchivedMessageIndex?: (messageIndex: number) => void
-}
-
-interface CachedArchivedCallPart {
-  readonly rawArgumentsJson: string
-  readonly handle: string
-  readonly part: ChatProviderToolCallPart
-}
-
 /** Index original journal strings by content. Provider call IDs can repeat across steps. */
 class TurnObservations {
   readonly #backingStore?: ObservationBackingStore
   readonly #hashes = new WeakMap<Observation, string>()
-  readonly #archivedCallParts = new WeakMap<ChatProviderToolCallPart, CachedArchivedCallPart>()
   readonly #outputs = new Map<string, string>()
   readonly #meta = new Map<string, ObservationStoreMeta>()
   readonly #persistedHandles = new Set<string>()
@@ -224,7 +78,6 @@ class TurnObservations {
   #archivedWrites = new Set<string>()
   #appliedFoldKeys = new Set<string>()
   #firstSeenSteps = new Map<string, number>()
-  #invalidatedResponseIds = new Set<string>()
 
   constructor(backingStore?: ObservationBackingStore) {
     if (backingStore !== undefined) {
@@ -241,7 +94,6 @@ class TurnObservations {
     preview.#archivedWrites = new Set(this.#archivedWrites)
     preview.#appliedFoldKeys = new Set(this.#appliedFoldKeys)
     preview.#firstSeenSteps = new Map(this.#firstSeenSteps)
-    preview.#invalidatedResponseIds = new Set(this.#invalidatedResponseIds)
     return preview
   }
 
@@ -264,6 +116,20 @@ class TurnObservations {
     })
   }
 
+  /** Computes and memoizes the deterministic 24-hex CAS handle for a tool call's arguments. */
+  getToolInputHandle(call: ChatProviderToolCallPart): string {
+    return this.#hash(call, call.argumentsJson)
+  }
+
+  /** Persists a tool call's raw arguments JSON into CAS storage and returns its 24-hex handle. */
+  storeToolInput(call: ChatProviderToolCallPart): string {
+    return this.#store(call, call.argumentsJson, {
+      toolName: call.toolName,
+      toolCallId: call.toolCallId,
+      kind: 'tool_input'
+    })
+  }
+
   /**
    * Persists an external or pre-spilled observation (e.g., MCP spill or pre-spill Bash log)
    * into RAM and the durable CAS backing store, returning its deterministic 24-hex handle.
@@ -281,12 +147,6 @@ class TurnObservations {
       this.#persistedHandles.add(handle)
     }
     return handle
-  }
-
-  /** Returns the stored handle for an already-indexed observation without mutating storage. */
-  getHandle(result: ChatProviderToolResultPart): string | undefined {
-    const handle = this.#hash(result, result.output)
-    return this.has(handle) ? handle : undefined
   }
 
   has(handle: string): boolean {
@@ -312,10 +172,6 @@ class TurnObservations {
     }
     this.#firstSeenSteps.set(key, stepIndex)
     return stepIndex
-  }
-
-  getFirstSeenStep(result: ChatProviderToolResultPart, occurrence = 0): number | undefined {
-    return this.#firstSeenSteps.get(this.#latchKey(result, occurrence))
   }
 
   /** Monotonic byte ceiling keyed by deterministic identity so clones and replays never re-inflate. */
@@ -371,6 +227,11 @@ class TurnObservations {
     return this.#latchedSnips.get(this.#latchKey(result, occurrence))
   }
 
+  /** Returns `true` when at least one Write/Edit archival latch is active. */
+  hasArchivedWrites(): boolean {
+    return this.#archivedWrites.size > 0
+  }
+
   /** Monotonically latches an archived Write/Edit `(toolCallId, handle)` pair. */
   latchArchivedWrite(toolCallId: string, handle: string): void {
     const key = `${toolCallId}:${handle}`
@@ -386,67 +247,6 @@ class TurnObservations {
     return this.#archivedWrites.has(`${toolCallId}:${handle}`)
   }
 
-  /**
-   * Re-applies all previously latched Write/Edit archival pointers onto projected
-   * messages so archived file payloads never re-inflate on subsequent warm steps.
-   */
-  applyLatchedArchivedWrites(messages: ChatProviderMessage[]): number {
-    if (this.#archivedWrites.size === 0) return 0
-    let applied = 0
-    for (let i = 0; i < messages.length; i += 1) {
-      const message = messages[i]
-      if (message.role !== 'assistant') continue
-      let changed = false
-      const parts = message.parts.map((part) => {
-        if (part.type !== 'tool-call') return part
-        if (part.toolName !== 'Write' && part.toolName !== 'Edit') return part
-        const handle = this.#hash(part, part.argumentsJson)
-        if (!this.isWriteArchived(part.toolCallId, handle)) return part
-        const cached = this.#archivedCallParts.get(part)
-        if (
-          cached !== undefined &&
-          cached.rawArgumentsJson === part.argumentsJson &&
-          cached.handle === handle &&
-          cached.part.toolCallId === part.toolCallId &&
-          cached.part.toolName === part.toolName
-        ) {
-          this.#store(part, part.argumentsJson, {
-            toolName: part.toolName,
-            toolCallId: part.toolCallId,
-            kind: 'tool_input'
-          })
-          changed = true
-          applied += 1
-          return cached.part
-        }
-        const filePath = parseWriteFilePath(part.argumentsJson)
-        if (!filePath) return part
-        this.#store(part, part.argumentsJson, {
-          toolName: part.toolName,
-          toolCallId: part.toolCallId,
-          kind: 'tool_input'
-        })
-        const argumentsJson = JSON.stringify({
-          file_path: filePath,
-          archivedArguments: `ReadToolResult handle=${handle}`
-        })
-        const archivedPart: ChatProviderToolCallPart = { ...part, argumentsJson }
-        this.#archivedCallParts.set(part, {
-          rawArgumentsJson: part.argumentsJson,
-          handle,
-          part: archivedPart
-        })
-        changed = true
-        applied += 1
-        return archivedPart
-      })
-      if (changed) {
-        messages[i] = { ...message, parts }
-      }
-    }
-    return applied
-  }
-
   /** Records first-time fold application so only new folds invalidate OpenAI Responses anchors. */
   markFoldApplied(spanKey: string): boolean {
     if (this.#appliedFoldKeys.has(spanKey)) return false
@@ -458,17 +258,9 @@ class TurnObservations {
     return true
   }
 
-  invalidateResponseId(responseId: string): void {
-    if (this.#invalidatedResponseIds.has(responseId)) return
-    if (this.#invalidatedResponseIds.size >= MAX_INVALIDATED_RESPONSE_IDS) {
-      const oldest = this.#invalidatedResponseIds.values().next().value
-      if (oldest !== undefined) this.#invalidatedResponseIds.delete(oldest)
-    }
-    this.#invalidatedResponseIds.add(responseId)
-  }
-
-  isResponseIdInvalidated(responseId: string): boolean {
-    return this.#invalidatedResponseIds.has(responseId)
+  /** Clears a previously applied fold key so an updated fold re-triggers anchor invalidation and projection tracing. */
+  unmarkFoldApplied(spanKey: string): void {
+    this.#appliedFoldKeys.delete(spanKey)
   }
 
   clear(): void {
@@ -480,14 +272,13 @@ class TurnObservations {
     this.#archivedWrites.clear()
     this.#appliedFoldKeys.clear()
     this.#firstSeenSteps.clear()
-    this.#invalidatedResponseIds.clear()
   }
 
   /**
-   * QwenPaw Scroll retention across compaction: resets transient step latches and
-   * invalidated response IDs while keeping up to `maxRetained` hot handles in RAM
-   * and pinning all retained handles in the durable CAS backing store when a
-   * `checkpointId` is provided.
+   * QwenPaw Scroll retention across compaction: resets transient step latches
+   * while keeping up to `maxRetained` hot handles in RAM and pinning all
+   * retained handles in the durable CAS backing store when a `checkpointId` is
+   * provided.
    */
   pruneRetaining(
     handles: ReadonlySet<string>,
@@ -499,7 +290,6 @@ class TurnObservations {
     this.#archivedWrites.clear()
     this.#appliedFoldKeys.clear()
     this.#firstSeenSteps.clear()
-    this.#invalidatedResponseIds.clear()
 
     let pinnedCount = 0
     if (checkpointId !== undefined && handles.size > 0 && this.#backingStore?.pinHandles) {
@@ -703,91 +493,7 @@ class TurnObservations {
     }
     return matches
   }
-
-  /** Last resort after shrinking observations (and used for idle-TTL write archival).
-   * Only a successful, adjacent settlement can retire a file payload. Preserve the path,
-   * IDs and receipt, and latch the archived `(toolCallId, handle)` pair monotonically so
-   * later warm steps never re-inflate the write arguments. */
-  archiveWrites(
-    messages: ChatProviderMessage[],
-    deficit: number,
-    options: ArchiveWritesOptions = {}
-  ): number {
-    let lastToolIndex = -1
-    if (options.excludeLastBatch) {
-      for (let i = messages.length - 1; i >= 0; i -= 1) {
-        if (messages[i].role === 'tool') {
-          lastToolIndex = i
-          break
-        }
-      }
-    }
-    const minBytes = options.minBytes ?? 0
-    let count = 0
-    for (let i = 0; i < messages.length && deficit > 0; i += 1) {
-      const message = messages[i]
-      const results = messages[i + 1]
-      if (message.role !== 'assistant' || results?.role !== 'tool') continue
-      if (options.excludeLastBatch && i + 1 === lastToolIndex) continue
-      let callIndex = 0
-      const parts = message.parts.map((part) => {
-        if (part.type !== 'tool-call') return part
-        const result = results.parts[callIndex++]
-        if (deficit <= 0) return part
-        const filePath = settledFile(part, result)
-        if (!filePath) return part
-        if (minBytes > 0 && Buffer.byteLength(part.argumentsJson, 'utf8') <= minBytes) return part
-        const handle = this.#store(part, part.argumentsJson, {
-          toolName: part.toolName,
-          toolCallId: part.toolCallId,
-          kind: 'tool_input'
-        })
-        const argumentsJson = JSON.stringify({
-          file_path: filePath,
-          archivedArguments: `ReadToolResult handle=${handle}`
-        })
-        const saved = estimateTextTokens(part.argumentsJson) - estimateTextTokens(argumentsJson)
-        if (saved <= 0) return part
-        this.latchArchivedWrite(part.toolCallId, handle)
-        deficit -= saved
-        count += 1
-        const archivedPart: ChatProviderToolCallPart = { ...part, argumentsJson }
-        this.#archivedCallParts.set(part, {
-          rawArgumentsJson: part.argumentsJson,
-          handle,
-          part: archivedPart
-        })
-        return archivedPart
-      })
-      if (parts.some((part, index) => part !== message.parts[index])) {
-        messages[i] = { ...message, parts }
-        options.onArchivedMessageIndex?.(i)
-      }
-    }
-    return count
-  }
 }
 
-export {
-  HOT_OBSERVATION_MIN_BYTES,
-  HOT_WINDOW_STEPS,
-  INDEXABLE_OBSERVATIONS,
-  LOCAL_OBSERVATIONS,
-  TurnObservations,
-  computeObservationHandle,
-  crushStructuredJsonObservation,
-  pagePreview,
-  repeatedFileChanges,
-  searchPreview,
-  splitsPair
-}
-export type {
-  ArchiveWritesOptions,
-  BudgetLatch,
-  BudgetLatchKind,
-  ObservationBackingStore,
-  ObservationLineSlice,
-  ObservationRegexMatch,
-  ObservationSearchHit,
-  ObservationStoreMeta
-}
+export { HOT_OBSERVATION_MIN_BYTES, HOT_WINDOW_STEPS, TurnObservations }
+export type { BudgetLatch, BudgetLatchKind }

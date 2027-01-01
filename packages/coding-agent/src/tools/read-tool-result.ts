@@ -1,6 +1,7 @@
+import { splitsSurrogatePair } from '@mico/protocol'
 import * as z from 'zod'
+import type { TurnObservations } from '../context/observations/observations'
 import { defineAgentTool } from './contract'
-import { splitsPair, type TurnObservations } from '../context/observations/observations'
 
 const MAX_PAGE_CHARS = 4_096
 const MAX_LINE_SPAN = 400
@@ -49,7 +50,7 @@ interface LineSlicePayload {
 function safeTruncateUtf16(text: string, maxChars: number): TruncatedUtf16Result {
   if (text.length <= maxChars) return { text, truncated: false }
   let end = maxChars
-  if (end > 0 && splitsPair(text, end)) end -= 1
+  if (end > 0 && splitsSurrogatePair(text, end)) end -= 1
   return { text: text.slice(0, end), truncated: true }
 }
 
@@ -200,13 +201,13 @@ function createReadToolResult(observations: TurnObservations) {
       const output = observations.get(handle)
       if (output === undefined)
         throw new Error('Unknown observation. Use a handle from this request.')
-      if (offset > output.length || splitsPair(output, offset))
+      if (offset > output.length || splitsSurrogatePair(output, offset))
         throw new Error('Invalid offset. Use the previous page’s nextOffset or start at 0.')
       const start = find ? output.indexOf(find, offset) : offset
-      if (start < 0 || splitsPair(output, start))
+      if (start < 0 || splitsSurrogatePair(output, start))
         throw new Error('No matching text in this observation. Change find or offset.')
       let end = Math.min(start + limit, output.length)
-      if (splitsPair(output, end)) end--
+      if (splitsSurrogatePair(output, end)) end--
       const pagePayload = {
         offset: start,
         text: output.slice(start, end),

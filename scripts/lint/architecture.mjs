@@ -157,7 +157,7 @@ const internalPackageGuards = [
     reason:
       'packages/coding-agent/src/governance must stay independent of tools, context, and runtime',
     remediation:
-      'Keep shell parsing, sandbox posture, and policy evaluation beneath tools/, context/, agents/, and runtime/.'
+      'Keep shell parsing, sandbox posture, policy evaluation, and verification beneath tools/, context/, agents/, and runtime/.'
   },
   {
     source: /^packages\/coding-agent\/src\/(?:models|presentation)\//,
@@ -173,7 +173,23 @@ const internalPackageGuards = [
     reason:
       'packages/coding-agent/src/context must stay independent of tools, extensions, agents, and runtime',
     remediation:
-      'Keep context assembly, compaction, observations, and verification beneath tools/, extensions/, agents/, and runtime/.'
+      'Keep context assembly, compaction, and observations beneath tools/, extensions/, agents/, and runtime/.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/context\/observations\//,
+    target: /^packages\/coding-agent\/src\/context\/(?:pipeline|projection|compaction)(?:\/|$)/,
+    reason:
+      'packages/coding-agent/src/context/observations must stay independent of pipeline, projection, and compaction',
+    remediation:
+      'Keep CAS observation storage, latches, and handle encoding beneath pipeline/, projection/, and compaction/.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/context\/compaction\//,
+    target: /^packages\/coding-agent\/src\/context\/(?:pipeline|projection)(?:\/|$)/,
+    reason:
+      'packages/coding-agent/src/context/compaction must stay independent of pipeline and projection',
+    remediation:
+      'Keep compaction cut-point, triage, extraction, and summary envelopes beneath pipeline/ and projection/; share pure primitives via ../observations/handle-codec, ../context-estimator, or @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/session\//,

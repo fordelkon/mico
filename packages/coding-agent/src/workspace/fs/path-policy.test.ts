@@ -15,8 +15,8 @@ import {
   SAFE_ENV_TEMPLATE_NAMES,
   type PathProtectionTier
 } from './path-policy'
-import { captureLockedTestBaselines } from '../../context/verification/locked-tests'
-import { captureWorkspaceSnapshot } from '../../context/verification/workspace-hash'
+import { captureLockedTestBaselines } from '../../governance/verification/locked-tests'
+import { captureWorkspaceSnapshot } from '../../governance/verification/workspace-hash'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 describe('resolveWorkspacePath', () => {

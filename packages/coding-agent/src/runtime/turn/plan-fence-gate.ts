@@ -9,7 +9,10 @@ import { isReadOnlyBashCommand } from '../../governance/shell/analyzed-command'
 import type { MemoryContext } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'
 import { isVerificationInput } from '../../extensions/builtin/verification-command'
-import { optionalReference } from '../../context/optional-input'
+import {
+  optionalReference,
+  type OptionalReferenceItem
+} from '../../context/projection/optional-input'
 import type { BeforeToolCallContext, BeforeToolCallDecision } from '../../ports/tool-contract'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/protocol/schemas'
 import {
@@ -23,8 +26,6 @@ import { BashCommandInputSchema, lookupMcpTarget } from './taint-trifecta'
 const MAX_SELF_MODIFIED_HASH_ENTRIES = 128
 const MAX_SELF_HASH_FILE_BYTES = 1024 * 1024
 const FileTargetInputSchema = z.object({ file_path: z.string().trim().min(1) })
-
-type OptionalReferenceItem = ReturnType<typeof optionalReference>
 
 function recordBoundedSelfHash(map: Map<string, string>, relativePath: string, hash: string): void {
   map.delete(relativePath)

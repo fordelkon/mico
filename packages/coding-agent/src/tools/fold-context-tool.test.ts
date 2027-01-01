@@ -1,6 +1,6 @@
 import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import { computeFoldableSpans } from '../context/observations/foldable-spans'
+import { computeFoldableSpans } from '../context/pipeline/folding'
 import { registerTool } from './contract'
 import {
   createFoldContextTool,

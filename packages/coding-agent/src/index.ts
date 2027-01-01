@@ -42,9 +42,9 @@ export {
   parseEvictionLandmarksSection,
   parsePinnedConstraintsSection
 } from './context/compaction/section-parsers'
-export { crushLogOrDiffObservation } from './context/observations/log-crusher'
+export { crushLogOrDiffObservation } from './context/pipeline/log-crusher'
 export { TurnObservations } from './context/observations/observations'
-export { computeYoungDalyOptimalInterval } from './context/observations/young-daly'
+export { computeYoungDalyOptimalInterval } from './governance/verification/young-daly'
 export {
   toProviderCheckpointContext,
   toProviderReplayContext
@@ -60,7 +60,7 @@ export {
   type VerdictReceiptCheck,
   type VerdictReceiptVerification,
   verifyVerdictReceipt
-} from './context/verification/receipt'
+} from './governance/verification/receipt'
 export {
   createFrontierHarnessExtensions,
   createSpecCriticExtension,

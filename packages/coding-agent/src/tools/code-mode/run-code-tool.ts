@@ -32,12 +32,13 @@ import {
   resolvePreparedCodeModeCatalog,
   stripCodeModeTypeScript
 } from '@mico/code-mode'
-import type {
-  CodeModeExecutionEvent,
-  CodeModeInnerCallRecord,
-  CodeModeMetrics,
-  CodeModeNamespace,
-  IfcTaintFlags
+import {
+  type CodeModeExecutionEvent,
+  type CodeModeInnerCallRecord,
+  type CodeModeMetrics,
+  type CodeModeNamespace,
+  type IfcTaintFlags,
+  sliceUtf8Start
 } from '@mico/protocol'
 import {
   CodeModeInputSchema,
@@ -47,7 +48,7 @@ import {
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
-import { previewStructuredJson } from '../../context/observations/smart-crusher'
+import { previewStructuredJson } from '../../context/pipeline/smart-crusher'
 import {
   evaluateIfcSinkPolicy,
   observeIfcTaintUpdate
@@ -160,12 +161,6 @@ type RunCodeToolOptions = {
   ) => Promise<CodeModeStepApprovalOutcome>
 }
 
-function sliceUtf8Prefix(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return ''
-  const prefix = Buffer.from(text, 'utf8').subarray(0, maxBytes)
-  return new TextDecoder().decode(prefix, { stream: true })
-}
-
 function isJsonString(value: JsonValue): value is string {
   return Object.prototype.toString.call(value) === '[object String]'
 }
@@ -274,7 +269,7 @@ function finalizeRunCodeOutput(
     0,
     MAX_CODE_PROGRAM_RESULT_BYTES - Buffer.byteLength(suffix, 'utf8')
   )
-  const bounded = sliceUtf8Prefix(combinedOutput, prefixBudget) + suffix
+  const bounded = sliceUtf8Start(combinedOutput, prefixBudget) + suffix
   if (spillHandle !== undefined) return { output: bounded, spillHandle }
   return { output: bounded }
 }
@@ -800,7 +795,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           toolCallId,
           epoch: currentEpoch,
           stream: entry.stream,
-          chunk: sliceUtf8Prefix(entry.line, 16 * 1024),
+          chunk: sliceUtf8Start(entry.line, 16 * 1024),
           timestamp: Date.now()
         })
       }
@@ -1290,7 +1285,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
         const failureSections: string[] = [errorText]
         if (replayResult.consoleOutput.length > 0) {
           failureSections.push(
-            `[Console output before failure]\n${sliceUtf8Prefix(replayResult.consoleOutput, 2048)}`
+            `[Console output before failure]\n${sliceUtf8Start(replayResult.consoleOutput, 2048)}`
           )
         }
         if (executedInnerCalls.length > 0) {

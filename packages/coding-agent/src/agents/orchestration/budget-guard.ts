@@ -2,12 +2,13 @@ import type { AgentStep } from '@mico/agent-core'
 import type { ProviderUsage } from '@mico/ai-providers'
 import { createPausableBudgetTimer, type PausableBudgetTimer } from '@mico/code-mode'
 import {
+  sliceUtf16Safe,
   SUBAGENT_PREVIEW_CHARS,
   SUBAGENT_SPILL_BYTES,
   type SubagentBudgetSnapshot,
   type SubagentRunState
 } from '@mico/protocol'
-import { splitsPair } from '../../context/compaction/text-utils'
+import { formatObservationHandleRef } from '../../context/observations/handle-codec'
 import type { TurnObservations } from '../../context/observations/observations'
 import { ToolValidationError } from '../../tools/contract'
 import {
@@ -128,10 +129,7 @@ class SubagentTurnBudget {
 }
 
 function truncateUtf16Safe(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text
-  let end = maxChars
-  if (end > 0 && splitsPair(text, end)) end -= 1
-  return text.slice(0, end)
+  return sliceUtf16Safe(text, maxChars)
 }
 
 /**
@@ -172,7 +170,7 @@ function spillOversizedTextToCas(content: string, options: SpillToCasOptions): S
   const label = options.label ?? 'output'
   if (handle !== undefined && HANDLE_PATTERN.test(handle)) {
     return {
-      text: `${preview}\n\n[Full ${label} (${byteLength} bytes) spilled to CAS; call ReadToolResult with handle "${handle}" to inspect.]`,
+      text: `${preview}\n\n[Full ${label} (${byteLength} bytes) spilled to CAS; call ${formatObservationHandleRef(handle)} to inspect.]`,
       artifactHandle: handle,
       spilled: true,
       byteLength

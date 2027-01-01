@@ -3,6 +3,7 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import type { MemoryContext, MemoryQueryOptions, MemoryRecord } from '../../memory/schema'
 import { createSkillSnapshot } from '../../skills/snapshot'
+import { estimateInputTokens } from '../../context/context-estimator'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
@@ -303,15 +304,22 @@ describe('Turn context skill admission', () => {
 
     const anthropicStep = await runProtocol('anthropic-compatible')
     expect(anthropicStep.request.toolChoice).toBe('none')
+    expect(anthropicStep.request.tools?.length).toBeGreaterThan(0)
     expect(anthropicStep.projection?.pipeline.toolsAllowed).toBe(false)
     expect(anthropicStep.projection?.pipeline.toolChoice).toBe('none')
     expect(anthropicStep.projection?.pipeline.toolsPinnedForCache).toBe(true)
+    expect(anthropicStep.projection?.pipeline.toolCount).toBeGreaterThan(0)
 
     const ollamaStep = await runProtocol('ollama')
     expect(ollamaStep.request.toolChoice).toBe('none')
+    expect(ollamaStep.request.tools).toBeUndefined()
     expect(ollamaStep.projection?.pipeline.toolsAllowed).toBe(false)
     expect(ollamaStep.projection?.pipeline.toolChoice).toBe('none')
     expect(ollamaStep.projection?.pipeline.toolsPinnedForCache).toBe(false)
+    expect(ollamaStep.projection?.pipeline.toolCount).toBe(0)
+    expect(ollamaStep.measurement.estimatedInputTokens).toBeLessThan(
+      anthropicStep.measurement.estimatedInputTokens
+    )
     expect(ollamaStep.projection?.pipeline.wireNotes).toContain(
       'Ollama drops tool schemas when toolChoice=none.'
     )
@@ -2511,5 +2519,276 @@ describe('Turn context skill admission', () => {
         )
       ).toBe(true)
     }
+  })
+
+  it('user executes and updates FoldContext when projecting steps, then fold counts and anchors update cleanly', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-fold-lifecycle-')
+    await writeFile(join(cwd, 'notes.ts'), 'export const value = 42;\n'.repeat(60), 'utf8')
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Inspect notes.ts' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-fold-lifecycle',
+        sessionState,
+        toolProfile: 'full',
+        cacheRetention: 'short',
+        wireProtocol: 'openai-responses'
+      },
+      signal
+    )
+
+    const readBody = 'export const value = 42;\n'.repeat(60)
+    const prepared = captured.accept(createMockHandle(cwd))
+
+    // Step 1: initial cold turn step establishes warm prefix in ReplayAnchors.
+    const step1 = prepared.prepareStep(prepared.history, 'none', true, undefined, {
+      step: 1,
+      maxSteps: 10
+    })
+    expect(step1.projection?.pipeline.newlyFoldedCount).toBe(0)
+
+    const historyWithReadAndAnchor: ChatProviderMessage[] = [
+      ...prepared.history,
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'read-fold-1',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"notes.ts"}'
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'read-fold-1',
+            toolName: 'Read',
+            output: readBody,
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-before-fold' },
+        parts: [{ type: 'text', text: 'Inspected notes.ts.' }]
+      }
+    ]
+
+    // Warm step before folding keeps OpenAI Responses anchor intact.
+    const preFoldStep = prepared.prepareStep(historyWithReadAndAnchor, 'none', true, undefined, {
+      step: 2,
+      maxSteps: 10
+    })
+    expect(preFoldStep.projection?.pipeline.newlyFoldedCount).toBe(0)
+    expect(
+      preFoldStep.request.messages.find(
+        (m) =>
+          m.role === 'assistant' &&
+          m.replay?.provider === 'openai-responses' &&
+          m.replay.responseId === 'resp-before-fold'
+      )
+    ).toBeDefined()
+
+    // Execute FoldContext covering read-fold-1 (must NOT prematurely mark applied before prepareStep).
+    const fold1 = await prepared.registry?.execute(
+      {
+        toolCallId: 'fold-1',
+        toolName: 'FoldContext',
+        input: {
+          spanKey: 'notes-scan',
+          gist: 'notes.ts exports constant value=42.',
+          coveredToolCallIds: ['read-fold-1']
+        }
+      },
+      signal
+    )
+    expect(fold1?.result.isError).toBe(false)
+
+    // First projection after FoldContext -> newlyFoldedCount >= 1, latchedFromPriorStep !== true, anchor stripped.
+    const foldAppliedStep = prepared.prepareStep(
+      historyWithReadAndAnchor,
+      'none',
+      true,
+      undefined,
+      {
+        step: 3,
+        maxSteps: 10
+      }
+    )
+    expect(foldAppliedStep.projection?.pipeline.newlyFoldedCount).toBeGreaterThanOrEqual(1)
+    const foldAppliedBlock = foldAppliedStep.projection?.blocks.find((block) =>
+      block.transforms.includes('stage4_fold')
+    )
+    expect(foldAppliedBlock).toBeDefined()
+    expect(foldAppliedBlock?.parts[0]?.latchedFromPriorStep).not.toBe(true)
+    expect(
+      foldAppliedStep.request.messages.some(
+        (m) =>
+          m.role === 'assistant' &&
+          m.replay?.provider === 'openai-responses' &&
+          m.replay.responseId === 'resp-before-fold'
+      )
+    ).toBe(false)
+
+    // Next warm replay with same fold -> newlyFoldedCount === 0, latchedFromPriorStep === true, newer anchor survives.
+    const historyAfterFold: ChatProviderMessage[] = [
+      ...historyWithReadAndAnchor,
+      {
+        role: 'assistant',
+        replay: { provider: 'openai-responses', responseId: 'resp-after-fold' },
+        parts: [{ type: 'text', text: 'Continuing with folded context.' }]
+      }
+    ]
+    const latchedStep = prepared.prepareStep(historyAfterFold, 'none', true, undefined, {
+      step: 4,
+      maxSteps: 10
+    })
+    expect(latchedStep.projection?.pipeline.newlyFoldedCount).toBe(0)
+    const latchedBlock = latchedStep.projection?.blocks.find((block) =>
+      block.transforms.includes('stage4_fold')
+    )
+    expect(latchedBlock?.parts[0]?.latchedFromPriorStep).toBe(true)
+    expect(
+      latchedStep.request.messages.find(
+        (m) =>
+          m.role === 'assistant' &&
+          m.replay?.provider === 'openai-responses' &&
+          m.replay.responseId === 'resp-after-fold'
+      )
+    ).toBeDefined()
+
+    // Re-folding same spanKey with an updated gist unmarks the span and re-triggers newlyFoldedCount & anchor stripping.
+    const foldUpdate = await prepared.registry?.execute(
+      {
+        toolCallId: 'fold-2',
+        toolName: 'FoldContext',
+        input: {
+          spanKey: 'notes-scan',
+          gist: 'notes.ts exports constant value=42 (confirmed immutable).',
+          coveredToolCallIds: ['read-fold-1']
+        }
+      },
+      signal
+    )
+    expect(foldUpdate?.result.isError).toBe(false)
+
+    const updatedFoldStep = prepared.prepareStep(historyAfterFold, 'none', true, undefined, {
+      step: 5,
+      maxSteps: 10
+    })
+    expect(updatedFoldStep.projection?.pipeline.newlyFoldedCount).toBeGreaterThanOrEqual(1)
+    const updatedFoldBlock = updatedFoldStep.projection?.blocks.find((block) =>
+      block.transforms.includes('stage4_fold')
+    )
+    expect(updatedFoldBlock?.parts[0]?.latchedFromPriorStep).not.toBe(true)
+    expect(
+      updatedFoldStep.request.messages.some(
+        (m) =>
+          m.role === 'assistant' &&
+          m.replay?.provider === 'openai-responses' &&
+          m.replay.responseId === 'resp-after-fold'
+      )
+    ).toBe(false)
+  })
+
+  it('user records provider usage across multiple steps when true ratio is 1.5x, then EMA calibration converges toward 1.5 without self-dampening', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-ema-calibration-')
+    const signal = new AbortController().signal
+    const sessionState = createSessionTurnState()
+
+    const captured = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Analyze workspace architecture.' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-ema-convergence',
+        sessionState,
+        toolProfile: 'minimal',
+        applicationInputBudgetTokens: 100_000
+      },
+      signal
+    )
+    const prepared = captured.accept(createMockHandle(cwd))
+
+    // Run 6 steps (including step 6/10 where runtime meter appends) with constant true ratio = 1.5x raw tokens.
+    let history: ChatProviderMessage[] = [...prepared.history]
+    for (let step = 1; step <= 6; step += 1) {
+      const preparedStep = prepared.prepareStep(history, 'none', true, undefined, {
+        step,
+        maxSteps: 10
+      })
+      const actualRawTokens = estimateInputTokens(
+        preparedStep.request.messages,
+        preparedStep.request.tools
+      )
+      expect(preparedStep.rawEstimatedInputTokens).toBe(actualRawTokens)
+      expect(sessionState.lastEstimatedInputTokens).toBe(actualRawTokens)
+
+      const reportedInputTokens = Math.round(actualRawTokens * 1.5)
+      prepared.recordStepUsage({
+        inputTokens: reportedInputTokens,
+        outputTokens: 40
+      })
+      history = [
+        ...history,
+        { role: 'assistant', parts: [{ type: 'text', text: `Step ${step} response summary.` }] },
+        { role: 'user', parts: [{ type: 'text', text: `Follow-up check ${step}.` }] }
+      ]
+    }
+    expect(sessionState.usageCalibration.samples).toBe(6)
+    expect(sessionState.usageCalibration.factor).toBeCloseTo(1.5, 2)
+
+    // Starting from a 1.0x cold step followed by 5 steps at 1.5x also converges > 1.4 (not ~1.22).
+    const warmingState = createSessionTurnState()
+    const capturedWarm = await captureTurnContext(
+      { role: 'user', parts: [{ type: 'text', text: 'Warm calibration test.' }] },
+      { cwd, projectId: 'project', contextMessages: undefined },
+      {
+        sessionId: 'sess-ema-warm',
+        sessionState: warmingState,
+        toolProfile: 'minimal',
+        applicationInputBudgetTokens: 100_000
+      },
+      signal
+    )
+    const preparedWarm = capturedWarm.accept(createMockHandle(cwd))
+    const step0 = preparedWarm.prepareStep(preparedWarm.history, 'none', true, undefined, {
+      step: 1,
+      maxSteps: 10
+    })
+    preparedWarm.recordStepUsage({
+      inputTokens: step0.rawEstimatedInputTokens,
+      outputTokens: 20
+    })
+    expect(warmingState.usageCalibration.factor).toBeCloseTo(1.0, 2)
+
+    let warmHistory: ChatProviderMessage[] = [...preparedWarm.history]
+    for (let step = 2; step <= 7; step += 1) {
+      const preparedStep = preparedWarm.prepareStep(warmHistory, 'none', true, undefined, {
+        step,
+        maxSteps: 10
+      })
+      const rawTokens = estimateInputTokens(
+        preparedStep.request.messages,
+        preparedStep.request.tools
+      )
+      expect(warmingState.lastEstimatedInputTokens).toBe(rawTokens)
+      preparedWarm.recordStepUsage({
+        inputTokens: Math.round(rawTokens * 1.5),
+        outputTokens: 20
+      })
+      warmHistory = [
+        ...warmHistory,
+        { role: 'assistant', parts: [{ type: 'text', text: `Warm step ${step} reply.` }] }
+      ]
+    }
+    expect(warmingState.usageCalibration.factor).toBeGreaterThan(1.4)
   })
 })

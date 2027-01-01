@@ -1,7 +1,7 @@
 import { access, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { verifyVerdictReceipt } from '../../../context/verification/receipt'
+import { verifyVerdictReceipt } from '../../../governance/verification/receipt'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 import { computeWorkspaceTreeHash, WorktreePool } from '../worktree-pool'
 import { executePatchTransaction, type PatchTransactionResult } from './index'

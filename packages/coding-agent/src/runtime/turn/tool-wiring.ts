@@ -14,13 +14,12 @@ import type { ExtensionRunner } from '../../extensions/runner'
 import { registerTool } from '../../tools/contract'
 import { composeBeforeToolCall, composeToolInterceptors } from '../../tools/execution/compose'
 import type { FileActivity } from '../../workspace/file-activity'
-import { computeFoldableSpans } from '../../context/observations/foldable-spans'
+import { type ActiveContextFold, computeFoldableSpans } from '../../context/pipeline/folding'
 import type { TurnObservations } from '../../context/observations/observations'
 import { createReadToolResult } from '../../tools/read-tool-result'
 import type { MemoryContext } from '../../memory/schema'
 import type { McpTool } from '../../ports/mcp'
 import { isVerificationInput } from '../../extensions/builtin/verification-command'
-import type { ActiveContextFold } from '../../context/compression/snip-and-archive'
 import type {
   CodeModeReplayStorePort,
   CodeModeStorePort,
@@ -29,7 +28,7 @@ import type {
 } from '../../ports'
 import type { ToolInterceptors } from '../../ports/tool-contract'
 import type { ToolRegistry } from '../../tools/registry'
-import { RECORD_TASK_PROGRESS } from '@mico/protocol/schemas'
+import { hasMutatedWorkspaceFlag, RECORD_TASK_PROGRESS } from '@mico/protocol/schemas'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import {
   ensureSessionCodeModeStore,
@@ -54,10 +53,6 @@ import {
   observeTaintAfterToolCall,
   type SessionTaintSync
 } from './taint-trifecta'
-
-const RunCodeMutatedDetailsSchema = z.object({
-  mutatedWorkspace: z.literal(true)
-})
 
 const ApplyEditPlanFilesDetailsSchema = z.object({
   files: z.array(z.object({ filePath: z.string().min(1) }))
@@ -224,11 +219,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
           saveSkillTracker.onSaveSkillSuccess()
         }
       }
-      if (
-        toolName === 'RunCode' &&
-        context.details !== undefined &&
-        RunCodeMutatedDetailsSchema.safeParse(context.details).success
-      ) {
+      if (toolName === 'RunCode' && hasMutatedWorkspaceFlag(context.details)) {
         mutatedCodeModeCallIds.add(context.toolCallId)
       }
       observeTaintAfterToolCall(context, {
@@ -364,9 +355,21 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
                 gist,
                 coveredToolCallIds: normalizedIds
               }
-              if (existingIndex >= 0) activeFolds[existingIndex] = nextFold
-              else activeFolds.push(nextFold)
-              observations.markFoldApplied(spanKey)
+              if (existingIndex >= 0) {
+                const previous = activeFolds[existingIndex]
+                const prevIds = previous.coveredToolCallIds
+                const idsChanged =
+                  (prevIds?.length ?? 0) !== (normalizedIds?.length ?? 0) ||
+                  (prevIds !== undefined &&
+                    normalizedIds !== undefined &&
+                    prevIds.some((id, index) => id !== normalizedIds[index]))
+                if (previous.gist !== gist || idsChanged) {
+                  observations.unmarkFoldApplied(spanKey)
+                }
+                activeFolds[existingIndex] = nextFold
+              } else {
+                activeFolds.push(nextFold)
+              }
               const estimatedTokensSaved = Math.max(
                 0,
                 (normalizedIds?.length ?? 1) * 180 - estimateTextTokens(gist)

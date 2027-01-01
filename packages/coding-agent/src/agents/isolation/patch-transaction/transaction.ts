@@ -14,7 +14,7 @@ import {
   buildVerdictReceipt,
   type VerdictReceiptCheck,
   verifyVerdictReceipt
-} from '../../../context/verification/receipt'
+} from '../../../governance/verification/receipt'
 import { WorkspaceSnapshotStore } from '../../../workspace/snapshot'
 import {
   computeWorkspaceTreeHash,

@@ -1,7 +1,7 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextMeasurement, ContextProjectionSnapshot, TurnStreamEvent } from '@mico/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import type { PreparedProviderInput } from '../../context/compression/budget-projection'
+import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import { diffExtensionTransform, formatThinkingEffortOverrideReason } from './extension-step'
 import { StepBudgetExceeded } from './settlement'
 import { evaluatePreparedStepBudget, type StepBudgetGateInput } from './step-gate'
@@ -77,6 +77,8 @@ function createPreparedInput(options: {
   const prepared: PreparedProviderInput = {
     request,
     measurement,
+    rawEstimatedInputTokens: options.estimatedInputTokens,
+    calibrationFactor: 1,
     reclaimedObservationTokens: 0
   }
   if (options.withProjection !== false) {

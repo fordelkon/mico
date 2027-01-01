@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   type AntiCheatViolation,
   scanAddedAntiCheatViolations
-} from '../../../context/verification/anti-cheat'
+} from '../../../governance/verification/anti-cheat'
 import { createLocalBashOperations } from '../../../tools/operations/bash'
 import type { BashOperations, LocalBashSandboxMode } from '../../../tools/operations/types'
 import {
