@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createSessionTurnState } from '../session-runtime'
+import { createSessionRuntimeState } from '../session/runtime'
 import { SKILL_EXTRACTION_REMINDER } from '../../tools/save-skill'
 import { createSaveSkillTracker } from './save-skill-tracker'
 
@@ -11,7 +11,7 @@ const ENABLED_PREFS = {
 
 describe('createSaveSkillTracker session quiet mode', () => {
   it('user dismisses a SaveSkill proposal when running a session, then later turns in the same session suppress reminders and tool registration', () => {
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     expect(sessionState.skillExtractionDismissed).toBe(false)
 
     // Turn 1: eligible before dismissal.
@@ -31,7 +31,7 @@ describe('createSaveSkillTracker session quiet mode', () => {
   })
 
   it('user completes SaveSkill successfully without dismissal when running a turn, then later turns remain eligible', () => {
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     const turn1 = createSaveSkillTracker(true, ENABLED_PREFS, {}, sessionState)
     expect(turn1.onVerificationSuccess(true)).toBe(SKILL_EXTRACTION_REMINDER)
     turn1.onSaveSkillSuccess()

@@ -1,6 +1,6 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import type { ChatProvider } from '@mico/ai-providers'
-import type { ActiveTurn } from './settlement'
+import type { ActiveTurn } from './active-turn'
 
 interface TrackedTurn {
   readonly key: string

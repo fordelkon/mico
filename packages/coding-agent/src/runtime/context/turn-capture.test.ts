@@ -23,10 +23,10 @@ import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import type { StoredSessionTaint, TurnRunHandle } from '../../ports'
 import { CodingAgent } from '../coding-agent'
-import { createSessionTurnState, SessionRuntime } from '../session-runtime'
+import { createSessionRuntimeState, SessionRuntime } from '../session/runtime'
 import { createMockTurnHandle, createTestModels, runAgentTurn } from '../test-helpers'
 import { captureTurnContext } from './turn-capture'
-import { SkillInvocationError } from './failure'
+import { SkillInvocationError } from '../turn/failure'
 
 afterEach(removeTemporaryPaths)
 
@@ -51,7 +51,7 @@ describe('Turn context skill admission', () => {
     const plain = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Find the guide' }] },
       source,
-      { ...options, sessionState: createSessionTurnState() },
+      { ...options, sessionState: createSessionRuntimeState() },
       signal
     )
     const turn = plain.accept(source)
@@ -69,7 +69,7 @@ describe('Turn context skill admission', () => {
         ]
       },
       source,
-      { ...options, sessionState: createSessionTurnState() },
+      { ...options, sessionState: createSessionRuntimeState() },
       signal
     )
     const invoked = explicit.accept(source)
@@ -91,7 +91,7 @@ describe('Turn context skill admission', () => {
         { role: 'user', parts: [{ type: 'text', text: 'Fix the report' }] },
         { cwd, projectId: 'project', contextMessages: undefined },
         {
-          sessionState: createSessionTurnState(),
+          sessionState: createSessionRuntimeState(),
           approvalMode: 'auto',
           skillPreferences: () => ({
             disabledSources: [],
@@ -156,7 +156,7 @@ describe('Turn context skill admission', () => {
   it('user retries SaveSkill when trust or linter blocks it, then a corrected save succeeds once', async () => {
     const cwd = await createTemporaryWorkspace('mico-save-skill-retry-')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     const approvals: string[] = []
     let allowSaveSkill = true
 
@@ -274,7 +274,7 @@ describe('Turn context skill admission', () => {
     const signal = new AbortController().signal
 
     const runProtocol = async (wireProtocol: 'anthropic-compatible' | 'ollama') => {
-      const sessionState = createSessionTurnState()
+      const sessionState = createSessionRuntimeState()
       const captured = await captureTurnContext(
         { role: 'user', parts: [{ type: 'text', text: 'Inspect files' }] },
         { cwd, projectId: 'project', contextMessages: undefined },
@@ -338,7 +338,7 @@ describe('Turn context skill admission', () => {
     const approvalReasons: string[] = []
 
     const startRestartedTurn2 = async (runId: string) => {
-      const sessionState = createSessionTurnState()
+      const sessionState = createSessionRuntimeState()
       const captured = await captureTurnContext(
         { role: 'user', parts: [{ type: 'text', text: 'Continue turn 2' }] },
         { cwd, projectId: 'project', contextMessages: undefined },
@@ -444,7 +444,7 @@ describe('Turn context skill admission', () => {
     const captured = await captureTurnContext(
       user,
       { cwd, projectId: 'project', contextMessages: undefined },
-      { sessionState: createSessionTurnState() },
+      { sessionState: createSessionRuntimeState() },
       new AbortController().signal
     )
     const turn = captured.accept({ ...createMockHandle(cwd), replayMessages: [user] })
@@ -488,7 +488,7 @@ describe('Turn context skill admission', () => {
           projectId: scenario === 'no-workspace' ? null : 'project',
           contextMessages: undefined
         },
-        { sessionState: createSessionTurnState() },
+        { sessionState: createSessionRuntimeState() },
         new AbortController().signal
       )
 
@@ -546,7 +546,7 @@ describe('Turn context skill admission', () => {
         promptPreset: 'minimal',
         cacheRetention: 'long',
         sessionId: 'sess-42',
-        sessionState: createSessionTurnState()
+        sessionState: createSessionRuntimeState()
       },
       signal
     )
@@ -627,7 +627,7 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Ping it' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
       {
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         extensions: runner,
         toolProfile: 'minimal',
         requestApproval: async (request) => {
@@ -671,7 +671,7 @@ describe('Turn context skill admission', () => {
     const signal = new AbortController().signal
     const options = {
       sessionId: 'sess-ring1',
-      sessionState: createSessionTurnState(),
+      sessionState: createSessionRuntimeState(),
       cacheRetention: 'short' as const,
       // A large local catalog can add turn-specific suggestions after the static prefix.
       skillPreferences: () => ({
@@ -745,7 +745,7 @@ describe('Turn context skill admission', () => {
   it('user disables tools when cache retention is active, then tools stay pinned with toolChoice none and responseId survives', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-toolchoice-')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
 
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Inspect' }] },
@@ -810,7 +810,7 @@ describe('Turn context skill admission', () => {
       { cwd, projectId: 'project', contextMessages: undefined },
       {
         sessionId: 'sess-nocache',
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         cacheRetention: 'none',
         toolProfile: 'minimal'
       },
@@ -830,7 +830,7 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Inspect files' }] },
       source,
       {
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         toolProfile: 'read-only',
         enableObservations: true,
         applicationInputBudgetTokens: 100_000,
@@ -890,7 +890,7 @@ describe('Turn context skill admission', () => {
       vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
       const cwd = await createTemporaryWorkspace('mico-turn-ttl-')
       const signal = new AbortController().signal
-      const sessionState = createSessionTurnState()
+      const sessionState = createSessionRuntimeState()
       const largeReadOutput = `start-${'a'.repeat(10_000)}-end`
       const turn1ToolMsg: ChatProviderMessage = {
         role: 'tool',
@@ -975,7 +975,7 @@ describe('Turn context skill admission', () => {
     const cwd = await createTemporaryWorkspace('mico-turn-meter-')
     await writeFile(join(cwd, 'app.ts'), 'export const value = 1\n', 'utf8')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
 
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Update app.ts' }] },
@@ -1218,7 +1218,7 @@ describe('Turn context skill admission', () => {
     expect(scopedMatches).toHaveLength(1)
 
     // Session reset clears scoped guidance keys so post-compaction sessions can re-load if touched again.
-    sessionRuntime.reset('sess-scoped')
+    sessionRuntime.resetAfterCompaction('sess-scoped')
     expect(sessionState.loadedScopedGuidanceKeys.size).toBe(0)
     expect(sessionState.latchedScopedGuidance).toHaveLength(0)
   })
@@ -1291,7 +1291,7 @@ describe('Turn context skill admission', () => {
     }
 
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Edit src/router.ts' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
@@ -1381,7 +1381,7 @@ describe('Turn context skill admission', () => {
       { cwd, projectId: 'project', contextMessages: undefined },
       {
         sessionId: 'sess-measure',
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         toolProfile: 'minimal',
         runtimeMeter: false
       },
@@ -1470,7 +1470,7 @@ describe('Turn context skill admission', () => {
       source,
       {
         sessionId: 'sess-planner',
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         toolProfile: 'full',
         codeMode: { loadout: 'code-only' },
         subagents: { provider }
@@ -1508,7 +1508,7 @@ describe('Turn context skill admission', () => {
       responses: [fauxResponse('Found answer = 42 in target.ts.')]
     })
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Investigate target.ts deeply' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
@@ -1596,7 +1596,7 @@ describe('Turn context skill admission', () => {
     state.lastReclaimedObservationTokens = 4_000
     state.loadedScopedGuidanceKeys.add('agents:pkg/AGENTS.md')
 
-    runtime.reset('sess-scroll', { retainedHandles: [keepHandle] })
+    runtime.resetAfterCompaction('sess-scroll', { retainedHandles: [keepHandle] })
 
     expect(state.observations.get(keepHandle)).toContain('retained landmark content')
     expect(state.observations.get(dropHandle)).toBeUndefined()
@@ -1669,7 +1669,7 @@ describe('Turn context skill admission', () => {
       { cwd, projectId: 'project', contextMessages: undefined },
       {
         sessionId: 'sess-handoff',
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         toolProfile: 'minimal',
         runtimeMeter: false
       },
@@ -1770,7 +1770,7 @@ describe('Turn context skill admission', () => {
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Which invoice is active?' }] },
       handle,
-      { sessionState: createSessionTurnState(), listConstraints: () => constraints },
+      { sessionState: createSessionRuntimeState(), listConstraints: () => constraints },
       new AbortController().signal
     )
     const turn = captured.accept(handle)
@@ -1808,7 +1808,7 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Continue refactoring.' }] },
       handle,
       {
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         listConstraints: () => [
           {
             id: 'c-hard',
@@ -1859,7 +1859,7 @@ describe('Turn context skill admission', () => {
     await mkdir(join(cwd, 'src'), { recursive: true })
     await writeFile(join(cwd, 'src/service.ts'), 'export const mode = "dev"\n', 'utf8')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     const recordedFolds: Array<{ spanKey: string; gist: string }> = []
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Inspect and update src/service.ts' }] },
@@ -1979,7 +1979,7 @@ describe('Turn context skill admission', () => {
   })
 
   it('user retries when workspace data was read, then only an accepted new turn clears its scope', async () => {
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Continue' }] }
     const capture = () =>
       captureTurnContext(
@@ -2104,7 +2104,7 @@ describe('Turn context skill admission', () => {
     expect(approvalReasons.some((entry) => entry.includes('Lethal Trifecta guard'))).toBe(true)
 
     // Compaction reset preserves monotonic Lethal Trifecta taint flags.
-    runtime.reset('sess-taint', { retainedHandles: [] })
+    runtime.resetAfterCompaction('sess-taint', { retainedHandles: [] })
     expect(sessionState.privateDataRead).toBe(true)
     expect(sessionState.untrustedExternalIngested).toBe(true)
   })
@@ -2114,7 +2114,7 @@ describe('Turn context skill admission', () => {
     await writeFile(join(cwd, 'index.txt'), 'target.ts', 'utf8')
     await writeFile(join(cwd, 'target.ts'), 'export const value = 7\n', 'utf8')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
 
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Follow index.txt to target.ts' }] },
@@ -2208,7 +2208,7 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Read notes.txt' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
       {
-        sessionState: createSessionTurnState(),
+        sessionState: createSessionRuntimeState(),
         requestApproval: async () => true,
         memories: {
           openContext: () => ({
@@ -2252,38 +2252,42 @@ describe('Turn context skill admission', () => {
     expect(Buffer.byteLength(lines.join('\n'))).toBeLessThanOrEqual(2048)
   })
 
-  it('user folds spans by key and edits under PlanFence when files drift, then spans resolve and one replan is enforced', async () => {
+  it('user folds and edits when admission compacts history, then PlanFence allows one replan', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-fold-planfence-')
     const targetFile = join(cwd, 'app.ts')
     await writeFile(targetFile, 'export const version = 1\n', 'utf8')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const runtime = new SessionRuntime()
+    const sessionId = 'sess-fold-fence'
+    const sessionState = runtime.forTurn(sessionId)
     const recordedFolds: Array<{ spanKey: string; coveredToolCallIds?: readonly string[] }> = []
     const askReasons: string[] = []
     let storedProgress: TaskProgress | null = null
 
-    const captured = await captureTurnContext(
-      { role: 'user', parts: [{ type: 'text', text: 'Update app.ts safely' }] },
-      { cwd, projectId: 'project', contextMessages: undefined },
-      {
-        sessionId: 'sess-fold-fence',
-        sessionState,
-        toolProfile: 'full',
-        approvalMode: 'auto',
-        requestApproval: async (call) => {
-          askReasons.push(call.reason)
-          return false
+    const capture = () =>
+      captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Update app.ts safely' }] },
+        { cwd, projectId: 'project', contextMessages: undefined },
+        {
+          sessionId,
+          sessionState,
+          toolProfile: 'full',
+          approvalMode: 'auto',
+          requestApproval: async (call) => {
+            askReasons.push(call.reason)
+            return false
+          },
+          readTaskProgress: () => storedProgress,
+          recordContextFold: (fold) => {
+            recordedFolds.push({
+              spanKey: fold.spanKey,
+              coveredToolCallIds: fold.coveredToolCallIds
+            })
+          }
         },
-        readTaskProgress: () => storedProgress,
-        recordContextFold: (fold) => {
-          recordedFolds.push({
-            spanKey: fold.spanKey,
-            coveredToolCallIds: fold.coveredToolCallIds
-          })
-        }
-      },
-      signal
-    )
+        signal
+      )
+    const captured = await capture()
 
     const historyWithExploration: ChatProviderMessage[] = [
       { role: 'user', parts: [{ type: 'text', text: 'Inspect app.ts' }] },
@@ -2314,6 +2318,8 @@ describe('Turn context skill admission', () => {
       { role: 'user', parts: [{ type: 'text', text: 'Update app.ts safely' }] }
     ]
 
+    // Automatic compaction resets the session after capture, before admission accepts the run.
+    runtime.resetAfterCompaction(sessionId)
     const prepared = captured.accept({
       ...createMockHandle(cwd),
       replayMessages: historyWithExploration,
@@ -2394,7 +2400,14 @@ describe('Turn context skill admission', () => {
       signal
     )
     expect(editSelf1?.result.isError).toBe(false)
-    const editSelf2 = await prepared.registry?.execute(
+    prepared.closeParentTurn?.()
+    // The next turn must recognize the previous edit and retain its replan count.
+    const resumed = (await capture()).accept({
+      ...createMockHandle(cwd),
+      turnId: 'turn-resumed',
+      runId: 'run-resumed'
+    })
+    const editSelf2 = await resumed.registry?.execute(
       {
         toolCallId: 'edit-self-2',
         toolName: 'Edit',
@@ -2406,7 +2419,7 @@ describe('Turn context skill admission', () => {
 
     // Second external drift after replan cap escalates to user confirmation (ask).
     await writeFile(targetFile, 'export const version = 99\n', 'utf8')
-    const escalatedEdit = await prepared.registry?.execute(
+    const escalatedEdit = await resumed.registry?.execute(
       {
         toolCallId: 'edit-escalated',
         toolName: 'Edit',
@@ -2595,7 +2608,7 @@ describe('Turn context skill admission', () => {
     const cwd = await createTemporaryWorkspace('mico-turn-fold-lifecycle-')
     await writeFile(join(cwd, 'notes.ts'), 'export const value = 42;\n'.repeat(60), 'utf8')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
 
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Inspect notes.ts' }] },
@@ -2772,7 +2785,7 @@ describe('Turn context skill admission', () => {
   it('user records provider usage across multiple steps when true ratio is 1.5x, then EMA calibration converges toward 1.5 without self-dampening', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-ema-calibration-')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
 
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Analyze workspace architecture.' }] },
@@ -2816,7 +2829,7 @@ describe('Turn context skill admission', () => {
     expect(sessionState.usageCalibration.factor).toBeCloseTo(1.5, 2)
 
     // Starting from a 1.0x cold step followed by 5 steps at 1.5x also converges > 1.4 (not ~1.22).
-    const warmingState = createSessionTurnState()
+    const warmingState = createSessionRuntimeState()
     const capturedWarm = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Warm calibration test.' }] },
       { cwd, projectId: 'project', contextMessages: undefined },
@@ -2865,7 +2878,7 @@ describe('Turn context skill admission', () => {
   it('user rehydrates stored context folds when capturing a turn, then mid-turn compaction mirrors are skipped while genuine explore folds load', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-rehydrate-folds-')
     const signal = new AbortController().signal
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
 
     const captured = await captureTurnContext(
       { role: 'user', parts: [{ type: 'text', text: 'Continue investigation.' }] },

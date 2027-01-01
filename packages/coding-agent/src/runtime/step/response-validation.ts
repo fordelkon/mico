@@ -1,6 +1,6 @@
 import type { AfterStepContext, AfterStepDecision, AgentStep } from '@mico/agent-core'
 import type { AfterModelStepHookResult } from '../../extensions/types'
-import { ResponseValidationError } from './failure'
+import { ResponseValidationError } from '../turn/failure'
 
 interface ResponseFormatValidator {
   isRepairing(): boolean

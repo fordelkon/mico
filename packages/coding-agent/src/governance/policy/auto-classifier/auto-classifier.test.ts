@@ -32,7 +32,7 @@ import {
   ToolClassifierBlockedError
 } from '../types'
 import type { SandboxPosture } from '../../sandbox/sandbox-posture'
-import { createWorkspaceTools } from '../../../runtime/workspace-tools'
+import { createWorkspaceTools } from '../../../runtime/tools/workspace-tools'
 import { ToolRegistry } from '../../../tools/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 

@@ -10,25 +10,59 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type { CodeModeExecutionEvent } from '@mico/protocol'
-import { defineAgentTool, registerTool } from '../tools/contract'
+import { defineAgentTool, registerTool } from '../../tools/contract'
 import {
   computeContentHash,
   FileContentTracker,
   shortContentHash
-} from '../tools/filesystem/file-content-tracker'
-import { TurnObservations } from '../context/observations/projection-state'
-import type { FoldContextOutcome, FoldContextRequest } from '../tools/fold-context-tool'
-import type { IfcTaintFlags } from '../governance/policy/ifc-sink-policy'
-import type { ClassifyPermissionFn, ToolApprovalRequest } from '../governance/policy/types'
-import { resolveSandboxPosture } from '../tools/operations/bash'
-import type { McpTool } from '../ports/mcp'
-import { createInMemoryTaskGraphStore } from '../tools/task-graph-tool'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
-import { createInMemoryCodeModeStore } from './session-runtime'
+} from '../../tools/filesystem/file-content-tracker'
+import { TurnObservations } from '../../context/observations/projection-state'
+import type { FoldContextOutcome, FoldContextRequest } from '../../tools/fold-context-tool'
+import type { IfcTaintFlags } from '../../governance/policy/ifc-sink-policy'
+import type { ClassifyPermissionFn, ToolApprovalRequest } from '../../governance/policy/types'
+import { resolveSandboxPosture } from '../../tools/operations/bash'
+import type { McpTool } from '../../ports/mcp'
+import { createInMemoryTaskGraphStore } from '../../tools/task-graph-tool'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { createInMemoryCodeModeStore } from '../session/code-mode-state'
+import { createSessionRuntimeState } from '../session/runtime'
+import { createMockTurnHandle } from '../test-helpers'
+import { captureTurnContext } from '../context/turn-capture'
 import { createWorkspaceTools, type CodeModePromptSummary } from './workspace-tools'
 
 describe('createWorkspaceTools', () => {
   afterEach(() => removeTemporaryPaths())
+
+  it('user restricts tools to Read when starting a session, then only a later full turn allocates worker and code stores', async () => {
+    const cwd = await createTemporaryWorkspace('mico-lazy-workspace-')
+    const sessionState = createSessionRuntimeState()
+    const provider = createFauxChatProvider({ responses: [] })
+    const capture = async (includeTools?: string[]) => {
+      const handle = createMockTurnHandle(cwd)
+      const captured = await captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Inspect this workspace' }] },
+        handle,
+        { sessionState, subagents: { provider }, includeTools },
+        new AbortController().signal
+      )
+      return captured.accept(handle)
+    }
+    const limited = await capture(['Read'])
+    expect(limited.registry?.definitions.map((tool) => tool.name)).toEqual(['Read'])
+    expect(sessionState.subagentRunStore).toBeUndefined()
+    expect(sessionState.subagentTreeState).toBeUndefined()
+    expect(sessionState.codeModeStoreByBranch.size).toBe(0)
+
+    const full = await capture()
+    try {
+      expect(sessionState.subagentRunStore).toBeDefined()
+      expect(sessionState.subagentTreeState).toBeDefined()
+      expect(sessionState.codeModeStoreByBranch.size).toBe(1)
+    } finally {
+      full.closeParentTurn?.()
+      await sessionState.subagentCoordinator?.drain('Test completed.')
+    }
+  })
 
   it('user requires a missing sandbox when running Bash, then no approval is requested', async () => {
     const cwd = await createTemporaryWorkspace('mico-sandbox-required-')

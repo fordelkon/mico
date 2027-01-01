@@ -16,10 +16,10 @@ import { buildRuntimeMeter, optionalReference } from '../../context/assembly/opt
 import { computeYoungDalyOptimalInterval } from '../../governance/verification/young-daly'
 import { RECOMMENDED_GUIDANCE_MAX_BYTES } from '../../workspace/project-guidance'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
-import type { SessionTurnState } from '../session-runtime'
-import { tryAdmitOptionalReference } from './optional-references'
-import type { Ring1PrefixBundle } from './ring-assembly'
-import type { TurnStepContext } from './turn-types'
+import type { SessionRuntimeState } from '../session/runtime'
+import { tryAdmitOptionalReference } from '../context/optional-references'
+import type { Ring1PrefixBundle } from '../context/ring-assembly'
+import type { TurnStepContext } from '../turn/types'
 
 const DEFAULT_YOUNG_DALY_VERIFY_COST = 2
 const DEFAULT_YOUNG_DALY_STEP_FAILURE_RATE = 0.05
@@ -66,7 +66,7 @@ function extractReportedUsageMetrics(
 /** Updates session EMA calibration and cache hit rate from provider-reported step usage. */
 function applyReportedStepUsage(
   usage: ProviderUsage | undefined,
-  sessionState: SessionTurnState
+  sessionState: SessionRuntimeState
 ): void {
   const parsed = extractReportedUsageMetrics(usage)
   if (!parsed) return
@@ -86,7 +86,7 @@ function applyReportedStepUsage(
 }
 
 interface UpdateSessionHotCacheInput {
-  readonly sessionState: SessionTurnState
+  readonly sessionState: SessionRuntimeState
   readonly cacheRetention: CacheRetention
   readonly ring1: Ring1PrefixBundle
   readonly staticExtras: readonly ChatProviderMessage[]
@@ -167,7 +167,7 @@ function buildSubagentForkContext(input: BuildSubagentForkContextInput): Subagen
 
 interface EnrichStepRequestAndMeasurementInput {
   readonly prepared: PreparedProviderInput
-  readonly sessionState: SessionTurnState
+  readonly sessionState: SessionRuntimeState
   readonly workspace: WorkspaceSources | WorkspaceDiscovery | undefined
   readonly effectiveCacheRetention: CacheRetention
   readonly sessionId: string | undefined
@@ -241,7 +241,7 @@ function applyVerifyNudge(
 
 interface ApplyRuntimeMeterInput {
   readonly prepared: PreparedProviderInput
-  readonly sessionState: SessionTurnState
+  readonly sessionState: SessionRuntimeState
   readonly history: readonly ChatProviderMessage[]
   readonly stepContext: TurnStepContext | undefined
   readonly enabled: boolean

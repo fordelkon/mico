@@ -36,8 +36,8 @@ import {
   type SessionCompactionOutcome,
   SessionCompactor
 } from './compaction/compactor'
-import { SessionRuntime } from './session-runtime'
-import type { SessionTitleUpdate } from './title-generator'
+import { SessionRuntime } from './session/runtime'
+import type { SessionTitleUpdate } from './session/title-generator'
 import { type TurnExecutionHooks, TurnExecutor, type TurnExecutorOptions } from './turn/executor'
 
 type SubagentControlAction =
@@ -168,7 +168,8 @@ class CodingAgent {
         return sink ? { traceId, sink } : undefined
       },
       getHotCacheContext: (sessionId) => this.sessionStates.getHotCacheContext(sessionId),
-      onCompacted: (sessionId, details) => this.sessionStates.reset(sessionId, details)
+      onCompacted: (sessionId, details) =>
+        this.sessionStates.resetAfterCompaction(sessionId, details)
     })
     this.codeModePool =
       options.codeMode?.executor === undefined && options.codeMode?.loadout !== 'off'

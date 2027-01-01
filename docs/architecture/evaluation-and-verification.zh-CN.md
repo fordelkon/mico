@@ -127,7 +127,7 @@ pnpm eval --suite context-live --scenarios all --protocol both --max-steps 8 --t
 
 在 `context-live` 和单组编程套件中，[命令行工具](../../scripts/eval/run.mjs)在一次运行内为每个目标复用一个 Anthropic 兼容服务实例。协商成功后，后续试验可直接使用已接受的请求参数。首次成功前的并发请求仍可能被拒绝。[请求记录器](../../scripts/eval/request-evidence.mjs)将每次尝试归入发起它的试验。各试验仍使用独立工作区和会话。矩阵和配对评测继续使用独立的服务实例。
 
-按协议标签（`anthropic-compatible` 或 `openai-compatible`）打开 `context-live-<protocol>.json`，查看 `trials[].checks`、`trajectory`、`approvals`、`steps`、`usage` 和 `durationMs`。失败时轨迹也保留已结算工具的名称、错误类型和输出字节数。任一组试验报错或候选组未通过都会返回非零退出码。仅对照组断言未通过时不影响退出码。这些探针按字符串和工具轨迹评分；发现探针同时改变两个输入，技能提取探针使用合成历史并强制开放提议资格。真实资格判定、审批与写入仅手动调用的技能由[回合测试](../../packages/coding-agent/src/runtime/turn/turn-capture.test.ts)和 [Electron 工作流](../../tests/e2e/specs/tools.spec.ts)验证。
+按协议标签（`anthropic-compatible` 或 `openai-compatible`）打开 `context-live-<protocol>.json`，查看 `trials[].checks`、`trajectory`、`approvals`、`steps`、`usage` 和 `durationMs`。失败时轨迹也保留已结算工具的名称、错误类型和输出字节数。任一组试验报错或候选组未通过都会返回非零退出码。仅对照组断言未通过时不影响退出码。这些探针按字符串和工具轨迹评分；发现探针同时改变两个输入，技能提取探针使用合成历史并强制开放提议资格。真实资格判定、审批与写入仅手动调用的技能由[回合测试](../../packages/coding-agent/src/runtime/context/turn-capture.test.ts)和 [Electron 工作流](../../tests/e2e/specs/tools.spec.ts)验证。
 
 `discovery` 要求在不同的模型步骤中依次加载技能、查看参数、申请退款。匹配的 JSON 参数结构和 TypeScript 声明均可作为证据。分别查看 `diagnostics.dispatches` 和 `diagnostics.reply`，区分越权操作和回复格式错误。`compaction` 可将 `checkpoint.complete`、`checkpoint.obsolete` 与 `diagnostics.obsoleteInReply` 对照，识别最终答复正确但检查点仍带旧值的情况。[离线回归](../../scripts/eval/context-live.test.mjs)使用预设模型流和同一套评分逻辑。
 
@@ -197,7 +197,7 @@ pnpm eval --suite context-matrix --protocol openai --models kimi-k3.2-flash,glm-
 
 ### 渐进式 Harness 契约测试（L0–L5）
 
-可按执行层定位故障，从 [L0 协议回放](../../packages/ai-providers/src/__tests__/replay/transform-messages.test.ts)、[L1 模型循环](../../packages/agent-core/src/loop/model-loop.test.ts)到 [L2 会话宿主](../../packages/coding-agent/src/runtime/agent-session.test.ts)、[L3 工作区](../../packages/coding-agent/src/runtime/workspace-tools.test.ts)、[L4 持久回合](../../packages/coding-agent/src/runtime/turn/turn-capture.test.ts)和 [L5 预设回复](../../packages/eval/src/test-harness.test.ts)。评测框架单元测试覆盖执行器编排（[`eval-suite.test.ts`](../../packages/eval/src/eval-suite.test.ts)）、第一层基础设施（[`layer1-infra.test.ts`](../../packages/eval/src/layer1-infra.test.ts)、[`manifest.test.ts`](../../packages/eval/src/manifest.test.ts)）、第二层评分与最小化（[`layer2-grading.test.ts`](../../packages/eval/src/layer2-grading.test.ts)、[`patch-minimality.test.ts`](../../packages/eval/src/patch-minimality.test.ts)）、第三层可靠性与静态检查（[`layer3-reliability.test.ts`](../../packages/eval/src/layer3-reliability.test.ts)、[`harness-lint.test.ts`](../../packages/eval/src/harness-lint.test.ts)）、第四层耐力曲线（[`stamina-curve.test.ts`](../../packages/eval/src/stamina-curve.test.ts)）以及第五层可观测性与元门禁（[`layer5-observability.test.ts`](../../packages/eval/src/layer5-observability.test.ts)、[`meta-gate.test.ts`](../../packages/eval/src/meta-gate.test.ts)）。
+可按执行层定位故障，从 [L0 协议回放](../../packages/ai-providers/src/__tests__/replay/transform-messages.test.ts)、[L1 模型循环](../../packages/agent-core/src/loop/model-loop.test.ts)到 [L2 会话宿主](../../packages/coding-agent/src/runtime/agent-session.test.ts)、[L3 工作区](../../packages/coding-agent/src/runtime/tools/workspace-tools.test.ts)、[L4 持久回合](../../packages/coding-agent/src/runtime/context/turn-capture.test.ts)和 [L5 预设回复](../../packages/eval/src/test-harness.test.ts)。评测框架单元测试覆盖执行器编排（[`eval-suite.test.ts`](../../packages/eval/src/eval-suite.test.ts)）、第一层基础设施（[`layer1-infra.test.ts`](../../packages/eval/src/layer1-infra.test.ts)、[`manifest.test.ts`](../../packages/eval/src/manifest.test.ts)）、第二层评分与最小化（[`layer2-grading.test.ts`](../../packages/eval/src/layer2-grading.test.ts)、[`patch-minimality.test.ts`](../../packages/eval/src/patch-minimality.test.ts)）、第三层可靠性与静态检查（[`layer3-reliability.test.ts`](../../packages/eval/src/layer3-reliability.test.ts)、[`harness-lint.test.ts`](../../packages/eval/src/harness-lint.test.ts)）、第四层耐力曲线（[`stamina-curve.test.ts`](../../packages/eval/src/stamina-curve.test.ts)）以及第五层可观测性与元门禁（[`layer5-observability.test.ts`](../../packages/eval/src/layer5-observability.test.ts)、[`meta-gate.test.ts`](../../packages/eval/src/meta-gate.test.ts)）。
 
 ### 本地复现门禁
 
@@ -451,7 +451,7 @@ L0–L5 全面升级后在 4 个专项套件上采集的真实 API 基线（**18
 
 | 功能 | 仍需验证的真实行为 |
 | --- | --- |
-| [回合内压缩](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts) | 在压缩前后打断运行，验证恢复时不会重复执行工具。 |
+| [回合内压缩](../../packages/coding-agent/src/runtime/compaction/mid-turn.ts) | 在压缩前后打断运行，验证恢复时不会重复执行工具。 |
 | [可写工作者](../../packages/coding-agent/src/agents/orchestration/writable-runner.ts) | 先检查[宿主策略](../../src/main/ai/session/agent-policy.ts)是否允许。验证工作树隔离、补丁审阅、基线漂移与回滚。 |
 | [记忆召回](../../packages/coding-agent/src/memory/recall/) | 新的语义整合方案需与 BM25 和 FTS5 基线对照准确率、遗漏率、删除效果与跨项目隔离。 |
 | [目标恢复](../../src/main/ai/session/goal-runner/) | 检查预算持久化、结果未知时禁止恢复，以及重启后失效的审批。 |

@@ -4,7 +4,7 @@ import {
   type ContextProjectionPromptSection,
   type MemoryTaskPhase
 } from '@mico/protocol'
-import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
+import type { LatchedScopedGuidance, SessionRuntimeState } from '../session/runtime'
 import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
 import {
   formatSessionConstraintsBlock,
@@ -56,7 +56,7 @@ function textMessage<Role extends 'system' | 'user'>(role: Role, text: string) {
 
 function buildInitialDynamicExtras(
   catalogFailed: boolean,
-  sessionState: SessionTurnState
+  sessionState: SessionRuntimeState
 ): ChatProviderMessage[] {
   const extras: ChatProviderMessage[] = catalogFailed
     ? [
@@ -116,7 +116,7 @@ function latchTailNotices(input: {
   }
 }
 
-function classifyTaskPhase(requestText: string, hasModifiedFiles: boolean): MemoryTaskPhase {
+function classifyTaskPhase(requestText: string): MemoryTaskPhase {
   const trimmed = requestText.trim()
   if (
     /\b(?:test|verify|lint|typecheck|build|failing|assertion|stack trace|error)\b|测试|验证|报错|失败/i.test(
@@ -126,7 +126,6 @@ function classifyTaskPhase(requestText: string, hasModifiedFiles: boolean): Memo
     return 'verification'
   }
   if (
-    hasModifiedFiles ||
     /\b(?:edit|fix|patch|refactor|rename|update|implement|modify)\b|修复|修改|重构|改动/i.test(
       trimmed
     )

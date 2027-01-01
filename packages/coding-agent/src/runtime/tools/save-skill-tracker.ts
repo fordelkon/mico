@@ -1,7 +1,7 @@
 import type { RegisteredAgentTool } from '../../tools/contract'
 import type { SkillPreferences } from '../../skills/snapshot'
 import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from '../../tools/save-skill'
-import type { WorkspaceToolOptions } from '../workspace-tools'
+import type { WorkspaceToolOptions } from './workspace-tools'
 
 function canSuggestExtraction(
   preferences: SkillPreferences | undefined,

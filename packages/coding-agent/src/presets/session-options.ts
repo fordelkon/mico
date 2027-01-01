@@ -19,7 +19,7 @@ import type { WorkspaceOperations } from '../tools/operations/types'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../governance/policy/types'
 import type { TurnMemory } from '../memory/reference'
 import type { McpToolSource } from '../ports/mcp'
-import type { SubagentWiringOptions, ToolProfile } from '../runtime/workspace-tools'
+import type { SubagentWiringOptions, ToolProfile } from '../runtime/tools/workspace-tools'
 
 type AgentSessionApprovalPolicy =
   | 'auto-approve'

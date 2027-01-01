@@ -9,21 +9,21 @@ import { ReplayAnchors } from '../../context/replay/replay-anchors'
 import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import type { AfterModelStepHookResult } from '../../extensions/types'
-import { createSessionTurnState } from '../session-runtime'
+import { createSessionRuntimeState } from '../session/runtime'
 import type { TurnExecutionHooks } from './executor'
-import { resolveTransformedBoundary } from './extension-step'
+import { resolveTransformedBoundary } from '../step/extension-transform'
 import { ResponseValidationError } from './failure'
 import { resolveTurnLoopSettings, type TurnLoopDefaults } from './loop-settings'
 import {
   createMidTurnCompactionController,
   type MidTurnCompactionInput
-} from './mid-turn-compaction'
-import { createInitialOptionalDecisions } from './optional-references'
+} from '../compaction/mid-turn'
+import { createInitialOptionalDecisions } from '../context/optional-references'
 import { resolveTurnPolicyConfig, type TurnPolicy } from './policy'
-import { recordStepProjectionSnapshot } from './projection-recorder'
-import { createResponseFormatValidator } from './response-validation'
-import { applyRuntimeMeterToStep } from './step-metering'
-import type { TurnContextOptions } from './turn-types'
+import { buildStepProjectionSnapshot } from '../step/projection-snapshot'
+import { createResponseFormatValidator } from '../step/response-validation'
+import { applyRuntimeMeterToStep } from '../step/metering'
+import type { TurnContextOptions } from './types'
 
 function userMsg(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
@@ -77,9 +77,6 @@ function makeCompactionDeps(overrides: Partial<MidTurnCompactionInput> = {}) {
     vi.fn<MidTurnCompactionInput['context']['applyMidTurnCompaction']>()
   const controller = new AbortController()
 
-  const compact = vi.fn<NonNullable<MidTurnCompactionInput['compactor']>['compact']>(async () => ({
-    status: 'cancelled'
-  }))
   const input: MidTurnCompactionInput = {
     sessionId: 'session-1',
     runId: 'run-1',
@@ -87,7 +84,6 @@ function makeCompactionDeps(overrides: Partial<MidTurnCompactionInput> = {}) {
     hasExtensions: false,
     effectiveThinkingEffort: 'medium',
     compactor: {
-      compact,
       compactMidTurn,
       isAutoCompactionCircuitOpen
     },
@@ -210,7 +206,7 @@ describe('loop-settings', () => {
 describe('resolveTurnPolicyConfig', () => {
   function makeBaseOptions(overrides: Partial<TurnContextOptions> = {}): TurnContextOptions {
     return {
-      sessionState: createSessionTurnState(),
+      sessionState: createSessionRuntimeState(),
       ...overrides
     }
   }
@@ -522,13 +518,7 @@ describe('createMidTurnCompactionController', () => {
     {
       reason: 'compactor omits compactMidTurn',
       configure: () => ({
-        deps: makeCompactionDeps({
-          compactor: {
-            compact: vi.fn<NonNullable<MidTurnCompactionInput['compactor']>['compact']>(
-              async () => ({ status: 'cancelled' })
-            )
-          }
-        }),
+        deps: makeCompactionDeps({ compactor: {} }),
         history: makeLargeHistory()
       })
     },
@@ -904,14 +894,14 @@ describe('resolveTransformedBoundary', () => {
   })
 })
 
-describe('recordStepProjectionSnapshot decision token calibration', () => {
+describe('buildStepProjectionSnapshot decision token calibration', () => {
   it('user calibrates token estimates when recording step projections, then all decisions share one calibrated scale', () => {
     const history: ChatProviderMessage[] = [
       userMsg('Inspect src/app.ts'),
       { role: 'assistant', parts: [{ type: 'text', text: 'Checking.' }] }
     ]
     const buildScenario = (samples: number, factor: number) => {
-      const sessionState = createSessionTurnState()
+      const sessionState = createSessionRuntimeState()
       sessionState.usageCalibration = { factor, samples }
       const messages = [...history]
       const rawTokens = estimatePreparedContextTokens(messages).estimatedInputTokens
@@ -981,7 +971,7 @@ describe('recordStepProjectionSnapshot decision token calibration', () => {
       )
       const anchorReconcile = new ReplayAnchors().reconcile([...messages], undefined, false)
 
-      const snapshot = recordStepProjectionSnapshot({
+      const snapshot = buildStepProjectionSnapshot({
         turn: {
           acceptedHandle: {
             runId: 'run-cal',
@@ -1049,7 +1039,7 @@ describe('recordStepProjectionSnapshot decision token calibration', () => {
     }
 
     // Calibrated (samples > 0, factor 1.5): applyRuntimeMeterToStep returns raw uncalibrated tokens,
-    // stepBuilder scales measurement by 1.5, and recordStepProjectionSnapshot scales EVERY non-zero decision by 1.5.
+    // stepBuilder scales measurement by 1.5, and buildStepProjectionSnapshot scales EVERY non-zero decision by 1.5.
     const calibrated = buildScenario(3, 1.5)
     expect(calibrated.runtimeMeterDecision.status).toBe('admitted')
     expect(calibrated.runtimeMeterDecision.tokens).toBeGreaterThan(0)

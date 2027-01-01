@@ -36,8 +36,9 @@ import { createSubagentTools } from './tools'
 import { createInMemoryTaskGraphStore } from '../../tools/task-graph-tool'
 import { WorktreePool } from '../isolation/worktree-pool/pool'
 import { SubagentCoordinator } from './coordinator'
-import { createSessionTurnState, ensureSubagentTreeState } from '../../runtime/session-runtime'
-import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { createSessionRuntimeState } from '../../runtime/session/runtime'
+import { ensureSubagentTreeState } from '../../runtime/session/subagent-state'
+import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 afterEach(() => {
@@ -567,7 +568,9 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       sessionId: 'reserved',
       parentRegistry: registry,
       runStore: new DelayedRunStore(),
-      sharedTreeState: ensureSubagentTreeState(createSessionTurnState(), { maxActiveWorkers: 1 }),
+      sharedTreeState: ensureSubagentTreeState(createSessionRuntimeState(), {
+        maxActiveWorkers: 1
+      }),
       provider
     }
     const launch = new SubagentCoordinator(options).spawn({ task: 'Inspect', background: true })

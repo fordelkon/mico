@@ -416,7 +416,7 @@ describe('Process imports', () => {
     ],
     [
       'packages/coding-agent/src/session/memory-session-store.ts',
-      "import '../runtime/session-runtime'"
+      "import '../runtime/session/runtime'"
     ],
     ['packages/coding-agent/src/session/memory-session-store.ts', "import '../presets'"],
     ['packages/coding-agent/src/tools/execution/batch.ts', "import '../../runtime/coding-agent'"],

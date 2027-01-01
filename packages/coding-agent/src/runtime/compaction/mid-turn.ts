@@ -3,8 +3,9 @@ import { findSafeCutPoint } from '../../context/compaction/cut-point'
 import { TOKEN_CALIBRATION_MAX_FACTOR } from '../../context/budget/calibration'
 import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
-import type { TurnAdmissionOptions } from './admission'
-import type { PreparedTurnContext } from './turn-types'
+import type { SessionCompactionStore } from '../../ports'
+import type { SessionCompactor } from './compactor'
+import type { PreparedTurnContext } from '../turn/types'
 
 interface PreparedStepSnapshot {
   readonly estimatedTokens: number
@@ -19,8 +20,10 @@ interface MidTurnCompactionInput {
   readonly disabled: boolean
   readonly hasExtensions: boolean
   readonly effectiveThinkingEffort: ThinkingSelection
-  readonly compactor: TurnAdmissionOptions['compactor']
-  readonly runtime: Pick<TurnAdmissionOptions['runtime'], 'hasUnsettledToolOutcomes'>
+  readonly compactor?: Partial<
+    Pick<SessionCompactor, 'compactMidTurn' | 'isAutoCompactionCircuitOpen'>
+  >
+  readonly runtime: Pick<SessionCompactionStore, 'hasUnsettledToolOutcomes'>
   readonly context: Pick<PreparedTurnContext, 'estimateMidTurnBudget' | 'applyMidTurnCompaction'>
   readonly signal: AbortSignal
 }

@@ -17,22 +17,27 @@ import {
 } from '@mico/agent-core'
 import { getMessageText } from '../../context/assembly/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
-import { type SessionTitleUpdate, TitleGenerator, type TitleOptions } from '../title-generator'
+import {
+  type SessionTitleUpdate,
+  TitleGenerator,
+  type TitleOptions
+} from '../session/title-generator'
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
 import { projectAgentEventToTurnChunk } from '../../presentation/stream-projection'
-import { createTurnAdmission, waitForSetup, type TurnAdmissionOptions } from './admission'
+import { waitForSetup } from '../setup-cancellation'
+import { createTurnAdmission, type TurnAdmissionOptions } from './admission'
 import {
   diffExtensionTransform,
   formatThinkingEffortOverrideReason,
   type ExtensionStepDiff
-} from './extension-step'
-import { createMidTurnCompactionController } from './mid-turn-compaction'
-import { createResponseFormatValidator } from './response-validation'
-import { ActiveTurn } from './settlement'
-import { evaluatePreparedStepBudget } from './step-gate'
-import { TurnRegistry, type TrackedTurn } from './turn-registry'
-import type { StepPrepareDiagnostics } from './turn-types'
+} from '../step/extension-transform'
+import { createMidTurnCompactionController } from '../compaction/mid-turn'
+import { createResponseFormatValidator } from '../step/response-validation'
+import { ActiveTurn } from './active-turn'
+import { evaluatePreparedStepBudget } from '../step/budget-gate'
+import { TurnRegistry, type TrackedTurn } from './registry'
+import type { StepPrepareDiagnostics } from './types'
 
 interface TurnExecutionHooks {
   readonly onAgentEvent?: (event: AgentEvent) => void
@@ -459,7 +464,7 @@ class TurnExecutor {
         loopInput.maxDurationMs = loopSettings.maxDurationMs
       }
       // Register onAfterStep unconditionally so cache hit rate and reported input watermarks
-      // always update SessionTurnState even when no extensions are attached.
+      // always update SessionRuntimeState even when no extensions are attached.
       loopInput.onAfterStep = async (step, afterContext) => {
         context.recordStepUsage(afterContext.usage)
         let afterDecision: Awaited<ReturnType<ExtensionRunner['runAfterModelStep']>>

@@ -148,10 +148,10 @@
       "code": "createAgentPolicy / previewTurn / beginTurn",
       "sources": [
         "packages/coding-agent/src/runtime/turn/executor.ts",
-        "packages/coding-agent/src/runtime/turn/settlement.ts",
-        "packages/coding-agent/src/runtime/session-runtime.ts",
+        "packages/coding-agent/src/runtime/turn/active-turn.ts",
+        "packages/coding-agent/src/runtime/session/runtime.ts",
         "packages/coding-agent/src/runtime/turn/admission.ts",
-        "packages/coding-agent/src/runtime/turn/turn-capture.ts",
+        "packages/coding-agent/src/runtime/context/turn-capture.ts",
         "packages/coding-agent/src/runtime/compaction/automatic.ts",
         "packages/coding-agent/src/search/hybrid-bm25.ts",
         "packages/coding-agent/src/skills/lint.ts",
@@ -305,7 +305,7 @@
         "packages/coding-agent/src/extensions/types.ts",
         "packages/coding-agent/src/tools/registry.ts",
         "packages/coding-agent/src/tools/execution/interceptors.ts",
-        "packages/coding-agent/src/runtime/turn/tool-wiring.ts"
+        "packages/coding-agent/src/runtime/tools/tool-wiring.ts"
       ],
       "symbols": [
         "ExtensionRunner",
@@ -392,8 +392,8 @@
         "packages/coding-agent/src/workspace/fs/path-policy.ts",
         "packages/coding-agent/src/tools/bash-tool.ts",
         "packages/coding-agent/src/governance/policy/evaluator.ts",
-        "packages/coding-agent/src/runtime/turn/turn-capture.ts",
-        "packages/coding-agent/src/runtime/session-runtime.ts",
+        "packages/coding-agent/src/runtime/context/turn-capture.ts",
+        "packages/coding-agent/src/runtime/session/runtime.ts",
         "src/main/ai/session/approvals.ts",
         "src/renderer/hooks/chat/conversation-transcript.ts",
         "src/renderer/hooks/chat/pending-approvals.ts",
@@ -402,7 +402,7 @@
         "src/main/ai/mcp/models/McpCallRevalidation.tla",
         "packages/coding-agent/src/governance/shell/analyzed-command.ts",
         "packages/coding-agent/src/governance/policy/taint-gate.ts",
-        "packages/coding-agent/src/runtime/turn/taint-trifecta.ts",
+        "packages/coding-agent/src/runtime/guards/taint-trifecta.ts",
         "packages/coding-agent/src/tools/code-mode/binding.ts",
         "packages/coding-agent/src/agents/orchestration/child-dispatch.ts",
         "src/main/ai/mcp/revalidation.ts"
@@ -517,7 +517,7 @@
         "packages/coding-agent/src/workspace/file-activity.ts",
         "packages/coding-agent/src/extensions/builtin/verification-command.ts",
         "src/main/data/artifact-handle-store.ts",
-        "packages/coding-agent/src/runtime/turn/tool-wiring.ts"
+        "packages/coding-agent/src/runtime/tools/tool-wiring.ts"
       ],
       "symbols": [
         "runToolResult",
@@ -655,11 +655,11 @@
       "code": "prepareStep / FoldContext / runAfterModelStep",
       "sources": [
         "packages/coding-agent/src/runtime/turn/executor.ts",
-        "packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts",
-        "packages/coding-agent/src/runtime/turn/step-gate.ts",
-        "packages/coding-agent/src/runtime/turn/extension-step.ts",
-        "packages/coding-agent/src/runtime/turn/response-validation.ts",
-        "packages/coding-agent/src/runtime/turn/step-preparer.ts",
+        "packages/coding-agent/src/runtime/compaction/mid-turn.ts",
+        "packages/coding-agent/src/runtime/step/budget-gate.ts",
+        "packages/coding-agent/src/runtime/step/extension-transform.ts",
+        "packages/coding-agent/src/runtime/step/response-validation.ts",
+        "packages/coding-agent/src/runtime/step/preparer.ts",
         "packages/coding-agent/src/runtime/compaction/automatic.ts",
         "packages/coding-agent/src/context/pipeline/snip.ts",
         "packages/coding-agent/src/context/pipeline/folding.ts",

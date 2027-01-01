@@ -20,39 +20,36 @@ import type { TurnObservations } from '../../context/observations/projection-sta
 import { createReadToolResult } from '../../tools/read-tool-result'
 import type { McpTool } from '../../ports/mcp'
 import { isVerificationInput } from '../../extensions/builtin/verification-command'
-import type {
-  CodeModeReplayStorePort,
-  CodeModeStorePort,
-  SubagentEventSink,
-  SubagentRunStorePort
-} from '../../ports'
+import type { CodeModeReplayStorePort, CodeModeStorePort, SubagentEventSink } from '../../ports'
 import type { ToolInterceptors } from '../../ports/tool-contract'
 import type { ToolRegistry } from '../../tools/registry'
 import { hasMutatedWorkspaceFlag, RECORD_TASK_PROGRESS } from '@mico/protocol/schemas'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
+import type { SessionRuntimeState } from '../session/runtime'
 import {
   ensureSessionCodeModeStore,
+  recordSessionCodeModeMetrics
+} from '../session/code-mode-state'
+import {
   ensureSubagentRunStore,
   ensureSubagentTreeState,
-  formatBackgroundSubagentNotice,
-  recordSessionCodeModeMetrics,
-  type SessionTurnState
-} from '../session-runtime'
+  formatBackgroundSubagentNotice
+} from '../session/subagent-state'
 import {
   type CodeModePromptSummary,
-  createWorkspaceTools,
+  createWorkspaceRegistry,
   type SubagentWiringOptions,
   type WorkspaceToolOptions
-} from '../workspace-tools'
+} from './workspace-tools'
 import { surfaceFileMemoryHints } from './memory-hints'
-import type { PlanFenceGate } from './plan-fence-gate'
-import { collectFoldedCallIds } from './ring-assembly'
+import type { PlanFenceGate } from '../guards/plan-fence-gate'
+import { collectFoldedCallIds } from '../context/ring-assembly'
 import type { SaveSkillTracker } from './save-skill-tracker'
 import {
   evaluateTaintBeforeToolCall,
   observeTaintAfterToolCall,
   type SessionTaintSync
-} from './taint-trifecta'
+} from '../guards/taint-trifecta'
 
 const ApplyEditPlanFilesDetailsSchema = z.object({
   files: z.array(z.object({ filePath: z.string().min(1) }))
@@ -92,7 +89,7 @@ function composeSubagentEventSinks(
 interface BuildTurnToolRegistryInput {
   readonly session: {
     readonly sessionId: string | undefined
-    readonly sessionState: SessionTurnState
+    readonly sessionState: SessionRuntimeState
     readonly getTurnId: () => string | undefined
     readonly effectiveCacheRetention: CacheRetention
   }
@@ -398,7 +395,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   workspaceToolOptions.sessionRules ??= sessionState.sessionRules
   workspaceToolOptions.codeMode = {
     ...toolOptions.codeMode,
-    store: toolOptions.codeMode?.store ?? codeModeStore ?? ensureSessionCodeModeStore(sessionState),
+    store: toolOptions.codeMode?.store ?? codeModeStore,
     replayStore: toolOptions.codeMode?.replayStore ?? codeModeReplay,
     onCodeModeEvent: (event) => {
       if (event.type === 'completed') recordSessionCodeModeMetrics(sessionState, event.metrics)
@@ -407,13 +404,21 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     }
   }
   const configuredSubagents = toolOptions.subagents
+  // Task graph evidence can refer to previous workers even when delegation is filtered out.
+  if (configuredSubagents?.enabled !== false) {
+    if (configuredSubagents?.store) {
+      ensureSubagentRunStore(sessionState, configuredSubagents.store)
+    } else if (sessionState.subagentRunStore) {
+      workspaceToolOptions.subagents = {
+        ...configuredSubagents,
+        store: sessionState.subagentRunStore
+      }
+    }
+  }
   let turnCoordinator: SubagentCoordinator | undefined
   let noticePolicyKey: string | undefined
-  if (configuredSubagents?.enabled !== false) {
-    const effectiveRunStore: SubagentRunStorePort = ensureSubagentRunStore(
-      sessionState,
-      configuredSubagents?.store
-    )
+  const bindSubagents = (): SubagentWiringOptions => {
+    const effectiveRunStore = ensureSubagentRunStore(sessionState)
     const effectiveTreeState =
       configuredSubagents?.sharedTreeState ??
       ensureSubagentTreeState(sessionState, {
@@ -459,7 +464,7 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
           }
         }
       : undefined
-    const wiredSubagents: SubagentWiringOptions = {
+    return {
       ...configuredSubagents,
       getForkContext: configuredSubagents?.getForkContext ?? getForkContext,
       store: durableStore ?? effectiveRunStore,
@@ -471,7 +476,6 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
         configuredSubagents?.onCoordinatorCreated?.(coordinator)
       }
     }
-    workspaceToolOptions.subagents = wiredSubagents
   }
   const baseInterceptors =
     extensions !== undefined
@@ -515,7 +519,10 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   }
   const baseRegistry =
     onlyBuiltInTools?.length !== 0 && (cwd || memory || combinedCustomTools.length)
-      ? createWorkspaceTools(cwd, workspaceToolOptions)
+      ? createWorkspaceRegistry(cwd, workspaceToolOptions, {
+          codeModeStore: () => ensureSessionCodeModeStore(sessionState),
+          bindSubagents
+        })
       : undefined
   if (baseRegistry) {
     activeTools.syncAvailableTools(

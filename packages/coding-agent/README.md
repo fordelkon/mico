@@ -9,7 +9,7 @@ The single cohesive Node coding-agent harness coordinates session lifecycle, wor
 | Need | Public entry | Ownership and host responsibilities |
 | --- | --- | --- |
 | Headless session | [`createAgentSession`](src/presets/create-agent-session.ts) from [`@mico/coding-agent`](src/index.ts) | Supply a `provider` and `cwd` (or `null`). Opt into discovery, auto-compaction, subagents, and persistence. Call `dispose()`. |
-| Desktop or multi-session host | [`CodingAgent`](src/runtime/coding-agent.ts) from [`@mico/coding-agent`](src/index.ts) | Supply a [`SessionStore`](src/ports/index.ts), models, approvals, and lifecycle. Desktop [`SessionHost`](../../src/main/ai/session/session-host.ts) wires SQLite storage and turn policy here. Also exports [`createWorkspaceTools`](src/runtime/workspace-tools.ts), [`ToolRegistry`](src/tools/registry.ts), [`ExtensionRunner`](src/extensions/runner.ts), [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts), and governance/context APIs. |
+| Desktop or multi-session host | [`CodingAgent`](src/runtime/coding-agent.ts) from [`@mico/coding-agent`](src/index.ts) | Supply a [`SessionStore`](src/ports/index.ts), models, approvals, and lifecycle. Desktop [`SessionHost`](../../src/main/ai/session/session-host.ts) wires SQLite storage and turn policy here. Also exports [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts), [`ToolRegistry`](src/tools/registry.ts), [`ExtensionRunner`](src/extensions/runner.ts), [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts), and governance/context APIs. |
 | Leaf knowledge contracts and utilities | [`@mico/coding-agent/knowledge`](src/knowledge.ts) | Low-level knowledge exports for skills (`skills/*`), memory governance, evidence verification and recall (`memory/*`), MCP types (`ports/mcp.ts`), symbol outlines (`workspace/outline/`), hybrid BM25 (`search/hybrid-bm25.ts`), and secret safety (`security/secret-redactor.ts`). Memory contracts and schemas come directly from `@mico/protocol` and `@mico/protocol/schemas`. Used by `src/main/ai/{memory,workspace,mcp}` without loading the turn runtime or `@mico/code-mode`. |
 | Leaf OS sandbox and toolchain discovery | [`@mico/coding-agent/sandbox`](src/sandbox.ts) | Narrow leaf exports (`resolveActiveBashSandbox`, `resolveSandboxPosture`, `discoverLocalToolchains`, `SandboxPosture`, `redactSecrets`). Used by [`system-settings.ts`](../../src/main/desktop/system-settings.ts) and [`agents.ts`](../../src/main/ipc/handlers/agents.ts) without loading the turn runtime. |
 | Scripted test workspace | [`createTestHarness`](src/testing.ts) from `@mico/coding-agent/testing` | Provide trusted fixtures and scripted responses from `@mico/ai-providers/testing`. Defaults to `'auto-approve'`. Call `cleanup()`. |
@@ -25,7 +25,21 @@ Import direction inside `packages/coding-agent/src/` is enforced as an acyclic D
 | Strict leaves & Level-1 knowledge slices | Strict leaves: `ports/`, `governance/ports/`, `search/`, `security/`, `workspace/outline/`; Level-1 slices: `skills/`, `memory/`, `workspace/`, `prompt/` | Pure leaves and low-level knowledge/prompt slices (`memory/` may import `search/`, `security/`, and `workspace/outline/`, matching `skills/` on `search/`); strictly independent of `governance/`, `context/`, `tools/`, `extensions/`, `agents/`, `runtime/`, and `presets/`. Re-exported cleanly through [`knowledge.ts`](src/knowledge.ts). |
 | Governance, context & session | `governance/`, `context/`, `session/`, `models/`, `presentation/` | Shell analysis, sandbox posture, policy/IFC/verification gates (`governance/`), [`ContextBuilder`](src/context/assembly/context-builder.ts), context assembly, budgeting, observations, tool history projection, compaction, replay and diagnostics (`context/`), and session stores; independent of `tools/`, `extensions/`, `agents/`, and `runtime/`. |
 | Execution & orchestration | `tools/`, `extensions/`, `agents/` | Built-in workspace tools, [`ToolRegistry`](src/tools/registry.ts), [`RunCode`](src/tools/code-mode/run-code-tool.ts) wiring over [`@mico/code-mode`](../code-mode/README.md), [`ExtensionRunner`](src/extensions/runner.ts), [`SubagentCoordinator`](src/agents/orchestration/coordinator.ts), and [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts); independent of `runtime/` and `presets/`. |
-| Composition & entrypoints | `runtime/`, `presets/`, `testing.ts`, `index.ts`, `knowledge.ts`, `sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts), [`AgentSession`](src/runtime/agent-session.ts), [`createWorkspaceTools`](src/runtime/workspace-tools.ts), [`createAgentSession`](src/presets/create-agent-session.ts), and narrow leaf barrels. |
+| Composition & entrypoints | `runtime/`, `presets/`, `testing.ts`, `index.ts`, `knowledge.ts`, `sandbox.ts` | [`CodingAgent`](src/runtime/coding-agent.ts), [`AgentSession`](src/runtime/agent-session.ts), [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts), [`createAgentSession`](src/presets/create-agent-session.ts), and narrow leaf barrels. |
+
+### Runtime ownership
+
+Start at [`CodingAgent`](src/runtime/coding-agent.ts) for host operations or [`AgentSession`](src/runtime/agent-session.ts) for one headless session. Both use the same turn executor.
+
+| Directory | Responsibility |
+| --- | --- |
+| [session](src/runtime/session/runtime.ts) | Keep live state across turns. Compaction resets the context window while preserving session permissions, workers and Code Mode storage. |
+| [turn](src/runtime/turn/executor.ts) | Register requests, admit each run, drive the model loop and settle the journal. |
+| [context](src/runtime/context/turn-capture.ts) | Capture workspace sources, arrange the prompt and select optional references for the run. |
+| [step](src/runtime/step/preparer.ts) | Prepare each model request, stage worker reports, check the final budget and build diagnostics. Acknowledge reports only after the corresponding journal write. |
+| [tools](src/runtime/tools/tool-wiring.ts) | Bind session services and interceptors to the tools selected for this run. |
+| [guards](src/runtime/guards/plan-fence-gate.ts) | Check plan dependencies and track sensitive or untrusted data across tool calls. |
+| [compaction](src/runtime/compaction/compactor.ts) | Coordinate manual, pre-turn and mid-turn summaries. Each path validates its own commit boundary. |
 
 ## Run a headless session
 
@@ -53,7 +67,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 
 [`SessionOptions`](src/presets/session-options.ts) requires only `provider` and `cwd`. Set `tools`, `policy`, `limits`, `context`, `storage`, and `subagents` independently. `limits.maxDurationMs` counts active time and excludes overlapping approval waits once.
 
-`createAgentSession` defaults to `policy.approval` = `'deny-all'`. This declines requests that reach the approval handler. Ordinary reads can still run. Choose a narrower [tool profile](src/runtime/workspace-tools.ts) to limit which built-ins are available.
+`createAgentSession` defaults to `policy.approval` = `'deny-all'`. This declines requests that reach the approval handler. Ordinary reads can still run. Choose a narrower [tool profile](src/runtime/tools/workspace-tools.ts) to limit which built-ins are available.
 
 - With a workspace, `minimal` (the default) offers Read, Write, Edit, and Bash. `read-only` offers Read, Glob, and Grep. `standard` combines both sets. `full` adds tools as their required services become available.
 - `context.promptPreset` defaults to `minimal`. `context.discoverGuidance` and `context.discoverSkills` both default to `false`, independently of the profile. Observation handles default on for `full`. Set `context.autoCompaction` explicitly to enable automatic summaries.
@@ -80,7 +94,7 @@ Each user input starts a turn. Retrying keeps the turn ID and creates a run with
 
 ## Connect MCP tools
 
-Supply `mcp` to a full workspace session. [Tool wiring](src/runtime/turn/tool-wiring.ts) uses the saved catalog for discovery. An external call still requires policy checks and approval. See [desktop setup and limits](../../docs/architecture/session-runtime.md#mcp), [tools, skills and MCP](../../docs/architecture/tools-skills-mcp.md), and [context and memory](../../docs/architecture/context-and-memory.md).
+Supply `mcp` to a full workspace session. [Tool wiring](src/runtime/tools/tool-wiring.ts) uses the saved catalog for discovery. An external call still requires policy checks and approval. See [desktop setup and limits](../../docs/architecture/session-runtime.md#mcp), [tools, skills and MCP](../../docs/architecture/tools-skills-mcp.md), and [context and memory](../../docs/architecture/context-and-memory.md).
 
 ## Verification
 

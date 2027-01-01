@@ -19,7 +19,7 @@
 1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[桌面客户端](../../src/renderer/api/desktop-client.ts)和[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
 2. [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 协调活动请求与摘要任务。[TurnExecutor](../../packages/coding-agent/src/runtime/turn/executor.ts) 管理回复生命周期，委托[回合准入](../../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查输入预算。同一会话同时只能有一条活动回复，其他会话可独立运行。
 3. [SQLite 会话存储](../../src/main/ai/session/sqlite-session-store.ts)在范式化的 `sessions.db`（[`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts)）中开启 MVCC 事务。[SessionRuns](../../src/main/ai/session/runs.ts) 在 `session_leases` 中获取带纪元防护的 `run` 租约（`run` / `compaction` / `delete` 租约纪元），为新回合固定最新检查点、记录执行配置，将消息正文存入去重的 [CAS Blob 存储](../../src/main/data/cas-blob-store.ts)（`blobs`，>= 2 KiB 自动 gzip 压缩），并在同一事务中消费匹配的追问队首。准备期间切换的默认模型对后续新回合生效；重试沿用原配置和原检查点。[Models](../../src/main/ai/models/models.ts) 允许修正 API 密钥，但原模型或端点变更会阻止重试。详见[存储与持久性](storage-and-durability.zh-CN.md)。
-4. [服务商工厂](../../packages/ai-providers/src/create-provider.ts)在适配器序列化前规整历史。[模型循环](../../packages/agent-core/src/loop/model-loop.ts)收集[助手响应流](../../packages/agent-core/src/loop/assistant-stream.ts)，将模型步骤写入 `model_steps`，再[派发可执行调用](../../packages/agent-core/src/loop/tool-batch.ts)。若模型同时请求读取 A 和 B 而 B 先完成，桌面端会立即记录并显示 B，下一步模型仍按 A、B 顺序接收结果；恢复时[工具重放](../../packages/coding-agent/src/session/tool-replay.ts)还原相同顺序。[标题生成](../../packages/coding-agent/src/runtime/title-generator.ts)使用独立请求，不影响正文回复。
+4. [服务商工厂](../../packages/ai-providers/src/create-provider.ts)在适配器序列化前规整历史。[模型循环](../../packages/agent-core/src/loop/model-loop.ts)收集[助手响应流](../../packages/agent-core/src/loop/assistant-stream.ts)，将模型步骤写入 `model_steps`，再[派发可执行调用](../../packages/agent-core/src/loop/tool-batch.ts)。若模型同时请求读取 A 和 B 而 B 先完成，桌面端会立即记录并显示 B，下一步模型仍按 A、B 顺序接收结果；恢复时[工具重放](../../packages/coding-agent/src/session/tool-replay.ts)还原相同顺序。[标题生成](../../packages/coding-agent/src/runtime/session/title-generator.ts)使用独立请求，不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
 
@@ -38,7 +38,7 @@
 
 ## 3. 模型究竟能看到什么
 
-[回合上下文构建器](../../packages/coding-agent/src/runtime/turn/turn-capture.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文组装与 MCP 审批图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
+[回合上下文构建器](../../packages/coding-agent/src/runtime/context/turn-capture.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文组装与 MCP 审批图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
 
 | 位置 | 具体内容 |
 | --- | --- |
@@ -93,7 +93,7 @@ const log = await tools.read({ file_path: index.content.trim(), offset: 1, limit
 return log.content.split('\n').filter(line => line.includes('AssertionError')).slice(0, 5)
 ```
 
-在完整工作区中，[工具配置](../../packages/coding-agent/src/runtime/workspace-tools.ts)决定外层可见工具。`hybrid` 同时展示常规工具和 `RunCode`，`code-only` 展示 `RunCode` 和可用的 `ReadToolResult`、`FoldContext`，`off` 关闭 `RunCode`。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查实际调用。需要审批时，[重放逻辑](../../packages/code-mode/src/sandbox/replay-runner.ts)会为匹配的先前调用复用已有结果。可通过[执行轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx)查看内部调用、输出和暂停。
+在完整工作区中，[工具配置](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)决定外层可见工具。`hybrid` 同时展示常规工具和 `RunCode`，`code-only` 展示 `RunCode` 和可用的 `ReadToolResult`、`FoldContext`，`off` 关闭 `RunCode`。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查实际调用。需要审批时，[重放逻辑](../../packages/code-mode/src/sandbox/replay-runner.ts)会为匹配的先前调用复用已有结果。可通过[执行轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx)查看内部调用、输出和暂停。
 
 ### 委派独立调查
 
@@ -109,7 +109,7 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 [桌面策略](../../src/main/ai/session/agent-policy.ts)可以提供直接编辑共享工作区的 coder。隔离工作树中处于 `waiting_merge` 的补丁仍需审查。应用或丢弃前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。在共享工作区执行的测试只能覆盖该目录中已有的改动。
 
-[工作区工具](../../packages/coding-agent/src/runtime/workspace-tools.ts) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md)
+[工作区工具](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md)
 
 ## 5. 授权与外部工具
 
@@ -161,7 +161,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 **回合执行期间**，[请求投影](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts)缩短历史副本。[上下文管线](../../packages/coding-agent/src/context/pipeline/)限制单条观察结果的大小，精简重复或过时的读取，并可将已结算的写入参数替换为引用。[`FoldContext`](../../packages/coding-agent/src/tools/fold-context-tool.ts) 可摘要一段已完成的调查。日志保留原始执行事实。
 
-**步骤之间**，若已启用回合内压缩，历史含工具结果、没有未决结果且请求估算超出预算，[回合内压缩控制器](../../packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts)最多尝试一次回合内压缩，保留尾部纠正。必要输入仍无法放入预算时停止派发。先检查已完成操作，再压缩或缩小下一次请求范围。详见[上下文与记忆](context-and-memory.zh-CN.md#观察生命周期确定性压缩与上下文折叠)。
+**步骤之间**，若已启用回合内压缩，历史含工具结果、没有未决结果且请求估算超出预算，[回合内压缩控制器](../../packages/coding-agent/src/runtime/compaction/mid-turn.ts)最多尝试一次回合内压缩，保留尾部纠正。必要输入仍无法放入预算时停止派发。先检查已完成操作，再压缩或缩小下一次请求范围。详见[上下文与记忆](context-and-memory.zh-CN.md#观察生命周期确定性压缩与上下文折叠)。
 
 ### 回读当时的原始结果
 
@@ -206,7 +206,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 | 双时态 MVCC 记忆 | 存于工作区外 SQLite [`memory.db`](../../src/main/data/memory/migrations.ts)（`0001_memory_mvcc_bitemporal`）：每个作用域（`user` 或 `project`）上限 **10,000 条活动记录**与 1,000 个墓碑标记，单条正文 <= 4 KiB。每次写入分配单调 `commit_seq` 并追加不可变 `memory_versions` 行（支持 `getVersionHistory`、`asOf`、非破坏性 `rollback`），由 [`MemoryStoreMvcc.tla`](../../src/main/ai/memory/models/MemoryStoreMvcc.tla) 验证。 |
 | 检查点 | 单个会话已完成前缀的有损摘要，不保存偏好也不授予命令权限。 |
 
-存在有效计划时，[操作前检查](../../packages/coding-agent/src/runtime/turn/plan-fence-gate.ts)会在 Edit 或 Write 前核实相关依赖。命中保护范围、调用 ApplyEditPlan、运行不属于已识别验证的非只读 Bash 命令，或调用没有只读标记的 MCP 工具时，会检查全部依赖。与自身编辑记录哈希一致的改动会被忽略。首次发现漂移会拦截修改，需重新读取输入并通过 `RecordTaskProgress` 更新计划。更新后再次漂移会要求确认。
+存在有效计划时，[操作前检查](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts)会在 Edit 或 Write 前核实相关依赖。命中保护范围、调用 ApplyEditPlan、运行不属于已识别验证的非只读 Bash 命令，或调用没有只读标记的 MCP 工具时，会检查全部依赖。与自身编辑记录哈希一致的改动会被忽略。首次发现漂移会拦截修改，需重新读取输入并通过 `RecordTaskProgress` 更新计划。更新后再次漂移会要求确认。
 
 ### 保存的知识如何进入请求
 
@@ -234,7 +234,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 打开 **Runs** 查看状态、模型步骤、工具结果、纠正与用量。[诊断查询](../../src/main/ai/session/diagnostics.ts)聚合规范化记录并单列辅助模型用量。缺失用量视为未知。对于中断的工具，请先[检查调用参数](../../src/main/ai/session/tool-recovery.ts)和工作区实际状态，再确认结果。确认只记录决定，不会重新执行工具。
 
-要了解某项上下文为何被纳入或省略，打开[上下文投影检查器](../../src/renderer/components/chat/conversation/context-projection-inspector.tsx)。[投影记录器](../../packages/coding-agent/src/runtime/turn/projection-recorder.ts)按步骤记录项目指导、技能、MCP、交接与记忆的选择依据。排查时应区分预算不足和目录为空。
+要了解某项上下文为何被纳入或省略，打开[上下文投影检查器](../../src/renderer/components/chat/conversation/context-projection-inspector.tsx)。[投影记录器](../../packages/coding-agent/src/runtime/step/projection-snapshot.ts)按步骤记录项目指导、技能、MCP、交接与记忆的选择依据。排查时应区分预算不足和目录为空。
 
 运行 `/context` 可在会话内即时检查最近一次准入请求的估算详情（回复进行中亦可用）；该本地命令不创建回合也不请求模型。[上下文测量事件](../../packages/protocol/src/types/context-measurement.ts)报告校准后的输入估算、上限、`shortenedToolResults`、`archivedToolInputs`、`cacheHitRate`、根目录 `guidanceDiagnostics`（`AGENTS.md` > 32 KiB 膨胀告警）以及 **8 桶**可加总 Token 瀑布分布：
 

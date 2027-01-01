@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import type { SessionTurnState } from '../session-runtime'
+import type { SessionRuntimeState } from '../session/runtime'
 import {
   declassifyOnHumanBoundary,
   evaluateTaintSinkGate,
@@ -68,7 +68,7 @@ type MutableSessionTaintUpdate = {
   taintedTurnId?: string
 }
 
-function toScopedTaintState(sessionState: SessionTurnState): ScopedTaintState {
+function toScopedTaintState(sessionState: SessionRuntimeState): ScopedTaintState {
   const effectiveTier: SessionSensitivityTier =
     sessionState.sensitivityTier !== 'none'
       ? sessionState.sensitivityTier
@@ -89,7 +89,7 @@ function toScopedTaintState(sessionState: SessionTurnState): ScopedTaintState {
   return state
 }
 
-function applyScopedTaintState(sessionState: SessionTurnState, next: ScopedTaintState): void {
+function applyScopedTaintState(sessionState: SessionRuntimeState, next: ScopedTaintState): void {
   sessionState.sensitivityTier = next.sensitivityTier
   sessionState.privateDataRead = next.sensitivityTier !== 'none'
   sessionState.untrustedExternalIngested = next.untrustedExternalIngested
@@ -101,7 +101,7 @@ function applyScopedTaintState(sessionState: SessionTurnState, next: ScopedTaint
 }
 
 function hydrateSessionTaint(
-  sessionState: SessionTurnState,
+  sessionState: SessionRuntimeState,
   readSessionTaint: (() => StoredSessionTaint | null) | undefined
 ): void {
   if (sessionState.taintHydrated || !readSessionTaint) return
@@ -144,7 +144,7 @@ function hydrateSessionTaint(
  * new human turn boundary while keeping unreviewed `sensitive_secret` reads guarded.
  */
 function declassifyTurnBoundaryTaint(
-  sessionState: SessionTurnState,
+  sessionState: SessionRuntimeState,
   currentTurnId: string | undefined
 ): void {
   if (currentTurnId === undefined) return
@@ -156,7 +156,7 @@ function declassifyTurnBoundaryTaint(
 }
 
 function createSessionTaintSync(
-  sessionState: SessionTurnState,
+  sessionState: SessionRuntimeState,
   recordSessionTaint: ((update: StoredSessionTaintUpdate) => void) | undefined
 ): SessionTaintSync {
   return (nextPrivate: boolean, nextUntrusted: boolean, meta?: SessionTaintSyncMeta): void => {
@@ -205,7 +205,7 @@ function createSessionTaintSync(
 }
 
 interface TaintBeforeToolCallInput {
-  readonly sessionState: SessionTurnState
+  readonly sessionState: SessionRuntimeState
   readonly mcpToolIndex: ReadonlyMap<string, McpTool>
   readonly sandboxPosture?: SandboxPosture
   readonly currentTurnId?: string
@@ -274,7 +274,7 @@ function evaluateTaintBeforeToolCall(
 }
 
 interface TaintAfterToolCallInput {
-  readonly sessionState: SessionTurnState
+  readonly sessionState: SessionRuntimeState
   readonly mcpToolIndex: ReadonlyMap<string, McpTool>
   readonly syncSessionTaint: SessionTaintSync
   readonly turnId?: string

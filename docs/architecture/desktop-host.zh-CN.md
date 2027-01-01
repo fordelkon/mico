@@ -130,7 +130,7 @@ flowchart LR
 
 模型开始输出前遇到暂时性网络错误时，子代理按桌面端网络设置重试。列表加载失败时可在面板内重试。**Resume** 在后台恢复任务。应用重启后，请启用委派并在主对话中发送一条消息，重新连接协调器后即可恢复已有历史的子代理。
 
-[Code checks → Code Mode](../../src/renderer/components/settings/agents/agents-harness-section.tsx) 提供 Off、Hybrid（默认）和 Code-only。启用 `RunCode` 时，[Hybrid](../../packages/coding-agent/src/runtime/workspace-tools.ts) 保留常规工具。Code-only 仅暴露 `RunCode` 及可用的 `ReadToolResult` 和 `FoldContext`。嵌套调用仍受策略约束。[实时状态仓库](../../src/renderer/stores/code-mode-store.ts)按工具调用 ID 索引控制台输出及内部调用。[CodeModeTrace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) 合并实时更新与已保存结果，显示等待审批、重放、失败和返回值。
+[Code checks → Code Mode](../../src/renderer/components/settings/agents/agents-harness-section.tsx) 提供 Off、Hybrid（默认）和 Code-only。启用 `RunCode` 时，[Hybrid](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) 保留常规工具。Code-only 仅暴露 `RunCode` 及可用的 `ReadToolResult` 和 `FoldContext`。嵌套调用仍受策略约束。[实时状态仓库](../../src/renderer/stores/code-mode-store.ts)按工具调用 ID 索引控制台输出及内部调用。[CodeModeTrace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) 合并实时更新与已保存结果，显示等待审批、重放、失败和返回值。
 
 RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改动。拒绝或取消会结束等待审批的步骤。回放失败结果时仍会显示失败状态。
 

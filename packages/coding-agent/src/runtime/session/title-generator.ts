@@ -1,8 +1,8 @@
-import { SESSION_TITLE_INSTRUCTIONS } from '../prompt/title-instructions'
+import { SESSION_TITLE_INSTRUCTIONS } from '../../prompt/title-instructions'
 import type { ChatProvider, ThinkingSelection } from '@mico/ai-providers'
-import { resolveEffectiveThinkingEffort } from '../models/model-profile'
+import { resolveEffectiveThinkingEffort } from '../../models/model-profile'
 import type { SessionSummary } from '@mico/protocol'
-import { prepareTextRequest } from '../context/assembly/text-request'
+import { prepareTextRequest } from '../../context/assembly/text-request'
 import type { TextGeneration } from '@mico/agent-core'
 
 const DEFAULT_SESSION_TITLE = 'New chat'

@@ -1,4 +1,4 @@
-import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { access, mkdir, readFile, symlink, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -35,8 +35,8 @@ import {
   createSessionTaintSync,
   evaluateTaintBeforeToolCall,
   observeTaintAfterToolCall
-} from '../../runtime/turn/taint-trifecta'
-import { createSessionTurnState } from '../../runtime/session-runtime'
+} from '../../runtime/guards/taint-trifecta'
+import { createSessionRuntimeState } from '../../runtime/session/runtime'
 import { ToolRegistry } from '../../tools/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
@@ -1953,7 +1953,7 @@ describe('tool permissions', () => {
     const sessionRules = new SessionApprovalRules()
     await sessionRules.addRule(cwd, { scope: 'bash_prefix', value: 'pnpm build' })
 
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     sessionState.taintHydrated = true
     const syncSessionTaint = createSessionTaintSync(sessionState, undefined)
     const mcpToolIndex = new Map()

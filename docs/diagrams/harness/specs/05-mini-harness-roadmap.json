@@ -196,7 +196,7 @@
       "sources": [
         "packages/coding-agent/src/presets/session-options.ts",
         "packages/coding-agent/src/presets/create-agent-session.ts",
-        "packages/coding-agent/src/runtime/workspace-tools.ts"
+        "packages/coding-agent/src/runtime/tools/workspace-tools.ts"
       ],
       "symbols": ["SessionOptions", "createAgentSession"],
       "invariants": {

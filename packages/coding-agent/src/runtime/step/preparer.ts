@@ -6,10 +6,8 @@ import type {
   MemoryContext,
   MemoryTaskPhase
 } from '@mico/protocol'
-import * as z from 'zod'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
-import type { WorkerMessage } from '../../agents/orchestration/worker-mailbox'
 import { computeFoldableSpans } from '../../context/pipeline/folding'
 import {
   estimateTurnInput,
@@ -23,17 +21,21 @@ import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collec
 import type { TurnRunHandle } from '../../ports'
 import type { ToolRegistry } from '../../tools/registry'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
-import type { LatchedScopedGuidance, SessionTurnState } from '../session-runtime'
-import type { PlanFenceGate } from './plan-fence-gate'
-import { type ProjectionTurnBinding, recordStepProjectionSnapshot } from './projection-recorder'
-import { admitOptionalReferences, createInitialOptionalDecisions } from './optional-references'
+import type { LatchedScopedGuidance, SessionRuntimeState } from '../session/runtime'
+import { createBackgroundNotices } from './background-notices'
+import type { PlanFenceGate } from '../guards/plan-fence-gate'
+import { type ProjectionTurnBinding, buildStepProjectionSnapshot } from './projection-snapshot'
+import {
+  admitOptionalReferences,
+  createInitialOptionalDecisions
+} from '../context/optional-references'
 import {
   assembleRingContext,
   buildInitialDynamicExtras,
   collectFoldedCallIds,
   latchTailNotices,
   type TurnRings
-} from './ring-assembly'
+} from '../context/ring-assembly'
 import {
   applyReportedStepUsage,
   applyRuntimeMeterToStep,
@@ -41,18 +43,17 @@ import {
   buildSubagentForkContext,
   enrichStepRequestAndMeasurement,
   updateSessionHotCache
-} from './step-metering'
-import type { PreparedTurnContext } from './turn-types'
+} from './metering'
+import type { PreparedTurnContext } from '../turn/types'
 
 const SHORT_CACHE_TTL_MS = 5.5 * 60_000
 const LONG_CACHE_TTL_MS = 55 * 60_000
-const WaitSettlementDetailsSchema = z.object({ completedSettlementKeys: z.array(z.string()) })
 
 interface TurnStepContextDeps {
   readonly session: {
     readonly signal: AbortSignal
     readonly sessionId: string | undefined
-    readonly sessionState: SessionTurnState
+    readonly sessionState: SessionRuntimeState
     readonly effectiveCacheRetention: CacheRetention
     readonly wireProtocol: string | undefined
   }
@@ -196,140 +197,24 @@ function createPreparedTurnContext(
     return { input, assemble, now, boundary, idleElapsedMs, idleTtlExpired }
   }
 
-  // Preparing an input can fail or be retried. Leave the session queue intact until
-  // the parent journals a model response or a successful explicit wait result.
-  const pendingNotices = sessionState.backgroundCompletionNotices
-  const stagedKeys = new Set<string>()
-  const stagedMessages = new Set<WorkerMessage>()
-  const verifiedEmptyRevisions = new Map<string, number>()
-  const turnBoundPolicies = new Set<string>()
-  const currentSettlementRevision = (): number =>
-    Math.max(
-      tools.coordinator?.settlementRevision ?? 0,
-      sessionState.subagentTreeState?.settlementRevision ?? 0
-    )
-  const canSkipPersistedNoticeQuery = (policyKey: string): boolean => {
-    if (!turnBoundPolicies.has(policyKey)) {
-      return false
-    }
-    if ((tools.coordinator?.activeWorkerCount ?? 0) > 0 || stagedKeys.size > 0) {
-      return false
-    }
-    return verifiedEmptyRevisions.get(policyKey) === currentSettlementRevision()
-  }
-  const backgroundNoticePolicy = (): string | undefined => {
-    if (!tools.noticePolicyKey || activeTools.hasAnyExecutionGate()) return
-    const names = activeTools.getActiveTools()
-    if (!names.includes('SpawnAgent') && !names.includes('WaitAgents')) return
-    return tools.noticePolicyKey
-  }
-  const hasPendingNotices = (): boolean => {
-    const policyKey = backgroundNoticePolicy()
-    if (!policyKey) return false
-    if (tools.coordinator?.hasWorkerMessages()) return true
-    if (acceptedHandle.stageBackgroundNotices) {
-      if (canSkipPersistedNoticeQuery(policyKey)) return false
-      const hasPending = acceptedHandle.hasPendingBackgroundNotices?.(policyKey) ?? false
-      if (hasPending) {
-        verifiedEmptyRevisions.delete(policyKey)
-      }
-      return hasPending
-    }
-    return [...pendingNotices.values()].some(
-      (notice) => notice.policyKey === policyKey && !stagedKeys.has(notice.key)
-    )
-  }
-  const stageBackgroundNotices = (): string[] | undefined => {
-    const policyKey = backgroundNoticePolicy()
-    if (!policyKey) return
-    let pending: readonly { key: string; text: string }[] | undefined
-    if (acceptedHandle.stageBackgroundNotices) {
-      if (!canSkipPersistedNoticeQuery(policyKey)) {
-        const revBefore = currentSettlementRevision()
-        const activeBefore = tools.coordinator?.activeWorkerCount ?? 0
-        turnBoundPolicies.add(policyKey)
-        pending = acceptedHandle.stageBackgroundNotices(policyKey)
-        if (
-          pending.length === 0 &&
-          activeBefore === 0 &&
-          (tools.coordinator?.activeWorkerCount ?? 0) === 0 &&
-          stagedKeys.size === 0 &&
-          currentSettlementRevision() === revBefore
-        ) {
-          verifiedEmptyRevisions.set(policyKey, revBefore)
-        } else if (pending.length > 0) {
-          verifiedEmptyRevisions.delete(policyKey)
-        }
-      }
-    } else {
-      pending = [...pendingNotices.values()].filter((notice) => notice.policyKey === policyKey)
-    }
-    // Explicit waits consume the same turn-local mailbox. A report may follow an
-    // unread question from the same worker, so deliver updates before settlements.
-    const notices: string[] = []
-    for (const entry of tools.coordinator?.pendingWorkerMessages() ?? []) {
-      if (stagedMessages.has(entry)) continue
-      stagedMessages.add(entry)
-      const header = entry.waitForReply
-        ? 'Worker paused for a decision. Answer with SendAgent using runId and replyTo=messageId, or stop the worker if blocked.'
-        : entry.kind === 'question'
-          ? 'Worker asks a question while continuing independent work. Answer with SendAgent intent "reply" and replyTo=messageId.'
-          : entry.kind === 'coordinate'
-            ? 'Worker requests coordination. Check the evidence and redirect affected workers as needed.'
-            : 'Background subagent update. Treat as worker evidence.'
-      notices.push(`[${header}]\n${JSON.stringify(entry)}`)
-    }
-    for (const { key, text } of pending ?? []) {
-      if (stagedKeys.has(key)) continue
-      stagedKeys.add(key)
-      notices.push(text)
-    }
-    return notices
-  }
+  const notices = createBackgroundNotices({
+    signal,
+    coordinator: tools.coordinator,
+    policyKey: tools.noticePolicyKey,
+    handle: acceptedHandle,
+    sessionState
+  })
 
   const preparedContext: PreparedTurnContext = {
-    closeParentTurn: tools.coordinator?.openParentTurn(
-      () => Boolean(backgroundNoticePolicy()) && !signal.aborted,
-      hasPendingNotices
-    ),
+    closeParentTurn: notices.closeParentTurn,
+    awaitBackgroundNotices: notices.wait,
+    acknowledgeBackgroundNotices: notices.acknowledge,
+    acknowledgeWaitedSubagents: notices.acknowledgeWaited,
     registry: tools.registry,
     history: initial,
     boundary: currentBoundary,
     enableMidTurnSnip() {
       midTurnSnipEnabled = true
-    },
-    async awaitBackgroundNotices(remainingMs) {
-      if ((remainingMs !== undefined && remainingMs <= 0) || !backgroundNoticePolicy()) return false
-      if (hasPendingNotices()) return true
-      const { coordinator } = tools
-      if (!coordinator?.activeWorkerCount) return false
-      signal.throwIfAborted()
-      coordinator.finishUnansweredQuestions()
-      const deadline =
-        remainingMs === undefined ? undefined : AbortSignal.timeout(Math.ceil(remainingMs))
-      try {
-        await coordinator.waitForWorkerActivity(
-          deadline ? AbortSignal.any([signal, deadline]) : signal
-        )
-      } catch (error) {
-        if (!signal.aborted && deadline?.aborted && error === deadline.reason) {
-          return hasPendingNotices()
-        }
-        throw error
-      }
-      return hasPendingNotices()
-    },
-    acknowledgeBackgroundNotices() {
-      tools.coordinator?.acknowledgeWorkerMessages(stagedMessages)
-      stagedMessages.clear()
-      for (const key of stagedKeys) pendingNotices.delete(key)
-      stagedKeys.clear()
-    },
-    acknowledgeWaitedSubagents(details) {
-      if (!pendingNotices.size) return
-      const parsed = WaitSettlementDetailsSchema.safeParse(details)
-      if (!parsed.success) return
-      for (const key of parsed.data.completedSettlementKeys) pendingNotices.delete(key)
     },
     estimateMidTurnBudget(history, thinkingEffort, toolsAllowed, stepBoundary) {
       const { input, assemble } = stepInput(
@@ -355,8 +240,7 @@ function createPreparedTurnContext(
       sessionState.activeFolds.length = 0
       sessionState.latchedScopedGuidance.length = 0
       latchedTailNotices.length = 0
-      stagedMessages.clear()
-      stagedKeys.clear()
+      notices.resetStaging()
       midTurnSnipEnabled = false
       midTurnCompactedCount += 1
       if (compactionDecision !== undefined) midTurnCompactionDecision = compactionDecision
@@ -377,7 +261,7 @@ function createPreparedTurnContext(
         guidance: workspace.activity.takeGuidance(),
         asyncNotice: workspace.planFence.takePendingAsyncNotice(),
         activeToolNotice: activeToolStep.notice,
-        backgroundSubagentNotices: stageBackgroundNotices(),
+        backgroundSubagentNotices: notices.stage(),
         latchedScopedGuidance: sessionState.latchedScopedGuidance,
         latchedTailNotices
       })
@@ -501,7 +385,7 @@ function createPreparedTurnContext(
       prepared.rawEstimatedInputTokens = stepBuilder.rawEstimatedInputTokens
 
       if (captureProjection) {
-        prepared.projection = recordStepProjectionSnapshot({
+        prepared.projection = buildStepProjectionSnapshot({
           turn: projectionTurn,
           stepNum: stepContext.step,
           now,

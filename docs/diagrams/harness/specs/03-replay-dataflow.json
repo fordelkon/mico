@@ -198,7 +198,7 @@
         "src/main/ai/session/journal/replay.ts",
         "src/main/ai/session/journal/checkpoints.ts",
         "packages/coding-agent/src/context/assembly/provider-messages.ts",
-        "packages/coding-agent/src/runtime/turn/step-preparer.ts"
+        "packages/coding-agent/src/runtime/step/preparer.ts"
       ],
       "symbols": [
         "buildReplayBindings",
@@ -300,14 +300,14 @@
         "packages/coding-agent/src/context/pipeline/rendering/smart-crusher.ts",
         "packages/coding-agent/src/context/pipeline/rendering/log-crusher.ts",
         "packages/coding-agent/src/tools/fold-context-tool.ts",
-        "packages/coding-agent/src/runtime/turn/turn-capture.ts",
+        "packages/coding-agent/src/runtime/context/turn-capture.ts",
         "packages/coding-agent/src/memory/reference.ts",
         "packages/coding-agent/src/context/assembly/optional-input.ts",
         "packages/coding-agent/src/context/pipeline/snip.ts",
         "packages/coding-agent/src/context/pipeline/folding.ts",
         "packages/coding-agent/src/context/pipeline/write-archival.ts",
         "packages/coding-agent/src/context/pipeline/budget-enforcer.ts",
-        "packages/coding-agent/src/runtime/turn/step-preparer.ts"
+        "packages/coding-agent/src/runtime/step/preparer.ts"
       ],
       "symbols": [
         "prepareTurnInput",

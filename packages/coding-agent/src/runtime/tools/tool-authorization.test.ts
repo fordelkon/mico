@@ -11,7 +11,7 @@ import type {
   StoredApprovalGrant
 } from '../../governance/ports/approval-grants'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
-import { createWorkspaceTools } from '../workspace-tools'
+import { createWorkspaceTools } from './workspace-tools'
 
 afterEach(removeTemporaryPaths)
 

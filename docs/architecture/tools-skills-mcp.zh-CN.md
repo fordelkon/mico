@@ -2,13 +2,13 @@
 
 [English](tools-skills-mcp.md) · [架构总览](README.zh-CN.md) · [架构决策记录](../adr/README.zh-CN.md)
 
-[工具执行图](../diagrams/mico-tool-execution.zh-CN.html)展示从提议到结算的一次调用。[桌面策略](../../src/main/ai/session/agent-policy.ts)决定本次尝试可用的能力。[回合组装](../../packages/coding-agent/src/runtime/turn/tool-wiring.ts)结合活跃工具、会话状态、钩子及工作区服务。[ADR-006](../adr/006-side-effect-governance.zh-CN.md)说明执行授权归属。
+[工具执行图](../diagrams/mico-tool-execution.zh-CN.html)展示从提议到结算的一次调用。[桌面策略](../../src/main/ai/session/agent-policy.ts)决定本次尝试可用的能力。[回合组装](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts)结合活跃工具、会话状态、钩子及工作区服务。[ADR-006](../adr/006-side-effect-governance.zh-CN.md)说明执行授权归属。
 
 快速跳转：[工作区工具与沙箱](#工作区工具与沙箱) · [技能发现、静态检查与信任分级](#技能发现静态检查与信任分级) · [MCP 目录与调用前重验](#mcp-目录与调用前重验) · [Lethal Trifecta 安全护栏](#lethal-trifecta-安全护栏)
 
 ## 工作区工具与沙箱
 
-[`createWorkspaceTools`](../../packages/coding-agent/src/runtime/workspace-tools.ts) 组装注册表，[`ToolRegistry`](../../packages/coding-agent/src/tools/registry.ts) 派发调用。工具的[输入模式](../../packages/coding-agent/src/tools/contract.ts)用于生成供应商 JSON Schema 并在运行时校验。未分类的调用默认独占执行，操作类型为未知。
+[`createWorkspaceTools`](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) 组装注册表，[`ToolRegistry`](../../packages/coding-agent/src/tools/registry.ts) 派发调用。工具的[输入模式](../../packages/coding-agent/src/tools/contract.ts)用于生成供应商 JSON Schema 并在运行时校验。未分类的调用默认独占执行，操作类型为未知。
 
 ### 工具配置档、拦截器与可插拔操作后端
 
@@ -185,7 +185,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 桌面交互聊天启用[协作](../../packages/coding-agent/src/agents/orchestration/agent-coordination.ts)，[无头会话](../../packages/coding-agent/README.zh-CN.md#代码执行与子代理)默认保留原有对话方式。实时共享要求参与者均为直属子代理，角色允许使用 `MessageParent`，父代理具备 `SendAgent` 以及 `SpawnAgent`、`WaitAgents` 中至少一个，且未配置 `onAfterDelegate` 审查钩子。前台分叉保留父代理缓存的工具声明，省略 `MessageParent`。需共享发现时，可用隔离上下文或符合条件的后台批次。
 
-请求决定需要支持交互的父代理。[回合运行时](../../packages/coding-agent/src/runtime/turn/step-preparer.ts)会检查能否直接使用编排工具，以及执行限制是否阻止自动投递。独立后台任务不能暂停等待回答。嵌套协调器只能控制直属子任务。
+请求决定需要支持交互的父代理。[回合运行时](../../packages/coding-agent/src/runtime/step/preparer.ts)会检查能否直接使用编排工具，以及执行限制是否阻止自动投递。独立后台任务不能暂停等待回答。嵌套协调器只能控制直属子任务。
 
 | `MessageParent.kind` | 适用场景 |
 | --- | --- |
@@ -265,7 +265,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 - [提示词选择](../../packages/coding-agent/src/prompt/agent-instructions.ts)使用[目录构建器](../../packages/coding-agent/src/skills/catalog-builder.ts)生成不超过 4 KiB 的完整或分组目录。当完整目录超限且没有项目技能或项目技能也超限时，保留 1 KiB 精简目录。最多三条排序建议另有 2 KiB 预算。
 - [技能工具](../../packages/coding-agent/src/tools/skill-tools.ts)按范围、领域和信任等级搜索。手动调用允许访问指定技能的资源。设置 `disableModelInvocation` 的技能不进入自动发现。
-- [`SaveSkill`](../../packages/coding-agent/src/tools/save-skill.ts) 需要启用建议且存在[已验证的工作区改动](../../packages/coding-agent/src/runtime/turn/save-skill-tracker.ts)。审批前检查知识安全、信任等级、静态错误与冲突。获批后以独占创建方式写入 `.agents/skills/learned-<name>/SKILL.md` 并设置 `disable-model-invocation: true`。
+- [`SaveSkill`](../../packages/coding-agent/src/tools/save-skill.ts) 需要启用建议且存在[已验证的工作区改动](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts)。审批前检查知识安全、信任等级、静态错误与冲突。获批后以独占创建方式写入 `.agents/skills/learned-<name>/SKILL.md` 并设置 `disable-model-invocation: true`。
 
 ## MCP 目录与调用前重验
 
@@ -303,7 +303,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ## Lethal Trifecta 安全护栏
 
-[回合适配器](../../packages/coding-agent/src/runtime/turn/taint-trifecta.ts)追踪当前回合、敏感等级及不可信输入。[策略](../../packages/coding-agent/src/governance/policy/taint-gate.ts)区分普通工作区源码与敏感凭据、已脱敏的秘密及记忆搜索结果。
+[回合适配器](../../packages/coding-agent/src/runtime/guards/taint-trifecta.ts)追踪当前回合、敏感等级及不可信输入。[策略](../../packages/coding-agent/src/governance/policy/taint-gate.ts)区分普通工作区源码与敏感凭据、已脱敏的秘密及记忆搜索结果。
 
 - 开放世界 MCP 结果和入站网络命令可能引入不可信数据。不可信上下文禁止通过 `RememberMemory` 写入 `hard_guardrail`。
 - 私有数据与不可信输入同时存在时，即使只读的开放世界 MCP 请求也可能需要确认。出站 Shell 命令也会触发审核，除非实际启用的操作系统后端已经限制网络。嵌套调用按具体目的地执行[信息流检查](../../packages/coding-agent/src/governance/policy/ifc-sink-policy.ts)。

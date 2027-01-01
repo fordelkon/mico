@@ -2,13 +2,13 @@
 
 [简体中文](tools-skills-mcp.zh-CN.md) · [Architecture hub](README.md) · [ADRs](../adr/README.md)
 
-Use the [tool execution map](../diagrams/mico-tool-execution.html) to trace one call from proposal to settlement. The [desktop policy](../../src/main/ai/session/agent-policy.ts) determines what is available for an attempt. [Turn wiring](../../packages/coding-agent/src/runtime/turn/tool-wiring.ts) combines the active tools, session state, hooks and workspace services. [ADR-006](../adr/006-side-effect-governance.md) explains who can authorize an action.
+Use the [tool execution map](../diagrams/mico-tool-execution.html) to trace one call from proposal to settlement. The [desktop policy](../../src/main/ai/session/agent-policy.ts) determines what is available for an attempt. [Turn wiring](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts) combines the active tools, session state, hooks and workspace services. [ADR-006](../adr/006-side-effect-governance.md) explains who can authorize an action.
 
 Jump to [Workspace Tools and Sandbox](#workspace-tools-and-sandbox) · [Skills Discovery, Lint, and Trust](#skills-discovery-lint-and-trust) · [MCP Catalog and Revalidation](#mcp-catalog-and-revalidation) · [Lethal Trifecta Guardrail](#lethal-trifecta-guardrail)
 
 ## Workspace Tools and Sandbox
 
-[`createWorkspaceTools`](../../packages/coding-agent/src/runtime/workspace-tools.ts) assembles the registry. [`ToolRegistry`](../../packages/coding-agent/src/tools/registry.ts) dispatches calls. A tool’s [input schema](../../packages/coding-agent/src/tools/contract.ts) drives provider JSON Schema generation and runtime validation. Unclassified calls default to exclusive execution and an unknown operation.
+[`createWorkspaceTools`](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) assembles the registry. [`ToolRegistry`](../../packages/coding-agent/src/tools/registry.ts) dispatches calls. A tool’s [input schema](../../packages/coding-agent/src/tools/contract.ts) drives provider JSON Schema generation and runtime validation. Unclassified calls default to exclusive execution and an unknown operation.
 
 ### Profiles, Interceptors, and Pluggable Operations
 
@@ -185,7 +185,7 @@ In managed desktop chat, `WaitAgents({})` waits for all attached background work
 
 Interactive desktop chat enables [coordination](../../packages/coding-agent/src/agents/orchestration/agent-coordination.ts). [Headless sessions](../../packages/coding-agent/README.md#code-execution-and-subagents) retain the original dialogue by default. Live sharing requires direct children with `MessageParent` in their profiles, a parent with `SendAgent` and either `SpawnAgent` or `WaitAgents`, and no `onAfterDelegate` review hook. A foreground fork reuses the parent’s cached tools and omits `MessageParent`. Use isolated contexts or an eligible background batch for linked workers.
 
-Asking for a decision requires an interactive parent. The [turn runtime](../../packages/coding-agent/src/runtime/turn/step-preparer.ts) checks that direct orchestration tools are active and no execution gate blocks automatic delivery. Detached workers cannot pause for a reply. Nested coordinators control only their own children.
+Asking for a decision requires an interactive parent. The [turn runtime](../../packages/coding-agent/src/runtime/step/preparer.ts) checks that direct orchestration tools are active and no execution gate blocks automatic delivery. Detached workers cannot pause for a reply. Nested coordinators control only their own children.
 
 | `MessageParent.kind` | When to use it |
 | --- | --- |
@@ -265,7 +265,7 @@ The [stat cache](../../packages/coding-agent/src/skills/cache.ts) reuses parsed 
 
 - [Prompt selection](../../packages/coding-agent/src/prompt/agent-instructions.ts) uses the [catalog builder](../../packages/coding-agent/src/skills/catalog-builder.ts) for a full or grouped map within 4 KiB. If the full map overflows and project rows are absent or too large, a compact 1 KiB map remains. Up to three ranked suggestions use a separate 2 KiB budget.
 - [Skill tools](../../packages/coding-agent/src/tools/skill-tools.ts) search by scope, domain and trust. Manual invocation grants resource access to the named skill. A skill marked `disableModelInvocation` stays out of automatic discovery.
-- [`SaveSkill`](../../packages/coding-agent/src/tools/save-skill.ts) requires enabled suggestions and a [verified workspace change](../../packages/coding-agent/src/runtime/turn/save-skill-tracker.ts). Knowledge safety, trust, lint errors and collisions are checked before approval. An approved proposal exclusively creates `.agents/skills/learned-<name>/SKILL.md` with `disable-model-invocation: true`.
+- [`SaveSkill`](../../packages/coding-agent/src/tools/save-skill.ts) requires enabled suggestions and a [verified workspace change](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts). Knowledge safety, trust, lint errors and collisions are checked before approval. An approved proposal exclusively creates `.agents/skills/learned-<name>/SKILL.md` with `disable-model-invocation: true`.
 
 ## MCP Catalog and Revalidation
 
@@ -303,7 +303,7 @@ Inside `RunCode`, an MCP method returns an object. The host can retain up to 1 M
 
 ## Lethal Trifecta Guardrail
 
-The [turn adapter](../../packages/coding-agent/src/runtime/turn/taint-trifecta.ts) tracks the current turn, sensitivity tier and untrusted ingestion. The [policy](../../packages/coding-agent/src/governance/policy/taint-gate.ts) distinguishes ordinary workspace source from sensitive credentials, redacted secrets and memory searches.
+The [turn adapter](../../packages/coding-agent/src/runtime/guards/taint-trifecta.ts) tracks the current turn, sensitivity tier and untrusted ingestion. The [policy](../../packages/coding-agent/src/governance/policy/taint-gate.ts) distinguishes ordinary workspace source from sensitive credentials, redacted secrets and memory searches.
 
 - Open-world MCP results and inbound network commands can introduce untrusted data. Untrusted context blocks `RememberMemory` with `hard_guardrail`.
 - When private data and untrusted input coincide, open-world MCP calls can require confirmation even for read-only requests. Outbound shell commands also trigger review unless an active OS backend contains network traffic. Nested calls apply [information-flow checks](../../packages/coding-agent/src/governance/policy/ifc-sink-policy.ts) to their specific destinations.

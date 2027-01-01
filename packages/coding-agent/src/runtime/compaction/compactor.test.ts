@@ -1,12 +1,12 @@
-import {
-  type ChatProvider,
-  type ProviderStreamPart,
-  providerFinish,
-  ProviderError
-} from '@mico/ai-providers'
-import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import {
+  type ChatProvider,
+  ProviderError,
+  type ProviderStreamPart,
+  providerFinish
+} from '@mico/ai-providers'
+import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import { createExtensionRunner } from '../../extensions/runner'
@@ -17,7 +17,7 @@ import { CodingAgent } from '../coding-agent'
 import { createTestModels, runAgentTurn, TEST_CONFIGURATION, TEST_PROFILE } from '../test-helpers'
 import { ContextBudgetExceeded } from '../turn/failure'
 import { compactPendingContext, type PendingContextOptions } from './automatic'
-import { SessionCompactor, type CompactionRetentionDetails } from './compactor'
+import { type CompactionRetentionDetails, SessionCompactor } from './compactor'
 
 type Dependencies = ConstructorParameters<typeof SessionCompactor>[0]
 const sessionId = 'session'
@@ -318,6 +318,32 @@ describe('SessionCompactor', () => {
     await pending
 
     expect(stream).toHaveBeenCalledTimes(2)
+  })
+
+  it('user requests a manual summary when mid-turn compaction is running, then cancelling allows another summary', async () => {
+    const released = Promise.withResolvers<AsyncIterable<ProviderStreamPart>>()
+    const { compactor, runtime, stream } = setup({ stream: () => released.promise })
+    const controller = new AbortController()
+    const pending = compactor.compactMidTurn(sessionId, {
+      messagesToSummarize: [{ role: 'user', parts: [{ type: 'text', text: 'Investigate.' }] }],
+      signal: controller.signal
+    })
+    await expect(compactor.compact(sessionId)).rejects.toThrow(/already running/i)
+    controller.abort()
+    released.resolve(summaryStream())
+    await expect(pending).resolves.toEqual({ status: 'cancelled' })
+    expect(runtime.endCompaction).toHaveBeenCalledOnce()
+    expect(runtime.recordCompactionNotice).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: 'cancelled' })
+    )
+    expect(runtime.acceptContextCheckpoint).not.toHaveBeenCalled()
+
+    stream.mockImplementation(async () => summaryStream())
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'next' })
+    await expect(compactor.compact(sessionId)).resolves.toEqual({
+      status: 'accepted',
+      checkpointEventId: 'next'
+    })
   })
 
   it('user restarts when a rejected summary finishes, then the next summary starts immediately after await', async () => {
@@ -760,6 +786,30 @@ describe('SessionCompactor', () => {
         summary: expect.stringContaining(cleanConstraint)
       })
     )
+  })
+
+  it('user receives untrusted input when a summary is running, then the checkpoint commits without promoting new rules', async () => {
+    let untrusted = false
+    const rule = 'Must never modify src/wire-protocol.ts.'
+    const { compactor, runtime } = setup({
+      stream: async () => {
+        untrusted = true
+        return summaryStream(rule)
+      }
+    })
+    const store: Dependencies['runtime'] = runtime
+    store.readSessionTaint = () => ({
+      privateDataRead: false,
+      untrustedExternalIngested: untrusted
+    })
+    store.recordConstraint = vi.fn<NonNullable<Dependencies['runtime']['recordConstraint']>>()
+    runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint' })
+    await expect(
+      compactor.compactMidTurn(sessionId, {
+        messagesToSummarize: [{ role: 'user', parts: [{ type: 'text', text: rule }] }]
+      })
+    ).resolves.toMatchObject({ status: 'accepted', checkpointEventId: 'checkpoint' })
+    expect(store.recordConstraint).not.toHaveBeenCalled()
   })
 
   it('user loses a tool outcome when a mid-turn summary is generated, then the summary is rejected before commit', async () => {

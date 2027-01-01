@@ -21,7 +21,7 @@ import { createMcpTools } from '../mcp/mcp-tools'
 import { createRunCodeTool } from './run-code-tool'
 import { createEditPlanTools } from '../edit-plan/edit-plan-tools'
 import { createCodeModeBinding } from './binding'
-import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 function createStore(initial: Record<string, JsonValue> = {}): CodeModeStorePort & {

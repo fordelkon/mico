@@ -18,7 +18,7 @@ import {
   shouldDeferMcpSchemas
 } from './mcp-tools'
 import { ToolRegistry } from '../registry'
-import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 
 const entry = {
   serverId: '34710ed7-1966-47ad-9c03-7971e2c26817',

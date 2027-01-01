@@ -17,9 +17,9 @@ import {
   hasWritableSubagentProfile,
   resolveEffectiveCodeModeLoadout,
   type WorkspaceToolOptions
-} from '../workspace-tools'
-import { SkillInvocationError } from './failure'
-import { createPlanFenceGate } from './plan-fence-gate'
+} from '../tools/workspace-tools'
+import { SkillInvocationError } from '../turn/failure'
+import { createPlanFenceGate } from '../guards/plan-fence-gate'
 import {
   assembleRingContext,
   classifyTaskPhase,
@@ -28,20 +28,20 @@ import {
   textMessage,
   type TurnRings
 } from './ring-assembly'
-import { createSaveSkillTracker } from './save-skill-tracker'
-import { createPreparedTurnContext } from './step-preparer'
+import { createSaveSkillTracker } from '../tools/save-skill-tracker'
+import { createPreparedTurnContext } from '../step/preparer'
 import {
   createSessionTaintSync,
   declassifyTurnBoundaryTaint,
   hydrateSessionTaint
-} from './taint-trifecta'
-import { buildTurnToolRegistry } from './tool-wiring'
-import type { CapturedTurnContext, TurnContextOptions, TurnContextSource } from './turn-types'
+} from '../guards/taint-trifecta'
+import { buildTurnToolRegistry } from '../tools/tool-wiring'
+import type { CapturedTurnContext, TurnContextOptions, TurnCaptureSource } from '../turn/types'
 
 async function loadSkillContext(
   workspace: WorkspaceSources | WorkspaceDiscovery | undefined,
   invocation: ChatSkillInvocationPart | undefined,
-  accepted: TurnContextSource['contextMessages']
+  accepted: TurnCaptureSource['contextMessages']
 ): Promise<NonNullable<TurnRunHandle['contextMessages']>> {
   if (!invocation) return []
   if (!workspace || !('loadInvokedSkill' in workspace)) {
@@ -72,7 +72,7 @@ async function loadSkillContext(
 /** Captures ephemeral sources before acceptance; projection can be rebuilt after compaction. */
 async function captureTurnContext(
   userMessage: ChatMessage,
-  { cwd, projectId, contextMessages: accepted }: TurnContextSource,
+  { cwd, projectId, contextMessages: accepted }: TurnCaptureSource,
   options: TurnContextOptions,
   signal: AbortSignal
 ): Promise<CapturedTurnContext> {
@@ -243,7 +243,7 @@ async function captureTurnContext(
     }
   })
 
-  const taskPhase = classifyTaskPhase(userRequestText, activity.unverifiedCount > 0)
+  const taskPhase = classifyTaskPhase(userRequestText)
   const memoryQueryOptions: MemoryQueryOptions = { taskPhase }
   if (cwd) memoryQueryOptions.cwd = cwd
   const memoryReference = await captureMemoryReference(memory, userMessage, memoryQueryOptions)

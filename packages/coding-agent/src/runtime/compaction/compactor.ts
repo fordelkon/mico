@@ -1,19 +1,21 @@
 import { type TelemetryContext, TextGeneration, TextGenerationRejected } from '@mico/agent-core'
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import type { ExecutionProfileSnapshot } from '@mico/protocol'
+import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import { MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES } from '../../context/compaction/economics'
-import type { SerializedFileOperations } from '../../context/compaction/section-parsers'
 import {
+  type CompactionSummaryInput,
+  type CompactionSummaryResult,
   DEFAULT_MAX_SUMMARY_CHARS,
   generateCompactionSummary,
   type HotCacheCompactionContext
 } from '../../context/compaction/summarizer'
 import { ProviderInputLimitExceeded } from '../../context/compaction/summary-envelope'
-import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
 import type { ModelSelection } from '../../models/model-selection'
 import type { CompactionNoticeReason, SessionCompactionStore, SessionStore } from '../../ports'
+import { waitForSetup } from '../setup-cancellation'
 
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
 const MAX_PERSISTENCE_FAILURE_SAMPLES = 10
@@ -34,18 +36,6 @@ function resolveCompactionThinkingEffort(
   return sessionEffort === 'minimal' ? 'minimal' : 'low'
 }
 
-async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promise<T> {
-  const cancelled = Promise.withResolvers<never>()
-  const abort = (): void => cancelled.reject(signal.reason)
-  signal.addEventListener('abort', abort, { once: true })
-  if (signal.aborted) abort()
-  try {
-    return await Promise.race([pending, cancelled.promise])
-  } finally {
-    signal.removeEventListener('abort', abort)
-  }
-}
-
 export type CompactionFailureReason = Exclude<CompactionNoticeReason, 'cancelled'>
 
 /**
@@ -54,9 +44,7 @@ export type CompactionFailureReason = Exclude<CompactionNoticeReason, 'cancelled
  * compaction notices before the outcome reaches the caller.
  */
 export type SessionCompactionOutcome =
-  | { status: 'accepted'; checkpointEventId: string }
-  | { status: 'cancelled' }
-  | { status: 'failed'; reason?: CompactionFailureReason; message: string }
+  { status: 'accepted'; checkpointEventId: string } | UncommittedCompaction
 
 export type MidTurnCompactionOutcome =
   | {
@@ -65,8 +53,10 @@ export type MidTurnCompactionOutcome =
       retainedObservationHandles: readonly string[]
       checkpointEventId?: string
     }
-  | { status: 'cancelled' }
-  | { status: 'failed'; reason?: CompactionFailureReason; message: string }
+  | UncommittedCompaction
+
+type UncommittedCompaction =
+  { status: 'cancelled' } | { status: 'failed'; reason?: CompactionFailureReason; message: string }
 
 export interface MidTurnCompactionOptions {
   readonly runId?: string
@@ -151,7 +141,6 @@ type CompactionOperation = {
 class SessionCompactor {
   private readonly dependencies: SessionCompactorDependencies
   private readonly operations = new Map<string, CompactionOperation>()
-  /** Per-session Claude Code 5-Tier circuit breaker for automatic compaction failures. */
   private readonly consecutiveAutoFailures = new Map<string, number>()
   private readonly textGeneration = new TextGeneration()
   private pendingPersistenceFailures: Error[] = []
@@ -176,63 +165,33 @@ class SessionCompactor {
   }
 
   compact(sessionId: string, options: CompactionOptions = {}): Promise<SessionCompactionOutcome> {
-    if (this.isDisposed)
-      return Promise.reject(new Error('The application is shutting down. Summaries cannot start.'))
-    if (this.operations.has(sessionId))
-      return Promise.reject(new Error('A summary is already running for this session.'))
-    if (options.signal?.aborted) return Promise.reject(options.signal.reason)
-    if (options.trigger === 'auto' && this.isAutoCompactionCircuitOpen(sessionId)) {
-      return Promise.resolve({
-        status: 'failed',
-        reason: 'rejected',
-        message:
-          'Automatic compaction is paused after consecutive failures. Use /compact to retry manually.'
-      })
-    }
-    const controller = new AbortController()
-    const abort = (): void => controller.abort(options.signal?.reason)
-    options.signal?.addEventListener('abort', abort, { once: true })
-    const execution = this.runOperation(sessionId, controller, options)
-    const promise = execution
-      .catch((error: Error) => {
-        if (error instanceof CompactionPersistenceFailed) {
-          this.pendingPersistenceFailureCount += 1
-          if (this.pendingPersistenceFailures.length < MAX_PERSISTENCE_FAILURE_SAMPLES)
-            this.pendingPersistenceFailures = [
-              ...this.pendingPersistenceFailures,
-              new Error(error.message.slice(0, MAX_NOTICE_MESSAGE_CHARS))
-            ]
-        }
-        throw error
-      })
-      .finally(() => {
-        options.signal?.removeEventListener('abort', abort)
-        if (this.operations.get(sessionId)?.promise === promise) this.operations.delete(sessionId)
-      })
-    this.operations.set(sessionId, { controller, promise })
-    // The caller receives the rejecting promise; this observer only prevents an
-    // unhandled rejection when shutdown owns the outstanding operation instead.
-    void promise.catch(() => {})
-    return promise
+    return this.runExclusive(sessionId, options.trigger ?? 'manual', options.signal, (signal) =>
+      this.runOperation(sessionId, signal, options)
+    )
   }
 
-  /**
-   * Desktop mid-turn durable compaction (`CompactionTurnAdmission.tla`):
-   * runs at most once per active turn after tool calls settle (`!hasUnsettledToolOutcomes`),
-   * acquires the per-session compaction lease so manual compaction and session deletion
-   * stay strictly mutually exclusive, commits any settled completed-turn checkpoint plus
-   * durable mid-turn fold & constraints, and releases the lease on every exit path.
-   */
+  /** The turn controller selects a settled prefix. Recheck tool outcomes under the lease and at commit. */
   compactMidTurn(
     sessionId: string,
     options: MidTurnCompactionOptions
   ): Promise<MidTurnCompactionOutcome> {
+    return this.runExclusive(sessionId, 'mid-turn', options.signal, (signal) =>
+      this.runMidTurnOperation(sessionId, signal, options)
+    )
+  }
+
+  private runExclusive<T extends SessionCompactionOutcome | MidTurnCompactionOutcome>(
+    sessionId: string,
+    kind: 'manual' | 'auto' | 'mid-turn',
+    signal: AbortSignal | undefined,
+    run: (signal: AbortSignal) => Promise<T>
+  ): Promise<T | UncommittedCompaction> {
     if (this.isDisposed)
       return Promise.reject(new Error('The application is shutting down. Summaries cannot start.'))
     if (this.operations.has(sessionId))
       return Promise.reject(new Error('A summary is already running for this session.'))
-    if (options.signal?.aborted) return Promise.reject(options.signal.reason)
-    if (this.isAutoCompactionCircuitOpen(sessionId)) {
+    if (signal?.aborted) return Promise.reject(signal.reason)
+    if (kind !== 'manual' && this.isAutoCompactionCircuitOpen(sessionId)) {
       return Promise.resolve({
         status: 'failed',
         reason: 'rejected',
@@ -240,34 +199,29 @@ class SessionCompactor {
           'Automatic compaction is paused after consecutive failures. Use /compact to retry manually.'
       })
     }
-    if (this.dependencies.runtime.hasUnsettledToolOutcomes?.(sessionId)) {
-      return Promise.resolve({
-        status: 'failed',
-        reason: 'rejected',
-        message: 'Mid-turn compaction cannot run while tool outcomes remain unknown or unsettled.'
-      })
+    if (kind === 'mid-turn' && this.dependencies.runtime.hasUnsettledToolOutcomes?.(sessionId)) {
+      return Promise.resolve(unsettledTools())
     }
     const controller = new AbortController()
-    const abort = (): void => controller.abort(options.signal?.reason)
-    options.signal?.addEventListener('abort', abort, { once: true })
-    const execution = this.runMidTurnOperation(sessionId, controller, options)
-    const promise = execution
+    const abort = (): void => controller.abort(signal?.reason)
+    signal?.addEventListener('abort', abort, { once: true })
+    const promise = run(controller.signal)
       .catch((error: Error) => {
         if (error instanceof CompactionPersistenceFailed) {
           this.pendingPersistenceFailureCount += 1
           if (this.pendingPersistenceFailures.length < MAX_PERSISTENCE_FAILURE_SAMPLES)
-            this.pendingPersistenceFailures = [
-              ...this.pendingPersistenceFailures,
+            this.pendingPersistenceFailures.push(
               new Error(error.message.slice(0, MAX_NOTICE_MESSAGE_CHARS))
-            ]
+            )
         }
         throw error
       })
       .finally(() => {
-        options.signal?.removeEventListener('abort', abort)
+        signal?.removeEventListener('abort', abort)
         if (this.operations.get(sessionId)?.promise === promise) this.operations.delete(sessionId)
       })
     this.operations.set(sessionId, { controller, promise })
+    // Shutdown can own the operation after its original caller has stopped waiting.
     void promise.catch(() => {})
     return promise
   }
@@ -316,17 +270,15 @@ class SessionCompactor {
 
   private async runOperation(
     sessionId: string,
-    controller: AbortController,
+    signal: AbortSignal,
     options: CompactionOptions
   ): Promise<SessionCompactionOutcome> {
-    const signal = controller.signal
-    this.dependencies.runtime.beginCompaction(sessionId)
+    const { runtime } = this.dependencies
+    runtime.beginCompaction(sessionId)
     try {
-      const latest = this.dependencies.runtime.getCompactionSource(sessionId)
+      const latest = runtime.getCompactionSource(sessionId)
       if (!latest) throw new CompactionRefused('No completed turns are available to summarize yet.')
-      if (
-        latest.throughSequence <= this.dependencies.runtime.getLatestCheckpointCoverage(sessionId)
-      )
+      if (latest.throughSequence <= runtime.getLatestCheckpointCoverage(sessionId))
         throw new CompactionRefused('No new completed turns are available since the last summary.')
       const source = this.selectSource(
         sessionId,
@@ -335,17 +287,11 @@ class SessionCompactor {
         options.keepRecentTokens
       )
       const tokensBefore = estimatePreparedContextTokens(source.messages).estimatedInputTokens
-      const capturedProfile = this.dependencies.runtime.getDefaultProfile(sessionId)
-      let committed:
-        | {
-            checkpointEventId: string
-            summary: string
-            fileOps: SerializedFileOperations
-            pinnedConstraints: string[]
-            retainedObservationHandles: string[] | undefined
-            extensionRunner: ExtensionRunner | undefined
-          }
-        | undefined
+      const capturedProfile = runtime.getDefaultProfile(sessionId)
+      let committed: CompactionSummaryResult & {
+        checkpointEventId: string
+        extensionRunner: ExtensionRunner | undefined
+      }
       try {
         const pendingRunner = this.dependencies.getExtensionRunner?.()
         const extensionRunner = pendingRunner
@@ -381,102 +327,25 @@ class SessionCompactor {
         ]
           .filter((entry): entry is string => Boolean(entry))
           .join('\n\n')
-        const customInstructions = combinedInstructions || undefined
-
-        const override = this.dependencies.resolveCompactionModel?.()
-        const selection = override ?? this.dependencies.modelProfile.resolveForSession(sessionId)
-        if (!selection.provider || !selection.configuration || !selection.modelEntryId)
-          throw new Error('Select an enabled model for this session before summarizing.')
-        const providerProfile = this.dependencies.modelProfile.toProfile(
-          selection.configuration,
-          selection.modelEntryId,
-          'none'
-        )
-        const checkProfile = (): void =>
-          this.assertProfileUnchanged(sessionId, capturedProfile, providerProfile)
-        // A separate summary model must never inherit the live provider's cached prefix.
-        const hotCacheContext =
-          customInstructions || override
-            ? undefined
-            : this.dependencies.getHotCacheContext?.(sessionId)
-        const untrustedBefore = this.isUntrustedSession(
-          sessionId,
-          options.untrustedExternalIngested
-        )
-        const storedConstraintTexts =
-          this.dependencies.runtime
-            .listConstraints?.(sessionId)
-            .filter((entry) => entry.kind === 'constraint')
-            .map((entry) => entry.content) ?? []
-        const compactionThinkingEffort = resolveCompactionThinkingEffort(
-          options.thinkingEffort ?? capturedProfile?.thinkingEffort
-        )
-        const { summary, fileOps, pinnedConstraints, hardConstraints, retainedObservationHandles } =
-          await generateCompactionSummary({
-            telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile),
-            textGeneration: this.textGeneration,
-            provider: selection.provider,
-            modelInputBudget: modelInputBudget(selection.configuration),
-            messages: source.messages,
-            signal,
-            maxSummaryChars: this.maxSummaryChars,
-            priorPinnedConstraints:
-              storedConstraintTexts.length > 0 ? storedConstraintTexts : undefined,
-            customInstructions,
-            thinkingEffort: compactionThinkingEffort,
-            hotCacheContext,
-            onBeforeBatch: (batchIndex) => {
-              // An earlier batch or overflow can yield long enough for the user to
-              // switch providers. Do not send any more evidence to the old selection.
-              if (batchIndex > 0) checkProfile()
-            }
-          })
+        const prepared = this.prepareSummary(sessionId, capturedProfile, options, {
+          messages: source.messages,
+          signal,
+          customInstructions: combinedInstructions || undefined
+        })
+        const result = await generateCompactionSummary(prepared.input)
         signal.throwIfAborted()
         this.assertSourceUnchanged(sessionId, latest)
-        checkProfile()
+        prepared.checkProfile()
         signal.throwIfAborted()
-        const { checkpointEventId } = this.dependencies.runtime.acceptContextCheckpoint({
+        const { checkpointEventId } = runtime.acceptContextCheckpoint({
           sessionId,
-          summary,
+          summary: result.summary,
           trigger: options.trigger ?? 'manual',
           coverage: { throughSequence: source.throughSequence },
           sourceDigest: source.sourceDigest
         })
-        // Persist newly discovered durable hard constraints into MVCC constraint storage so
-        // they stay quarantined outside lossy checkpoints across future compactions.
-        // Guard against indirect prompt injection escalating across compaction boundaries
-        // (arXiv:2611.32194 & arXiv:2609.01222): never promote new constraints if untrusted
-        // external output has tainted the session.
-        if (
-          !untrustedBefore &&
-          !this.isUntrustedSession(sessionId, options.untrustedExternalIngested) &&
-          this.dependencies.runtime.recordConstraint &&
-          hardConstraints.length > 0
-        ) {
-          const existingSet = new Set(storedConstraintTexts)
-          for (const content of hardConstraints) {
-            if (!existingSet.has(content)) {
-              existingSet.add(content)
-              try {
-                this.dependencies.runtime.recordConstraint({
-                  sessionId,
-                  kind: 'constraint',
-                  content
-                })
-              } catch {
-                // Best-effort durable constraint pinning never invalidates an accepted checkpoint.
-              }
-            }
-          }
-        }
-        committed = {
-          checkpointEventId,
-          summary,
-          fileOps,
-          pinnedConstraints,
-          retainedObservationHandles,
-          extensionRunner
-        }
+        prepared.persistConstraints(result.hardConstraints)
+        committed = { ...result, checkpointEventId, extensionRunner }
       } catch (error) {
         if (error instanceof CompactionPersistenceFailed) throw error
         return this.settleFailure(
@@ -521,83 +390,32 @@ class SessionCompactor {
       }
       return { status: 'accepted', checkpointEventId: committed.checkpointEventId }
     } finally {
-      this.dependencies.runtime.endCompaction(sessionId)
+      runtime.endCompaction(sessionId)
     }
   }
 
   private async runMidTurnOperation(
     sessionId: string,
-    controller: AbortController,
+    signal: AbortSignal,
     options: MidTurnCompactionOptions
   ): Promise<MidTurnCompactionOutcome> {
-    const signal = controller.signal
-    const acquireLease = this.dependencies.runtime.beginMidTurnCompaction
-      ? () => this.dependencies.runtime.beginMidTurnCompaction?.(sessionId)
-      : () => this.dependencies.runtime.beginCompaction(sessionId)
-    acquireLease()
+    const { runtime } = this.dependencies
+    if (runtime.beginMidTurnCompaction) runtime.beginMidTurnCompaction(sessionId)
+    else runtime.beginCompaction(sessionId)
     try {
-      if (this.dependencies.runtime.hasUnsettledToolOutcomes?.(sessionId)) {
-        return {
-          status: 'failed',
-          reason: 'rejected',
-          message: 'Mid-turn compaction cannot run while tool outcomes remain unknown or unsettled.'
-        }
-      }
-      const latestCompleted = this.dependencies.runtime.getCompactionSource(sessionId)
-      const capturedProfile = this.dependencies.runtime.getDefaultProfile(sessionId)
+      if (runtime.hasUnsettledToolOutcomes?.(sessionId)) return unsettledTools()
+      const latestCompleted = runtime.getCompactionSource(sessionId)
+      const capturedProfile = runtime.getDefaultProfile(sessionId)
       try {
-        const override = this.dependencies.resolveCompactionModel?.()
-        const selection = override ?? this.dependencies.modelProfile.resolveForSession(sessionId)
-        if (!selection.provider || !selection.configuration || !selection.modelEntryId) {
-          throw new Error('Select an enabled model for this session before summarizing.')
-        }
-        const providerProfile = this.dependencies.modelProfile.toProfile(
-          selection.configuration,
-          selection.modelEntryId,
-          'none'
-        )
-        const checkProfile = (): void =>
-          this.assertProfileUnchanged(sessionId, capturedProfile, providerProfile)
-        const hotCacheContext = override
-          ? undefined
-          : this.dependencies.getHotCacheContext?.(sessionId)
-        const untrustedBefore = this.isUntrustedSession(
-          sessionId,
-          options.untrustedExternalIngested
-        )
-        const storedConstraintTexts =
-          this.dependencies.runtime
-            .listConstraints?.(sessionId)
-            .filter((entry) => entry.kind === 'constraint')
-            .map((entry) => entry.content) ?? []
-
-        const compactionThinkingEffort = resolveCompactionThinkingEffort(
-          options.thinkingEffort ?? capturedProfile?.thinkingEffort
-        )
+        const prepared = this.prepareSummary(sessionId, capturedProfile, options, {
+          messages: options.messagesToSummarize,
+          signal
+        })
         const { summary, hardConstraints, retainedObservationHandles } =
-          await generateCompactionSummary({
-            telemetry: this.dependencies.createTelemetry?.(
-              sessionId,
-              providerProfile,
-              options.runId
-            ),
-            textGeneration: this.textGeneration,
-            provider: selection.provider,
-            modelInputBudget: modelInputBudget(selection.configuration),
-            messages: options.messagesToSummarize,
-            signal,
-            maxSummaryChars: this.maxSummaryChars,
-            priorPinnedConstraints:
-              storedConstraintTexts.length > 0 ? storedConstraintTexts : undefined,
-            thinkingEffort: compactionThinkingEffort,
-            hotCacheContext,
-            onBeforeBatch: (batchIndex) => {
-              if (batchIndex > 0) checkProfile()
-            }
-          })
+          await generateCompactionSummary(prepared.input)
         signal.throwIfAborted()
-        checkProfile()
-        if (this.dependencies.runtime.hasUnsettledToolOutcomes?.(sessionId)) {
+        prepared.checkProfile()
+        if (runtime.hasUnsettledToolOutcomes?.(sessionId)) {
           throw new Error(
             'Mid-turn compaction aborted because a tool outcome became unknown before commit.'
           )
@@ -607,40 +425,27 @@ class SessionCompactor {
         let checkpointEventId: string | undefined
         if (
           latestCompleted &&
-          latestCompleted.throughSequence >
-            this.dependencies.runtime.getLatestCheckpointCoverage(sessionId)
+          latestCompleted.throughSequence > runtime.getLatestCheckpointCoverage(sessionId)
         ) {
           this.assertSourceUnchanged(sessionId, latestCompleted)
-          const acceptFn = this.dependencies.runtime.acceptMidTurnContextCheckpoint
-            ? (input: {
-                sessionId: string
-                summary: string
-                trigger: 'manual' | 'auto'
-                coverage: { throughSequence: number }
-                sourceDigest: string
-              }) => this.dependencies.runtime.acceptMidTurnContextCheckpoint?.(input)
-            : (input: {
-                sessionId: string
-                summary: string
-                trigger: 'manual' | 'auto'
-                coverage: { throughSequence: number }
-                sourceDigest: string
-              }) => this.dependencies.runtime.acceptContextCheckpoint(input)
-          const accepted = acceptFn({
+          const checkpoint = {
             sessionId,
             summary,
-            trigger: 'auto',
+            trigger: 'auto' as const,
             coverage: { throughSequence: latestCompleted.throughSequence },
             sourceDigest: latestCompleted.sourceDigest
-          })
-          checkpointEventId = accepted?.checkpointEventId
+          }
+          const accepted = runtime.acceptMidTurnContextCheckpoint
+            ? runtime.acceptMidTurnContextCheckpoint(checkpoint)
+            : runtime.acceptContextCheckpoint(checkpoint)
+          checkpointEventId = accepted.checkpointEventId
         }
 
-        if (this.dependencies.runtime.recordContextFold) {
-          const range = this.dependencies.runtime.resolveFoldSequenceRange?.(sessionId)
+        if (runtime.recordContextFold) {
+          const range = runtime.resolveFoldSequenceRange?.(sessionId)
           if (range) {
             try {
-              this.dependencies.runtime.recordContextFold({
+              runtime.recordContextFold({
                 sessionId,
                 startSequence: range.startSequence,
                 endSequence: range.endSequence,
@@ -653,29 +458,7 @@ class SessionCompactor {
           }
         }
 
-        if (
-          !untrustedBefore &&
-          !this.isUntrustedSession(sessionId, options.untrustedExternalIngested) &&
-          this.dependencies.runtime.recordConstraint &&
-          hardConstraints.length > 0
-        ) {
-          const existingSet = new Set(storedConstraintTexts)
-          for (const content of hardConstraints) {
-            if (!existingSet.has(content)) {
-              existingSet.add(content)
-              try {
-                this.dependencies.runtime.recordConstraint({
-                  sessionId,
-                  kind: 'constraint',
-                  content
-                })
-              } catch {
-                // Best-effort durable constraint pinning.
-              }
-            }
-          }
-        }
-
+        prepared.persistConstraints(hardConstraints)
         this.consecutiveAutoFailures.delete(sessionId)
         const outcome: MidTurnCompactionOutcome = {
           status: 'accepted',
@@ -686,29 +469,90 @@ class SessionCompactor {
         return outcome
       } catch (error) {
         if (error instanceof CompactionPersistenceFailed) throw error
-        const err =
-          error instanceof Error ? error : new Error('The mid-turn summary could not be generated.')
-        if (signal.aborted) {
-          if (latestCompleted) {
-            this.recordNotice(
-              sessionId,
-              latestCompleted,
-              'cancelled',
-              'The conversation summary was cancelled.'
-            )
-          }
-          return { status: 'cancelled' }
-        }
-        const failure = toCompactionFailure(err)
-        if (latestCompleted) {
-          this.recordNotice(sessionId, latestCompleted, failure.reason, failure.message)
-        }
-        this.recordAutoCompactionFailure(sessionId)
-        return { status: 'failed', reason: failure.reason, message: failure.message }
+        return this.settleFailure(
+          sessionId,
+          latestCompleted,
+          signal,
+          error instanceof Error
+            ? error
+            : new Error('The mid-turn summary could not be generated.'),
+          'auto'
+        )
       }
     } finally {
-      this.dependencies.runtime.endCompaction(sessionId)
+      runtime.endCompaction(sessionId)
     }
+  }
+
+  private prepareSummary(
+    sessionId: string,
+    capturedProfile: ExecutionProfileSnapshot | null,
+    options: Pick<CompactionOptions, 'thinkingEffort' | 'untrustedExternalIngested'> & {
+      runId?: string
+    },
+    request: Pick<CompactionSummaryInput, 'messages' | 'signal' | 'customInstructions'>
+  ) {
+    const { runtime, modelProfile } = this.dependencies
+    const override = this.dependencies.resolveCompactionModel?.()
+    const selection = override ?? modelProfile.resolveForSession(sessionId)
+    if (!selection.provider || !selection.configuration || !selection.modelEntryId)
+      throw new Error('Select an enabled model for this session before summarizing.')
+    const providerProfile = modelProfile.toProfile(
+      selection.configuration,
+      selection.modelEntryId,
+      'none'
+    )
+    const checkProfile = (): void =>
+      this.assertProfileUnchanged(sessionId, capturedProfile, providerProfile)
+    // A separate summary model or custom prompt cannot reuse the live provider's prefix.
+    const hotCacheContext =
+      request.customInstructions || override
+        ? undefined
+        : this.dependencies.getHotCacheContext?.(sessionId)
+    const untrustedBefore = this.isUntrustedSession(sessionId, options.untrustedExternalIngested)
+    const storedConstraints =
+      runtime
+        .listConstraints?.(sessionId)
+        .filter((entry) => entry.kind === 'constraint')
+        .map((entry) => entry.content) ?? []
+    const input: CompactionSummaryInput = {
+      ...request,
+      telemetry: this.dependencies.createTelemetry?.(sessionId, providerProfile, options.runId),
+      textGeneration: this.textGeneration,
+      provider: selection.provider,
+      modelInputBudget: modelInputBudget(selection.configuration),
+      maxSummaryChars: this.maxSummaryChars,
+      priorPinnedConstraints: storedConstraints.length > 0 ? storedConstraints : undefined,
+      thinkingEffort: resolveCompactionThinkingEffort(
+        options.thinkingEffort ?? capturedProfile?.thinkingEffort
+      ),
+      hotCacheContext,
+      onBeforeBatch: (batchIndex) => {
+        // A model change during an earlier batch must prevent further dispatch.
+        if (batchIndex > 0) checkProfile()
+      }
+    }
+    // Check taint on both sides of generation before promoting any new durable rule.
+    const persistConstraints = (hardConstraints: readonly string[]): void => {
+      if (
+        untrustedBefore ||
+        this.isUntrustedSession(sessionId, options.untrustedExternalIngested) ||
+        !runtime.recordConstraint ||
+        !hardConstraints.length
+      )
+        return
+      const existing = new Set(storedConstraints)
+      for (const content of hardConstraints) {
+        if (existing.has(content)) continue
+        existing.add(content)
+        try {
+          runtime.recordConstraint({ sessionId, kind: 'constraint', content })
+        } catch {
+          // Best-effort constraint pinning cannot invalidate an accepted summary.
+        }
+      }
+    }
+    return { input, checkProfile, persistConstraints }
   }
 
   /**
@@ -804,19 +648,20 @@ class SessionCompactor {
 
   private settleFailure(
     sessionId: string,
-    source: CompactionSource,
+    source: CompactionSource | null,
     signal: AbortSignal,
     error: Error,
     trigger: 'manual' | 'auto'
-  ): SessionCompactionOutcome {
-    // Cancel wins even after an awaited failure: an aborted signal always
-    // settles as a durable cancellation, whatever the underlying error was.
+  ): UncommittedCompaction {
+    // Cancellation wins over a concurrent failure. Mid-turn summaries may have no
+    // completed source for a durable notice yet.
     if (signal.aborted) {
-      this.recordNotice(sessionId, source, 'cancelled', 'The conversation summary was cancelled.')
+      if (source)
+        this.recordNotice(sessionId, source, 'cancelled', 'The conversation summary was cancelled.')
       return { status: 'cancelled' }
     }
     const failure = toCompactionFailure(error)
-    this.recordNotice(sessionId, source, failure.reason, failure.message)
+    if (source) this.recordNotice(sessionId, source, failure.reason, failure.message)
     if (trigger === 'auto') {
       this.recordAutoCompactionFailure(sessionId)
     }
@@ -856,6 +701,14 @@ class SessionCompactor {
         { cause: error }
       )
     }
+  }
+}
+
+function unsettledTools(): UncommittedCompaction {
+  return {
+    status: 'failed',
+    reason: 'rejected',
+    message: 'Mid-turn compaction cannot run while tool outcomes remain unknown or unsettled.'
   }
 }
 

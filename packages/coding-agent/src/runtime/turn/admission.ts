@@ -1,5 +1,4 @@
 import type { TelemetryContext, TelemetrySink } from '@mico/agent-core'
-import type { CacheRetention } from '@mico/ai-providers'
 import {
   type CodeModeExecutionEvent,
   type ContextProjectionCompactionDecision,
@@ -9,45 +8,26 @@ import {
   type TurnStartRequest
 } from '@mico/protocol'
 import type { ExtensionRunner } from '../../extensions/runner'
-import type { PromptPreset } from '../../prompt/system-prompt'
-import type { RegisteredAgentTool } from '../../tools/contract'
-import type { WorkspaceOperations } from '../../tools/operations/types'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/policy/types'
-import type { TurnMemory } from '../../memory/reference'
-import type { McpToolSource } from '../../ports/mcp'
 import type { StoredSessionTaintUpdate, TurnAdmissionStore } from '../../ports'
 import type { TurnLoopDefaults } from './loop-settings'
 import { resolveTurnPolicyConfig, type ResolvedTurnPolicy, type TurnPolicy } from './policy'
-import type { ToolProfile } from '../workspace-tools'
 import {
   modelInputBudget,
   resolveEffectiveThinkingEffort,
   type SessionModelProfile
 } from '../../models/model-profile'
-import { captureTurnContext } from './turn-capture'
-import type { ActiveTurn } from './settlement'
-import type { CapturedTurnContext, TurnContextOptions } from './turn-types'
-import type { SessionTurnState } from '../session-runtime'
+import { captureTurnContext } from '../context/turn-capture'
+import type { ActiveTurn } from './active-turn'
+import type { CapturedTurnContext, TurnContextOptions } from './types'
+import type { SessionRuntimeState } from '../session/runtime'
 import type { SessionCompactor } from '../compaction/compactor'
+import { waitForSetup } from '../setup-cancellation'
 import {
   compactPendingContext,
   validateApplicationInputBudget,
   type PendingContextOptions
 } from '../compaction/automatic'
-
-/** Read-only setup may use a host lookup without cancellation support.
- * Never detach journal writes, tool executions or compaction this way. */
-async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promise<T> {
-  const cancelled = Promise.withResolvers<never>()
-  const abort = (): void => cancelled.reject(signal.reason)
-  signal.addEventListener('abort', abort, { once: true })
-  if (signal.aborted) abort()
-  try {
-    return await Promise.race([pending, cancelled.promise])
-  } finally {
-    signal.removeEventListener('abort', abort)
-  }
-}
 
 type RequestApproval = (
   request: ToolApprovalRequest & {
@@ -158,46 +138,49 @@ function bindSessionRuntimePorts(
   }
 }
 
-type TurnAdmissionOptions = TurnLoopDefaults & {
-  resolveTurnPolicy?: (projectId: string | null, sessionId?: string) => TurnPolicy
-  getProjectReferences?: TurnContextOptions['getProjectReferences']
-  skillPreferences?: TurnContextOptions['skillPreferences']
-  requestApproval: RequestApproval
-  createTelemetrySink?: (input: TurnTelemetrySinkInput) => TelemetrySink | undefined
-  /** Optional fixed telemetry context (traceId + sink) forwarded directly to turns and compaction. */
-  telemetry?: TelemetryContext
-  profiles: SessionModelProfile
-  runtime: TurnAdmissionStore
-  compactor?: Pick<SessionCompactor, 'compact'> &
-    Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen' | 'compactMidTurn'>>
-  applicationInputBudgetTokens?: number | false
-  /** A percentage triggers earlier summaries. False keeps the input cap and manual summaries. */
-  getAutoCompactionPercent?: () => number | false | undefined
-  memories?: TurnMemory
-  mcp?: McpToolSource
-  customTools?: readonly RegisteredAgentTool[]
-  toolProfile?: ToolProfile
-  includeTools?: readonly string[]
-  excludeTools?: readonly string[]
-  codeMode?: TurnContextOptions['codeMode']
-  subagents?: TurnContextOptions['subagents']
-  onSubagentEvent?: (sessionId: string, event: SubagentStreamEvent) => void
-  onCodeModeEvent?: (sessionId: string, event: CodeModeExecutionEvent) => void
-  operations?: WorkspaceOperations
-  promptPreset?: PromptPreset
-  appendSystemPrompt?: string
-  overrideSystemPrompt?: string
-  projectGuidance?: string
-  discoverGuidance?: boolean
-  discoverSkills?: boolean
-  userHome?: string
-  enableObservations?: boolean
-  runtimeMeter?: boolean
-  cacheRetention?: CacheRetention
-  /** When false, preserves explicit requested thinkingEffort even when provider capabilities are null. */
-  resolveCapabilitiesThinking?: boolean
-  getSessionState: (sessionId: string) => SessionTurnState
-}
+type TurnAdmissionOptions = TurnLoopDefaults &
+  Pick<
+    TurnContextOptions,
+    | 'getProjectReferences'
+    | 'skillPreferences'
+    | 'applicationInputBudgetTokens'
+    | 'memories'
+    | 'mcp'
+    | 'customTools'
+    | 'toolProfile'
+    | 'includeTools'
+    | 'excludeTools'
+    | 'codeMode'
+    | 'subagents'
+    | 'operations'
+    | 'promptPreset'
+    | 'appendSystemPrompt'
+    | 'overrideSystemPrompt'
+    | 'projectGuidance'
+    | 'discoverGuidance'
+    | 'discoverSkills'
+    | 'userHome'
+    | 'enableObservations'
+    | 'runtimeMeter'
+    | 'cacheRetention'
+  > & {
+    resolveTurnPolicy?: (projectId: string | null, sessionId?: string) => TurnPolicy
+    requestApproval: RequestApproval
+    createTelemetrySink?: (input: TurnTelemetrySinkInput) => TelemetrySink | undefined
+    /** Optional fixed telemetry context (traceId + sink) forwarded directly to turns and compaction. */
+    telemetry?: TelemetryContext
+    profiles: SessionModelProfile
+    runtime: TurnAdmissionStore
+    compactor?: Pick<SessionCompactor, 'compact'> &
+      Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen' | 'compactMidTurn'>>
+    /** A percentage triggers earlier summaries. False keeps the input cap and manual summaries. */
+    getAutoCompactionPercent?: () => number | false | undefined
+    onSubagentEvent?: (sessionId: string, event: SubagentStreamEvent) => void
+    onCodeModeEvent?: (sessionId: string, event: CodeModeExecutionEvent) => void
+    /** When false, preserves explicit requested thinkingEffort even when provider capabilities are null. */
+    resolveCapabilitiesThinking?: boolean
+    getSessionState: (sessionId: string) => SessionRuntimeState
+  }
 
 interface AdmissionRequest {
   request: TurnStartRequest
@@ -485,4 +468,4 @@ function createTurnAdmission({
   }
 }
 
-export { createTurnAdmission, waitForSetup, type TurnAdmissionOptions, type TurnTelemetrySinkInput }
+export { createTurnAdmission, type TurnAdmissionOptions, type TurnTelemetrySinkInput }

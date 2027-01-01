@@ -29,7 +29,7 @@ import type { SandboxPosture } from '../sandbox/sandbox-posture'
 import { defaultShellAnalyzer } from '../shell'
 import { isMxcAvailable } from '../../tools/operations/mxc'
 import { isSeatbeltAvailable } from '../../tools/operations/seatbelt'
-import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 const WORKSPACE_SEATBELT_POSTURE: SandboxPosture = {

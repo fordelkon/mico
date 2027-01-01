@@ -2,9 +2,9 @@ import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ContextMeasurement, ContextProjectionSnapshot, TurnStreamEvent } from '@mico/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
-import { diffExtensionTransform, formatThinkingEffortOverrideReason } from './extension-step'
-import { StepBudgetExceeded } from './settlement'
-import { evaluatePreparedStepBudget, type StepBudgetGateInput } from './step-gate'
+import { diffExtensionTransform, formatThinkingEffortOverrideReason } from './extension-transform'
+import { StepBudgetExceeded } from '../turn/active-turn'
+import { evaluatePreparedStepBudget, type StepBudgetGateInput } from './budget-gate'
 
 function userMsg(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }

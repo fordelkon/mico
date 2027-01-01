@@ -154,8 +154,8 @@ export {
   type SubagentControlResult,
   type TurnLifecycleHooks
 } from './runtime/coding-agent'
-export type { SessionTitleUpdate } from './runtime/title-generator'
-export { createWorkspaceTools, type SubagentWiringOptions } from './runtime/workspace-tools'
+export type { SessionTitleUpdate } from './runtime/session/title-generator'
+export { createWorkspaceTools, type SubagentWiringOptions } from './runtime/tools/workspace-tools'
 export { searchHybridBm25 } from './search/hybrid-bm25'
 export { redactSecrets } from './security/secret-redactor'
 export { replayToolResults } from './session/tool-replay'

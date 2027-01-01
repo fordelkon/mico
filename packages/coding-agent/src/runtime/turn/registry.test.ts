@@ -3,8 +3,8 @@ import type { ChatProvider, ProviderStreamPart } from '@mico/ai-providers'
 import type { TurnStreamEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../presentation/display'
-import { ActiveTurn } from './settlement'
-import { type TrackedTurn, TurnRegistry } from './turn-registry'
+import { ActiveTurn } from './active-turn'
+import { type TrackedTurn, TurnRegistry } from './registry'
 
 function createTurn(
   ownerId: string,

@@ -1,13 +1,15 @@
-import type { TurnPolicy } from './policy'
-
-interface TurnLoopDefaults {
-  readonly maxSteps?: number
-  readonly maxAttempts?: number
-  readonly retryDelayMs?: number
-  readonly stepStallTimeoutMs?: number
-  readonly validateResponse?: (text: string) => string | null
-  readonly disableMidTurnCompaction?: boolean
+interface TurnLoopPolicy {
+  maxSteps?: number
+  maxAttempts?: number
+  retryDelayMs?: number
+  stepStallTimeoutMs?: number
+  validateResponse?: (text: string) => string | null
+  disableMidTurnCompaction?: boolean
+  maxDurationMs?: number
+  disableCompaction?: boolean
 }
+
+type TurnLoopDefaults = Readonly<Omit<TurnLoopPolicy, 'maxDurationMs' | 'disableCompaction'>>
 
 interface ResolvedTurnLoopSettings {
   readonly maxSteps: number | undefined
@@ -21,7 +23,7 @@ interface ResolvedTurnLoopSettings {
 
 function resolveTurnLoopSettings(
   defaults: TurnLoopDefaults,
-  policy: TurnPolicy | undefined,
+  policy: TurnLoopPolicy | undefined,
   overrides: Pick<TurnLoopDefaults, 'validateResponse'> | undefined
 ): ResolvedTurnLoopSettings {
   const maxSteps =
@@ -47,4 +49,4 @@ function resolveTurnLoopSettings(
 }
 
 export { resolveTurnLoopSettings }
-export type { ResolvedTurnLoopSettings, TurnLoopDefaults }
+export type { ResolvedTurnLoopSettings, TurnLoopDefaults, TurnLoopPolicy }

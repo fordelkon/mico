@@ -127,7 +127,7 @@ describe('Project context hook', () => {
     expect(coreIndex).toContain('CONTRACT packages/agent-core/README.md')
     expect(coreIndex).toContain('CONTRACT docs/design.md')
 
-    const codingTest = f.run('packages/coding-agent/src/runtime/turn/turn-capture.test.ts', {
+    const codingTest = f.run('packages/coding-agent/src/runtime/context/turn-capture.test.ts', {
       tool: 'Write'
     })
     expect(codingTest).toContain('CONTRACT packages/coding-agent/README.md')

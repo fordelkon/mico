@@ -13,45 +13,48 @@ import {
   type SandboxMode,
   type SandboxNetworkPolicy
 } from '@mico/protocol'
-import { createSubagentTools, SubagentCoordinator } from '../agents/orchestration'
-import type { TurnObservations } from '../context/observations/projection-state'
-import { rememberDenials } from '../governance/policy'
-import type { SandboxPosture } from '../governance/sandbox/sandbox-posture'
-import { defaultShellAnalyzer } from '../governance/shell'
-import type { ToolProfile } from '../ports/execution-policy'
-import type { McpTool } from '../ports/mcp'
-import type { AgentOrchestrationPort } from '../ports/subagent-orchestrator'
-import type { ToolInterceptors } from '../ports/tool-contract'
-import type { SkillSnapshot } from '../skills/snapshot'
-import { createBashTool } from '../tools/bash-tool'
-import { createCodeModeBinding } from '../tools/code-mode/binding'
-import { createRunCodeTool, type RunCodeToolOptions } from '../tools/code-mode/run-code-tool'
-import { type RegisteredAgentTool, registerTool } from '../tools/contract'
-import { createEditPlanTools, type EditPlanToolsOptions } from '../tools/edit-plan/edit-plan-tools'
-import { createEditTool } from '../tools/filesystem/edit-tool'
-import { FileContentTracker } from '../tools/filesystem/file-content-tracker'
-import { createReadTool } from '../tools/filesystem/read-tool'
-import { createGlobTool, createGrepTool } from '../tools/filesystem/search-tool'
-import { createWriteTool } from '../tools/filesystem/write-tool'
-import { createFoldContextTool, type FoldContextOptions } from '../tools/fold-context-tool'
-import { createMcpTools, type McpSpillObservationHook } from '../tools/mcp/mcp-tools'
-import { createMemoryTools } from '../tools/memory-tools'
-import { createLocalBashOperations, resolveSandboxPosture } from '../tools/operations/bash'
-import type { WorkspaceOperations } from '../tools/operations/types'
-import { createReadToolResult } from '../tools/read-tool-result'
-import { ToolRegistry, type ToolRegistryOptions } from '../tools/registry'
+import { createSubagentTools, SubagentCoordinator } from '../../agents/orchestration'
+import type { TurnObservations } from '../../context/observations/projection-state'
+import { rememberDenials } from '../../governance/policy'
+import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
+import { defaultShellAnalyzer } from '../../governance/shell'
+import type { ToolProfile } from '../../ports/execution-policy'
+import type { McpTool } from '../../ports/mcp'
+import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
+import type { ToolInterceptors } from '../../ports/tool-contract'
+import type { SkillSnapshot } from '../../skills/snapshot'
+import { createBashTool } from '../../tools/bash-tool'
+import { createCodeModeBinding } from '../../tools/code-mode/binding'
+import { createRunCodeTool, type RunCodeToolOptions } from '../../tools/code-mode/run-code-tool'
+import { type RegisteredAgentTool, registerTool } from '../../tools/contract'
+import {
+  createEditPlanTools,
+  type EditPlanToolsOptions
+} from '../../tools/edit-plan/edit-plan-tools'
+import { createEditTool } from '../../tools/filesystem/edit-tool'
+import { FileContentTracker } from '../../tools/filesystem/file-content-tracker'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
+import { createWriteTool } from '../../tools/filesystem/write-tool'
+import { createFoldContextTool, type FoldContextOptions } from '../../tools/fold-context-tool'
+import { createMcpTools, type McpSpillObservationHook } from '../../tools/mcp/mcp-tools'
+import { createMemoryTools } from '../../tools/memory-tools'
+import { createLocalBashOperations, resolveSandboxPosture } from '../../tools/operations/bash'
+import type { WorkspaceOperations } from '../../tools/operations/types'
+import { createReadToolResult } from '../../tools/read-tool-result'
+import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry'
 import {
   createLoadSkillTool,
   createReadSkillResourceTool,
   createSearchSkillsTool
-} from '../tools/skill-tools'
+} from '../../tools/skill-tools'
 import {
   createTaskGraphTools,
   type TaskGraphEvidenceVerifier,
   type TaskGraphStore
-} from '../tools/task-graph-tool'
-import { createTaskProgressTools, type TaskProgress } from '../tools/task-progress-tool'
-import { createInMemoryCodeModeStore } from './session-runtime'
+} from '../../tools/task-graph-tool'
+import { createTaskProgressTools, type TaskProgress } from '../../tools/task-progress-tool'
+import { createInMemoryCodeModeStore } from '../session/code-mode-state'
 import { hasWritableSubagentProfile, type SubagentWiringOptions } from './subagent-options'
 
 const CODE_ONLY_OUTER_TOOLS = new Set(['RunCode', 'ReadToolResult', 'FoldContext'])
@@ -171,6 +174,18 @@ function createDeferredOrchestrationPort(
 function createWorkspaceTools(
   cwd: string | null,
   options: WorkspaceToolOptions = {}
+): ToolRegistry {
+  return createWorkspaceRegistry(cwd, options)
+}
+
+/** Resolve session resources only for built-ins that survive the final tool filters. */
+function createWorkspaceRegistry(
+  cwd: string | null,
+  options: WorkspaceToolOptions,
+  session?: {
+    codeModeStore: () => NonNullable<WorkspaceCodeModeOptions['store']>
+    bindSubagents: () => SubagentWiringOptions
+  }
 ): ToolRegistry {
   const profile = options.toolProfile ?? 'full'
   const effectiveLoadout = resolveEffectiveCodeModeLoadout(profile, cwd, options.codeMode)
@@ -409,10 +424,10 @@ function createWorkspaceTools(
   const depthAllowed = canDelegateAtDepth(currentDepth, maxDelegationDepth, callerCanDelegate)
 
   const existingNames = new Set(baseTools.map((tool) => tool.definition.name))
-  const allowSubagentTool = (name: string) =>
+  const allowBuiltIn = (name: string) =>
     !existingNames.has(name) && (!allowedSet || allowedSet.has(name)) && !excludedSet?.has(name)
   const anySubagentToolAllowed = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'].some(
-    allowSubagentTool
+    allowBuiltIn
   )
 
   const subagentsActive = Boolean(
@@ -463,7 +478,7 @@ function createWorkspaceTools(
     subagents.coordination === true &&
     !subagents.onAfterDelegate &&
     currentDepth === 0 &&
-    allowSubagentTool('SendAgent')
+    allowBuiltIn('SendAgent')
   if (orchestratorPort !== undefined) {
     const parentCanMutate = baseTools.some((tool) =>
       hasMutatingSubagentTool([tool.definition.name])
@@ -481,23 +496,13 @@ function createWorkspaceTools(
             effectiveSandboxPosture?.mode ?? options.sandboxMode
           )
       }
-    ).filter((tool) => allowSubagentTool(tool.definition.name))
+    ).filter((tool) => allowBuiltIn(tool.definition.name))
     allWorkspaceTools.push(...subagentTools)
     parentOrchestrationTools.push(...subagentTools.map((tool) => tool.definition.name))
   }
 
-  const runCodeAllowedByFilters =
-    (!allowedSet || allowedSet.has('RunCode')) && !excludedSet?.has('RunCode')
-  const shouldWireRunCode = Boolean(
-    cwd &&
-      profile === 'full' &&
-      effectiveLoadout !== 'off' &&
-      runCodeAllowedByFilters &&
-      !allWorkspaceTools.some((tool) => tool.definition.name === 'RunCode')
-  )
-
   let runCodeTool: RegisteredAgentTool | undefined
-  if (shouldWireRunCode && cwd) {
+  if (cwd && effectiveLoadout !== 'off' && allowBuiltIn('RunCode')) {
     if (parentOrchestrationTools.length > 0) {
       // In code-only mode the outer registry hides the parent's editing tools and task graph.
       const parentTools = baseTools
@@ -506,13 +511,12 @@ function createWorkspaceTools(
       options.onCodeModeAgentTools?.([...parentOrchestrationTools, ...parentTools])
     }
     // Inner registry carries the EXACT SAME governance/sandbox/interceptor options minus RunCode itself.
-    const innerTools = allWorkspaceTools.filter((tool) => tool.definition.name !== 'RunCode')
     const innerRegistryOptions: ToolRegistryOptions = {
       ...registryOptions,
       nestedApprovalId: (id) => id,
       interceptors: options.codeModeInterceptors ?? registryOptions.interceptors
     }
-    const innerRegistry = new ToolRegistry(cwd, innerTools, innerRegistryOptions)
+    const innerRegistry = new ToolRegistry(cwd, allWorkspaceTools, innerRegistryOptions)
     const binding = createCodeModeBinding(innerRegistry, {
       mcpTools: options.mcpTools,
       telemetry: options.telemetry
@@ -521,7 +525,7 @@ function createWorkspaceTools(
     if (options.onCodeModePromptSummary) {
       const codeModeAgentOps: CodeModeAgentOp[] = []
       if (orchestratorPort !== undefined) {
-        const innerNames = new Set(innerTools.map((tool) => tool.definition.name))
+        const innerNames = new Set(allWorkspaceTools.map((tool) => tool.definition.name))
         if (innerNames.has('SpawnAgent')) codeModeAgentOps.push('spawn')
         if (innerNames.has('SendAgent')) codeModeAgentOps.push('send')
         if (innerNames.has('WaitAgents')) codeModeAgentOps.push('wait')
@@ -553,7 +557,7 @@ function createWorkspaceTools(
       createRunCodeTool({
         ...options.codeMode,
         ...binding.toolOptions,
-        store: options.codeMode?.store ?? createInMemoryCodeModeStore(),
+        store: options.codeMode?.store ?? session?.codeModeStore() ?? createInMemoryCodeModeStore(),
         agents: orchestratorPort,
         managedDelegation: subagents.managedDelegation,
         foregroundOnly: subagents.foregroundOnly,
@@ -571,15 +575,16 @@ function createWorkspaceTools(
   // Instantiate SubagentCoordinator after RunCode so parentRegistry carries monotonic
   // capability visibility (including RunCode when enabled, and full base tools even in code-only).
   if (subagentsActive && cwd && boundOrchestrator === undefined && subagentProvider !== undefined) {
+    const wired = session?.bindSubagents() ?? subagents
     const coordinatorParentTools = runCodeTool ? [...baseTools, runCodeTool] : [...baseTools]
     const parentRegistry = new ToolRegistry(cwd, coordinatorParentTools, registryOptions)
     const coordinator = new SubagentCoordinator({
-      ...subagents,
+      ...wired,
       sessionId,
       provider: subagentProvider,
       parentRegistry,
       parentOrchestrationTools,
-      runStore: subagents.store,
+      runStore: wired.store,
       taskGraphStore,
       parentObservations: options.observations,
       parentModelKey: options.parentModelKey,
@@ -595,7 +600,7 @@ function createWorkspaceTools(
     })
     boundOrchestrator = coordinator
     bindTaskEvidenceVerifier(coordinator)
-    subagents.onCoordinatorCreated?.(coordinator)
+    wired.onCoordinatorCreated?.(coordinator)
   }
 
   let outerTools: RegisteredAgentTool[]
@@ -620,4 +625,9 @@ export type {
   ToolProfile,
   WorkspaceToolOptions
 }
-export { createWorkspaceTools, hasWritableSubagentProfile, resolveEffectiveCodeModeLoadout }
+export {
+  createWorkspaceRegistry,
+  createWorkspaceTools,
+  hasWritableSubagentProfile,
+  resolveEffectiveCodeModeLoadout
+}

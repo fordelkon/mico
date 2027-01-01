@@ -9,7 +9,7 @@ import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
 import { SessionModelProfile } from '../../models/model-profile'
 import type { SessionStore, TurnRunHandle } from '../../ports'
-import { createSessionTurnState, SessionRuntime } from '../../runtime/session-runtime'
+import { createSessionRuntimeState, SessionRuntime } from '../../runtime/session/runtime'
 import {
   collectTurnEvents,
   createMockTurnHandle,
@@ -17,7 +17,7 @@ import {
   TEST_PROFILE
 } from '../../runtime/test-helpers'
 import { TurnExecutor } from '../../runtime/turn/executor'
-import { captureTurnContext } from '../../runtime/turn/turn-capture'
+import { captureTurnContext } from '../../runtime/context/turn-capture'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 const executors: TurnExecutor[] = []
@@ -45,7 +45,7 @@ describe('ContextBuilder runtime projection integration', () => {
       role: 'user' as const,
       parts: [{ type: 'text' as const, text: 'Explain salary calculation' }]
     }
-    const sessionState = createSessionTurnState()
+    const sessionState = createSessionRuntimeState()
     const captured = await captureTurnContext(
       userMsg,
       { cwd, projectId: 'project', contextMessages: undefined },

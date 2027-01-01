@@ -3,7 +3,7 @@
 \*          packages/coding-agent/src/runtime/compaction/automatic.ts (compactPendingContext),
 \*          packages/coding-agent/src/runtime/turn/admission.ts (createTurnAdmission),
 \*          packages/coding-agent/src/runtime/turn/executor.ts (TurnExecutor),
-\*          packages/coding-agent/src/runtime/turn/mid-turn-compaction.ts (createMidTurnCompactionController),
+\*          packages/coding-agent/src/runtime/compaction/mid-turn.ts (createMidTurnCompactionController),
 \*          packages/coding-agent/src/runtime/coding-agent.ts (CodingAgent.beginShutdown),
 \*          src/main/ai/session/sqlite-session-store.ts (SqliteSessionStore),
 \*          src/main/ai/session/journal/checkpoints.ts (SessionCheckpoints)

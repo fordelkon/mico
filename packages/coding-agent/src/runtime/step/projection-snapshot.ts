@@ -8,7 +8,7 @@ import {
   type ContextProjectionYoungDaly,
   type MemoryTaskPhase
 } from '@mico/protocol'
-import type { SessionTurnState } from '../session-runtime'
+import type { SessionRuntimeState } from '../session/runtime'
 import { clampCalibrationFactor, scaleCalibratedTokenCount } from '../../context/budget/calibration'
 import { estimateInputTokens } from '../../context/budget/estimator'
 import type { FoldableSpan } from '../../context/pipeline/folding'
@@ -22,10 +22,10 @@ import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sourc
 import {
   formatStepOptionalDecision,
   type OptionalReferenceAdmissionState
-} from './optional-references'
-import type { Ring1PrefixBundle } from './ring-assembly'
-import { RECOMMENDED_VERIFY_INTERVAL } from './step-metering'
-import type { StepPrepareDiagnostics } from './turn-types'
+} from '../context/optional-references'
+import type { Ring1PrefixBundle } from '../context/ring-assembly'
+import { RECOMMENDED_VERIFY_INTERVAL } from './metering'
+import type { StepPrepareDiagnostics } from '../turn/types'
 
 interface ProjectionTurnBinding {
   readonly acceptedHandle: Pick<TurnRunHandle, 'runId' | 'profile'>
@@ -42,7 +42,7 @@ interface ProjectionTurnBinding {
   readonly wireProtocol: string | undefined
   readonly cacheTtlMs: number | undefined
   readonly extensionNames: readonly string[] | undefined
-  readonly sessionState: SessionTurnState
+  readonly sessionState: SessionRuntimeState
 }
 
 interface RecordStepProjectionInput {
@@ -79,7 +79,7 @@ interface RecordStepProjectionInput {
   }
 }
 
-function recordStepProjectionSnapshot(input: RecordStepProjectionInput): ContextProjectionSnapshot {
+function buildStepProjectionSnapshot(input: RecordStepProjectionInput): ContextProjectionSnapshot {
   const { turn, stepNum, state } = input
   const { ring1, admission, sessionState } = turn
   const { midTurnCompactedCount } = state
@@ -262,5 +262,5 @@ function recordStepProjectionSnapshot(input: RecordStepProjectionInput): Context
   return snapshot
 }
 
-export { recordStepProjectionSnapshot }
+export { buildStepProjectionSnapshot }
 export type { ProjectionTurnBinding }

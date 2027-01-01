@@ -13,7 +13,7 @@ import { defineAgentTool, registerTool } from '../../tools/contract'
 import { InMemorySessionStore } from '../../session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { CodingAgent } from '../coding-agent'
-import { SessionRuntime } from '../session-runtime'
+import { SessionRuntime } from '../session/runtime'
 import { SessionModelProfile } from '../../models/model-profile'
 import type { SessionStore, TurnRunHandle } from '../../ports'
 import {

@@ -19,7 +19,7 @@ import { InMemorySubagentRunStore } from '../agents/orchestration/memory-store'
 import type { SessionModels } from '../models/model-profile'
 import { type AgentSession, openAgentSession } from '../runtime/agent-session'
 import { CodingAgent } from '../runtime/coding-agent'
-import { createWorkspaceTools } from '../runtime/workspace-tools'
+import { createWorkspaceTools } from '../runtime/tools/workspace-tools'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import type {
   AgentSessionApprovalPolicy,

@@ -12,7 +12,7 @@ import type {
 } from '@mico/protocol'
 import { extractSymbolSourceBlock } from '../workspace/outline/block-extractor'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
-import { createWorkspaceTools } from '../runtime/workspace-tools'
+import { createWorkspaceTools } from '../runtime/tools/workspace-tools'
 
 describe('Memory workspace tools', () => {
   afterEach(removeTemporaryPaths)

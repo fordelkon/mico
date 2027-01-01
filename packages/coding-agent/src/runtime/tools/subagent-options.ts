@@ -4,10 +4,10 @@ import {
   hasMutatingSubagentTool,
   type SandboxMode
 } from '@mico/protocol'
-import type { AgentOrchestrationPort } from '../ports/subagent-orchestrator'
-import type { SubagentRunStorePort } from '../ports/subagent-run-store'
-import type { SubagentCoordinator } from '../agents/orchestration/coordinator'
-import type { SubagentCoordinatorOptions } from '../agents/orchestration/types'
+import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
+import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
+import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
+import type { SubagentCoordinatorOptions } from '../../agents/orchestration/types'
 
 /** The workspace supplies the session and parent permissions. Only worker options are configurable. */
 type SubagentWiringOptions = Omit<

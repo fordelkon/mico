@@ -1,7 +1,7 @@
 import type { JsonObject } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { WorktreePool } from '../isolation/worktree-pool/pool'
 import type { SubagentCoordinator } from './coordinator'

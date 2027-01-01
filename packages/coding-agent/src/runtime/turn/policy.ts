@@ -5,9 +5,10 @@ import { validateApplicationInputBudget } from '../compaction/automatic'
 import {
   resolveTurnLoopSettings,
   type ResolvedTurnLoopSettings,
-  type TurnLoopDefaults
+  type TurnLoopDefaults,
+  type TurnLoopPolicy
 } from './loop-settings'
-import type { TurnContextOptions } from './turn-types'
+import type { TurnContextOptions } from './types'
 
 /** Resolved once for each turn attempt, including retries and nested read workers. */
 type TurnPolicy = Pick<
@@ -26,8 +27,6 @@ type TurnPolicy = Pick<
   | 'approvalMode'
   | 'sandboxPosture'
   | 'sandboxMode'
-  | 'networkPolicy'
-  | 'allowlistDomains'
   | 'approvalGrants'
   | 'grantContext'
   | 'onHumanApprovalConfirmed'
@@ -47,17 +46,11 @@ type TurnPolicy = Pick<
   | 'enableObservations'
   | 'runtimeMeter'
 > &
-  TurnExecutionPolicy & {
+  TurnExecutionPolicy &
+  TurnLoopPolicy & {
     defaultApprovalMode?: ApprovalMode
     defaultSandboxMode?: SandboxMode
     applicationInputBudgetTokens?: number | false
-    disableMidTurnCompaction?: boolean
-    maxSteps?: number
-    maxDurationMs?: number
-    maxAttempts?: number
-    retryDelayMs?: number
-    stepStallTimeoutMs?: number
-    validateResponse?: (text: string) => string | null
   }
 
 function effectiveSandbox(policy: TurnPolicy, sandboxMode: SandboxMode | undefined) {
@@ -205,5 +198,5 @@ function resolveTurnPolicyConfig({
   }
 }
 
-export { resolveContextOptions, resolveTurnPolicyConfig }
+export { resolveTurnPolicyConfig }
 export type { ResolvedTurnPolicy, ResolveTurnPolicyInput, TurnPolicy }

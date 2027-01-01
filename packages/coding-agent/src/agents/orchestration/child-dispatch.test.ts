@@ -11,7 +11,7 @@ import { defaultShellAnalyzer } from '../../governance/shell'
 import { ToolRegistry } from '../../tools/registry'
 import { createParallelChildDispatcher } from './child-dispatch'
 import { SubagentCoordinator } from './coordinator'
-import { createWorkspaceTools } from '../../runtime/workspace-tools'
+import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 afterEach(() => {

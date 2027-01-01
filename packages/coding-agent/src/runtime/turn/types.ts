@@ -1,5 +1,4 @@
 import type {
-  CacheRetention,
   ChatProviderMessage,
   JsonValue,
   ProviderUsage,
@@ -9,12 +8,10 @@ import type { CodeModeExecutionEvent, ContextProjectionCompactionDecision } from
 import type { ExtensionRunner } from '../../extensions/runner'
 import type { ObservationBackingStore } from '../../ports/observation-store'
 import type { PromptPreset } from '../../prompt/system-prompt'
-import type { RegisteredAgentTool } from '../../tools/contract'
-import type { WorkspaceOperations } from '../../tools/operations/types'
 import type { TurnMemory } from '../../memory/reference'
 import type { McpToolSource } from '../../ports/mcp'
 import type { SkillPreferences } from '../../skills/snapshot'
-import type { SessionTurnState } from '../session-runtime'
+import type { SessionRuntimeState } from '../session/runtime'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import type {
   CodeModeReplayStorePort,
@@ -26,16 +23,14 @@ import type {
   TurnRunHandle
 } from '../../ports'
 import type { ToolRegistry } from '../../tools/registry'
-import type { ToolProfile, WorkspaceToolOptions } from '../workspace-tools'
+import type { WorkspaceToolOptions } from '../tools/workspace-tools'
 
 type TurnContextOptions = Omit<
   WorkspaceToolOptions,
-  'skills' | 'authorizedSkillIds' | 'memory' | 'mcpTools' | 'observations' | 'includeTools'
+  'skills' | 'authorizedSkillIds' | 'memory' | 'mcpTools' | 'observations'
 > & {
   /** Restrict this turn to listed built-ins. Custom tools cannot override them. */
   onlyBuiltInTools?: readonly string[]
-  /** Filter built-in tools before merging custom/extension tools without disabling extensions. */
-  includeTools?: readonly string[]
   mcp?: McpToolSource
   memories?: TurnMemory
   applicationInputBudgetTokens?: number | false
@@ -51,20 +46,14 @@ type TurnContextOptions = Omit<
   /** Optional turn duration deadline in ms for remaining-time meter urgency cues. */
   maxDurationMs?: number
   extensions?: ExtensionRunner
-  customTools?: readonly RegisteredAgentTool[]
-  toolProfile?: ToolProfile
-  excludeTools?: readonly string[]
-  operations?: WorkspaceOperations
   promptPreset?: PromptPreset
   appendSystemPrompt?: string
   overrideSystemPrompt?: string
-  cacheRetention?: CacheRetention
   /** Provider wire protocol (e.g., `anthropic-compatible`, `openai-responses`) for projection framing previews. */
   wireProtocol?: string
   /** Optional getter for the pre-turn automatic compaction ROI decision. */
   getCompactionDecision?: () => ContextProjectionCompactionDecision | undefined
-  sessionId?: string
-  sessionState: SessionTurnState
+  sessionState: SessionRuntimeState
   codeModeStore?: CodeModeStorePort
   codeModeReplay?: CodeModeReplayStorePort
   onCodeModeEvent?: (event: CodeModeExecutionEvent) => void
@@ -137,7 +126,7 @@ interface CapturedTurnContext {
   accept: (handle: TurnRunHandle) => PreparedTurnContext
 }
 
-type TurnContextSource = Pick<TurnRunHandle, 'cwd' | 'projectId' | 'contextMessages'>
+type TurnCaptureSource = Pick<TurnRunHandle, 'cwd' | 'projectId' | 'contextMessages'>
 
 export type {
   CapturedTurnContext,
@@ -145,6 +134,6 @@ export type {
   PreparedTurnContext,
   StepPrepareDiagnostics,
   TurnContextOptions,
-  TurnContextSource,
+  TurnCaptureSource,
   TurnStepContext
 }
