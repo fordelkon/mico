@@ -12,9 +12,13 @@ import {
 } from '../../context/compaction/summarizer'
 import { ProviderInputLimitExceeded } from '../../context/compaction/summary-envelope'
 import type { ExtensionRunner } from '../../extensions/runner'
-import { modelInputBudget, type SessionModelProfile } from '../../models/model-profile'
-import type { ModelSelection } from '../../models/model-selection'
-import type { CompactionNoticeReason, SessionCompactionStore, SessionStore } from '../../ports'
+import {
+  modelInputBudget,
+  type ModelSelection,
+  type SessionModelProfile
+} from '../session/model-profile'
+import type { SessionCompactionStore } from '../../ports/session-store'
+import type { CheckpointSource, CompactionNoticeReason } from '../../ports/thread-store'
 import { waitForSetup } from '../setup-cancellation'
 
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
@@ -78,15 +82,13 @@ class CompactionSourceChanged extends Error {}
 /** The session's model profile changed while the summary was being generated. */
 class CompactionProfileChanged extends Error {}
 
-type CompactionSource = NonNullable<ReturnType<SessionCompactionStore['getCompactionSource']>>
-
 export interface CompactionRetentionDetails {
   readonly retainedHandles: readonly string[]
   readonly checkpointEventId?: string
 }
 
 type SessionCompactorDependencies = {
-  runtime: SessionCompactionStore & Pick<SessionStore, 'readSessionTaint'>
+  runtime: SessionCompactionStore
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
   resolveCompactionModel?: () => ModelSelection | undefined
   createTelemetry?: (
@@ -579,10 +581,10 @@ class SessionCompactor {
   /** Preview the same complete-turn boundary that compaction rechecks under its lease. */
   selectSource(
     sessionId: string,
-    latest: CompactionSource,
+    latest: CheckpointSource,
     canRetainTail: CompactionOptions['canRetainTail'],
     keepRecentTokens?: number
-  ): CompactionSource {
+  ): CheckpointSource {
     if (keepRecentTokens === 0) return latest
     const previous = this.dependencies.runtime.getCompactionSource(sessionId, {
       beforeSequence: latest.throughSequence
@@ -607,7 +609,7 @@ class SessionCompactor {
       : latest
   }
 
-  private assertSourceUnchanged(sessionId: string, captured: CompactionSource): void {
+  private assertSourceUnchanged(sessionId: string, captured: CheckpointSource): void {
     const current = this.dependencies.runtime.getCompactionSource(sessionId)
     if (
       !current ||
@@ -648,7 +650,7 @@ class SessionCompactor {
 
   private settleFailure(
     sessionId: string,
-    source: CompactionSource | null,
+    source: CheckpointSource | null,
     signal: AbortSignal,
     error: Error,
     trigger: 'manual' | 'auto'
@@ -681,7 +683,7 @@ class SessionCompactor {
 
   private recordNotice(
     sessionId: string,
-    source: CompactionSource,
+    source: CheckpointSource,
     reason: CompactionNoticeReason,
     message: string
   ): void {

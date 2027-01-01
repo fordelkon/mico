@@ -1,7 +1,7 @@
 import { OutputTokenLimitError, StepLimitError, ToolLoopError } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
 import type { TurnFailure } from '@mico/protocol'
-import { ModelSelectionError } from '../../models/model-selection'
+import { ModelSelectionError } from '../session/model-profile'
 
 class SkillInvocationError extends Error {}
 

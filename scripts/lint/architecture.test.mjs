@@ -331,7 +331,7 @@ describe('Process imports', () => {
       'packages/coding-agent/src/ports/observation-store.ts',
       "import '../context/budget/estimator'"
     ],
-    ['packages/coding-agent/src/ports/thread-store.ts', "import '../presets/create-agent-session'"],
+    ['packages/coding-agent/src/ports/thread-store.ts', "import '../create-agent-session'"],
     [
       'packages/coding-agent/src/search/hybrid-bm25.ts',
       "import '../tools/shell/bash-tool'",
@@ -353,7 +353,7 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/skills/snapshot.ts', "import '../tools/knowledge/skill-tools'"],
     ['packages/coding-agent/src/workspace/snapshot.ts', "import '../tools/shell/bash-tool'"],
     ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../runtime/coding-agent'"],
-    ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../presets'"],
+    ['packages/coding-agent/src/prompt/title-instructions.ts', "import '../create-agent-session'"],
     [
       'packages/coding-agent/src/governance/authorization/evaluator.ts',
       "import '../../tools/core/registry'"
@@ -371,10 +371,13 @@ describe('Process imports', () => {
       'packages/coding-agent/src/governance/information-flow/taint-gate.ts',
       "import '../../runtime/coding-agent'"
     ],
-    ['packages/coding-agent/src/models/model-profile.ts', "import '../runtime/turn/executor'"],
-    ['packages/coding-agent/src/models/model-profile.ts', "import '../presets'"],
+    ['packages/coding-agent/src/runtime/session/model-profile.ts', "import '../turn/executor'"],
+    [
+      'packages/coding-agent/src/runtime/session/model-profile.ts',
+      "import '../../create-agent-session'"
+    ],
     ['packages/coding-agent/src/presentation/display.ts', "import '../runtime'"],
-    ['packages/coding-agent/src/presentation/display.ts', "import '../presets'"],
+    ['packages/coding-agent/src/presentation/display.ts', "import '../create-agent-session'"],
     [
       'packages/coding-agent/src/context/assembly/context-builder.ts',
       "import '../../tools/core/registry'"
@@ -415,13 +418,16 @@ describe('Process imports', () => {
     ],
     [
       'packages/coding-agent/src/session/memory-session-store.ts',
-      "import '../models/model-profile'"
+      "import '../runtime/session/model-profile'"
     ],
     [
       'packages/coding-agent/src/session/memory-session-store.ts',
       "import '../runtime/session/runtime'"
     ],
-    ['packages/coding-agent/src/session/memory-session-store.ts', "import '../presets'"],
+    [
+      'packages/coding-agent/src/session/memory-session-store.ts',
+      "import '../create-agent-session'"
+    ],
     ['packages/coding-agent/src/tools/execution/batch.ts', "import '../../runtime/coding-agent'"],
     ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '../../extensions/runner'"],
     ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '../../agents/orchestration'"],
@@ -439,15 +445,15 @@ describe('Process imports', () => {
     ],
     [
       'packages/coding-agent/src/agents/orchestration/execution/runner.ts',
-      "import '../../../presets'"
+      "import '../../../create-agent-session'"
     ],
     [
       'packages/coding-agent/src/runtime/turn/executor.ts',
-      "import '../../presets/create-agent-session'",
-      ['../../presets/create-agent-session', '../ports']
+      "import '../../create-agent-session'",
+      ['../../create-agent-session', '../ports']
     ],
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import '../testing'"],
-    ['packages/coding-agent/src/presets/create-agent-session.ts', "import '../testing'"],
+    ['packages/coding-agent/src/create-agent-session.ts', "import './testing'"],
     // Narrow leaf sub-export isolation (knowledge.ts & sandbox.ts)
     [
       'packages/coding-agent/src/knowledge.ts',
@@ -461,7 +467,7 @@ describe('Process imports', () => {
       "import './runtime/coding-agent'",
       ['sandbox.ts', 'narrow sandbox/toolchain leaf export']
     ],
-    ['packages/coding-agent/src/sandbox.ts', "import './presets/create-agent-session'"],
+    ['packages/coding-agent/src/sandbox.ts', "import './create-agent-session'"],
     ['packages/coding-agent/src/sandbox.ts', "import './agents/isolation'"],
     // Barrel self-import prevention
     [
@@ -584,7 +590,10 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/tools/example.js', "import '@mico/protocol'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/protocol/schemas'"],
     ['packages/coding-agent/src/ports/tool-contract.ts', "import '@mico/protocol'"],
-    ['packages/coding-agent/src/ports/index.ts', "import '../governance/ports/approval-grants'"],
+    [
+      'packages/coding-agent/src/ports/session-store.ts',
+      "import '../governance/ports/approval-grants'"
+    ],
     [
       'packages/coding-agent/src/governance/authorization/evaluator.ts',
       "import '../ports/approval-grants'"
@@ -610,13 +619,10 @@ describe('Process imports', () => {
       'packages/coding-agent/src/context/pipeline/prepare-turn-input.ts',
       "import '../replay/replay-anchors'"
     ],
-    ['packages/coding-agent/src/runtime/coding-agent.ts', "import '../ports'"],
-    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../models/model-profile'"],
+    ['packages/coding-agent/src/runtime/coding-agent.ts', "import '../ports/session-store'"],
+    ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../session/model-profile'"],
     ['packages/coding-agent/src/runtime/turn/executor.ts', "import '../../presentation/display'"],
-    [
-      'packages/coding-agent/src/presets/create-agent-session.ts',
-      "import '../runtime/agent-session'"
-    ],
+    ['packages/coding-agent/src/create-agent-session.ts', "import './runtime/agent-session'"],
     ['packages/coding-agent/src/memory/evidence/verify.ts', "import '../../workspace/outline'"],
     ['packages/coding-agent/src/memory/governance.ts', "import '../security/secret-redactor'"],
     ['packages/coding-agent/src/memory/recall/ranking.ts', "import '../../search/text-primitives'"],
@@ -631,9 +637,9 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/knowledge.ts', "import './ports/mcp'"],
     ['packages/coding-agent/src/sandbox.ts', "import './tools/operations/process/bash'"],
     ['packages/coding-agent/src/sandbox.ts', "import './security/secret-redactor'"],
-    ['packages/coding-agent/src/testing.ts', "import './presets'"],
-    ['packages/coding-agent/src/index.ts', "import './presets'"],
-    ['packages/coding-agent/src/index.ts', "import './ports'"],
+    ['packages/coding-agent/src/testing.ts', "import './create-agent-session'"],
+    ['packages/coding-agent/src/index.ts', "import './create-agent-session'"],
+    ['packages/coding-agent/src/index.ts', "import './ports/session-store'"],
     ['packages/coding-agent/src/tools/shell/bash-tool.test.js', "import '../../index'"],
     ['packages/protocol/src/types/example.js', "export * from './skills'"],
     ['packages/protocol/src/schemas/example.js', "import 'zod'"],

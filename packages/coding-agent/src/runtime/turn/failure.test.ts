@@ -2,7 +2,7 @@ import { OutputTokenLimitError, StepLimitError, ToolLoopError } from '@mico/agen
 import { ProviderError } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 
-import { ModelSelectionError } from '../../models/model-selection'
+import { ModelSelectionError } from '../session/model-profile'
 import { toTurnFailure } from './failure'
 
 describe('toTurnFailure', () => {

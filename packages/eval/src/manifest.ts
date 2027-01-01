@@ -239,7 +239,6 @@ function normalizeAutoCompaction(
     budgetTokens: options.budgetTokens ?? null,
     contextWindow: options.contextWindow ?? null,
     reserveTokens: options.reserveTokens ?? null,
-    keepRecentTokens: options.keepRecentTokens ?? null,
     midTurn: options.midTurn ?? null,
     maxSummaryChars: options.maxSummaryChars ?? null
   }

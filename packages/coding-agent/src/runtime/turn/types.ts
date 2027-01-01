@@ -13,15 +13,13 @@ import type { McpToolSource } from '../../ports/mcp'
 import type { SkillPreferences } from '../../skills/snapshot'
 import type { SessionRuntimeState } from '../session/runtime'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
+import type { CodeModeReplayStorePort, CodeModeStorePort } from '@mico/code-mode'
 import type {
-  CodeModeReplayStorePort,
-  CodeModeStorePort,
-  StoredContextFold,
-  StoredSessionConstraint,
   StoredSessionTaint,
-  StoredSessionTaintUpdate,
-  TurnRunHandle
-} from '../../ports'
+  StoredSessionTaintUpdate
+} from '../../governance/ports/session-taint'
+import type { StoredContextFold, StoredSessionConstraint } from '../../ports/session-store'
+import type { TurnRunHandle } from '../../ports/thread-store'
 import type { ToolRegistry } from '../../tools/core/registry'
 import type { WorkspaceToolOptions } from '../tools/workspace-tools'
 

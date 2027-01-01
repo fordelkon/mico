@@ -7,8 +7,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createReasoningSandwichExtension } from '../../extensions/builtin/reasoning-sandwich'
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
-import { SessionModelProfile } from '../../models/model-profile'
-import type { SessionStore, TurnRunHandle } from '../../ports'
+import { SessionModelProfile } from '../../runtime/session/model-profile'
+import type { SessionStore } from '../../ports/session-store'
+import type { TurnRunHandle } from '../../ports/thread-store'
 import { createSessionRuntimeState, SessionRuntime } from '../../runtime/session/runtime'
 import {
   collectTurnEvents,

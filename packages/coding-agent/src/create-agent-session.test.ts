@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { StepLimitError } from '@mico/agent-core'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { defineExtension } from '../extensions/types'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
-import { createAgentSession, type SessionOptions } from './index'
+import { createAgentSession, type SessionOptions } from './create-agent-session'
+import { defineExtension } from './extensions/types'
+import { createTemporaryWorkspace, removeTemporaryPaths } from './test-helpers'
 
 afterEach(removeTemporaryPaths)
 

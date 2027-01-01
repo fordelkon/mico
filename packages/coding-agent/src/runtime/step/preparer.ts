@@ -18,7 +18,7 @@ import type { TurnObservations } from '../../context/observations/projection-sta
 import type { AttemptMemory } from '../../memory/reference'
 import type { ClassifyHistoryEntryOptions } from '../../context/assembly/history-classifier'
 import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
-import type { TurnRunHandle } from '../../ports'
+import type { TurnRunHandle } from '../../ports/thread-store'
 import type { ToolRegistry } from '../../tools/core/registry'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 import type { LatchedScopedGuidance, SessionRuntimeState } from '../session/runtime'

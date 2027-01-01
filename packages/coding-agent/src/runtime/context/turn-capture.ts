@@ -7,7 +7,7 @@ import { captureMemoryReference, type TurnMemoryBinding } from '../../memory/ref
 import type { McpTool } from '../../ports/mcp'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
 import { estimateTurnInput } from '../../context/pipeline/prepare-turn-input'
-import type { TurnRunHandle } from '../../ports'
+import type { TurnRunHandle } from '../../ports/thread-store'
 import {
   prepareWorkspaceSources,
   type WorkspaceDiscovery,

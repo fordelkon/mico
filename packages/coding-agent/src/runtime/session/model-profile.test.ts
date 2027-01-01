@@ -1,8 +1,8 @@
 import type { ChatProviderConfiguration } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
 import type { ExecutionProfileSnapshot } from '@mico/protocol'
-import { SessionModelProfile, type SessionModels } from './model-profile'
-import type { SessionProfileStore } from '../ports'
+import { ModelSelectionError, SessionModelProfile, type SessionModels } from './model-profile'
+import type { SessionProfileStore } from '../../ports/session-store'
 
 const sessionId = 'session'
 const originalProfile: ExecutionProfileSnapshot = {
@@ -68,10 +68,23 @@ describe('SessionModelProfile', () => {
     const { models, runtime, profile } = setup()
     models.getChatConfigurationForModelEntry.mockReturnValue(null)
 
-    expect(() => profile.updateSessionModelEntry(sessionId, 'other-entry')).toThrow('enabled model')
+    expect(() => profile.updateSessionModelEntry(sessionId, 'other-entry')).toThrow(
+      ModelSelectionError
+    )
 
     expect(runtime.updateDefaultProfile).not.toHaveBeenCalled()
     expect(runtime.getDefaultProfile(sessionId)).toEqual(originalProfile)
+  })
+
+  it('user changes effort when a model is saved, then the selected model stays', () => {
+    const { runtime, profile } = setup()
+
+    profile.updateSessionThinkingEffort(sessionId, 'low')
+
+    expect(runtime.getDefaultProfile(sessionId)).toMatchObject({
+      modelEntryId: originalProfile.modelEntryId,
+      thinkingEffort: 'low'
+    })
   })
 
   it('user changes effort when no model is selected, then selection guidance is shown', () => {

@@ -32,17 +32,19 @@ import {
 } from '@mico/protocol/schemas'
 import type { ObservationBackingStore } from '../ports/observation-store'
 import type {
-  CompactionNoticeReason,
-  PendingTurnContext,
-  ProviderUserMessage,
   SessionAuthorizationAuditRecord,
   SessionStore,
   StoredContextFold,
   StoredSessionConstraint,
   StoredSessionTaint,
-  StoredSessionTaintUpdate,
+  StoredSessionTaintUpdate
+} from '../ports/session-store'
+import type {
+  CompactionNoticeReason,
+  PendingTurnContext,
+  ProviderUserMessage,
   TurnRunHandle
-} from '../ports'
+} from '../ports/thread-store'
 
 const DEFAULT_SESSION_TITLE = 'New chat'
 const UNKNOWN_TOOL_OUTCOME_MESSAGE =

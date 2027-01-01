@@ -7,7 +7,7 @@ import {
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { createAgentSession } from '../presets'
+import { createAgentSession } from '../create-agent-session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 
 afterEach(removeTemporaryPaths)

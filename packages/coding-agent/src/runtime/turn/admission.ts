@@ -9,14 +9,15 @@ import {
 } from '@mico/protocol'
 import type { ExtensionRunner } from '../../extensions/runner'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/authorization/types'
-import type { StoredSessionTaintUpdate, TurnAdmissionStore } from '../../ports'
+import type { StoredSessionTaintUpdate } from '../../governance/ports/session-taint'
+import type { TurnAdmissionStore } from '../../ports/session-store'
 import type { TurnLoopDefaults } from './loop-settings'
 import { resolveTurnPolicyConfig, type ResolvedTurnPolicy, type TurnPolicy } from './policy'
 import {
   modelInputBudget,
   resolveEffectiveThinkingEffort,
   type SessionModelProfile
-} from '../../models/model-profile'
+} from '../session/model-profile'
 import { captureTurnContext } from '../context/turn-capture'
 import type { ActiveTurn } from './active-turn'
 import type { CapturedTurnContext, TurnContextOptions } from './types'

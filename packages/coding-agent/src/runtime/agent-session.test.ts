@@ -30,7 +30,7 @@ import { defineExtension, type ExtensionErrorEvent } from '../extensions/types'
 import { defineAgentTool, registerTool } from '../tools/core/contract'
 import { WorkspaceSnapshotStore } from '../workspace/snapshot'
 import { createLocalContextSnapshotExtension } from '../extensions/builtin/local-context-snapshot'
-import { createAgentSession } from '../presets'
+import { createAgentSession } from '../create-agent-session'
 import { InMemorySessionStore } from '../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { CompactionFailedError } from './agent-session'
@@ -1244,7 +1244,7 @@ describe('AgentSession', () => {
           approval: 'auto-approve'
         },
         context: {
-          autoCompaction: { enabled: true, budgetTokens: 2_500, midTurn: true, keepRecentTokens: 0 }
+          autoCompaction: { enabled: true, budgetTokens: 2_500, midTurn: true }
         }
       })
       try {

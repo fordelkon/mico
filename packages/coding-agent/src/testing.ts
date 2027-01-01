@@ -7,7 +7,7 @@ import {
   type FauxChatProvider,
   type FauxChatProviderOptions
 } from '@mico/ai-providers/testing'
-import { createAgentSession, type SessionOptions } from './presets'
+import { createAgentSession, type SessionOptions } from './create-agent-session'
 import type { AgentSession } from './runtime/agent-session'
 
 interface TestHarnessOptions

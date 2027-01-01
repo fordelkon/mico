@@ -97,7 +97,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
       'packages/coding-agent/src/prompt/system-prompt.ts',
       'packages/coding-agent/src/tools/shell/bash-tool.ts',
       'packages/coding-agent/src/search/hybrid-bm25.ts',
-      'packages/coding-agent/src/presets/create-agent-session.ts',
+      'packages/coding-agent/src/create-agent-session.ts',
       'packages/coding-agent/src/context/provider-input.ts',
       'packages/coding-agent/src/extensions/builtin/verification-gate.ts',
       'packages/coding-agent/src/skills/snapshot.ts',

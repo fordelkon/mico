@@ -15,7 +15,7 @@ import type {
   SessionSensitivityTier,
   StoredSessionTaint,
   StoredSessionTaintUpdate
-} from '../../ports'
+} from '../../governance/ports/session-taint'
 import { isSensitiveCredentialPath } from '../../workspace/fs/path-policy'
 import type {
   AfterToolCallContext,

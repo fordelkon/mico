@@ -3,7 +3,7 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import type { JsonObject } from '@mico/protocol'
 import { expect, it } from 'vitest'
 import { InMemorySubagentRunStore } from '../agents/orchestration/state/in-memory-run-store'
-import { createAgentSession } from '../presets'
+import { createAgentSession } from '../create-agent-session'
 import { createTestHarness } from '../testing'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 

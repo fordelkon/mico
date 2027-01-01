@@ -95,37 +95,30 @@ export {
   isVerificationInput,
   isVerificationSuiteCommand
 } from './governance/shell'
-export { type ModelSelection, ModelSelectionError } from './models/model-selection'
+export type { ApprovalGrantStorePort } from './governance/ports/approval-grants'
+export type { SessionAuthorizationAuditRecord } from './governance/ports/authorization-audit'
 export type {
-  ActiveBashSandbox,
-  ApprovalGrantStorePort,
+  SessionSensitivityTier,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate
+} from './governance/ports/session-taint'
+export type { ToolProfile, TurnExecutionPolicy } from './ports/execution-policy'
+export type { McpTool, McpToolCallResult, McpToolSource } from './ports/mcp'
+export type { SessionStore } from './ports/session-store'
+export type { SubagentSendResult, SubagentStopResult } from './ports/subagent-orchestrator'
+export type {
   ListSubagentEventsOptions,
   ListSubagentRunsFilter,
-  McpTool,
-  McpToolCallResult,
-  McpToolSource,
-  PendingTurnContext,
-  ProviderUserMessage,
-  SessionAuthorizationAuditRecord,
-  SessionSensitivityTier,
-  SessionStore,
-  SessionTaskGraphPort,
-  StoredSessionTaint,
-  StoredSessionTaintUpdate,
   SubagentRunProgressUpdate,
   SubagentRunSettlement,
   SubagentRunStorePort,
-  SubagentSendResult,
   SubagentSteeringEntry,
-  SubagentStopResult,
   SubagentWorkerHistorySnapshot,
-  SubagentWorktreeStateUpdate,
-  ToolExecutionGrant,
-  ToolInterceptors,
-  ToolProfile,
-  TurnExecutionPolicy,
-  TurnRunHandle
-} from './ports'
+  SubagentWorktreeStateUpdate
+} from './ports/subagent-run-store'
+export type { SessionTaskGraphPort } from './ports/task-progress-store'
+export type { PendingTurnContext, ProviderUserMessage, TurnRunHandle } from './ports/thread-store'
+export type { ActiveBashSandbox, ToolExecutionGrant, ToolInterceptors } from './ports/tool-contract'
 export { type InterruptedDisplayEntry, restoreInterruptedReply } from './presentation/display'
 export {
   parseToolTracePayload,
@@ -138,7 +131,7 @@ export {
   type AgentSessionAutoCompactionOptions,
   createAgentSession,
   type SessionOptions
-} from './presets'
+} from './create-agent-session'
 export type { PromptPreset } from './prompt/system-prompt'
 export {
   type AgentSession,
@@ -157,6 +150,7 @@ export {
   type SubagentControlResult,
   type TurnLifecycleHooks
 } from './runtime/coding-agent'
+export { type ModelSelection, ModelSelectionError } from './runtime/session/model-profile'
 export type { SessionTitleUpdate } from './runtime/session/title-generator'
 export { createWorkspaceTools, type SubagentWiringOptions } from './runtime/tools/workspace-tools'
 export { searchHybridBm25 } from './search/hybrid-bm25'

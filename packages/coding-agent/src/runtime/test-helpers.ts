@@ -1,8 +1,8 @@
 import type { ChatProvider } from '@mico/ai-providers'
 import { vi } from 'vitest'
 import type { ExecutionProfileSnapshot, TurnStreamEvent } from '@mico/protocol'
-import type { SessionModels } from '../models/model-profile'
-import type { TurnRunHandle } from '../ports'
+import type { SessionModels } from './session/model-profile'
+import type { TurnRunHandle } from '../ports/thread-store'
 import type { CodingAgent } from './coding-agent'
 import type { TurnExecutionHooks } from './turn/executor'
 

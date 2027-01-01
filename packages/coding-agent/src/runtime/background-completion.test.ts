@@ -1,7 +1,7 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it } from 'vitest'
 import { createTestHarness } from '../testing'
-import { createAgentSession } from '../presets'
+import { createAgentSession } from '../create-agent-session'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 
 afterEach(removeTemporaryPaths)

@@ -6,7 +6,7 @@ import {
   TurnSteerRequestSchema,
   type TurnStreamEvent
 } from '@mico/protocol/schemas'
-import type { SessionTitleStore } from '../../ports'
+import type { SessionTitleStore } from '../../ports/session-store'
 import {
   runModelLoop,
   StepLimitError,

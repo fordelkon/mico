@@ -86,6 +86,7 @@ const internalPackageGuards = [
   leafGuard('code-mode', 'schema'),
   leafGuard('code-mode', 'timing'),
   leafGuard('coding-agent', 'governance/ports'),
+  leafGuard('coding-agent', 'presentation'),
   leafGuard('coding-agent', 'search'),
   leafGuard('coding-agent', 'security'),
   leafGuard('coding-agent', 'workspace/outline'),
@@ -167,11 +168,10 @@ const internalPackageGuards = [
       'Keep shell parsing, sandbox posture, policy evaluation, and verification beneath tools/, context/, agents/, and runtime/.'
   },
   {
-    source: /^packages\/coding-agent\/src\/(?:models|presentation)\//,
-    target: /^packages\/coding-agent\/src\/(?!models(?:\/|$)|presentation(?:\/|$)|ports(?:\/|$))/,
-    reason: 'Model and presentation modules must not import runtime, presets, or execution layers',
-    remediation:
-      'Pass model and display inputs through ../ports or @mico/protocol and compose in runtime/.'
+    source: /^packages\/coding-agent\/src\/runtime\/session\/model-profile(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/coding-agent\/src\/(?!ports(?:\/|$))/,
+    reason: 'Session model selection must stay independent of its runtime consumers',
+    remediation: 'Inject model access and store profiles through ports/session-store.'
   },
   {
     source: /^packages\/coding-agent\/src\/context\//,
@@ -203,57 +203,56 @@ const internalPackageGuards = [
     source: /^packages\/coding-agent\/src\/session\//,
     target: /^packages\/coding-agent\/src\/(?!session(?:\/|$)|context(?:\/|$)|ports(?:\/|$))/,
     reason:
-      'packages/coding-agent/src/session must not import runtime, presets, agents, models, or presentation',
+      'packages/coding-agent/src/session must not import runtime, the session factory, agents, or presentation',
     remediation:
       'Keep session stores independent of runtime orchestration. Use ../ports, ../context, and @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/tools\//,
     target:
-      /^packages\/coding-agent\/src\/(?:extensions|agents|session|models|presentation|runtime|presets|testing)(?=\/|$|\.)/,
+      /^packages\/coding-agent\/src\/(?:extensions|agents|session|presentation|runtime|create-agent-session|testing)(?=\/|$|\.)/,
     reason:
-      'packages/coding-agent/src/tools must not import extensions, agents, session, runtime, or presets',
+      'packages/coding-agent/src/tools must not import extensions, agents, session, runtime, or the session factory',
     remediation:
       'Keep tool definitions, registry, and execution decoupled from upper orchestration layers; inject host callbacks instead.'
   },
   {
     source: /^packages\/coding-agent\/src\/extensions\//,
     target:
-      /^packages\/coding-agent\/src\/(?:agents|session|models|presentation|runtime|presets|testing)(?=\/|$|\.)/,
+      /^packages\/coding-agent\/src\/(?:agents|session|presentation|runtime|create-agent-session|testing)(?=\/|$|\.)/,
     reason:
-      'packages/coding-agent/src/extensions must not import agents, session, runtime, or presets',
-    remediation:
-      'Keep extension hooks decoupled from multi-agent orchestration and runtime; compose extensions inside runtime/ or presets/.'
+      'packages/coding-agent/src/extensions must not import agents, session, runtime, or the session factory',
+    remediation: 'Compose extensions in runtime/ or create-agent-session.ts.'
   },
   {
     source: /^packages\/coding-agent\/src\/agents\//,
     target:
-      /^packages\/coding-agent\/src\/(?:session|models|presentation|runtime|presets|testing)(?=\/|$|\.)/,
+      /^packages\/coding-agent\/src\/(?:session|presentation|runtime|create-agent-session|testing)(?=\/|$|\.)/,
     reason:
-      'packages/coding-agent/src/agents must not import session, models, presentation, runtime, or presets',
+      'packages/coding-agent/src/agents must not import session, presentation, runtime, or the session factory',
     remediation:
-      'Keep subagent isolation and orchestration independent of top-level session/runtime; compose in runtime/ or presets/.'
+      'Compose subagent isolation and orchestration in runtime/ or create-agent-session.ts.'
   },
   {
     source: /^packages\/coding-agent\/src\/runtime\//,
-    target: /^packages\/coding-agent\/src\/(?:presets|testing)(?=\/|$|\.)/,
-    reason: 'packages/coding-agent/src/runtime must not import top-level presets or test harnesses',
+    target: /^packages\/coding-agent\/src\/(?:create-agent-session|testing)(?=\/|$|\.)/,
+    reason:
+      'packages/coding-agent/src/runtime must not import the session factory or test harnesses',
     remediation:
-      'Presets are the top-level composition layer over runtime; share contracts through ../ports or @mico/protocol.'
+      'Share contracts through ../ports or @mico/protocol. The session factory composes runtime.'
   },
   {
-    source: /^packages\/coding-agent\/src\/presets\//,
+    source: /^packages\/coding-agent\/src\/create-agent-session(?:\.[cm]?[jt]s)?$/,
     target: /^packages\/coding-agent\/src\/testing(?:\.[cm]?[jt]s)?$/,
-    reason: 'packages/coding-agent/src/presets must not import test harnesses',
-    remediation:
-      'Keep test harnesses in packages/coding-agent/src/testing.ts outside production presets.'
+    reason: 'The session factory must not import test harnesses',
+    remediation: 'Keep test harnesses in packages/coding-agent/src/testing.ts.'
   },
   {
     source: /^packages\/coding-agent\/src\/knowledge(?:\.[cm]?[jt]s)?$/,
     target:
       /^packages\/coding-agent\/src\/(?!memory(?:\/|$)|ports\/mcp(?:\.[cm]?[jt]s)?$|search(?:\/|$)|security(?:\/|$)|skills(?:\/|$)|workspace\/outline(?:\/|$))/,
     reason:
-      'packages/coding-agent/src/knowledge.ts must stay a pure leaf export independent of tools, governance, context, extensions, agents, session, runtime, and presets',
+      'packages/coding-agent/src/knowledge.ts must stay a pure leaf export independent of tools, governance, context, extensions, agents, session, runtime, and the session factory',
     remediation:
       'Re-export only leaf symbols from memory/, ports/mcp, search/, security/, skills/, or workspace/outline/.'
   },
@@ -262,7 +261,7 @@ const internalPackageGuards = [
     target:
       /^packages\/coding-agent\/src\/(?!governance(?:\/|$)|security(?:\/|$)|tools\/operations(?:\/|$))/,
     reason:
-      'packages/coding-agent/src/sandbox.ts must stay a narrow sandbox/toolchain leaf export independent of context, extensions, agents, session, runtime, and presets',
+      'packages/coding-agent/src/sandbox.ts must stay a narrow sandbox/toolchain leaf export independent of context, extensions, agents, session, runtime, and the session factory',
     remediation:
       'Re-export only sandbox/toolchain/redaction helpers from governance/, security/, or tools/operations/.'
   },

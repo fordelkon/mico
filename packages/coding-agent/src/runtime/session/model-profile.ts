@@ -5,8 +5,21 @@ import {
   resolveThinkingSelection
 } from '@mico/ai-providers'
 import { type ExecutionProfileSnapshot, resolveModelInputLimit } from '@mico/protocol'
-import { ModelSelectionError, type ModelSelection } from './model-selection'
-import type { SessionProfileStore } from '../ports'
+import type { SessionProfileStore } from '../../ports/session-store'
+
+/** The provider and connection configuration selected for one model step. */
+type ModelSelection = {
+  provider: ChatProvider
+  configuration: ChatProviderConfiguration
+  modelEntryId: string
+}
+
+/** No enabled model backs the requested profile or the global selection. */
+class ModelSelectionError extends Error {
+  constructor(message = 'Select an enabled model in Settings before chatting.') {
+    super(message)
+  }
+}
 
 interface SessionModels {
   resolveForSession(profile: ExecutionProfileSnapshot | null): ModelSelection
@@ -30,9 +43,7 @@ class SessionModelProfile {
   constructor(private readonly dependencies: SessionModelProfileDependencies) {}
 
   resolveForSession(sessionId: string): ModelSelection {
-    return this.dependencies.models.resolveForSession(
-      this.dependencies.runtime.getDefaultProfile(sessionId)
-    )
+    return this.dependencies.models.resolveForSession(this.getStoredProfile(sessionId))
   }
 
   resolveForProfile(profile: ExecutionProfileSnapshot): ModelSelection {
@@ -40,9 +51,7 @@ class SessionModelProfile {
   }
 
   getCapabilities(sessionId?: string): Promise<ModelReasoningCapabilities | null> {
-    const modelEntryId = sessionId
-      ? this.dependencies.runtime.getDefaultProfile(sessionId)?.modelEntryId
-      : undefined
+    const modelEntryId = sessionId ? this.getStoredProfile(sessionId)?.modelEntryId : undefined
     return this.dependencies.models.getCapabilities(modelEntryId)
   }
 
@@ -66,35 +75,31 @@ class SessionModelProfile {
     this.dependencies.runtime.updateDefaultProfileIfCurrent(sessionId, expected, profile)
   }
 
-  persistSessionProfile(sessionId: string, profile: ExecutionProfileSnapshot): void {
-    this.dependencies.runtime.updateDefaultProfile(sessionId, profile)
-  }
-
   updateSessionThinkingEffort(
     sessionId: string,
     thinkingEffort: ExecutionProfileSnapshot['thinkingEffort']
   ): void {
-    const profile = this.dependencies.runtime.getDefaultProfile(sessionId)
+    const profile = this.getStoredProfile(sessionId)
     if (!profile)
       throw new ModelSelectionError('Select an enabled model for this session before chatting.')
-    const configuration = this.dependencies.models.getChatConfigurationForModelEntry(
-      profile.modelEntryId
-    )
-    if (!configuration) throw new ModelSelectionError()
-    this.persistSessionProfile(
-      sessionId,
-      this.toProfile(configuration, profile.modelEntryId, thinkingEffort)
-    )
+    this.#updateProfile(sessionId, profile.modelEntryId, thinkingEffort)
   }
 
   updateSessionModelEntry(sessionId: string, modelEntryId: string): void {
+    this.#updateProfile(sessionId, modelEntryId)
+  }
+
+  #updateProfile(
+    sessionId: string,
+    modelEntryId: string,
+    thinkingEffort?: ExecutionProfileSnapshot['thinkingEffort']
+  ): void {
     const configuration = this.dependencies.models.getChatConfigurationForModelEntry(modelEntryId)
     if (!configuration) throw new ModelSelectionError()
-    const thinkingEffort =
-      this.dependencies.runtime.getDefaultProfile(sessionId)?.thinkingEffort ?? 'default'
-    this.persistSessionProfile(
+    const effort = thinkingEffort ?? this.getStoredProfile(sessionId)?.thinkingEffort ?? 'default'
+    this.dependencies.runtime.updateDefaultProfile(
       sessionId,
-      this.toProfile(configuration, modelEntryId, thinkingEffort)
+      this.toProfile(configuration, modelEntryId, effort)
     )
   }
 }
@@ -116,5 +121,10 @@ function modelInputBudget(configuration: ChatProviderConfiguration): number | un
   return resolveModelInputLimit(contextWindow, maxTokens)
 }
 
-export { modelInputBudget, resolveEffectiveThinkingEffort, SessionModelProfile }
-export type { SessionModels }
+export {
+  modelInputBudget,
+  ModelSelectionError,
+  resolveEffectiveThinkingEffort,
+  SessionModelProfile
+}
+export type { ModelSelection, SessionModels }

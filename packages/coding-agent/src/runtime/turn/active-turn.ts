@@ -1,5 +1,5 @@
 import type { SteeringReceipt, TurnStreamEvent, TurnTerminalEvent } from '@mico/protocol'
-import type { TurnRunHandle } from '../../ports'
+import type { TurnRunHandle } from '../../ports/thread-store'
 import { getMessageText } from '../../context/assembly/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { TurnDisplayAssembler } from '../../presentation/display'

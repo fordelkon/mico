@@ -115,7 +115,7 @@ describe('Project context hook', () => {
     expect(core).toContain('CONTRACT packages/agent-core/README.md')
     expect(core).not.toContain('CONTRACT packages/coding-agent/README.md')
 
-    const coding = f.run('packages/coding-agent/src/presets/create-agent-session.ts', {
+    const coding = f.run('packages/coding-agent/src/create-agent-session.ts', {
       tool: 'Edit'
     })
     expect(coding).toContain('CONTRACT docs/agent-guide.md')
@@ -287,7 +287,7 @@ describe('Project context hook', () => {
     const codeMode = f.run('packages/code-mode/src/sandbox/worker-host.ts')
     expect(codeMode).toContain('Project context from packages/code-mode/README.md:')
 
-    const coding = f.run('packages/coding-agent/src/presets/create-agent-session.ts')
+    const coding = f.run('packages/coding-agent/src/create-agent-session.ts')
     expect(coding).toContain('Project context from packages/coding-agent/README.md:')
 
     expect(f.run('packages/protocol/src/ipc-result.ts')).toContain(

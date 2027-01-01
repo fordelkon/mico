@@ -64,7 +64,6 @@ type EtcsovgAutoCompactionDisclosure = {
   readonly budgetTokens: number | null
   readonly contextWindow: number | null
   readonly reserveTokens: number | null
-  readonly keepRecentTokens: number | null
   readonly midTurn: boolean | null
   readonly maxSummaryChars: number | null
 }

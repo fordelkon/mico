@@ -25,12 +25,8 @@ interface StoredContextFold {
   readonly estimatedSavedTokens?: number
 }
 
-/**
- * Optional governance persistence port for scoped Lethal Trifecta taint,
- * durable approval grants, quarantined constraints, authorization audit ledger,
- * context folds, and unsettled tool outcome detection.
- */
-interface SessionGovernanceStore {
+/** Host persistence for turns, recovery, governance, and compaction. */
+interface SessionStore extends ThreadStore, ObservationStore, TaskProgressStore {
   /** Optional durable approval grant store across turn/session/workspace/global scopes. */
   readonly approvalGrants?: ApprovalGrantStorePort
   /** Optional durable multi-agent subagent run, event, steering, and worker history store. */
@@ -85,9 +81,6 @@ interface SessionGovernanceStore {
   }): void
 }
 
-/** Composed persistence contract supplied by hosts for turn admission, recovery, governance, and compaction. */
-type SessionStore = ThreadStore & ObservationStore & SessionGovernanceStore & TaskProgressStore
-
 /** Narrow dependency views keep each runtime seam focused on its owned operations. */
 type TurnAdmissionStore = Pick<
   SessionStore,
@@ -136,6 +129,7 @@ type SessionCompactionStore = Pick<
   | 'beginMidTurnCompaction'
   | 'endCompaction'
   | 'hasUnsettledToolOutcomes'
+  | 'readSessionTaint'
   | 'recordCompactionNotice'
   | 'listConstraints'
   | 'recordConstraint'
@@ -145,104 +139,16 @@ type SessionCompactionStore = Pick<
 
 type SessionTitleStore = Pick<SessionStore, 'renameSessionIfCurrentTitle'>
 
-export {
-  type CodeModeMcpDescriptorMeta,
-  type CodeModePreApprovedDecision,
-  type CodeModeReplayStorePort,
-  type CodeModeStoredReplayEntry,
-  type CodeModeStoredReplayRecord,
-  type CodeModeStoreMutation,
-  type CodeModeStorePort,
-  type CodeModeToolDescriptor,
-  MAX_CODE_MODE_STORE_KEY_BYTES,
-  MAX_CODE_MODE_STORE_KEYS,
-  MAX_CODE_MODE_STORE_TOTAL_BYTES
-} from '@mico/code-mode'
-export type {
-  ApprovalGrantStorePort,
-  CreateApprovalGrantPortInput,
-  FindApprovalGrantPortInput,
-  ListApprovalGrantsPortOptions,
-  RevokeAllApprovalGrantsPortInput,
-  StoredApprovalGrant
-} from '../governance/ports/approval-grants'
 export type {
   SessionAuthorizationAuditRecord,
-  SessionAuthorizationDecisionKind
-} from '../governance/ports/authorization-audit'
-export type {
-  SessionSensitivityTier,
-  StoredSessionTaint,
-  StoredSessionTaintUpdate
-} from '../governance/ports/session-taint'
-export type { ToolProfile, TurnExecutionPolicy } from './execution-policy'
-export type { McpTool, McpToolCallResult, McpToolSource } from './mcp'
-export type {
-  ObservationBackingStore,
-  ObservationStore,
-  ObservationStoreMeta
-} from './observation-store'
-export type { SubagentEventSink } from './subagent-events'
-export type {
-  AgentCallContext,
-  AgentOrchestrationPort,
-  DiscardWorktreeResult,
-  InspectWorktreeDiffRequest,
-  MergeWorktreeRequest,
-  MergeWorktreeResult,
-  SpawnAgentRequest,
-  StopAgentRequest,
-  SubagentSendResult,
-  SubagentSpawnEntryResult,
-  SubagentSpawnResult,
-  SubagentStopResult,
-  SubagentWaitResult,
-  SubagentWorktreeDiffFile,
-  SubagentWorktreeDiffResult
-} from './subagent-orchestrator'
-export type {
-  ListSubagentEventsOptions,
-  ListSubagentRunsFilter,
-  SubagentRunProgressUpdate,
-  SubagentRunSettlement,
-  SubagentRunStorePort,
-  SubagentSteeringEntry,
-  SubagentWorkerHistorySnapshot,
-  SubagentWorktreeStateUpdate
-} from './subagent-run-store'
-export type { SessionTaskGraphPort, TaskProgressStore } from './task-progress-store'
-export type {
-  CheckpointReference,
-  CheckpointSource,
-  CompactionNoticeReason,
-  PendingTurnContext,
-  ProviderUserMessage,
-  ThreadStore,
-  TurnContextSource,
-  TurnRunHandle
-} from './thread-store'
-export type {
-  ActiveBashSandbox,
-  AfterToolCallContext,
-  AfterToolCallModification,
-  BashCommandClassification,
-  BashCommandIntent,
-  BeforeToolCallContext,
-  BeforeToolCallDecision,
-  GitWriteScope,
-  ToolExecutionGrant,
-  ToolInput,
-  ToolInterceptors,
-  ToolOperation
-} from './tool-contract'
-export type {
   SessionCompactionReadStore,
   SessionCompactionStore,
-  SessionGovernanceStore,
   SessionProfileStore,
   SessionStore,
   SessionTitleStore,
   StoredContextFold,
   StoredSessionConstraint,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate,
   TurnAdmissionStore
 }

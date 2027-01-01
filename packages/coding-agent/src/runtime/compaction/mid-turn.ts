@@ -3,7 +3,7 @@ import { findSafeCutPoint } from '../../context/compaction/cut-point'
 import { TOKEN_CALIBRATION_MAX_FACTOR } from '../../context/budget/calibration'
 import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
-import type { SessionCompactionStore } from '../../ports'
+import type { SessionCompactionStore } from '../../ports/session-store'
 import type { SessionCompactor } from './compactor'
 import type { PreparedTurnContext } from '../turn/types'
 

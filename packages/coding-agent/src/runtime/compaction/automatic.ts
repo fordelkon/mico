@@ -13,7 +13,7 @@ import {
 import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import type { SessionCompactor } from './compactor'
-import type { SessionCompactionReadStore, SessionStore } from '../../ports'
+import type { SessionCompactionReadStore } from '../../ports/session-store'
 import { ContextAdmissionError, ContextBudgetExceeded } from '../turn/failure'
 
 interface PendingContextOptions {
@@ -23,7 +23,7 @@ interface PendingContextOptions {
   captured: {
     estimate: (replay: ChatProviderMessage[], thinkingEffort: ThinkingSelection) => number
   }
-  replay: () => ReturnType<SessionStore['previewTurn']>['replayMessages']
+  replay: () => ChatProviderMessage[]
   runtime: SessionCompactionReadStore
   compactor:
     | (Pick<SessionCompactor, 'compact'> &

@@ -39,7 +39,7 @@ import type { ActiveContextFold } from '../../context/pipeline/folding'
 import type { McpTool } from '../../ports/mcp'
 import type { SkillPreferences } from '../../skills/snapshot'
 import { buildL0McpServerMap } from '../../tools/mcp/mcp-tools'
-import type { StoredSessionConstraint } from '../../ports'
+import type { StoredSessionConstraint } from '../../ports/session-store'
 import { skillDiscovery } from '../../prompt/skill-discovery'
 import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
 

@@ -12,19 +12,16 @@ import type {
 } from '@mico/protocol'
 import type { SubagentCoordinator } from '../agents/orchestration/coordinator'
 import { QuickJsWarmWorkerPool } from '@mico/code-mode'
-import { SessionModelProfile, type SessionModels } from '../models/model-profile'
-import type { ModelSelection } from '../models/model-selection'
+import type { SessionStore } from '../ports/session-store'
 import type {
   DiscardWorktreeResult,
   InspectWorktreeDiffRequest,
-  ListSubagentRunsFilter,
   MergeWorktreeResult,
-  SessionStore,
-  SubagentRunStorePort,
   SubagentSendResult,
   SubagentStopResult,
   SubagentWorktreeDiffResult
-} from '../ports'
+} from '../ports/subagent-orchestrator'
+import type { ListSubagentRunsFilter, SubagentRunStorePort } from '../ports/subagent-run-store'
 import type {
   McpAnnotationGate,
   McpToolAnnotationLookup,
@@ -36,6 +33,11 @@ import {
   type SessionCompactionOutcome,
   SessionCompactor
 } from './compaction/compactor'
+import {
+  type ModelSelection,
+  SessionModelProfile,
+  type SessionModels
+} from './session/model-profile'
 import { SessionRuntime } from './session/runtime'
 import type { SessionTitleUpdate } from './session/title-generator'
 import { type TurnExecutionHooks, TurnExecutor, type TurnExecutorOptions } from './turn/executor'

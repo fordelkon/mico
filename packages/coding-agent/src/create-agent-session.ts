@@ -1,31 +1,122 @@
+import type { TelemetryContext } from '@mico/agent-core'
 import type {
+  CacheRetention,
   ChatProvider,
   ChatProviderConfiguration,
-  ChatProviderModelParameters
+  ChatProviderMessage,
+  ThinkingSelection
 } from '@mico/ai-providers'
 import {
   DEFAULT_APPLICATION_INPUT_BUDGET_TOKENS,
   resolveModelInputLimit,
-  type ExecutionProfileSnapshot
+  type ApprovalMode,
+  type CodeModeExecutionEvent,
+  type CodeModeLoadout,
+  type ContextMeasurement,
+  type SandboxMode
 } from '@mico/protocol'
-import { createExtensionRunner } from '../extensions/runner'
-import { JsonlSessionStore } from '../session/jsonl-session-store'
-import { SessionTree } from '../session/session-tree'
-import { registerTool } from '../tools/core/contract'
-import { TurnObservations } from '../context/observations/projection-state'
-import { createReadToolResult } from '../tools/context/read-tool-result'
-import type { ToolApprovalOutcome, ToolApprovalRequest } from '../governance/authorization/types'
-import { InMemorySubagentRunStore } from '../agents/orchestration/state/in-memory-run-store'
-import type { SessionModels } from '../models/model-profile'
-import { type AgentSession, openAgentSession } from '../runtime/agent-session'
-import { CodingAgent } from '../runtime/coding-agent'
-import { createWorkspaceTools } from '../runtime/tools/workspace-tools'
-import { InMemorySessionStore } from '../session/memory-session-store'
-import type {
-  AgentSessionApprovalPolicy,
-  AgentSessionAutoCompactionOptions,
-  SessionOptions
-} from './session-options'
+import { InMemorySubagentRunStore } from './agents/orchestration/state/in-memory-run-store'
+import { TurnObservations } from './context/observations/projection-state'
+import { createExtensionRunner } from './extensions/runner'
+import type { Extension, ExtensionErrorEvent } from './extensions/types'
+import type { ToolApprovalOutcome, ToolApprovalRequest } from './governance/authorization/types'
+import type { TurnMemory } from './memory/reference'
+import type { McpToolSource } from './ports/mcp'
+import type { PromptPreset } from './prompt/system-prompt'
+import { type AgentSession, openAgentSession } from './runtime/agent-session'
+import { CodingAgent } from './runtime/coding-agent'
+import type { SessionModels } from './runtime/session/model-profile'
+import {
+  createWorkspaceTools,
+  type SubagentWiringOptions,
+  type ToolProfile
+} from './runtime/tools/workspace-tools'
+import { JsonlSessionStore } from './session/jsonl-session-store'
+import { InMemorySessionStore } from './session/memory-session-store'
+import { SessionTree } from './session/session-tree'
+import { createReadToolResult } from './tools/context/read-tool-result'
+import { registerTool, type RegisteredAgentTool } from './tools/core/contract'
+import type { WorkspaceOperations } from './tools/operations/types'
+
+type AgentSessionApprovalPolicy =
+  | 'auto-approve'
+  | 'deny-all'
+  | ((request: ToolApprovalRequest, signal: AbortSignal) => Promise<ToolApprovalOutcome>)
+
+interface AgentSessionAutoCompactionOptions {
+  enabled: boolean
+  budgetTokens?: number
+  contextWindow?: number
+  reserveTokens?: number
+  midTurn?: boolean
+  maxSummaryChars?: number
+}
+
+interface ToolOptions {
+  profile?: ToolProfile
+  customTools?: readonly RegisteredAgentTool[]
+  includeTools?: readonly string[]
+  excludeTools?: readonly string[]
+  operations?: WorkspaceOperations
+  codeMode?: CodeModeLoadout
+  onCodeModeEvent?: (event: CodeModeExecutionEvent) => void
+  mcp?: McpToolSource
+}
+
+interface ContextOptions {
+  promptPreset?: PromptPreset
+  projectGuidance?: string
+  appendSystemPrompt?: string
+  systemPrompt?: string
+  discoverGuidance?: boolean
+  discoverSkills?: boolean
+  userHome?: string
+  enableObservations?: boolean
+  memories?: TurnMemory
+  cacheRetention?: CacheRetention
+  runtimeMeter?: boolean
+  applicationInputBudgetTokens?: number | false
+  autoCompaction?: AgentSessionAutoCompactionOptions
+  onStepContextMeasurement?: (measurement: ContextMeasurement, stepIndex: number) => void
+}
+
+interface SessionPolicy {
+  /** Approval requests are declined unless the caller provides a handler or opts in. */
+  approval?: AgentSessionApprovalPolicy
+  approvalMode?: ApprovalMode
+  sandboxMode?: SandboxMode
+}
+
+interface SessionLimits {
+  maxSteps?: number
+  maxAttempts?: number
+  retryDelayMs?: number
+  stepStallTimeoutMs?: number
+  /** Active execution time, excluding approval waits. */
+  maxDurationMs?: number
+}
+
+/** Configuration for one headless session. Only a provider and workspace selection are required. */
+interface SessionOptions {
+  provider: ChatProvider
+  cwd: string | null
+  projectId?: string | null
+  sessionId?: string
+  modelId?: string
+  thinkingEffort?: ThinkingSelection
+  tools?: ToolOptions
+  policy?: SessionPolicy
+  context?: ContextOptions
+  /** Open a JSONL tree or seed in-memory history with a copy of trusted messages. */
+  storage?: { sessionFile: string } | { messages: readonly ChatProviderMessage[] }
+  limits?: SessionLimits
+  subagents?: SubagentWiringOptions
+  extensions?: readonly Extension[]
+  onExtensionError?: (event: ExtensionErrorEvent) => void
+  extensionHookTimeoutMs?: number
+  telemetry?: TelemetryContext
+  validateResponse?: (text: string) => string | null
+}
 
 function resolveApprovalHandler(
   policy: AgentSessionApprovalPolicy = 'deny-all'
@@ -38,60 +129,34 @@ function resolveApprovalHandler(
 function createSingleProviderModels(
   provider: ChatProvider,
   modelId: string,
-  parameters?: ChatProviderModelParameters
+  autoCompaction?: AgentSessionAutoCompactionOptions
 ): SessionModels {
   const providerKind = provider.provider
+  const { contextWindow, reserveTokens } = autoCompaction ?? {}
+  const connection = { baseUrl: 'http://in-process', modelId }
   let baseConfig: ChatProviderConfiguration
   if (providerKind === 'anthropic-compatible') {
     baseConfig = {
-      provider: 'anthropic-compatible',
-      baseUrl: 'http://in-process',
+      ...connection,
+      provider: providerKind,
       apiKey: '',
-      modelId,
-      maxTokens: parameters?.maxTokens ?? 4_096
+      maxTokens: reserveTokens ?? 4_096
     }
-  } else if (providerKind === 'openai-responses') {
-    baseConfig = {
-      provider: 'openai-responses',
-      baseUrl: 'http://in-process',
-      apiKey: '',
-      modelId
-    }
-  } else if (providerKind === 'openai-compatible') {
-    baseConfig = {
-      provider: 'openai-compatible',
-      baseUrl: 'http://in-process',
-      apiKey: '',
-      modelId
-    }
+  } else if (providerKind === 'openai-responses' || providerKind === 'openai-compatible') {
+    baseConfig = { ...connection, provider: providerKind, apiKey: '' }
   } else {
-    baseConfig = {
-      provider: 'ollama',
-      baseUrl: 'http://in-process',
-      modelId
-    }
+    baseConfig = { ...connection, provider: 'ollama' }
   }
-  if (parameters !== undefined) {
-    baseConfig.parameters = parameters
+  if (contextWindow !== undefined || reserveTokens !== undefined) {
+    baseConfig.parameters = {}
+    if (contextWindow !== undefined) baseConfig.parameters.contextWindow = contextWindow
+    if (reserveTokens !== undefined) baseConfig.parameters.maxTokens = reserveTokens
   }
-
-  const entryId = `in-process:${modelId}`
-  const toProfile = (
-    configuration: ChatProviderConfiguration,
-    modelEntryId: string,
-    thinkingEffort: ExecutionProfileSnapshot['thinkingEffort']
-  ): ExecutionProfileSnapshot => ({
-    modelEntryId,
-    providerId: configuration.provider,
-    modelId: configuration.modelId,
-    thinkingEffort,
-    configurationDigest: `${configuration.provider}:${configuration.modelId}`
-  })
 
   const selection = {
     provider,
     configuration: baseConfig,
-    modelEntryId: entryId
+    modelEntryId: `in-process:${modelId}`
   }
 
   return {
@@ -99,32 +164,18 @@ function createSingleProviderModels(
     resolveForProfile: () => selection,
     getCapabilities: () => provider.getModelCapabilities(),
     getChatConfigurationForModelEntry: () => baseConfig,
-    toProfile
+    toProfile: (configuration, modelEntryId, thinkingEffort) => ({
+      modelEntryId,
+      providerId: configuration.provider,
+      modelId: configuration.modelId,
+      thinkingEffort,
+      configurationDigest: `${configuration.provider}:${configuration.modelId}`
+    })
   }
-}
-
-function buildModelParameters(
-  autoCompaction?: AgentSessionAutoCompactionOptions
-): ChatProviderModelParameters | undefined {
-  if (!autoCompaction) return undefined
-  const params: ChatProviderModelParameters = {}
-  let hasAny = false
-  if (autoCompaction.contextWindow !== undefined) {
-    params.contextWindow = autoCompaction.contextWindow
-    hasAny = true
-  }
-  if (autoCompaction.reserveTokens !== undefined) {
-    params.maxTokens = autoCompaction.reserveTokens
-    hasAny = true
-  }
-  return hasAny ? params : undefined
 }
 
 function resolveCompactionBudgetConfig(
-  {
-    autoCompaction: auto,
-    applicationInputBudgetTokens: explicitBudget
-  }: NonNullable<SessionOptions['context']>,
+  { autoCompaction: auto, applicationInputBudgetTokens: explicitBudget }: ContextOptions,
   enableObservations: boolean
 ) {
   const hardLimit =
@@ -189,7 +240,7 @@ async function createAgentSession(options: SessionOptions): Promise<AgentSession
   const models = createSingleProviderModels(
     options.provider,
     options.modelId ?? 'default',
-    buildModelParameters(context.autoCompaction)
+    context.autoCompaction
   )
   const budgetConfig = resolveCompactionBudgetConfig(context, enableObservations)
   const subagentsOptions =
@@ -281,3 +332,4 @@ async function createAgentSession(options: SessionOptions): Promise<AgentSession
 }
 
 export { createAgentSession }
+export type { AgentSessionApprovalPolicy, AgentSessionAutoCompactionOptions, SessionOptions }

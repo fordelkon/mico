@@ -424,21 +424,21 @@ describe('ETCSOVG eval disclosure manifest', () => {
     )
   })
 
-  it('user tunes compaction when both budget and retention change, then isolation fails', () => {
+  it('user tunes compaction when both budget and output reserve change, then isolation fails', () => {
     const manifest = buildEvalDisclosureManifest({
       armA: makeBaseArm({
-        autoCompaction: { enabled: true, budgetTokens: 10_000, keepRecentTokens: 500 }
+        autoCompaction: { enabled: true, budgetTokens: 10_000, reserveTokens: 500 }
       }),
       armB: makeBaseArm({
         id: 'b',
-        autoCompaction: { enabled: true, budgetTokens: 15_000, keepRecentTokens: 800 }
+        autoCompaction: { enabled: true, budgetTokens: 15_000, reserveTokens: 800 }
       }),
       protocolLabel: 'offline',
       modelId: 'faux',
       hostFingerprint: FIXED_HOST_FINGERPRINT
     })
     expect(manifest.singleVariableIsolated).toBe(false)
-    expect(manifest.confoundingRisks.join(' ')).toMatch(/budgetTokens.*keepRecentTokens/)
+    expect(manifest.confoundingRisks.join(' ')).toMatch(/budgetTokens.*reserveTokens/)
   })
 
   it('user requests auto sandbox on a host without sandbox support when building a manifest, then downgrade is disclosed', () => {

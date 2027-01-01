@@ -14,8 +14,9 @@ import { InMemorySessionStore } from '../../session/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { CodingAgent } from '../coding-agent'
 import { SessionRuntime } from '../session/runtime'
-import { SessionModelProfile } from '../../models/model-profile'
-import type { SessionStore, TurnRunHandle } from '../../ports'
+import { SessionModelProfile } from '../session/model-profile'
+import type { SessionStore } from '../../ports/session-store'
+import type { TurnRunHandle } from '../../ports/thread-store'
 import {
   collectTurnEvents,
   createMockTurnHandle,
