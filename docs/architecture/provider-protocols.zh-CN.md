@@ -51,7 +51,7 @@
 | [Messages](../../packages/ai-providers/src/protocols/anthropic/request.ts) | 有效的思考力度可搭配 `thinkingBudget` 指定 token 预算。开启思考时省略 `temperature`、`top_p`、`top_k`。否则 `temperature` 优先于 `top_p`。 |
 | [Ollama](../../packages/ai-providers/src/protocols/ollama/request.ts) | `contextWindow` 与 `maxTokens` 分别对应 `options.num_ctx` 和 `options.num_predict`。采样、惩罚、随机种子和停止序列也写入 `options`。 |
 
-[`ThinkingSelection`](../../packages/protocol/src/types/chat.ts) 支持 `default`、`none`、`auto` 以及从 `minimal` 到 `max` 的显式思考力度。具体可用选项取决于模型。`@mico/protocol` 中的[推理选择与覆盖](../../packages/protocol/src/reasoning.ts)规整已配置的等级，将显式力度映射至最近的允许等级，距离相同时取较高者（调用方直接从 `@mico/protocol` 导入 `resolveThinkingSelection`、`applyReasoningCapabilityOverrides` 等辅助函数）。`parameters.reasoningEnabled: false` 使推理能力查询返回空值，并向适配器传递 `default`。在支持该选项的 Anthropic 端点上，显式 `none` 请求禁用思考。
+[`ThinkingSelection`](../../packages/protocol/src/reasoning/reasoning.ts) 支持 `default`、`none`、`auto` 以及从 `minimal` 到 `max` 的显式思考力度。具体可用选项取决于模型。`@mico/protocol` 中的[推理选择与覆盖](../../packages/protocol/src/reasoning/reasoning.ts)规整已配置的等级，将显式力度映射至最近的允许等级，距离相同时取较高者（调用方直接从 `@mico/protocol` 导入 `resolveThinkingSelection`、`applyReasoningCapabilityOverrides` 等辅助函数）。`parameters.reasoningEnabled: false` 使推理能力查询返回空值，并向适配器传递 `default`。在支持该选项的 Anthropic 端点上，显式 `none` 请求禁用思考。
 
 在应用中可将 LM Studio 作为自定义 `openai-compatible` Provider 接入，直接填写其 OpenAI 兼容服务端点即可。
 

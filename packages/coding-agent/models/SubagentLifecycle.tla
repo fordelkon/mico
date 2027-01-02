@@ -2,8 +2,8 @@
 \* Maps to: packages/coding-agent/src/agents/orchestration/coordinator.ts (SubagentCoordinator)
 \*          packages/coding-agent/src/agents/orchestration/execution/runner.ts (runUnifiedSubagent)
 \*          packages/coding-agent/src/agents/orchestration/policies/budget-guard.ts (SubagentBudgetGuard)
-\*          packages/protocol/src/types/subagent.ts (MAX_DELEGATION_DEPTH)
-\*          packages/protocol/src/types/permissions.ts (attenuateApprovalMode)
+\*          packages/protocol/src/subagents/records.ts (MAX_DELEGATION_DEPTH)
+\*          packages/protocol/src/permissions/permissions.ts (attenuateApprovalMode)
 EXTENDS Integers, FiniteSets, TLC
 
 CONSTANT MaxDepth, MaxWorkers, MaxActive, MaxInvocations

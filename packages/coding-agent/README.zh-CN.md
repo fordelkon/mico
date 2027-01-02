@@ -9,9 +9,9 @@ Node 编程代理框架基于[模型循环](../agent-core/README.zh-CN.md)协调
 | 需求 | 公开入口 | 归属与宿主职责 |
 | --- | --- | --- |
 | 无头会话 | [`@mico/coding-agent`](src/index.ts) 的 [`createAgentSession`](src/create-agent-session.ts) | 传入 `provider` 与 `cwd`（可为 `null`），按需开启发现、自动压缩、子代理与持久化，结束时调用 `dispose()`。 |
-| 桌面或多会话宿主 | [`@mico/coding-agent`](src/index.ts) 的 [`CodingAgent`](src/runtime/coding-agent.ts) | 提供 [`SessionStore`](src/ports/session-store.ts)、模型、审批与生命周期管理。桌面 [`SessionHost`](../../src/main/ai/session/session-host.ts) 在此接入 SQLite 存储与回合策略。根入口同时导出 [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`ToolRegistry`](src/tools/registry/registry.ts)、[`ExtensionRunner`](src/extensions/runner.ts)、[`WorktreePool`](src/agents/isolation/worktree-pool/index.ts) 以及治理/上下文 API。 |
+| 桌面或多会话宿主 | [`@mico/coding-agent`](src/index.ts) 的 [`CodingAgent`](src/runtime/coding-agent.ts) | 提供 [`SessionStore`](src/ports/session-store.ts)、模型、审批与生命周期管理。桌面 [`SessionHost`](../../src/main/ai/session/host/session-host.ts) 在此接入 SQLite 存储与回合策略。根入口同时导出 [`createWorkspaceTools`](src/runtime/tools/workspace-tools.ts)、[`ToolRegistry`](src/tools/registry/registry.ts)、[`ExtensionRunner`](src/extensions/runner.ts)、[`WorktreePool`](src/agents/isolation/worktree-pool/index.ts) 以及治理/上下文 API。 |
 | 叶子知识契约与工具函数 | [`@mico/coding-agent/knowledge`](src/knowledge.ts) | `src/main/ai/{memory,workspace,mcp}` 中的桌面适配器可通过此入口使用技能、记忆写入治理、证据校验、召回、混合 BM25、MCP 类型、符号大纲与密钥脱敏，无需加载回合运行时或 `@mico/code-mode`。记忆契约和校验规则直接从 `@mico/protocol` 和 `@mico/protocol/schemas` 引入。 |
-| 叶子操作系统沙箱与工具链发现 | [`@mico/coding-agent/sandbox`](src/sandbox.ts) | 窄叶子导出（`resolveActiveBashSandbox`、`resolveSandboxPosture`、`discoverLocalToolchains`、`SandboxPosture`、`redactSecrets`）。供 [`system-settings.ts`](../../src/main/desktop/system-settings.ts) 与 [`agents.ts`](../../src/main/ipc/handlers/agents.ts) 使用，不加载回合运行时。 |
+| 叶子操作系统沙箱与工具链发现 | [`@mico/coding-agent/sandbox`](src/sandbox.ts) | 窄叶子导出（`resolveActiveBashSandbox`、`resolveSandboxPosture`、`discoverLocalToolchains`、`SandboxPosture`、`redactSecrets`）。供 [`system-settings.ts`](../../src/main/desktop/settings/system-settings.ts) 与 [`agents.ts`](../../src/main/ipc/handlers/agents.ts) 使用，不加载回合运行时。 |
 | 脚本化测试工作区 | `@mico/coding-agent/testing` 的 [`createTestHarness`](src/testing.ts) | 提供可信测试夹具与来自 `@mico/ai-providers/testing` 的脚本化响应。默认 `'auto-approve'`，结束时调用 `cleanup()`。 |
 
 [会话工厂](src/create-agent-session.ts)将 `CodingAgent` 与内存存储装配为 [`AgentSession`](src/runtime/agent-session.ts)。
@@ -22,9 +22,9 @@ Node 编程代理框架基于[模型循环](../agent-core/README.zh-CN.md)协调
 
 | 层级 | 模块 | 依赖边界 |
 | --- | --- | --- |
-| 契约与工作区 | `ports/`、`workspace/` | `ports/`（4 个纯叶子契约文件：`session-store.ts`、`subagent-store.ts`、`mcp.ts`、`tool-contract.ts`）与 `workspace/` 均为纯叶子层，不依赖上层模块。[路径边界](src/workspace/paths.ts)、[项目指引](src/workspace/project-guidance.ts)、[工作区快照](src/workspace/snapshot.ts)、[文件活动](src/workspace/file-activity.ts)与[符号大纲](src/workspace/outline/)均不依赖治理、知识与运行时。 |
+| 契约与工作区 | `ports/`、`workspace/` | `ports/`（5 个纯叶子契约文件：`session-store.ts`、`subagent-store.ts`、`mcp.ts`、`tool-contract.ts`、`tool-capabilities.ts`）与 `workspace/` 均为纯叶子层，不依赖上层模块。[路径边界](src/workspace/paths.ts)、[项目指引](src/workspace/project-guidance.ts)、[工作区快照](src/workspace/snapshot.ts)、[文件活动](src/workspace/file-activity.ts)与[符号大纲](src/workspace/outline/)均不依赖治理、知识与运行时。 |
 | 知识 | [记忆](src/knowledge/memory/)、[技能](src/knowledge/skills/)、[检索](src/knowledge/search/) | 记忆与技能共用基础检索能力与[工作区路径](src/workspace/paths.ts)，检索不反向依赖两者。记忆还可使用密钥脱敏与符号大纲。 |
-| 治理 | `governance/` | 负责 Shell 解析、[路径保护策略](src/governance/path-policy.ts)、[沙箱态势](src/governance/sandbox-posture.ts)、授权（含统一的 `PermissionClassifier`）、[信息流](src/governance/information-flow/taint-policy.ts)与[验证](src/governance/verification/)（共享命令模式位于 [`@mico/protocol`](../protocol/src/verification-patterns.ts)）。[密钥脱敏](src/governance/security/secret-redactor.ts)、[沙箱态势](src/governance/sandbox-posture.ts)与[路径保护策略](src/governance/path-policy.ts)独立于策略评估。 |
+| 治理 | `governance/` | 负责 Shell 解析、[路径保护策略](src/governance/path-policy.ts)、[沙箱态势](src/governance/sandbox-posture.ts)、授权（含统一的 `PermissionClassifier`）、[信息流](src/governance/information-flow/taint-policy.ts)与[验证](src/governance/verification/)（共享命令模式位于 [verification-patterns.ts](src/governance/security/verification-patterns.ts)）。[密钥脱敏](src/governance/security/secret-redactor.ts)、[沙箱态势](src/governance/sandbox-posture.ts)与[路径保护策略](src/governance/path-policy.ts)独立于策略评估。 |
 | 上下文 | `context/` | 内部严格按有向无环分层且零依赖 `knowledge/`：[提示词](src/context/prompt/system-prompt.ts)、[预算](src/context/budget/estimator.ts)、[观察](src/context/observations/projection-state.ts)与[轨迹收集](src/context/trace-collector.ts)保持为叶子模块；[回放锚点](src/context/replay-anchors.ts)与[压缩](src/context/compaction/summarizer.ts)构建在叶子之上；[投影流水线](src/context/pipeline/prepare-turn-input.ts)与[上下文装配](src/context/assembly/context-builder.ts)彼此独立且不依赖诊断层；[快照诊断](src/context/diagnostics/projection-snapshot.ts)位于顶层。 |
 | 会话 | `session/`（`tree/`、`store/`、`presentation/`） | [会话存储](src/session/store/memory-session-store.ts)基于[会话树](src/session/tree/session-tree.ts)与叶子[工具重放](src/session/tool-replay.ts)构建。`tree/` 与[回复装配](src/session/presentation/display.ts)不依赖 `store/`，整层独立于[运行中的会话编排](src/runtime/session/runtime.ts)。 |
 | 执行与编排 | `tools/`、`extensions/`、`agents/` | 4 层无环 `tools/` DAG（`contract/` + `output/` ← `registry/` + `operations/` ← 领域工具 ← `code-mode/`），包含 [`ToolRegistry`](src/tools/registry/registry.ts) 及基于 [`@mico/code-mode`](../code-mode/README.zh-CN.md) 的 [`RunCode`](src/tools/code-mode/run-code-tool.ts)；[`ExtensionRunner`](src/extensions/runner.ts) 提供 6 个活跃钩子且零 `extensions -> context` 依赖；[`SubagentCoordinator`](src/agents/orchestration/coordinator.ts) 与 [`WorktreePool`](src/agents/isolation/worktree-pool/index.ts)；均独立于 `runtime/` 与 `create-agent-session.ts`。 |
@@ -100,7 +100,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 
 [子代理协调器](src/agents/orchestration/coordinator.ts)提供 `SpawnAgent`、`SendAgent`、`WaitAgents` 和 `StopAgent`。完整无头会话默认使用内存运行记录。用 `subagents: { enabled: false }` 关闭委派。在可直接使用这些工具时，设置 `subagents: { managedDelegation: true, coordination: true }` 可启用[子代理协作](../../docs/architecture/tools-skills-mcp.zh-CN.md#子代理编排)，支持交互式问答与共享发现。
 
-可写子代理可以直接编辑共享工作区。隔离执行需要工作树池与受支持的沙箱。桌面端在[回合策略](../../src/main/ai/session/agent-policy.ts)中分别设置 `sandboxMode` 和 `approvalMode`。无头会话的 `policy.approval` 配置决定宿主如何回应审批请求。
+可写子代理可以直接编辑共享工作区。隔离执行需要工作树池与受支持的沙箱。桌面端在[回合策略](../../src/main/ai/session/host/agent-policy.ts)中分别设置 `sandboxMode` 和 `approvalMode`。无头会话的 `policy.approval` 配置决定宿主如何回应审批请求。
 
 追踪一次委派时，先看[启动规划](src/agents/orchestration/planning/)如何选择上下文和工作区，再沿[执行流程](src/agents/orchestration/execution/)查看子代理的运行循环。[策略](src/agents/orchestration/policies/)管理预算、上下文压缩和证据要求。[通信](src/agents/orchestration/communication/)负责投递实时消息。[状态管理](src/agents/orchestration/state/)跟踪运行记录、任务图更新和工作树决策。[隔离](src/agents/isolation/)负责文件租约、工作树和补丁事务。
 
@@ -114,7 +114,7 @@ export async function locateCI(provider: ChatProvider, cwd: string) {
 - 可信的同步校验器 `validateResponse(text)` 成功时返回 `null`，失败时返回格式问题。预算允许时可以再用一步纯文本回复修正，第二次失败会使请求失败。不要在回调中放入隐藏评分规则。
 - [会话历史](src/session/store/memory-session-store.ts)默认保存在内存中，设置 `storage.sessionFile` 可以保存 [JSONL 树](src/session/tree/jsonl-session-store.ts)。空闲时，`history.branch()` 切换重放路径，`history.compact()` 摘要历史，`workspace.checkpoint()` 将当前叶子与可选的[工作区快照](src/workspace/snapshot.ts)配对。`workspace.rewind()` 可能覆盖文件。工作区检查点仅在当前会话实例中有效。`history.tree` 返回只读导航视图。修改返回的条目不会改变历史。
 - 工作区检查点优先使用独立的 Git 仓库。Git 捕获失败时，内存备份要求所有纳入快照的普通文件均可读取且每个不超过 4 MiB。目录扫描或内存备份不完整时，创建检查点会失败，避免回退时误删文件。
-- 桌面的 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts)在派发前记录意图、副作用前记录开始、发布前记录结算。已开始但结果未知的调用会阻塞重试与压缩，直到[核对结果](../../src/main/ai/session/journal/tool-journal-reconcile.ts)。
+- 桌面的 [SQLite 存储](../../src/main/ai/session/store/sqlite-session-store.ts)在派发前记录意图、副作用前记录开始、发布前记录结算。已开始但结果未知的调用会阻塞重试与压缩，直到[核对结果](../../src/main/ai/session/journal/tool-journal-reconcile.ts)。
 
 ## 接入 MCP 工具
 

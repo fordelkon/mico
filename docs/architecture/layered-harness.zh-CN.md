@@ -34,10 +34,10 @@
 | 工具可用性、审批或路径安全 | [工具组合](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)、[注册表](../../packages/coding-agent/src/tools/registry/registry.ts)、[授权策略](../../packages/coding-agent/src/governance/authorization/evaluator.ts)与[路径检查](../../packages/coding-agent/src/governance/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
 | 代码执行与嵌套调用 | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts)、[工作线程](../../packages/code-mode/src/worker/host.ts)与[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) | 检查工具筛选、暂停审批和[重放](../../packages/code-mode/src/replay/runner.ts)。 |
 | 子代理范围与委托修改 | [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)、[执行器](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)与[工作树隔离](../../packages/coding-agent/src/agents/isolation/) | 根据[宿主策略](../../src/main/ai/session/host/agent-policy.ts)、角色与租约判断是否可写。 |
-| 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/governance/approval-grants/store.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
+| 授权与计划时效 | [权限双轴](../../packages/protocol/src/permissions/permissions.ts)、[授权存储](../../src/main/ai/session/governance/approval-grants/store.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
 | 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/session-store.ts)、[内存存储](../../packages/coding-agent/src/session/store/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/store/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
-| 桌面请求或事件 | [协议类型](../../packages/protocol/src/types/)、[运行时校验](../../packages/protocol/src/schemas/)与 [IPC 契约](../../src/shared/ipc/contracts.ts) | [桌面宿主](desktop-host.zh-CN.md)负责校验、发送方身份与窗口投递。 |
-| 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/coding-agent/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
+| 桌面请求或事件 | [协议纯入口](../../packages/protocol/src/index.ts)、[运行时校验](../../packages/protocol/src/schemas.ts)与 [IPC 契约](../../src/shared/ipc/contracts.ts) | [桌面宿主](desktop-host.zh-CN.md)负责校验、发送方身份与窗口投递。 |
+| 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/execution/trial-execution.ts)、[评分](../../packages/eval/src/grading/grader.ts)与[测试工具](../../packages/coding-agent/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
 
 ## 选择层级
 
@@ -174,7 +174,7 @@ try {
 }
 ```
 
-[评测试验](../../packages/eval/src/trial-execution.ts)也调用 `createAgentSession`。使用真实 provider 可能产生费用。离线套件与证据要求见[评测与验证](evaluation-and-verification.zh-CN.md)。
+[评测试验](../../packages/eval/src/execution/trial-execution.ts)也调用 `createAgentSession`。使用真实 provider 可能产生费用。离线套件与证据要求见[评测与验证](evaluation-and-verification.zh-CN.md)。
 
 ## 迁移宿主接入
 

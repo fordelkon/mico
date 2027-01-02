@@ -34,10 +34,10 @@ A domain can span packages. The index below follows behavior. L0–L5 describe i
 | Tool availability, approval or path safety | [Tool composition](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts), [registry](../../packages/coding-agent/src/tools/registry/registry.ts), [policy](../../packages/coding-agent/src/governance/authorization/evaluator.ts) and [path checks](../../packages/coding-agent/src/governance/path-policy.ts) | [Tool execution](../diagrams/mico-tool-execution.html) distinguishes declared, authorized and started calls. |
 | Program execution and nested calls | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts), [worker](../../packages/code-mode/src/worker/host.ts) and [nested runner](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) | Check tool filtering, approval pauses and [replay](../../packages/code-mode/src/replay/runner.ts). |
 | Worker scope or delegated changes | [Coordinator](../../packages/coding-agent/src/agents/orchestration/coordinator.ts), [runner](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts) and [worktree isolation](../../packages/coding-agent/src/agents/isolation/) | Check [host policy](../../src/main/ai/session/host/agent-policy.ts), role and leases before assuming a worker can write. |
-| Authorization and plan validity | [Execution modes](../../packages/protocol/src/types/permissions.ts), [approval grants](../../src/main/ai/session/governance/approval-grants/store.ts) and [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | Check the scope of a grant and whether changed dependencies require replanning. |
+| Authorization and plan validity | [Execution modes](../../packages/protocol/src/permissions/permissions.ts), [approval grants](../../src/main/ai/session/governance/approval-grants/store.ts) and [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | Check the scope of a grant and whether changed dependencies require replanning. |
 | Replay, branching, recovery or durability | [Session ports](../../packages/coding-agent/src/ports/session-store.ts), [in-memory store](../../packages/coding-agent/src/session/store/memory-session-store.ts) and [SQLite store](../../src/main/ai/session/store/sqlite-session-store.ts) | Follow the [journal](../../src/main/ai/session/journal/) and [recovery map](../diagrams/mico-durability-recovery.html) for interrupted calls. |
-| Desktop requests or events | [Protocol types](../../packages/protocol/src/types/), [runtime schemas](../../packages/protocol/src/schemas/) and [IPC contracts](../../src/shared/ipc/contracts.ts) | [Desktop host](desktop-host.md) owns validation, sender identity and window delivery. |
-| Evaluation scenarios, grading or scripted sessions | [Trial execution](../../packages/eval/src/trial-execution.ts), [grader](../../packages/eval/src/grader.ts) and [test helper](../../packages/coding-agent/src/testing.ts) | Keep evaluation dependencies outside production execution. See [verification](evaluation-and-verification.md). |
+| Desktop requests or events | [Protocol root](../../packages/protocol/src/index.ts), [runtime schemas](../../packages/protocol/src/schemas.ts) and [IPC contracts](../../src/shared/ipc/contracts.ts) | [Desktop host](desktop-host.md) owns validation, sender identity and window delivery. |
+| Evaluation scenarios, grading or scripted sessions | [Trial execution](../../packages/eval/src/execution/trial-execution.ts), [grader](../../packages/eval/src/grading/grader.ts) and [test helper](../../packages/coding-agent/src/testing.ts) | Keep evaluation dependencies outside production execution. See [verification](evaluation-and-verification.md). |
 
 ## Choosing a layer
 
@@ -174,7 +174,7 @@ try {
 }
 ```
 
-[Evaluation trials](../../packages/eval/src/trial-execution.ts) also open `createAgentSession`. A live provider can incur charges. See [evaluation and verification](evaluation-and-verification.md) for offline suites and evidence requirements.
+[Evaluation trials](../../packages/eval/src/execution/trial-execution.ts) also open `createAgentSession`. A live provider can incur charges. See [evaluation and verification](evaluation-and-verification.md) for offline suites and evidence requirements.
 
 ## Migrating an integration
 

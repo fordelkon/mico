@@ -35,7 +35,7 @@
 
 ### 沙箱与审批模式
 
-[协议](../../packages/protocol/src/types/permissions.ts)将沙箱访问与审批拆为两个独立设置。[桌面默认值](../../packages/protocol/src/types/agent-defaults.ts)为 `workspace-write` 和 `ask`。[准入](../../packages/coding-agent/src/runtime/turn/admission.ts)优先处理宿主强制设置，再考虑请求和会话默认值。可请求的操作仍由工具配置决定。
+[协议](../../packages/protocol/src/permissions/permissions.ts)将沙箱访问与审批拆为两个独立设置。[桌面默认值](../../packages/protocol/src/config/agent-defaults.ts)为 `workspace-write` 和 `ask`。[准入](../../packages/coding-agent/src/runtime/turn/admission.ts)优先处理宿主强制设置，再考虑请求和会话默认值。可请求的操作仍由工具配置决定。
 
 - `sandboxMode` 指定文件系统访问范围。`read-only` 禁用普通编辑的自动批准，`workspace-write` 允许按策略修改工作区，`full-access` 绕过操作系统 Shell 沙箱并放开 Shell 网络访问。还应检查实际启用的后端。
 - `approvalMode` 决定符合条件的调用如何继续。[确定性策略](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)在所有模式下都可放行普通读取。敏感、禁止或由钩子升级的请求另受检查。
@@ -143,7 +143,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 [![父代理和子代理分别绑定工具注册表，嵌套调用受各自权限限制](../diagrams/mico-nested.zh-CN.svg)](../diagrams/mico-nested.zh-CN.html)
 
-[`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在基于[工作线程宿主](../../packages/code-mode/src/worker/host.ts)和[缓存 SDK 目录](../../packages/code-mode/src/sdk/catalog-cache.ts)的[预热 QuickJS-WASM 工作线程池](../../packages/code-mode/src/worker/pool.ts)中执行 JavaScript 或可擦除类型的 TypeScript。每次运行分配全新隔离的 QuickJS 运行时与上下文，同时在正常结束和审批暂停重放间复用已编译的 WASM 模块。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
+[`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在基于[工作线程宿主](../../packages/code-mode/src/worker/host.ts)和[缓存 SDK 目录](../../packages/code-mode/src/sdk/catalog-cache.ts)的[预热 QuickJS-WASM 工作线程池](../../packages/code-mode/src/worker/pool.ts)中执行 JavaScript 或可擦除类型的 TypeScript。每次运行分配全新隔离的 QuickJS 运行时与上下文，同时在正常结束和审批暂停重放间复用已编译的 WASM 模块。[代码模式配置](../../packages/protocol/src/tools/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
 
 父代理和子代理共用运行时的 [createCodeModeBinding](../../packages/coding-agent/src/tools/code-mode/binding.ts)，分别使用自己的工具注册表检查嵌套调用、处理审批并筛选 MCP 工具。如果无法为子代理绑定预检和执行能力，[子代理派发器](../../packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts)会移除 `RunCode`，防止沿用父代理的权限。
 
@@ -157,9 +157,9 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 协调器只允许所属会话控制子代理、读取结果和检查工作树。子代理的历史、事件、文件租约与工作树统一用 `runId` 标识，续派时沿用同一个值。启用协作时，每次分派都有独立的 `assignmentId`，避免迟到的答复误投给下一项任务。
 
-每项任务分别取父代理、角色、批次和单项任务中最严格的访问与审批设置。恢复运行时还会应用之前保存的限制，并持久化收紧后的模式。[审批请求](../../packages/protocol/src/types/permissions.ts)通过 `subagentRunId` 标识来源运行，并附带角色。用户可允许当前子代理在本次分派中复用匹配的审批，包括 `RunCode` 内部调用。该授权不会授予父代理、同级代理或续派的任务。子代理工具与嵌套委派共用调度器，钩子改写后的命令仍可要求批次串行执行。
+每项任务分别取父代理、角色、批次和单项任务中最严格的访问与审批设置。恢复运行时还会应用之前保存的限制，并持久化收紧后的模式。[审批请求](../../packages/protocol/src/permissions/permissions.ts)通过 `subagentRunId` 标识来源运行，并附带角色。用户可允许当前子代理在本次分派中复用匹配的审批，包括 `RunCode` 内部调用。该授权不会授予父代理、同级代理或续派的任务。子代理工具与嵌套委派共用调度器，钩子改写后的命令仍可要求批次串行执行。
 
-[编排工具](../../packages/coding-agent/src/agents/orchestration/tools.ts)需要工作区、已启用的协调器或供应商，并满足深度和工具筛选要求。桌面研究设置与[角色配置](../../packages/protocol/src/types/subagent.ts)决定可用角色。子注册表只能在父级工具和权限范围内缩小能力。桌面默认最多八个活跃子代理，最大深度为二。内置角色不能继续委派。
+[编排工具](../../packages/coding-agent/src/agents/orchestration/tools.ts)需要工作区、已启用的协调器或供应商，并满足深度和工具筛选要求。桌面研究设置与[角色配置](../../packages/protocol/src/subagents/profiles.ts)决定可用角色。子注册表只能在父级工具和权限范围内缩小能力。桌面默认最多八个活跃子代理，最大深度为二。内置角色不能继续委派。
 
 任务结束即释放并发名额。可选的[轮次预算](../../packages/coding-agent/src/agents/orchestration/policies/budget-guard.ts)统一统计批量、嵌套与 Code Mode 的启动和续跑。向运行中的子代理发送引导不占启动次数。上报 token 或连续失败次数达到配置上限后停止新派发。[运行器](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)在下一次模型请求前保存每组完整工具调用与返回。
 
@@ -167,13 +167,13 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 **Worker limits** 可分别限制每轮启动次数、Coder 的步数与工具调用次数、只读角色的步数与工具调用次数以及活动时间。四个开关默认关闭。关闭开关会保留已保存的数值。开启后，每轮启动和恢复合计可设为 1–500 次。两个步数开关共用已保存的步数限制（默认 24 步，最多 200 步），并应用各角色的工具调用上限。Coder 最多调用 64 次工具。内置只读角色最多 12 步（Planner 为 10 步）。活动时间默认 600 秒，最多可调至 14,400 秒，内置只读角色最多 300 秒。等待审批或父代理答复时暂停计时。自动报告仍独立限制为最多 2 个子代理、5 步、120 秒。
 
-[任务图](../../packages/protocol/src/types/task-graph.ts)用 `readyNodeIds` 展示计划就绪项，用 [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/tasks/task-graph-tool.ts) 展示无人值守候选项。验收条件、范围、尝试或依赖变化时，相关下游旧证据失效。宿主没有可信的节点凭证验证器时，只有无前置条件的待办可进入无人值守候选。交互分派仍由主代理决定，更新任务图本身不会启动工作者。
+[任务图](../../packages/protocol/src/planning/task-graph.ts)用 `readyNodeIds` 展示计划就绪项，用 [`autoDispatchableNodeIds`](../../packages/coding-agent/src/tools/tasks/task-graph-tool.ts) 展示无人值守候选项。验收条件、范围、尝试或依赖变化时，相关下游旧证据失效。宿主没有可信的节点凭证验证器时，只有无前置条件的待办可进入无人值守候选。交互分派仍由主代理决定，更新任务图本身不会启动工作者。
 
 恢复任务时，先读[任务交接](context-and-memory.zh-CN.md#planfence-任务交接)了解目标与阻塞项，再用 `ReadTaskGraph` 确认当前分支的节点状态、依赖与验证证据。`RecordTaskProgress` 仅更新交接记录。修改节点时，需向 `UpdateTaskGraph` 提供刚读取的图版本。
 
 #### 启动和等待一批任务
 
-`SpawnAgent` 并行运行 `agents` 中的任务，通常一次返回整批结果。各项分别指定角色、任务和可选的 `ownedPaths`。[输入模式](../../packages/protocol/src/schemas/subagent.ts)也接受单个 `task`。父代理有独立工作可做时可设置 `background: true`。仅当用户明确要求提前返回时，才在后台请求中加上 `detached: true`。桌面聊天管理步数和时长限额。程序化调用时可显式指定限额。
+`SpawnAgent` 并行运行 `agents` 中的任务，通常一次返回整批结果。各项分别指定角色、任务和可选的 `ownedPaths`。[输入模式](../../packages/protocol/src/subagents/subagent.schema.ts)也接受单个 `task`。父代理有独立工作可做时可设置 `background: true`。仅当用户明确要求提前返回时，才在后台请求中加上 `detached: true`。桌面聊天管理步数和时长限额。程序化调用时可显式指定限额。
 
 让每个 coder 负责一项改动，使用项目已有命令做针对性验证。即使父代理在等待，前台并行任务仍可能争用构建目录。遇到冲突时协调构建顺序。性能对比由父代理使用同一套基准程序和输入统一执行。各子代理只清理自己创建的临时文件。
 
@@ -322,7 +322,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 在 `RunCode` 中，MCP 方法返回对象。宿主可将最多 1 MiB 的脱敏 JSON 单独保留在 `data` 中，服务同时提供文本和结构化数据时也会保留。JSON 的 null 是有效值，需检查 `data` 属性是否存在。`isTruncated` 表示内联文本是否被截断。
 
 - [`SearchMcpTools`](../../packages/coding-agent/src/tools/mcp/catalog.ts) 按服务器、命名空间和工具注解筛选并排序。目录超过 16 个工具或模式总量超过 12 KiB 时，多项匹配默认暂缓返回 `inputSchema`，显示 `requiredParams` 和 `schemaBytes`。此类目录的排序查询默认每页五项，显式请求 `includeSchema: true` 时同样适用。按原筛选条件将 `nextOffset` 作为 `offset` 继续查询，也可指定 `limit`。浏览、精确查找和内联模式的小目录仅保留 32 KiB 字节上限。[`buildL0McpServerMap`](../../packages/coding-agent/src/tools/mcp/server-map.ts) 为前缀提供 1,536 字节的能力摘要。
-- [`CallMcpTool`](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts) 接受最多 16 KiB 的参数。并发调度要求同时具备只读和幂等注解。[结果处理器](../../packages/coding-agent/src/tools/mcp/presenter.ts)先脱敏，再按需提取 JSON 字段并清理空值，最后限制为 12 KiB 内联结果。溢出句柄指向留存的脱敏文本。[错误](../../packages/protocol/src/types/mcp.ts)含类别、重试提示、建议操作及有界详情。重试提示仅供参考，再次调用前应检查是否已有部分操作生效。
+- [`CallMcpTool`](../../packages/coding-agent/src/tools/mcp/mcp-tools.ts) 接受最多 16 KiB 的参数。并发调度要求同时具备只读和幂等注解。[结果处理器](../../packages/coding-agent/src/tools/mcp/presenter.ts)先脱敏，再按需提取 JSON 字段并清理空值，最后限制为 12 KiB 内联结果。溢出句柄指向留存的脱敏文本。[错误](../../packages/protocol/src/tools/mcp.ts)含类别、重试提示、建议操作及有界详情。重试提示仅供参考，再次调用前应检查是否已有部分操作生效。
 
 ## Lethal Trifecta 安全护栏
 
