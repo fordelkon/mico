@@ -81,60 +81,14 @@ describe('persisted tool previews', () => {
     }
   )
 
-  it('user revisits large reports when the preview fills, then the last worker and its error are still readable', () => {
-    const error = { task: 'Review', status: 'failed', error: 'No findings.' }
-    const stored = toStoredToolTrace({
-      toolCallId: 'research',
-      toolName: 'DelegateResearch',
-      input: {},
-      output: JSON.stringify([
-        { task: 'Read', status: 'completed', report: '界'.repeat(8192) },
-        { task: 'Inspect', status: 'completed', report: '\u0001'.repeat(8192) },
-        error
-      ]),
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    const { trace } = parseToolTracePayload(JSON.stringify({ trace: stored }))
-    const preview = toToolTracePart(trace).presentation
-    if (preview?.type !== 'read') throw new Error('Missing research preview.')
-    expect(preview.isTruncated).toBe(true)
-    expect(Buffer.byteLength(preview.content)).toBeLessThanOrEqual(64 * 1024)
-    expect(JSON.parse(preview.content)).toMatchObject([
-      { task: 'Read', status: 'completed', report: expect.stringContaining('界') },
-      { task: 'Inspect', status: 'completed', report: expect.stringContaining('\u0001') },
-      error
-    ])
-  })
-
-  it('user submits a large read sequence when inputs exceed preview limits, then the result remains available', () => {
-    const trace = toStoredToolTrace({
-      toolCallId: 'long-sequence',
-      toolName: 'RunToolProgram',
-      input: {
-        steps: Array.from({ length: 8 }, () => ({
-          tool: 'Grep',
-          input: { pattern: '界'.repeat(4096) }
-        }))
-      },
-      output: 'No files found.',
-      isError: false,
-      startedAt: 1,
-      finishedAt: 2
-    })
-    expect(trace.input).toEqual({})
-    expect(trace.presentation).toMatchObject({ content: 'No files found.' })
-  })
-
-  it.each(['RunToolProgram', 'DelegateResearch', 'ReadTaskProgress', 'RecordTaskProgress'])(
+  it.each(['ReadTaskProgress', 'RecordTaskProgress'])(
     'user reopens a conversation when %s produced a result, then the saved detail contains its output',
     (toolName) => {
       const stored = toStoredToolTrace({
         toolCallId: 'work',
         toolName,
         input: {},
-        output: 'Review packages/coding-agent/src/tools/tool-program.ts',
+        output: 'Review packages/coding-agent/src/session/presentation/tool-trace.ts',
         isError: false,
         startedAt: 1,
         finishedAt: 2
@@ -142,7 +96,7 @@ describe('persisted tool previews', () => {
       const { trace } = parseToolTracePayload(JSON.stringify({ trace: stored }))
       expect(toToolTracePart(trace).presentation).toEqual({
         type: 'read',
-        content: 'Review packages/coding-agent/src/tools/tool-program.ts',
+        content: 'Review packages/coding-agent/src/session/presentation/tool-trace.ts',
         isTruncated: false
       })
     }
@@ -629,5 +583,37 @@ describe('persisted tool previews', () => {
       content: '12',
       isTruncated: false
     })
+  })
+
+  it('user runs RunCode when trace input has malformed extra fields or omits rpcCalls, then code preview and summary fallbacks still work', () => {
+    const withMalformedExtra = toStoredToolTrace({
+      toolCallId: 'rc-trace-2',
+      toolName: 'RunCode',
+      input: { code: 'return 1;', path: 123 },
+      output: '1',
+      details: { rpcCalls: 1 },
+      isError: false,
+      startedAt: 10,
+      finishedAt: 20
+    })
+    expect(withMalformedExtra.input).toEqual({ code: 'return 1;' })
+    expect(withMalformedExtra.summary).toBe('Ran code · 1 call.')
+    expect(withMalformedExtra.presentation).toEqual({
+      type: 'code-program',
+      content: '1',
+      isTruncated: false
+    })
+
+    const withoutRpcCalls = toStoredToolTrace({
+      toolCallId: 'rc-trace-3',
+      toolName: 'RunCode',
+      input: { code: 'return 2;' },
+      output: '2',
+      details: {},
+      isError: false,
+      startedAt: 10,
+      finishedAt: 20
+    })
+    expect(withoutRpcCalls.summary).toBe('Code mode completed.')
   })
 })

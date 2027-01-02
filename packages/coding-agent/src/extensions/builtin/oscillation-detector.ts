@@ -3,14 +3,11 @@ import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import { READ_ONLY_TOOLS } from '@mico/protocol'
 import { hasMutatedWorkspaceFlag } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import { canonicalizeTrackedPath } from '../../workspace/fs/tracked-path'
+import { canonicalizeTrackedPath } from '../../workspace/paths'
 
 function isReadOnlyExplorationTool(toolName: string, details?: JsonValue): boolean {
   if (!READ_ONLY_TOOLS.has(toolName)) return false
-  if (
-    (toolName === 'RunCode' || toolName === 'RunToolProgram') &&
-    hasMutatedWorkspaceFlag(details)
-  ) {
+  if (toolName === 'RunCode' && hasMutatedWorkspaceFlag(details)) {
     return false
   }
   return true

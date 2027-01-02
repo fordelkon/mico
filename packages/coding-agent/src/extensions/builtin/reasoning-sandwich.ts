@@ -1,7 +1,6 @@
 import { type ChatProvider, type ThinkingSelection } from '@mico/ai-providers'
 import { defineExtension, type Extension } from '../types'
 import { isVerificationInput } from '../../governance/shell'
-import { resolveSessionKey } from './session-key'
 
 export interface ReasoningSandwichOptions {
   readonly planningEffort?: ThinkingSelection
@@ -57,7 +56,7 @@ export function createReasoningSandwichExtension(
     name: 'reasoning-sandwich',
     setup(api) {
       api.onBeforeTurn((event) => {
-        stateBySession.set(resolveSessionKey(event.sessionId), {
+        stateBySession.set(event.sessionId || '__default__', {
           hasEdits: false,
           verifiedClean: false,
           consecutiveVerifyFailures: 0
@@ -65,11 +64,11 @@ export function createReasoningSandwichExtension(
       })
 
       api.onAfterTurn((event) => {
-        stateBySession.delete(resolveSessionKey(event.sessionId))
+        stateBySession.delete(event.sessionId || '__default__')
       })
 
       api.onToolResult((event) => {
-        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        const state = stateBySession.get(event.sessionId || '__default__')
         if (!state) return
         if (!event.isError && (event.toolName === 'Edit' || event.toolName === 'Write')) {
           state.hasEdits = true
@@ -90,7 +89,7 @@ export function createReasoningSandwichExtension(
         if (event.step <= planningSteps) {
           return { thinkingEffort: planningEffort }
         }
-        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        const state = stateBySession.get(event.sessionId || '__default__')
         if (!event.toolsAllowed || (state?.hasEdits && state.verifiedClean)) {
           return { thinkingEffort: verificationEffort }
         }

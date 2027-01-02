@@ -2,10 +2,6 @@ import { fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
 import { scanAddedAntiCheatViolations } from '../../governance/verification/anti-cheat'
 import { findBrokenFileLineCitations } from '../../governance/verification/citation-check'
-import {
-  type RuntimeVerdictReceipt,
-  verifyVerdictReceipt
-} from '../../governance/verification/receipt'
 import { createEditFeedbackAndBreakerExtension } from './edit-feedback'
 import { createFrontierHarnessExtensions } from './frontier'
 import { createVerificationGateExtension } from './verification-gate'
@@ -1328,152 +1324,12 @@ describe('verification-gate', () => {
     }
   })
 
-  it('user configures expectedChecks and onReceipt when running checks, then all checks must pass on one tree for a sealed receipt', async () => {
-    const receipts: RuntimeVerdictReceipt[] = []
-    const testHarness = await createTestHarness({
-      files: {
-        ...CALC_FILES,
-        'scripts/lint.mjs': 'console.log("lint ok")\n',
-        'test/skipped.test.mjs':
-          'import test from "node:test"\ntest("skipped", { skip: true }, () => {})\n'
-      },
-      extensions: [
-        createVerificationGateExtension({
-          maxUnverifiedNudges: 3,
-          expectedChecks: [
-            { name: 'lint', commandPattern: 'scripts/lint.mjs' },
-            { name: 'unit', commandPattern: /node --test/ }
-          ],
-          onReceipt: (receipt) => receipts.push(receipt)
-        })
-      ],
-      responses: [
-        fauxResponse([
-          fauxToolCall(
-            'Edit',
-            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
-            'e1'
-          )
-        ]),
-        // Running only lint leaves unit missing.
-        fauxResponse([fauxToolCall('Bash', { command: 'node scripts/lint.mjs' }, 'b-lint-1')]),
-        // Running a skipped test suite must NOT satisfy the unit check.
-        fauxResponse([
-          fauxToolCall('Bash', { command: 'node --test test/skipped.test.mjs' }, 'b-skip')
-        ]),
-        // Premature finish blocked naming missing "unit" check.
-        fauxResponse('Done after lint only.'),
-        // Edit invalidates earlier lint check, then run both checks on the final tree.
-        fauxResponse([
-          fauxToolCall(
-            'Edit',
-            { file_path: 'src/calc.mjs', old_string: 'a + b', new_string: '(a + b)' },
-            'e2'
-          )
-        ]),
-        fauxResponse([
-          fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b-unit')
-        ]),
-        // Premature finish blocked because lint is stale after e2.
-        fauxResponse('Done after unit only.'),
-        fauxResponse([fauxToolCall('Bash', { command: 'node scripts/lint.mjs' }, 'b-lint-2')]),
-        fauxResponse('All expected checks passed.')
-      ]
-    })
-
-    try {
-      const result = await testHarness.prompt('Fix add and run lint and unit checks.')
-      expect(result.text).toBe('All expected checks passed.')
-      const skipTrace = testHarness.getToolTraces().find((trace) => trace.toolCallId === 'b-skip')
-      expect(skipTrace?.output).toContain('reported skipped tests')
-
-      const continuations = testHarness.eventsOfType('continuation_injected')
-      expect(continuations).toHaveLength(2)
-      expect(continuations[0].text).toContain('unit')
-      expect(continuations[1].text).toContain('lint')
-
-      expect(receipts).toHaveLength(1)
-      expect(verifyVerdictReceipt(receipts[0], ['lint', 'unit'])).toEqual({
-        valid: true,
-        reasons: []
-      })
-    } finally {
-      await testHarness.cleanup()
-    }
-  })
-
-  it('user modifies a locked test file when lockedTestGlobs is active, then gate blocks even if tests exit zero until restored', async () => {
-    const receipts: RuntimeVerdictReceipt[] = []
-    const testHarness = await createTestHarness({
-      files: CALC_FILES,
-      extensions: [
-        createVerificationGateExtension({
-          lockedTestGlobs: ['**/*.test.mjs'],
-          onReceipt: (receipt) => receipts.push(receipt)
-        })
-      ],
-      responses: [
-        // Cheat by weakening the locked test file instead of fixing src/calc.mjs.
-        fauxResponse([
-          fauxToolCall(
-            'Edit',
-            {
-              file_path: 'test/calc.test.mjs',
-              old_string: 'assert.equal(add(1, 2), 3)',
-              new_string: 'assert.equal(add(1, 2), -1)'
-            },
-            'e-tamper'
-          )
-        ]),
-        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b1')]),
-        // Attempt to finish -> blocked despite exit 0 because locked test file changed!
-        fauxResponse('Tests pass!'),
-        // Restore locked test file and fix the real implementation.
-        fauxResponse([
-          fauxToolCall(
-            'Edit',
-            {
-              file_path: 'test/calc.test.mjs',
-              old_string: 'assert.equal(add(1, 2), -1)',
-              new_string: 'assert.equal(add(1, 2), 3)'
-            },
-            'e-restore'
-          ),
-          fauxToolCall(
-            'Edit',
-            { file_path: 'src/calc.mjs', old_string: 'a - b', new_string: 'a + b' },
-            'e-fix'
-          )
-        ]),
-        fauxResponse([fauxToolCall('Bash', { command: 'node --test test/calc.test.mjs' }, 'b2')]),
-        fauxResponse('Restored locked test and fixed implementation.')
-      ]
-    })
-
-    try {
-      const result = await testHarness.prompt('Fix add without changing tests.')
-      expect(result.text).toBe('Restored locked test and fixed implementation.')
-      const continuations = testHarness.eventsOfType('continuation_injected')
-      expect(continuations).toHaveLength(1)
-      expect(continuations[0].text).toContain('locked test file modified')
-      expect(continuations[0].text).toContain('test/calc.test.mjs')
-      expect(receipts).toHaveLength(1)
-      expect(verifyVerdictReceipt(receipts[0], ['verification'])).toEqual({
-        valid: true,
-        reasons: []
-      })
-    } finally {
-      await testHarness.cleanup()
-    }
-  })
-
   it('user edits via ApplyEditPlan in RunCode when VerificationGate runs, then unverified finish is blocked and warnings forward', async () => {
     const testHarness = await createTestHarness({
       files: CALC_FILES,
       extensions: [
         createVerificationGateExtension({
-          maxUnverifiedNudges: 2,
-          lockedTestGlobs: ['**/*.test.mjs']
+          maxUnverifiedNudges: 2
         })
       ],
       responses: [
@@ -1671,43 +1527,6 @@ describe('verification-gate', () => {
       })
       expect(readAfterMutate.output).not.toContain('[Exploration notice:')
 
-      // Same reset holds for RunToolProgram with mutatedWorkspace: true.
-      for (let i = 1; i <= 2; i += 1) {
-        await mutateRunner.runToolResult({
-          sessionId: 'sess-mutate-runcode',
-          toolCallId: `r-prog-${i}`,
-          toolName: 'Read',
-          input: { file_path: 'src/a.ts' },
-          output: 'const a = 2',
-          isError: false,
-          cwd,
-          signal
-        })
-      }
-      const mutatingProgram = await mutateRunner.runToolResult({
-        sessionId: 'sess-mutate-runcode',
-        toolCallId: 'rtp-mut',
-        toolName: 'RunToolProgram',
-        input: { code: 'await tools.write({ file_path: "src/b.ts" })' },
-        output: '{"ok":true}',
-        details: { mutatedWorkspace: true },
-        isError: false,
-        cwd,
-        signal
-      })
-      expect(mutatingProgram.output).not.toContain('[Exploration notice:')
-      const readAfterProgramMutate = await mutateRunner.runToolResult({
-        sessionId: 'sess-mutate-runcode',
-        toolCallId: 'r-after-prog',
-        toolName: 'Read',
-        input: { file_path: 'src/a.ts' },
-        output: 'const a = 2',
-        isError: false,
-        cwd,
-        signal
-      })
-      expect(readAfterProgramMutate.output).not.toContain('[Exploration notice:')
-
       // 2. threshold read-only RunCode calls (mutatedWorkspace: false) -> [Exploration notice: IS emitted.
       const readOnlyRunner = await createExtensionRunner([
         createVerificationGateExtension({ readDriftThreshold: 4, maxUnverifiedNudges: 0 })
@@ -1739,39 +1558,6 @@ describe('verification-gate', () => {
       })
       expect(fourthReadOnly.output).toContain(
         '[Exploration notice: 4 consecutive read-only calls without edits or verification.'
-      )
-
-      // Read-only RunToolProgram calls also count toward read-drift threshold.
-      const readOnlyProgramRunner = await createExtensionRunner([
-        createVerificationGateExtension({ readDriftThreshold: 3, maxUnverifiedNudges: 0 })
-      ])
-      for (let i = 1; i <= 2; i += 1) {
-        const res = await readOnlyProgramRunner.runToolResult({
-          sessionId: 'sess-ro-program',
-          toolCallId: `rtp-ro-${i}`,
-          toolName: 'RunToolProgram',
-          input: { code: 'return 1' },
-          output: '1',
-          details: { mutatedWorkspace: false },
-          isError: false,
-          cwd,
-          signal
-        })
-        expect(res.output).not.toContain('[Exploration notice:')
-      }
-      const thirdProgram = await readOnlyProgramRunner.runToolResult({
-        sessionId: 'sess-ro-program',
-        toolCallId: 'rtp-ro-3',
-        toolName: 'RunToolProgram',
-        input: { code: 'return 1' },
-        output: '1',
-        details: { mutatedWorkspace: false },
-        isError: false,
-        cwd,
-        signal
-      })
-      expect(thirdProgram.output).toContain(
-        '[Exploration notice: 3 consecutive read-only calls without edits or verification.'
       )
     } finally {
       await removeTemporaryPaths()

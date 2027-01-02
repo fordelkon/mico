@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import {
@@ -13,11 +13,11 @@ import {
   type ThinkingSelection
 } from '@mico/ai-providers'
 import { generateWindowedDiff } from '../../tools/filesystem/edit-diff'
-import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../governance/path-policy'
+import { FilePathArgumentSchema, formatWorkspaceDisplayPath } from '../../workspace/paths'
 import { defineExtension, type Extension } from '../types'
 import { analyzeShellCommand, BashCommandInputSchema } from '../../governance/shell'
-import { resolveSessionKey } from './session-key'
-import { FilePathArgumentSchema, formatWorkspaceDisplayPath } from '../../workspace/fs/tracked-path'
+import { resolveVerificationTreeSha } from '../../governance/verification/workspace-hash'
 import * as z from 'zod'
 
 const SpecCriticResponseSchema = z.object({
@@ -48,8 +48,6 @@ export interface SpecCriticOptions {
   readonly maxSteps?: number
   readonly minRemainingBudgetFraction?: number
   readonly minRemainingSteps?: number
-  /** @deprecated Superseded by deterministic `lastCritiquedTreeSha` deduplication and `maxAuditsPerTurn`. */
-  readonly maxPriorVerifyPasses?: number
   readonly maxCodeChars?: number
   readonly criticTimeoutMs?: number
   readonly telemetry?: TelemetryContext
@@ -193,32 +191,6 @@ function extractPromptRequirements(promptText: string): string[] {
   return items
 }
 
-async function hashModifiedFiles(
-  modifiedFiles: ReadonlyMap<string, string>
-): Promise<string | null> {
-  if (modifiedFiles.size === 0) return null
-  const entries = [...modifiedFiles.entries()].sort((left, right) =>
-    left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0
-  )
-  const hash = createHash('sha256')
-  for (const [displayPath, fullPath] of entries) {
-    hash.update(String(Buffer.byteLength(displayPath)))
-    hash.update('\0')
-    hash.update(displayPath)
-    hash.update('\0')
-    try {
-      const content = await readFile(fullPath, 'utf8')
-      hash.update(String(Buffer.byteLength(content)))
-      hash.update('\0')
-      hash.update(content)
-      hash.update('\0')
-    } catch {
-      hash.update('<MISSING>\0')
-    }
-  }
-  return hash.digest('hex')
-}
-
 const SPEC_CRITIC_SYSTEM_PROMPT_BASE = [
   'You are an independent, strictly factual code specification auditor. Be concise and output JSON immediately.',
   'Compare the modified source diffs/files against EVERY numbered requirement and edge case stated in the user task.',
@@ -265,7 +237,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
     name: 'l3-spec-critic',
     setup(api) {
       api.onBeforeTurn((event) => {
-        stateBySession.set(resolveSessionKey(event.sessionId), {
+        stateBySession.set(event.sessionId || '__default__', {
           promptText: event.promptText,
           cwd: event.cwd,
           startedAtMs: performance.now(),
@@ -282,17 +254,17 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
       })
 
       api.onBeforeModelStep((event) => {
-        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        const state = stateBySession.get(event.sessionId || '__default__')
         if (state) state.stepCount = event.step
       })
 
       api.onAfterTurn((event) => {
-        stateBySession.delete(resolveSessionKey(event.sessionId))
+        stateBySession.delete(event.sessionId || '__default__')
       })
 
       api.onToolCall(async (event) => {
         if (event.toolName !== 'Edit' && event.toolName !== 'Write') return { action: 'allow' }
-        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        const state = stateBySession.get(event.sessionId || '__default__')
         if (!state) return { action: 'allow' }
         const parsed = FilePathArgumentSchema.safeParse(event.input)
         if (!parsed.success) return { action: 'allow' }
@@ -325,7 +297,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
       })
 
       api.onToolResult(async (event) => {
-        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        const state = stateBySession.get(event.sessionId || '__default__')
         if (!state) return
         if (event.toolName === 'Edit' || event.toolName === 'Write') {
           if (event.isError) return
@@ -354,7 +326,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
             state.dirtySinceLastVerify = false
             state.lastVerifyPassed = true
             state.lastVerifyCommand = parsed.data.command
-            state.verifiedTreeSha = await hashModifiedFiles(state.modifiedFiles)
+            state.verifiedTreeSha = await resolveVerificationTreeSha(state.modifiedFiles)
           }
         }
       })
@@ -362,7 +334,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
       api.onAfterModelStep(async (event) => {
         if (event.step.toolResults.length > 0) return
         if (event.signal?.aborted) return
-        const state = stateBySession.get(resolveSessionKey(event.sessionId))
+        const state = stateBySession.get(event.sessionId || '__default__')
         if (!state || state.modifiedFiles.size === 0) return
         // Deterministic-first invariant: never invoke Critic when edits are unverified or tests failed.
         if (state.dirtySinceLastVerify || !state.lastVerifyPassed || !state.promptText.trim()) {
@@ -370,7 +342,7 @@ export function createSpecCriticExtension(options: SpecCriticOptions): Extension
         }
         if (state.auditCount >= maxAuditsPerTurn) return
 
-        const currentTreeSha = await hashModifiedFiles(state.modifiedFiles)
+        const currentTreeSha = await resolveVerificationTreeSha(state.modifiedFiles)
         if (!currentTreeSha) return
         if (state.verifiedTreeSha !== null && currentTreeSha !== state.verifiedTreeSha) {
           // Files drifted on disk after the last passing verification command.

@@ -1,19 +1,13 @@
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 
-import type { RegisteredAgentTool } from '../tools/core/contract'
-import { composeToolInterceptors } from '../tools/execution/compose'
-import { jsonValuesEqual, type ToolInterceptors } from '../tools/execution/interceptors'
+import { composeToolInterceptors } from '../tools/registry/compose'
+import { jsonValuesEqual, type ToolInterceptors } from '../tools/registry/interceptors'
 import type {
-  AfterCompactHandler,
-  AfterCompactHookEvent,
   AfterModelStepHandler,
   AfterModelStepHookEvent,
   AfterModelStepHookResult,
   AfterTurnHandler,
   AfterTurnHookEvent,
-  BeforeCompactDecision,
-  BeforeCompactHandler,
-  BeforeCompactHookEvent,
   BeforeModelStepHandler,
   BeforeModelStepHookEvent,
   BeforeModelStepOutcome,
@@ -23,15 +17,12 @@ import type {
   ExtensionAPI,
   ExtensionErrorEvent,
   ExtensionRunnerOptions,
-  PromptSection,
   ToolCallDecision,
   ToolCallHandler,
   ToolCallHookEvent,
   ToolResultHandler,
   ToolResultHookEvent,
-  ToolResultOutcome,
-  TransformContextHandler,
-  TransformContextHookEvent
+  ToolResultOutcome
 } from './types'
 
 const DEFAULT_HOOK_TIMEOUT_MS = 10_000
@@ -41,40 +32,25 @@ type RegisteredHandler<Handler> = {
   handler: Handler
 }
 
-type OrderedPromptSection = {
-  section: PromptSection
-  order: number
-}
-
 type ExtensionState = {
   extensionNames: string[]
-  tools: Map<string, RegisteredAgentTool>
-  promptSections: Map<string, OrderedPromptSection>
   beforeTurn: RegisteredHandler<BeforeTurnHandler>[]
   afterTurn: RegisteredHandler<AfterTurnHandler>[]
   beforeModelStep: RegisteredHandler<BeforeModelStepHandler>[]
   afterModelStep: RegisteredHandler<AfterModelStepHandler>[]
-  transformContext: RegisteredHandler<TransformContextHandler>[]
   toolCall: RegisteredHandler<ToolCallHandler>[]
   toolResult: RegisteredHandler<ToolResultHandler>[]
-  beforeCompact: RegisteredHandler<BeforeCompactHandler>[]
-  afterCompact: RegisteredHandler<AfterCompactHandler>[]
 }
 
 function emptyExtensionState(): ExtensionState {
   return {
     extensionNames: [],
-    tools: new Map(),
-    promptSections: new Map(),
     beforeTurn: [],
     afterTurn: [],
     beforeModelStep: [],
     afterModelStep: [],
-    transformContext: [],
     toolCall: [],
-    toolResult: [],
-    beforeCompact: [],
-    afterCompact: []
+    toolResult: []
   }
 }
 
@@ -141,27 +117,6 @@ class ExtensionRunner {
     return [...this.#state.extensionNames]
   }
 
-  /**
-   * Returns registered custom tools. When multiple extensions register a tool with the same
-   * name, the later extension overrides the earlier registration.
-   */
-  getCustomTools(): readonly RegisteredAgentTool[] {
-    return [...this.#state.tools.values()]
-  }
-
-  /**
-   * Returns registered prompt sections sorted by `priority ?? 0`, preserving registration
-   * order on ties. Later registrations with the same `id` override earlier ones.
-   */
-  getPromptSections(): readonly PromptSection[] {
-    return [...this.#state.promptSections.values()]
-      .sort((left, right) => {
-        const priorityDelta = (left.section.priority ?? 0) - (right.section.priority ?? 0)
-        return priorityDelta !== 0 ? priorityDelta : left.order - right.order
-      })
-      .map(({ section }) => ({ ...section }))
-  }
-
   async runBeforeTurn(event: BeforeTurnHookEvent): Promise<void> {
     for (const { extensionName, handler } of this.#state.beforeTurn) {
       try {
@@ -188,30 +143,6 @@ class ExtensionRunner {
         )
       }
     }
-  }
-
-  async runTransformContext(
-    messages: readonly ChatProviderMessage[],
-    sessionId?: string
-  ): Promise<ChatProviderMessage[]> {
-    let current: ChatProviderMessage[] = [...messages]
-    for (const { extensionName, handler } of this.#state.transformContext) {
-      try {
-        const hookEvent: TransformContextHookEvent = { messages: [...current] }
-        if (sessionId !== undefined) hookEvent.sessionId = sessionId
-        const next = await runWithTimeout('transformContext', this.hookTimeoutMs, () =>
-          handler(hookEvent)
-        )
-        if (next !== undefined) current = [...next]
-      } catch (caught) {
-        this.#reportError(
-          extensionName,
-          'transformContext',
-          caught instanceof Error ? caught : new Error(String(caught))
-        )
-      }
-    }
-    return current
   }
 
   async runBeforeModelStep(event: BeforeModelStepHookEvent): Promise<BeforeModelStepOutcome> {
@@ -433,52 +364,6 @@ class ExtensionRunner {
     return composeToolInterceptors(base, interceptors)
   }
 
-  async runBeforeCompact(event: BeforeCompactHookEvent): Promise<BeforeCompactDecision> {
-    const customInstructions: string[] = []
-    for (const { extensionName, handler } of this.#state.beforeCompact) {
-      try {
-        const result = await runWithTimeout('beforeCompact', this.hookTimeoutMs, () =>
-          handler({ ...event })
-        )
-        if (!result) continue
-        if (result.cancel) return { cancel: true }
-        const trimmed = result.customInstructions?.trim()
-        if (trimmed) customInstructions.push(trimmed)
-      } catch (caught) {
-        this.#reportError(
-          extensionName,
-          'beforeCompact',
-          caught instanceof Error ? caught : new Error(String(caught))
-        )
-      }
-    }
-
-    const decision: BeforeCompactDecision = { cancel: false }
-    if (customInstructions.length > 0) decision.customInstructions = customInstructions.join('\n\n')
-    return decision
-  }
-
-  async runAfterCompact(event: AfterCompactHookEvent): Promise<void> {
-    for (const { extensionName, handler } of this.#state.afterCompact) {
-      try {
-        await runWithTimeout('afterCompact', this.hookTimeoutMs, () =>
-          handler({
-            sessionId: event.sessionId,
-            summary: event.summary,
-            readFiles: [...event.readFiles],
-            modifiedFiles: [...event.modifiedFiles]
-          })
-        )
-      } catch (caught) {
-        this.#reportError(
-          extensionName,
-          'afterCompact',
-          caught instanceof Error ? caught : new Error(String(caught))
-        )
-      }
-    }
-  }
-
   #reportError(extensionName: string, hook: string, error: Error): Error {
     try {
       this.#onError?.({ extensionName, hook, error })
@@ -494,7 +379,6 @@ async function createExtensionRunner(
   options: ExtensionRunnerOptions = {}
 ): Promise<ExtensionRunner> {
   const state = emptyExtensionState()
-  let nextSectionOrder = 0
 
   for (const extension of extensions) {
     const extensionName = extension.name
@@ -507,27 +391,14 @@ async function createExtensionRunner(
       }
     }
 
-    const stagedTools: RegisteredAgentTool[] = []
-    const stagedSections: PromptSection[] = []
     const stagedBeforeTurn: BeforeTurnHandler[] = []
     const stagedAfterTurn: AfterTurnHandler[] = []
     const stagedBeforeModelStep: BeforeModelStepHandler[] = []
     const stagedAfterModelStep: AfterModelStepHandler[] = []
-    const stagedTransformContext: TransformContextHandler[] = []
     const stagedToolCall: ToolCallHandler[] = []
     const stagedToolResult: ToolResultHandler[] = []
-    const stagedBeforeCompact: BeforeCompactHandler[] = []
-    const stagedAfterCompact: AfterCompactHandler[] = []
 
     const api: ExtensionAPI = {
-      registerTool(tool) {
-        assertActive()
-        stagedTools.push(tool)
-      },
-      registerPromptSection(section) {
-        assertActive()
-        stagedSections.push({ ...section })
-      },
       onBeforeTurn(handler) {
         assertActive()
         stagedBeforeTurn.push(handler)
@@ -544,10 +415,6 @@ async function createExtensionRunner(
         assertActive()
         stagedAfterModelStep.push(handler)
       },
-      onTransformContext(handler) {
-        assertActive()
-        stagedTransformContext.push(handler)
-      },
       onToolCall(handler) {
         assertActive()
         stagedToolCall.push(handler)
@@ -555,14 +422,6 @@ async function createExtensionRunner(
       onToolResult(handler) {
         assertActive()
         stagedToolResult.push(handler)
-      },
-      onBeforeCompact(handler) {
-        assertActive()
-        stagedBeforeCompact.push(handler)
-      },
-      onAfterCompact(handler) {
-        assertActive()
-        stagedAfterCompact.push(handler)
       }
     }
 
@@ -573,11 +432,6 @@ async function createExtensionRunner(
     }
 
     state.extensionNames.push(extensionName)
-    for (const tool of stagedTools) state.tools.set(tool.definition.name, tool)
-    for (const section of stagedSections) {
-      state.promptSections.set(section.id, { section, order: nextSectionOrder })
-      nextSectionOrder += 1
-    }
     for (const handler of stagedBeforeTurn) state.beforeTurn.push({ extensionName, handler })
     for (const handler of stagedAfterTurn) state.afterTurn.push({ extensionName, handler })
     for (const handler of stagedBeforeModelStep) {
@@ -586,13 +440,8 @@ async function createExtensionRunner(
     for (const handler of stagedAfterModelStep) {
       state.afterModelStep.push({ extensionName, handler })
     }
-    for (const handler of stagedTransformContext) {
-      state.transformContext.push({ extensionName, handler })
-    }
     for (const handler of stagedToolCall) state.toolCall.push({ extensionName, handler })
     for (const handler of stagedToolResult) state.toolResult.push({ extensionName, handler })
-    for (const handler of stagedBeforeCompact) state.beforeCompact.push({ extensionName, handler })
-    for (const handler of stagedAfterCompact) state.afterCompact.push({ extensionName, handler })
   }
 
   return new ExtensionRunner(state, options)

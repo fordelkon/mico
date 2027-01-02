@@ -1,16 +1,14 @@
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
-import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
-import * as z from 'zod'
+import type { ChatProviderMessage } from '@mico/ai-providers'
 import type { ChatMessage } from '@mico/protocol'
+import * as z from 'zod'
 import { type BranchOptions, ROLLBACK_ENTRY, SessionTree } from './session-tree'
 import type {
   BranchSummaryTreeEntry,
   CompactionTreeEntry,
-  ContextEditTreeEntry,
   LabelTreeEntry,
   MessageTreeEntry,
-  MetadataTreeEntry,
   SessionTreeEntry,
   SessionTreeOptions
 } from './types'
@@ -80,6 +78,14 @@ class JsonlSessionStore {
     })
   }
 
+  /** Enqueues persistence for an entry already appended to `this.tree`. */
+  persistEntry<T extends SessionTreeEntry>(entry: T): Promise<T> {
+    if (this._tree.getEntry(entry.id) !== entry) {
+      throw new Error(`Session entry does not belong to this store: ${entry.id}`)
+    }
+    return this.enqueueEntry(entry)
+  }
+
   async appendMessage(
     message: ChatProviderMessage,
     extra?: { displayMessage?: ChatMessage; requestId?: string }
@@ -99,19 +105,8 @@ class JsonlSessionStore {
     return this.enqueueEntry(this._tree.appendBranchSummary(input))
   }
 
-  async appendContextEdit(
-    targetId: string,
-    replacement: ChatProviderMessage | null
-  ): Promise<ContextEditTreeEntry> {
-    return this.enqueueEntry(this._tree.appendContextEdit(targetId, replacement))
-  }
-
   async appendLabel(targetId: string, label: string): Promise<LabelTreeEntry> {
     return this.enqueueEntry(this._tree.appendLabel(targetId, label))
-  }
-
-  async appendMetadata(key: string, value: JsonValue): Promise<MetadataTreeEntry> {
-    return this.enqueueEntry(this._tree.appendMetadata(key, value))
   }
 
   /** Switch the leaf synchronously. Only a new summary requires a queued write. */
@@ -139,7 +134,7 @@ class JsonlSessionStore {
   private async writeInitialFile(trailingEntry?: SessionTreeEntry): Promise<void> {
     const lines = [JSON.stringify(this._tree.header)]
     for (const entry of this.deferredEntries) {
-      if (this._tree.getEntry(entry.id) !== undefined) {
+      if (this._tree.getEntry(entry.id) === entry) {
         lines.push(JSON.stringify(entry))
       }
     }
@@ -158,7 +153,7 @@ class JsonlSessionStore {
   }
 
   private async persistAppendedEntry<T extends SessionTreeEntry>(entry: T): Promise<T> {
-    if (this._tree.getEntry(entry.id) === undefined) {
+    if (this._tree.getEntry(entry.id) !== entry) {
       throw new Error(`Session entry was rolled back before persistence: ${entry.id}`)
     }
     try {

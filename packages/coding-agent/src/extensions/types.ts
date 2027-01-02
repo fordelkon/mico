@@ -7,9 +7,6 @@ import type {
   ThinkingSelection
 } from '@mico/ai-providers'
 
-import type { PromptSection } from '../context/prompt/system-prompt'
-import type { RegisteredAgentTool } from '../tools/core/contract'
-
 type ToolCallHookEvent = {
   sessionId?: string
   toolCallId: string
@@ -106,34 +103,6 @@ type AfterModelStepHookEvent = {
 type AfterModelStepHookResult =
   { action: 'stop' } | { action: 'continue'; continuationPrompt?: string }
 
-type TransformContextHookEvent = {
-  sessionId?: string
-  messages: readonly ChatProviderMessage[]
-}
-
-type BeforeCompactHookEvent = {
-  sessionId: string
-  messageCount: number
-  estimatedTokens: number
-}
-
-type BeforeCompactHookResult = {
-  cancel?: boolean
-  customInstructions?: string
-}
-
-type BeforeCompactDecision = {
-  cancel: boolean
-  customInstructions?: string
-}
-
-type AfterCompactHookEvent = {
-  sessionId: string
-  summary: string
-  readFiles: readonly string[]
-  modifiedFiles: readonly string[]
-}
-
 type ExtensionErrorEvent = {
   extensionName: string
   hook: string
@@ -148,32 +117,20 @@ type BeforeModelStepHandler = (
 type AfterModelStepHandler = (
   event: AfterModelStepHookEvent
 ) => Promise<AfterModelStepHookResult | void> | AfterModelStepHookResult | void
-type TransformContextHandler = (
-  event: TransformContextHookEvent
-) => Promise<ChatProviderMessage[] | void> | ChatProviderMessage[] | void
 type ToolCallHandler = (
   event: ToolCallHookEvent
 ) => Promise<ToolCallHookResult | void> | ToolCallHookResult | void
 type ToolResultHandler = (
   event: ToolResultHookEvent
 ) => Promise<ToolResultHookPatch | void> | ToolResultHookPatch | void
-type BeforeCompactHandler = (
-  event: BeforeCompactHookEvent
-) => Promise<BeforeCompactHookResult | void> | BeforeCompactHookResult | void
-type AfterCompactHandler = (event: AfterCompactHookEvent) => Promise<void> | void
 
 type ExtensionAPI = {
-  registerTool(tool: RegisteredAgentTool): void
-  registerPromptSection(section: PromptSection): void
   onBeforeTurn(handler: BeforeTurnHandler): void
   onAfterTurn(handler: AfterTurnHandler): void
   onBeforeModelStep(handler: BeforeModelStepHandler): void
   onAfterModelStep(handler: AfterModelStepHandler): void
-  onTransformContext(handler: TransformContextHandler): void
   onToolCall(handler: ToolCallHandler): void
   onToolResult(handler: ToolResultHandler): void
-  onBeforeCompact(handler: BeforeCompactHandler): void
-  onAfterCompact(handler: AfterCompactHandler): void
 }
 
 type Extension = {
@@ -191,17 +148,11 @@ function defineExtension(extension: Extension): Extension {
 }
 
 export {
-  type AfterCompactHandler,
-  type AfterCompactHookEvent,
   type AfterModelStepHandler,
   type AfterModelStepHookEvent,
   type AfterModelStepHookResult,
   type AfterTurnHandler,
   type AfterTurnHookEvent,
-  type BeforeCompactDecision,
-  type BeforeCompactHandler,
-  type BeforeCompactHookEvent,
-  type BeforeCompactHookResult,
   type BeforeModelStepHandler,
   type BeforeModelStepHookEvent,
   type BeforeModelStepHookResult,
@@ -213,7 +164,6 @@ export {
   type ExtensionAPI,
   type ExtensionErrorEvent,
   type ExtensionRunnerOptions,
-  type PromptSection,
   type ToolCallDecision,
   type ToolCallHandler,
   type ToolCallHookEvent,
@@ -221,7 +171,5 @@ export {
   type ToolResultHandler,
   type ToolResultHookEvent,
   type ToolResultHookPatch,
-  type ToolResultOutcome,
-  type TransformContextHandler,
-  type TransformContextHookEvent
+  type ToolResultOutcome
 }

@@ -3,13 +3,11 @@ import type { JsonValue } from '@mico/ai-providers'
 import { SUBAGENT_SPILL_BYTES } from '@mico/protocol'
 import {
   type ChatToolTraceInput,
-  ChatToolTraceInputSchema,
   type ChatToolTracePart,
   getToolTracePresentation,
   getWriteOperation,
   MAX_CODE_PROGRAM_CHARS,
   McpCallInputSchema,
-  parseResearchResults,
   type StoredToolTrace,
   StoredToolTraceSchema,
   TOOL_TRACE_PRESENTATION_MAX_BYTES,
@@ -63,9 +61,7 @@ const RunCodeInputCodeSchema = z.object({
   code: z.string().min(1)
 })
 const RunCodeDetailsSummarySchema = z.object({
-  rpcCalls: z.number().int().nonnegative().optional(),
-  replayedRpcCalls: z.number().int().nonnegative().optional(),
-  estimatedTokensSaved: z.number().int().nonnegative().optional()
+  rpcCalls: z.number().int().nonnegative()
 })
 
 function parseTraceDetails<T>(
@@ -78,8 +74,7 @@ function parseTraceDetails<T>(
     if (fromDetails.success) return fromDetails.data
   }
   try {
-    const fromOutput = schema.safeParse(JSON.parse(output))
-    return fromOutput.success ? fromOutput.data : undefined
+    return schema.safeParse(JSON.parse(output)).data
   } catch {
     return undefined
   }
@@ -109,8 +104,8 @@ function summarizeSpawnAgent(
   if (backgroundCount === runs.length) {
     return `Spawned ${runs.length} agents in background.`
   }
-  const settledCount = runs.length - backgroundCount
   if (backgroundCount > 0) {
+    const settledCount = runs.length - backgroundCount
     return `Spawned ${runs.length} agents · ${settledCount} settled, ${backgroundCount} running.`
   }
   const completedCount = runs.filter(
@@ -161,22 +156,14 @@ const ToolTracePayloadSchema = z.object({ trace: StoredToolTraceSchema })
 
 function toStoredToolTrace(trace: ToolExecutionTrace): StoredToolTrace {
   const toolName = trace.toolName.trim().slice(0, 64) || 'tool'
-  const parsed = ToolTraceSourceInputSchema.safeParse(trace.input)
-  const source = parsed.success ? parsed.data : undefined
+  const source = ToolTraceSourceInputSchema.safeParse(trace.input).data
   const input = toToolTraceInput(source)
   if (toolName === 'CallMcpTool') {
-    const call = McpCallInputSchema.safeParse(trace.input)
-    if (call.success) Object.assign(input, call.data)
-  }
-  if (toolName === 'RunToolProgram') {
-    const steps = ChatToolTraceInputSchema.safeParse(trace.input).data?.steps
-    if (steps) input.steps = steps
-  }
-  if (toolName === 'RunCode') {
-    const parsedCode = RunCodeInputCodeSchema.safeParse(trace.input)
-    if (parsedCode.success) {
-      input.code = parsedCode.data.code.slice(0, MAX_CODE_PROGRAM_CHARS)
-    }
+    const call = McpCallInputSchema.safeParse(trace.input).data
+    if (call) Object.assign(input, call)
+  } else if (toolName === 'RunCode') {
+    const code = RunCodeInputCodeSchema.safeParse(trace.input).data?.code
+    if (code) input.code = code.slice(0, MAX_CODE_PROGRAM_CHARS)
   }
   const status = trace.isError ? 'failed' : 'completed'
   const startedAt = Math.max(0, Math.trunc(trace.startedAt))
@@ -191,8 +178,8 @@ function toStoredToolTrace(trace: ToolExecutionTrace): StoredToolTrace {
     startedAt,
     finishedAt
   }
-  const errorKind = ToolErrorKindSchema.safeParse(trace.errorKind)
-  if (errorKind.success) stored.errorKind = errorKind.data
+  const errorKind = ToolErrorKindSchema.safeParse(trace.errorKind).data
+  if (errorKind) stored.errorKind = errorKind
   if (trace.durationMs !== undefined && Number.isFinite(trace.durationMs)) {
     stored.durationMs = Math.max(0, Math.round(trace.durationMs))
   }
@@ -209,9 +196,10 @@ function toToolTraceInput(
   if (input.query) traceInput.query = input.query.slice(0, 512)
   if (input.mode) traceInput.mode = input.mode
   if (input.glob) traceInput.glob = input.glob.slice(0, 512)
-  if (input.path?.trim()) traceInput.path = input.path.trim().slice(0, 4_096)
-  if (input.command?.trim())
-    traceInput.command = input.command.trim().split(/\r?\n/, 1)[0]!.slice(0, 240)
+  const path = input.path?.trim()
+  if (path) traceInput.path = path.slice(0, 4_096)
+  const command = input.command?.trim()
+  if (command) traceInput.command = command.split(/\r?\n/, 1)[0]!.slice(0, 240)
   if (input.edits?.length) traceInput.editCount = input.edits.length
   return traceInput
 }
@@ -223,31 +211,6 @@ function truncateToolPresentationText(text: string): TruncatedToolPresentationTe
   while (Buffer.byteLength(truncated) > TOOL_TRACE_PRESENTATION_MAX_BYTES)
     truncated = truncated.slice(0, -1)
   return { isTruncated: true, text: truncated }
-}
-
-// Clipping the serialized array can hide later workers entirely. Shorten long
-// reports inside the preview only, keeping the journal's tool result intact.
-function shortenResearchPreview(output: string): string | undefined {
-  const tasks = parseResearchResults(output)
-  if (!tasks) return
-  let limit = Math.max(
-    ...tasks.map((task) => (task.status === 'completed' ? task.report.length : 0))
-  )
-  while (limit > 1) {
-    limit = Math.floor(limit / 2)
-    const preview = JSON.stringify(
-      tasks.map((task) =>
-        task.status === 'completed' && task.report.length > limit
-          ? {
-              ...task,
-              report: `${task.report.slice(0, limit).toWellFormed()}… [Preview shortened]`
-            }
-          : task
-      )
-    )
-    if (Buffer.byteLength(preview) <= TOOL_TRACE_PRESENTATION_MAX_BYTES) return preview
-  }
-  return undefined
 }
 
 const AgentPreviewTextSchema = z.string()
@@ -311,14 +274,11 @@ function toToolTracePresentation(
       Buffer.byteLength(JSON.stringify(presentation.edits)) > TOOL_TRACE_PRESENTATION_MAX_BYTES
     return { ...presentation, edits: isTruncated ? [] : presentation.edits, isTruncated }
   }
-  const shortenPreview =
-    toolName === 'DelegateResearch'
-      ? shortenResearchPreview
-      : toolName === 'SpawnAgent' || toolName === 'WaitAgents'
-        ? shortenAgentPreview
-        : undefined
-  if (shortenPreview && Buffer.byteLength(output) > TOOL_TRACE_PRESENTATION_MAX_BYTES) {
-    const content = shortenPreview(output)
+  if (
+    (toolName === 'SpawnAgent' || toolName === 'WaitAgents') &&
+    Buffer.byteLength(output) > TOOL_TRACE_PRESENTATION_MAX_BYTES
+  ) {
+    const content = shortenAgentPreview(output)
     if (content) return { ...presentation, content, isTruncated: true }
   }
   const preview = truncateToolPresentationText(presentation.content)
@@ -351,9 +311,9 @@ function toolTraceSummary(
     }
     case 'Write': {
       const operation = writeOperationFromDetails(details) ?? getWriteOperation(output)
-      if (operation === 'created') return input.path ? `Created ${input.path}.` : 'Created file.'
-      if (operation === 'replaced') return input.path ? `Replaced ${input.path}.` : 'Replaced file.'
-      return input.path ? `Wrote ${input.path}.` : 'Wrote file.'
+      const verb =
+        operation === 'created' ? 'Created' : operation === 'replaced' ? 'Replaced' : 'Wrote'
+      return `${verb} ${input.path || 'file'}.`
     }
     case 'Edit': {
       const parsed = EditDetailsSchema.safeParse(details)
@@ -365,10 +325,9 @@ function toolTraceSummary(
       return 'Command completed.'
     case 'RunCode': {
       const parsed = RunCodeDetailsSummarySchema.safeParse(details)
-      if (parsed.success && parsed.data.rpcCalls !== undefined) {
+      if (parsed.success) {
         const calls = parsed.data.rpcCalls
-        const callWord = calls === 1 ? 'call' : 'calls'
-        return `Ran code · ${calls} ${callWord}.`
+        return `Ran code · ${calls} ${calls === 1 ? 'call' : 'calls'}.`
       }
       return `${toolLabel(toolName)} completed.`
     }

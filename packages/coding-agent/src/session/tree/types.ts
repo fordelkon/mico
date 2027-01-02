@@ -1,6 +1,6 @@
-import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
-import * as z from 'zod'
+import type { ChatProviderMessage } from '@mico/ai-providers'
 import { type ChatMessage, ChatMessageSchema } from '@mico/protocol/schemas'
+import * as z from 'zod'
 
 interface SessionTreeHeader {
   type: 'session'
@@ -32,7 +32,6 @@ interface CompactionTreeEntry extends SessionTreeEntryBase {
   trigger: 'manual' | 'auto'
   readFiles?: string[]
   modifiedFiles?: string[]
-  pinnedConstraints?: string[]
 }
 
 interface BranchSummaryTreeEntry extends SessionTreeEntryBase {
@@ -43,31 +42,14 @@ interface BranchSummaryTreeEntry extends SessionTreeEntryBase {
   modifiedFiles?: string[]
 }
 
-interface ContextEditTreeEntry extends SessionTreeEntryBase {
-  type: 'context_edit'
-  targetId: string
-  replacement: ChatProviderMessage | null
-}
-
 interface LabelTreeEntry extends SessionTreeEntryBase {
   type: 'label'
   targetId: string
   label: string
 }
 
-interface MetadataTreeEntry extends SessionTreeEntryBase {
-  type: 'metadata'
-  key: string
-  value: JsonValue
-}
-
 type SessionTreeEntry =
-  | MessageTreeEntry
-  | CompactionTreeEntry
-  | BranchSummaryTreeEntry
-  | ContextEditTreeEntry
-  | LabelTreeEntry
-  | MetadataTreeEntry
+  MessageTreeEntry | CompactionTreeEntry | BranchSummaryTreeEntry | LabelTreeEntry
 
 interface SessionTreeOptions {
   id?: string
@@ -192,8 +174,7 @@ const CompactionTreeEntrySchema: z.ZodType<CompactionTreeEntry> = z.strictObject
   tokensBefore: z.number().int().nonnegative(),
   trigger: z.enum(['manual', 'auto']),
   readFiles: z.array(z.string()).optional(),
-  modifiedFiles: z.array(z.string()).optional(),
-  pinnedConstraints: z.array(z.string()).optional()
+  modifiedFiles: z.array(z.string()).optional()
 })
 
 const BranchSummaryTreeEntrySchema: z.ZodType<BranchSummaryTreeEntry> = z.strictObject({
@@ -205,13 +186,6 @@ const BranchSummaryTreeEntrySchema: z.ZodType<BranchSummaryTreeEntry> = z.strict
   modifiedFiles: z.array(z.string()).optional()
 })
 
-const ContextEditTreeEntrySchema: z.ZodType<ContextEditTreeEntry> = z.strictObject({
-  ...entryBaseFields,
-  type: z.literal('context_edit'),
-  targetId: z.string().min(1),
-  replacement: ChatProviderMessageSchema.nullable()
-})
-
 const LabelTreeEntrySchema: z.ZodType<LabelTreeEntry> = z.strictObject({
   ...entryBaseFields,
   type: z.literal('label'),
@@ -219,29 +193,18 @@ const LabelTreeEntrySchema: z.ZodType<LabelTreeEntry> = z.strictObject({
   label: z.string()
 })
 
-const MetadataTreeEntrySchema: z.ZodType<MetadataTreeEntry> = z.strictObject({
-  ...entryBaseFields,
-  type: z.literal('metadata'),
-  key: z.string().min(1),
-  value: z.json()
-})
-
 const SessionTreeEntrySchema: z.ZodType<SessionTreeEntry> = z.union([
   MessageTreeEntrySchema,
   CompactionTreeEntrySchema,
   BranchSummaryTreeEntrySchema,
-  ContextEditTreeEntrySchema,
-  LabelTreeEntrySchema,
-  MetadataTreeEntrySchema
+  LabelTreeEntrySchema
 ])
 
 export type {
   BranchSummaryTreeEntry,
   CompactionTreeEntry,
-  ContextEditTreeEntry,
   LabelTreeEntry,
   MessageTreeEntry,
-  MetadataTreeEntry,
   SessionTreeEntry,
   SessionTreeHeader,
   SessionTreeOptions

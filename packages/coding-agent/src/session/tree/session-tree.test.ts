@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import { toProviderCheckpointContext } from '../context/assembly/provider-messages'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import { SessionTree } from './session-tree'
 
 function createTree() {
@@ -105,31 +105,6 @@ describe('SessionTree', () => {
     tree.branch(branchALeaf.id)
     expect(tree.getLabel(m1.id)).toBe('label-from-A')
     expect(tree.getLabel('nonexistent')).toBeUndefined()
-  })
-
-  it('user applies context edits when pruning or rewriting replay, then raw tree entries stay untouched while latest edit wins', () => {
-    const tree = createTree()
-    const m1 = tree.appendMessage(userMsg('first'))
-    const m2 = tree.appendMessage(assistantMsg('verbose output'))
-    const m3 = tree.appendMessage(userMsg('follow up'))
-
-    tree.appendContextEdit(m2.id, assistantMsg('short output'))
-    expect(tree.buildReplayMessages()).toEqual([
-      userMsg('first'),
-      assistantMsg('short output'),
-      userMsg('follow up')
-    ])
-
-    tree.appendContextEdit(m2.id, null)
-    expect(tree.buildReplayMessages()).toEqual([userMsg('first'), userMsg('follow up')])
-
-    const stored = tree.getEntry(m2.id)
-    expect(stored).toMatchObject({
-      type: 'message',
-      message: assistantMsg('verbose output')
-    })
-    expect(m1.id).toBe('e-1')
-    expect(m3.id).toBe('e-3')
   })
 
   it('user compacts a branch when keeping a recent suffix, then replay emits checkpoint summary followed by kept and subsequent entries', () => {
@@ -283,13 +258,12 @@ describe('SessionTree', () => {
     })
   })
 
-  it('user records a branch summary and metadata when switching branches, then replay includes formatted branch summary and ignores metadata', () => {
+  it('user records a branch summary when switching branches, then replay includes formatted branch summary', () => {
     const tree = createTree()
     const root = tree.appendMessage(userMsg('explore approach 1'))
     const abandoned = tree.appendMessage(assistantMsg('dead end'))
 
     tree.branch(root.id)
-    tree.appendMetadata('model', { id: 'qwen3', temp: 0 })
     tree.appendBranchSummary({
       fromId: abandoned.id,
       summary: 'Approach 1 failed due to missing dependency.',
@@ -312,7 +286,6 @@ describe('SessionTree', () => {
     })
     const m2 = tree.appendMessage(assistantMsg('world'))
     tree.appendLabel(m1.id, 'origin')
-    tree.appendMetadata('profile', { provider: 'ollama', model: 'qwen3' })
     tree.appendCompaction({
       summary: 'Compact summary',
       firstKeptEntryId: m2.id,
@@ -323,7 +296,6 @@ describe('SessionTree', () => {
     const m3 = tree.appendMessage(userMsg('after compact'))
     tree.branch(m1.id)
     const alt = tree.appendBranchSummary({ fromId: m3.id, summary: 'Earlier branch summary' })
-    tree.appendContextEdit(m1.id, userMsg('edited hello'))
 
     const jsonl = tree.serializeJsonl()
     const restored = SessionTree.fromJsonl(jsonl)

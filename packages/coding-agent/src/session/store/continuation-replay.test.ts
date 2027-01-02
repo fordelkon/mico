@@ -1,7 +1,7 @@
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import { describe, expect, it } from 'vitest'
-import { defineExtension } from '../extensions/types'
-import { createAgentSession } from '../create-agent-session'
+import { createAgentSession } from '../../create-agent-session'
+import { defineExtension } from '../../extensions/types'
 
 describe('Session continuation replay', () => {
   it('user repairs a draft when an extension asks to continue, then both prompts replay in order', async () => {

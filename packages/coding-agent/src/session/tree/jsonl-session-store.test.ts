@@ -3,9 +3,10 @@ import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { toProviderCheckpointContext } from '../context/assembly/provider-messages'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { JsonlSessionStore } from './jsonl-session-store'
+import { SessionTree } from './session-tree'
 
 const createTempDir = (): Promise<string> => createTemporaryWorkspace('mico-jsonl-session-')
 
@@ -34,7 +35,7 @@ describe('JsonlSessionStore', () => {
     expect(existsSync(filePath)).toBe(false)
     expect(existsSync(join(dir, 'nested'))).toBe(false)
 
-    await store.appendMetadata('env', 'test')
+    await store.appendBranchSummary({ fromId: 'root', summary: 'Deferred before first message' })
     expect(existsSync(filePath)).toBe(false)
 
     const msg = await store.appendMessage(userMsg('first prompt'))
@@ -64,7 +65,7 @@ describe('JsonlSessionStore', () => {
     expect(reloaded.tree.leafId).toBeNull()
   })
 
-  it('user appends branches, compactions, labels, and edits when persisting to JSONL, then reopening preserves full tree and replay', async () => {
+  it('user appends branches, compactions, and labels when persisting to JSONL, then reopening preserves full tree and replay', async () => {
     const dir = await createTempDir()
     const filePath = join(dir, 'session.jsonl')
 
@@ -98,7 +99,6 @@ describe('JsonlSessionStore', () => {
       summary: 'Explored branch A first'
     })
     const altMsg = await store.appendMessage(userMsg('branch B prompt'))
-    await store.appendContextEdit(m1.id, userMsg('edited step 1'))
 
     const expectedActiveReplay = store.buildReplayMessages()
     const expectedCompactedReplay = store.buildReplayMessages(m4.id)
@@ -337,5 +337,67 @@ describe('JsonlSessionStore', () => {
     expect(summaryText).toContain('[Branch summary]')
     expect(summaryText).toContain('Polling loop starved event loop.')
     expect(summaryText).toContain('ETIMEDOUT while waiting on socket')
+  })
+
+  it('user appends directly to store.tree when using persistEntry, then lazy creation, reload, and rollback work identically', async () => {
+    const dir = await createTempDir()
+    const filePath = join(dir, 'persist-entry.jsonl')
+    const store = await JsonlSessionStore.open(filePath, { id: 'sess-persist-entry' })
+
+    const deferredSummary = store.tree.appendBranchSummary({
+      fromId: 'root',
+      summary: 'Deferred summary'
+    })
+    await expect(store.persistEntry(deferredSummary)).resolves.toBe(deferredSummary)
+    expect(existsSync(filePath)).toBe(false)
+
+    const m1 = store.tree.appendMessage(userMsg('first direct message'))
+    await expect(store.persistEntry(m1)).resolves.toBe(m1)
+    expect(existsSync(filePath)).toBe(true)
+
+    const m2 = store.tree.appendMessage(assistantMsg('second direct message'))
+    await expect(store.persistEntry(m2)).resolves.toBe(m2)
+
+    await chmod(filePath, 0o444)
+    try {
+      const m3 = store.tree.appendMessage(userMsg('fails to persist'))
+      await expect(store.persistEntry(m3)).rejects.toMatchObject({
+        code: expect.stringMatching(/^(EACCES|EPERM)$/),
+        path: filePath
+      })
+      expect(store.tree.getEntry(m3.id)).toBeUndefined()
+      expect(store.tree.leafId).toBe(m2.id)
+    } finally {
+      await chmod(filePath, 0o644)
+    }
+
+    const reloaded = await JsonlSessionStore.open(filePath)
+    expect(reloaded.tree.size).toBe(3)
+    expect(reloaded.buildReplayMessages()).toEqual([
+      userMsg('[Branch summary]\nDeferred summary'),
+      userMsg('first direct message'),
+      assistantMsg('second direct message')
+    ])
+  })
+
+  it('user passes a foreign or cloned entry to persistEntry when persisting, then an error is thrown without writing', async () => {
+    const dir = await createTempDir()
+    const filePath = join(dir, 'foreign-entry.jsonl')
+    const store = await JsonlSessionStore.open(filePath, { id: 'sess-own' })
+
+    const otherTree = new SessionTree({ id: 'sess-other' })
+    const foreignEntry = otherTree.appendMessage(userMsg('from another tree'))
+
+    expect(() => store.persistEntry(foreignEntry)).toThrow(
+      `Session entry does not belong to this store: ${foreignEntry.id}`
+    )
+    expect(existsSync(filePath)).toBe(false)
+
+    const ownEntry = store.tree.appendMessage(userMsg('own entry'))
+    const clonedEntry = structuredClone(ownEntry)
+    expect(() => store.persistEntry(clonedEntry)).toThrow(
+      `Session entry does not belong to this store: ${clonedEntry.id}`
+    )
+    expect(existsSync(filePath)).toBe(false)
   })
 })

@@ -1,25 +1,8 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as z from 'zod'
 
-import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../tools/core/contract'
 import { createExtensionRunner, ExtensionRunner } from './runner'
 import { defineExtension, type ExtensionAPI, type ExtensionErrorEvent } from './types'
-
-function createSampleTool(name: string, label: string): RegisteredAgentTool {
-  return registerTool(
-    defineAgentTool({
-      name,
-      description: `Sample tool ${label}`,
-      inputSchema: z.strictObject({ value: z.string() }),
-      isConcurrencySafe: () => true,
-      operation: () => ({ kind: 'read-only' }),
-      async execute({ value }) {
-        return { output: `${label}:${value}` }
-      }
-    })
-  )
-}
 
 function userMessage(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
@@ -51,75 +34,16 @@ describe('ExtensionRunner', () => {
       cwd: '/repo',
       signal: controller.signal
     })
-    const transformed = await runner.runTransformContext(messages)
-    const beforeCompact = await runner.runBeforeCompact({
-      sessionId: 'sess-1',
-      messageCount: 1,
-      estimatedTokens: 100
+    const beforeStep = await runner.runBeforeModelStep({
+      step: 1,
+      messages,
+      toolsAllowed: true
     })
 
     expect(runner.extensionNames).toEqual([])
-    expect(runner.getCustomTools()).toEqual([])
-    expect(runner.getPromptSections()).toEqual([])
     expect(decision).toEqual({ action: 'allow', input: { file_path: 'README.md' } })
     expect(result).toEqual({ output: 'contents', isError: false })
-    expect(transformed).toEqual(messages)
-    expect(beforeCompact).toEqual({ cancel: false })
-  })
-
-  it('user overrides custom tools when a later extension registers the same name, then latest tool wins', async () => {
-    const first = defineExtension({
-      name: 'base-tools',
-      setup(api) {
-        api.registerTool(createSampleTool('Inspect', 'v1'))
-        api.registerTool(createSampleTool('Audit', 'v1'))
-      }
-    })
-    const second = defineExtension({
-      name: 'override-tools',
-      async setup(api) {
-        api.registerTool(createSampleTool('Inspect', 'v2'))
-      }
-    })
-
-    const runner = await createExtensionRunner([first, second])
-    const tools = runner.getCustomTools()
-
-    expect(runner.extensionNames).toEqual(['base-tools', 'override-tools'])
-    expect(tools.map((tool) => tool.definition.name)).toEqual(['Inspect', 'Audit'])
-    expect(tools[0]?.definition.description).toBe('Sample tool v2')
-    expect(tools[1]?.definition.description).toBe('Sample tool v1')
-  })
-
-  it('user gets sorted prompt sections when extensions register priorities and ties, then order is stable', async () => {
-    const extA = defineExtension({
-      name: 'ext-a',
-      setup(api) {
-        api.registerPromptSection({ id: 'late', content: 'late', priority: 20 })
-        api.registerPromptSection({ id: 'default-first', content: 'first' })
-        api.registerPromptSection({ id: 'shared', content: 'old', priority: 5 })
-      }
-    })
-    const extB = defineExtension({
-      name: 'ext-b',
-      setup(api) {
-        api.registerPromptSection({ id: 'early', content: 'early', priority: -10 })
-        api.registerPromptSection({ id: 'default-second', content: 'second', priority: 0 })
-        api.registerPromptSection({ id: 'shared', content: 'updated', priority: 5 })
-      }
-    })
-
-    const runner = await createExtensionRunner([extA, extB])
-    const sections = runner.getPromptSections()
-
-    expect(sections.map((section) => section.id)).toEqual([
-      'early',
-      'default-first',
-      'default-second',
-      'shared',
-      'late'
-    ])
-    expect(sections.find((section) => section.id === 'shared')?.content).toBe('updated')
+    expect(beforeStep).toEqual({ messages })
   })
 
   it('user gets an error when an extension registers hooks after setup finishes, then late registration is rejected', async () => {
@@ -133,9 +57,7 @@ describe('ExtensionRunner', () => {
 
     await createExtensionRunner([ext])
 
-    expect(() =>
-      leakedApi?.registerPromptSection({ id: 'late', content: 'should fail' })
-    ).toThrowError(/after setup completed/)
+    expect(() => leakedApi?.onBeforeTurn(() => {})).toThrowError(/after setup completed/)
   })
 
   it('user composes tool input edits and approval escalation when multiple toolCall hooks run, then both survive', async () => {
@@ -401,14 +323,13 @@ describe('ExtensionRunner', () => {
     })
   })
 
-  it('user chains transformContext and beforeModelStep hooks when a handler fails, then valid transforms remain isolated', async () => {
+  it('user chains beforeModelStep hooks when a handler fails, then valid transforms remain isolated', async () => {
     const onError = vi.fn<(event: ExtensionErrorEvent) => void>()
     const seenSteps: Array<{ step: number; toolsAllowed: boolean }> = []
 
     const extA = defineExtension({
       name: 'ctx-a',
       setup(api) {
-        api.onTransformContext(({ messages }) => [...messages, userMessage('from-transform')])
         api.onBeforeModelStep((event) => {
           seenSteps.push({ step: event.step, toolsAllowed: event.toolsAllowed })
           return { messages: [...event.messages, userMessage('from-step')] }
@@ -418,9 +339,6 @@ describe('ExtensionRunner', () => {
     const extBroken = defineExtension({
       name: 'ctx-broken',
       setup(api) {
-        api.onTransformContext(() => {
-          throw new Error('transform boom')
-        })
         api.onBeforeModelStep(() => {
           throw new Error('step boom')
         })
@@ -429,11 +347,6 @@ describe('ExtensionRunner', () => {
     const extB = defineExtension({
       name: 'ctx-b',
       setup(api) {
-        api.onTransformContext(({ messages }) => {
-          // Mutate copy without returning; should not leak into subsequent state.
-          const scratch = [...messages]
-          scratch.push(userMessage('dropped'))
-        })
         api.onBeforeModelStep(({ messages }) => ({
           messages: [...messages, userMessage('final-step')]
         }))
@@ -442,103 +355,24 @@ describe('ExtensionRunner', () => {
 
     const runner = await createExtensionRunner([extA, extBroken, extB], { onError })
     const initial = [userMessage('seed')]
-    const transformed = await runner.runTransformContext(initial)
     const stepped = await runner.runBeforeModelStep({
       step: 2,
-      messages: transformed,
+      messages: initial,
       toolsAllowed: true
     })
 
     expect(initial).toHaveLength(1)
-    expect(transformed).toEqual([userMessage('seed'), userMessage('from-transform')])
     expect(stepped.messages).toEqual([
       userMessage('seed'),
-      userMessage('from-transform'),
       userMessage('from-step'),
       userMessage('final-step')
     ])
     expect(seenSteps).toEqual([{ step: 2, toolsAllowed: true }])
-    expect(onError).toHaveBeenCalledTimes(2)
-    expect(onError.mock.calls.map((call) => call[0].hook)).toEqual([
-      'transformContext',
-      'beforeModelStep'
-    ])
-  })
-
-  it('user combines beforeCompact instructions and honors cancel when compaction hooks run, then cancel short-circuits', async () => {
-    const onError = vi.fn<(event: ExtensionErrorEvent) => void>()
-    const extFirst = defineExtension({
-      name: 'compact-a',
-      setup(api) {
-        api.onBeforeCompact(() => ({ customInstructions: '  Keep failing test names.  ' }))
-      }
-    })
-    const extBlank = defineExtension({
-      name: 'compact-blank',
-      setup(api) {
-        api.onBeforeCompact(() => ({ customInstructions: '   ' }))
-      }
-    })
-    const extBroken = defineExtension({
-      name: 'compact-broken',
-      setup(api) {
-        api.onBeforeCompact(() => {
-          throw new Error('compact hook failed')
-        })
-      }
-    })
-    const extSecond = defineExtension({
-      name: 'compact-b',
-      setup(api) {
-        api.onBeforeCompact(() => ({ customInstructions: 'Preserve migration IDs.' }))
-      }
-    })
-
-    const runner = await createExtensionRunner([extFirst, extBlank, extBroken, extSecond], {
-      onError
-    })
-    const combined = await runner.runBeforeCompact({
-      sessionId: 'sess-1',
-      messageCount: 12,
-      estimatedTokens: 32_000
-    })
-
-    expect(combined).toEqual({
-      cancel: false,
-      customInstructions: 'Keep failing test names.\n\nPreserve migration IDs.'
-    })
     expect(onError).toHaveBeenCalledTimes(1)
-
-    const skippedHook = vi.fn<() => void>()
-    const cancellingRunner = await createExtensionRunner([
-      defineExtension({
-        name: 'veto',
-        setup(api) {
-          api.onBeforeCompact(() => ({ cancel: true }))
-        }
-      }),
-      defineExtension({
-        name: 'after-veto',
-        setup(api) {
-          api.onBeforeCompact(() => {
-            skippedHook()
-            return { customInstructions: 'Should never run' }
-          })
-        }
-      })
-    ])
-
-    const vetoed = await cancellingRunner.runBeforeCompact({
-      sessionId: 'sess-1',
-      messageCount: 12,
-      estimatedTokens: 32_000
-    })
-
-    expect(vetoed).toEqual({ cancel: true })
-    expect(skippedHook).not.toHaveBeenCalled()
+    expect(onError.mock.calls.map((call) => call[0].hook)).toEqual(['beforeModelStep'])
   })
 
-  it('user isolates observer failures when running beforeTurn, afterTurn, and afterCompact, then later observers still run', async () => {
+  it('user isolates observer failures when running beforeTurn and afterTurn, then later observers still run', async () => {
     const observed: string[] = []
     const onError = vi.fn<(event: ExtensionErrorEvent) => void>(() => {
       throw new Error('error reporter itself failed')
@@ -553,9 +387,6 @@ describe('ExtensionRunner', () => {
         api.onAfterTurn(() => {
           throw new Error('afterTurn crash')
         })
-        api.onAfterCompact(() => {
-          throw new Error('afterCompact crash')
-        })
       }
     })
     const healthy = defineExtension({
@@ -566,9 +397,6 @@ describe('ExtensionRunner', () => {
         })
         api.onAfterTurn((event) => {
           observed.push(`after:${event.steps}:${event.aborted}`)
-        })
-        api.onAfterCompact((event) => {
-          observed.push(`compact:${event.readFiles.length}:${event.modifiedFiles.length}`)
         })
       }
     })
@@ -581,15 +409,9 @@ describe('ExtensionRunner', () => {
       steps: 3,
       aborted: false
     })
-    await runner.runAfterCompact({
-      sessionId: 's1',
-      summary: 'checkpoint',
-      readFiles: ['a.ts', 'b.ts'],
-      modifiedFiles: ['a.ts']
-    })
 
-    expect(observed).toEqual(['before:s1:fix bug', 'after:3:false', 'compact:2:1'])
-    expect(onError).toHaveBeenCalledTimes(3)
+    expect(observed).toEqual(['before:s1:fix bug', 'after:3:false'])
+    expect(onError).toHaveBeenCalledTimes(2)
   })
 
   it('user adapts extension hooks via toToolInterceptors when composing base interceptors, then modifications and patches chain', async () => {

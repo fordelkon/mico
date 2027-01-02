@@ -1,6 +1,5 @@
 import { defineExtension, type Extension } from '../types'
-import { resolveSessionKey } from './session-key'
-import { FilePathArgumentSchema, canonicalizeTrackedPath } from '../../workspace/fs/tracked-path'
+import { FilePathArgumentSchema, canonicalizeTrackedPath } from '../../workspace/paths'
 import * as z from 'zod'
 
 const EditResultDetailsSchema = z.object({
@@ -29,7 +28,7 @@ export function createEditFeedbackAndBreakerExtension(
   const failuresBySession = new Map<string, Map<string, number>>()
 
   const getFailureMap = (sessionId?: string): Map<string, number> => {
-    const key = resolveSessionKey(sessionId)
+    const key = sessionId || '__default__'
     let map = failuresBySession.get(key)
     if (!map) {
       map = new Map<string, number>()
@@ -42,11 +41,11 @@ export function createEditFeedbackAndBreakerExtension(
     name: 'edit-feedback-and-breaker',
     setup(api) {
       api.onBeforeTurn((event) => {
-        failuresBySession.set(resolveSessionKey(event.sessionId), new Map())
+        failuresBySession.set(event.sessionId || '__default__', new Map())
       })
 
       api.onAfterTurn((event) => {
-        failuresBySession.delete(resolveSessionKey(event.sessionId))
+        failuresBySession.delete(event.sessionId || '__default__')
       })
 
       api.onToolCall((event) => {

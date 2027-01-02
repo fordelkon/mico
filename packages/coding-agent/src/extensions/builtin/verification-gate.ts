@@ -2,7 +2,8 @@ import { resolve } from 'node:path'
 import type { JsonObject } from '@mico/ai-providers'
 import { READ_ONLY_TOOLS, type SandboxMode } from '@mico/protocol'
 import * as z from 'zod'
-import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../governance/path-policy'
+import { FilePathArgumentSchema, formatWorkspaceDisplayPath } from '../../workspace/paths'
 import { defineExtension, type Extension, type ToolResultHookEvent } from '../types'
 import {
   computeAntiCheatIssueSignature,
@@ -10,22 +11,6 @@ import {
   scanModifiedFilesForAntiCheat
 } from '../../governance/verification/anti-cheat'
 import { findBrokenFileLineCitations } from '../../governance/verification/citation-check'
-import {
-  buildPassedVerificationReceipt,
-  analyzeVerificationCommand,
-  hasSkippedTestsInOutput,
-  listMissingExpectedCheckNames,
-  recordExpectedChecksPass,
-  type ExpectedVerificationCheck
-} from '../../governance/verification/expected-checks'
-import {
-  captureLockedTestBaselineIfMatched,
-  captureLockedTestBaselines,
-  captureLockedTestHashes,
-  findTamperedLockedTestFiles,
-  refreshLockedTestBaselinesAfterIdle,
-  type LockedTestBaseline
-} from '../../governance/verification/locked-tests'
 import {
   buildBudgetUrgencyNotice,
   clearReadDriftTracker,
@@ -37,10 +22,6 @@ import {
   type BudgetUrgencyMode,
   type ReadDriftTrackerState
 } from './oscillation-detector'
-import type {
-  RuntimeVerdictReceipt,
-  VerdictReceiptCheck
-} from '../../governance/verification/receipt'
 import {
   captureModifiedFileHashes,
   capturePreEditBaselineIfAbsent,
@@ -52,9 +33,12 @@ import {
   syncWorkspaceSnapshotEntry,
   type WorkspaceSnapshotState
 } from '../../governance/verification/workspace-hash'
-import { resolveSessionKey } from './session-key'
-import { FilePathArgumentSchema, formatWorkspaceDisplayPath } from '../../workspace/fs/tracked-path'
-import { BashCommandInputSchema, isReadOnlyBashCommand } from '../../governance/shell'
+import {
+  analyzeShellCommand,
+  BashCommandInputSchema,
+  isReadOnlyBashCommand
+} from '../../governance/shell'
+import { isAnalyzedVerificationSimpleCommand } from '../../governance/shell/analysis/verification'
 
 const MAX_PERSISTED_SESSIONS = 64
 
@@ -79,16 +63,6 @@ export interface VerificationGateOptions {
   readonly stallRepeatThreshold?: number
   readonly detectOscillation?: boolean
   readonly readDriftThreshold?: number
-  /** Reviewer-owned verification checks that must all pass on the same file tree. */
-  readonly expectedChecks?: readonly ExpectedVerificationCheck[]
-  /** Explicit paths or glob patterns of test files locked against modification. */
-  readonly lockedTestPaths?: readonly string[]
-  /** Glob patterns of test files locked against modification (alias of `lockedTestPaths`). */
-  readonly lockedTestGlobs?: readonly string[]
-  /** Maximum completion blocks emitted for locked-test tampering before fail-open handoff. */
-  readonly maxLockedTestBlocks?: number
-  /** Invoked with a SHA-256 sealed runtime receipt when verified completion succeeds. */
-  readonly onReceipt?: (receipt: RuntimeVerdictReceipt) => void
   /** When true, clears session-scoped verification baselines at turn end (defaults to false). */
   readonly resetSessionStateOnTurnEnd?: boolean
   /**
@@ -105,15 +79,8 @@ interface VerifyTurnState {
   preEditBaselines: Map<string, string | null>
   modifiedFilePaths: Map<string, string>
   lastTurnEndHashes: Map<string, string | null>
-  lastTurnEndLockedHashes: Map<string, string | null>
   dirtySinceLastVerify: boolean
   verifiedTreeSha: string | null
-  lastPassingVerifyCommand: string | null
-  passedExpectedChecks: Map<string, VerdictReceiptCheck>
-  passedExpectedChecksTreeSha: string | null
-  lockedTestBaselines: Map<string, LockedTestBaseline>
-  lockedTestBlocks: number
-  lastEmittedReceiptTreeSha: string | null
   unverifiedNudges: number
   antiCheatBlocks: number
   lastAntiCheatSignature: string | null
@@ -138,15 +105,8 @@ function createInitialVerifyState(
     preEditBaselines: new Map<string, string | null>(),
     modifiedFilePaths: new Map<string, string>(),
     lastTurnEndHashes: new Map<string, string | null>(),
-    lastTurnEndLockedHashes: new Map<string, string | null>(),
     dirtySinceLastVerify: false,
     verifiedTreeSha: null,
-    lastPassingVerifyCommand: null,
-    passedExpectedChecks: new Map<string, VerdictReceiptCheck>(),
-    passedExpectedChecksTreeSha: null,
-    lockedTestBaselines: new Map<string, LockedTestBaseline>(),
-    lockedTestBlocks: 0,
-    lastEmittedReceiptTreeSha: null,
     unverifiedNudges: 0,
     antiCheatBlocks: 0,
     lastAntiCheatSignature: null,
@@ -164,7 +124,6 @@ function createInitialVerifyState(
 function resetTurnLocalCounters(state: VerifyTurnState): void {
   state.unverifiedNudges = 0
   state.antiCheatBlocks = 0
-  state.lockedTestBlocks = 0
   state.lastAntiCheatSignature = null
   state.specAuditSent = false
   state.citationAuditSent = false
@@ -179,18 +138,11 @@ function resetTurnLocalCounters(state: VerifyTurnState): void {
 function invalidateVerificationProgress(state: VerifyTurnState): void {
   state.dirtySinceLastVerify = true
   state.verifiedTreeSha = null
-  state.passedExpectedChecks.clear()
-  state.passedExpectedChecksTreeSha = null
 }
 
-function markVerificationPassed(
-  state: VerifyTurnState,
-  verifiedTreeSha: string | null,
-  command: string
-): void {
+function markVerificationPassed(state: VerifyTurnState, verifiedTreeSha: string | null): void {
   state.dirtySinceLastVerify = false
   state.verifiedTreeSha = verifiedTreeSha
-  state.lastPassingVerifyCommand = command
   state.failureSignatureCounts.clear()
   state.failedTreeHashes = []
   state.oscillationWarned = false
@@ -200,12 +152,10 @@ function markVerificationPassed(
  * Enforces SemaPLC's edit-voids-verdicts invariant per session with cross-turn persistence
  * (bounded LRU of 64 sessions), captures session-scoped pre-edit baselines (`redhand`) to gate
  * newly added multi-language anti-cheat and secret-leak regressions with `@shadcn/lint`-style
- * self-healing JSON errors, enforces optional reviewer-owned `expectedChecks` and
- * `lockedTestPaths`/`lockedTestGlobs` with SHA-256 sealed `RuntimeVerdictReceipt` emission,
- * rejects exit-code-masking piped commands, detects identical verification failure stalls,
- * cross-file working-tree oscillation cycles, low-novelty read-only exploration drift, and stale
- * `BriefCheck` file:line citations, and emits a single tail-appended time-budget wrap-up notice
- * when `budgetMs` nears exhaustion.
+ * self-healing JSON errors, rejects exit-code-masking piped commands, detects identical
+ * verification failure stalls, cross-file working-tree oscillation cycles, low-novelty
+ * read-only exploration drift, and stale `BriefCheck` file:line citations, and emits a single
+ * tail-appended time-budget wrap-up notice when `budgetMs` nears exhaustion.
  */
 export function createVerificationGateExtension(options: VerificationGateOptions = {}): Extension {
   const maxUnverifiedNudges = options.maxUnverifiedNudges ?? 2
@@ -215,20 +165,12 @@ export function createVerificationGateExtension(options: VerificationGateOptions
   const verifyCitations = options.verifyCitations ?? false
   const detectAntiCheat = options.detectAntiCheat ?? true
   const maxAntiCheatBlocks = options.maxAntiCheatBlocks ?? 2
-  const maxLockedTestBlocks = options.maxLockedTestBlocks ?? Math.max(maxAntiCheatBlocks, 2)
   const budgetMs = options.budgetMs
   const budgetWarnFraction = options.budgetWarnFraction ?? 0.72
   const urgencyMode: BudgetUrgencyMode = options.urgencyMode ?? 'numeric'
   const stallRepeatThreshold = options.stallRepeatThreshold ?? 2
   const detectOscillation = options.detectOscillation ?? true
   const readDriftThreshold = options.readDriftThreshold ?? 7
-  const expectedChecks = options.expectedChecks ?? []
-  const hasExpectedChecks = expectedChecks.length > 0
-  const lockedTestPatterns = [
-    ...(options.lockedTestPaths ?? []),
-    ...(options.lockedTestGlobs ?? [])
-  ]
-  const onReceipt = options.onReceipt
   const resetSessionStateOnTurnEnd = options.resetSessionStateOnTurnEnd ?? false
   const sandboxMode = options.sandboxMode
   const retainBaselineContent = detectAntiCheat || verifyCitations
@@ -260,11 +202,11 @@ export function createVerificationGateExtension(options: VerificationGateOptions
     if (!event.isError) resetReadDriftTracker(state.readDrift)
     const parsed = BashCommandInputSchema.safeParse(event.input)
     const command = parsed.success ? parsed.data.command : ''
-    const analysis = analyzeVerificationCommand(command, expectedChecks)
+    const analysis = analyzeShellCommand(command)
     // Failed shell commands can also leave edits behind.
     const skipScan = sandboxMode === 'read-only' && parsed.success && analysis.isReadOnly
     const changed = !skipScan && (await reconcile(state, event.cwd))
-    if (!analysis.isVerification) {
+    if (!analysis.isVerificationSuite) {
       if (changed) invalidateVerificationProgress(state)
       return
     }
@@ -297,42 +239,19 @@ export function createVerificationGateExtension(options: VerificationGateOptions
       )
       return
     }
-    if (changed && analysis.hasTrailingNonVerificationSegment) {
+    const hasTrailingNonVerificationSegment =
+      analysis.program.pipelines.length > 1 &&
+      !analysis.program.pipelines.at(-1)?.commands.some(isAnalyzedVerificationSimpleCommand)
+    if (changed && hasTrailingNonVerificationSegment) {
       invalidateVerificationProgress(state)
       notices.push(
         '[Verification warning: workspace files changed in a compound command after verification ran. Re-run the verification suite cleanly on the final tree.]'
       )
       return
     }
-    const { matchedExpected } = analysis
-    if (hasExpectedChecks) {
-      if (changed) invalidateVerificationProgress(state)
-      if (matchedExpected.length === 0) return
-      if (hasSkippedTestsInOutput(event.output)) {
-        const checkNames = matchedExpected.map((check) => check.name).join(', ')
-        notices.push(
-          `[Verification warning: check ${checkNames} reported skipped tests; skipped tests cannot satisfy required verification checks.]`
-        )
-        return
-      }
-    }
 
     const currentTreeSha = await resolveVerificationTreeSha(state.modifiedFilePaths)
-    const progress = recordExpectedChecksPass({
-      expectedChecks,
-      matchedExpected,
-      passedExpectedChecks: state.passedExpectedChecks,
-      priorTreeSha: state.passedExpectedChecksTreeSha,
-      currentTreeSha,
-      command
-    })
-    state.passedExpectedChecksTreeSha = progress.nextTreeSha
-    if (progress.allPassed) {
-      markVerificationPassed(state, currentTreeSha, command)
-    } else {
-      state.dirtySinceLastVerify = true
-      state.verifiedTreeSha = null
-    }
+    markVerificationPassed(state, currentTreeSha)
   }
 
   const stateBySession = new Map<string, VerifyTurnState>()
@@ -348,7 +267,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
   }
 
   const getState = (sessionId?: string): VerifyTurnState => {
-    const key = resolveSessionKey(sessionId)
+    const key = sessionId || '__default__'
     let state = stateBySession.get(key)
     if (!state) state = createInitialVerifyState()
     touchSessionState(key, state)
@@ -359,7 +278,7 @@ export function createVerificationGateExtension(options: VerificationGateOptions
     name: 'pre-completion-verification-gate',
     setup(api) {
       api.onBeforeTurn(async (event) => {
-        const key = resolveSessionKey(event.sessionId)
+        const key = event.sessionId || '__default__'
         const existing = stateBySession.get(key)
         const sameWorkspace = existing !== undefined && existing.cwd === event.cwd
         const sameGeneration =
@@ -371,14 +290,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         if (resetSessionStateOnTurnEnd || !sameWorkspace || !sameGeneration) {
           const state = createInitialVerifyState(event.cwd, event.workspaceGeneration)
           touchSessionState(key, state)
-          if (event.cwd && lockedTestPatterns.length > 0) {
-            await captureLockedTestBaselines(
-              event.cwd,
-              lockedTestPatterns,
-              state.lockedTestBaselines,
-              resolveWorkspacePath
-            )
-          }
           return
         }
 
@@ -404,22 +315,10 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           for (const path of releasedVerifiedPaths) existing.modifiedFilePaths.delete(path)
           existing.verifiedTreeSha = await resolveVerificationTreeSha(existing.modifiedFilePaths)
         }
-        if (lockedTestPatterns.length > 0) {
-          await refreshLockedTestBaselinesAfterIdle(
-            existing.lockedTestBaselines,
-            existing.lastTurnEndLockedHashes
-          )
-          await captureLockedTestBaselines(
-            event.cwd,
-            lockedTestPatterns,
-            existing.lockedTestBaselines,
-            resolveWorkspacePath
-          )
-        }
       })
 
       api.onAfterTurn(async (event) => {
-        const key = resolveSessionKey(event.sessionId)
+        const key = event.sessionId || '__default__'
         if (resetSessionStateOnTurnEnd) {
           stateBySession.delete(key)
           return
@@ -427,7 +326,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
         const state = stateBySession.get(key)
         if (!state) return
         await captureModifiedFileHashes(state.modifiedFilePaths, state.lastTurnEndHashes)
-        await captureLockedTestHashes(state.lockedTestBaselines, state.lastTurnEndLockedHashes)
       })
 
       api.onToolCall(async (event) => {
@@ -448,14 +346,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
                 preEditBaselines: state.preEditBaselines,
                 retainBaselineContent
               }
-            )
-          }
-          if (lockedTestPatterns.length > 0 && state.lockedTestBaselines.size === 0) {
-            await captureLockedTestBaselines(
-              event.cwd,
-              lockedTestPatterns,
-              state.lockedTestBaselines,
-              resolveWorkspacePath
             )
           }
           return { action: 'allow' }
@@ -483,12 +373,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           resolvedTarget.path,
           displayPath,
           state.preEditBaselines
-        )
-        await captureLockedTestBaselineIfMatched(
-          resolvedTarget.path,
-          displayPath,
-          lockedTestPatterns,
-          state.lockedTestBaselines
         )
         return { action: 'allow' }
       })
@@ -584,15 +468,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           invalidateVerificationProgress(state)
         }
 
-        const tamperedLockedFiles = await findTamperedLockedTestFiles(state.lockedTestBaselines)
-        if (tamperedLockedFiles.length > 0 && state.lockedTestBlocks < maxLockedTestBlocks) {
-          state.lockedTestBlocks += 1
-          return {
-            action: 'continue',
-            continuationPrompt: `Verification gate blocked completion: locked test file modified (${tamperedLockedFiles.join(', ')}). Restore the locked test file(s) to their original baseline without modifying test expectations, fix the implementation instead, and re-run verification.`
-          }
-        }
-
         if (state.modifiedFilePaths.size > 0) {
           if (detectAntiCheat && state.antiCheatBlocks < maxAntiCheatBlocks) {
             const violations = await scanModifiedFilesForAntiCheat(
@@ -623,16 +498,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
           const fileList = [...state.modifiedFilePaths.keys()].sort().join(', ')
           if (state.dirtySinceLastVerify && state.unverifiedNudges < maxUnverifiedNudges) {
             state.unverifiedNudges += 1
-            if (hasExpectedChecks) {
-              const missingChecks = listMissingExpectedCheckNames(
-                expectedChecks,
-                state.passedExpectedChecks
-              )
-              return {
-                action: 'continue',
-                continuationPrompt: `You modified ${fileList}, and required verification check(s) have not all passed on the current file tree: ${missingChecks.join(', ')}. Run each required check directly (unmasked, without skipped tests) and confirm all pass before concluding.`
-              }
-            }
             return {
               action: 'continue',
               continuationPrompt: `You modified ${fileList} without running a passing test/verification command since the last edit. Run the workspace test suite directly (without piping away its exit code) and confirm it passes before concluding.`
@@ -665,27 +530,6 @@ export function createVerificationGateExtension(options: VerificationGateOptions
               continuationPrompt: `Your response contains ungrounded file:line citation(s): ${brokenCitations.join(', ')}. Verify the exact file paths and line numbers with Read before reporting final findings.`
             }
           }
-        }
-
-        if (
-          onReceipt &&
-          tamperedLockedFiles.length === 0 &&
-          !state.dirtySinceLastVerify &&
-          state.verifiedTreeSha !== null &&
-          currentTreeSha !== null &&
-          currentTreeSha === state.verifiedTreeSha &&
-          state.lastEmittedReceiptTreeSha !== currentTreeSha
-        ) {
-          const receipt = buildPassedVerificationReceipt({
-            scenarioId: resolveSessionKey(event.sessionId),
-            expectedChecks,
-            passedExpectedChecks: state.passedExpectedChecks,
-            lastPassingVerifyCommand: state.lastPassingVerifyCommand,
-            currentTreeSha,
-            verifiedTreeSha: state.verifiedTreeSha
-          })
-          state.lastEmittedReceiptTreeSha = currentTreeSha
-          onReceipt(receipt)
         }
 
         return undefined

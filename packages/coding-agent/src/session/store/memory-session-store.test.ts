@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { join } from 'node:path'
 import {
   type ChatMessage,
   type ChatUserMessage,
@@ -6,8 +6,13 @@ import {
   RECORD_TASK_PROGRESS,
   type TaskProgress
 } from '@mico/protocol'
-import { toProviderCheckpointContext } from '../context/assembly/provider-messages'
+import { afterEach, describe, expect, it } from 'vitest'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { JsonlSessionStore } from '../tree/jsonl-session-store'
 import { InMemorySessionStore } from './memory-session-store'
+
+afterEach(removeTemporaryPaths)
 
 const baseProfile: ExecutionProfileSnapshot = {
   modelEntryId: 'model-1',
@@ -919,7 +924,9 @@ describe('InMemorySessionStore', () => {
 
     expect(store.readSessionTaint(session.id)).toEqual({
       privateDataRead: false,
-      untrustedExternalIngested: false
+      untrustedExternalIngested: false,
+      sensitivityTier: 'none',
+      taintedTurnId: null
     })
     store.recordSessionTaint(session.id, { privateDataRead: true })
     store.recordSessionTaint(session.id, {
@@ -928,14 +935,20 @@ describe('InMemorySessionStore', () => {
     })
     expect(store.readSessionTaint(session.id)).toEqual({
       privateDataRead: true,
-      untrustedExternalIngested: true
+      untrustedExternalIngested: true,
+      sensitivityTier: 'none',
+      taintedTurnId: null
     })
 
+    store.recordConstraint({
+      sessionId: session.id,
+      content: 'Never edit migrations.',
+      scope: 'session'
+    })
     store.recordConstraint({ sessionId: session.id, content: 'Never edit migrations.' })
-    store.recordConstraint({ sessionId: session.id, content: 'Never edit migrations.' })
-    expect(store.listConstraints(session.id).map((entry) => entry.content)).toEqual([
-      'Never edit migrations.'
-    ])
+    const constraints = store.listConstraints(session.id)
+    expect(constraints.map((entry) => entry.content)).toEqual(['Never edit migrations.'])
+    expect(Object.keys(constraints[0]).sort()).toEqual(['content', 'id', 'kind'])
 
     const foldRange = store.resolveFoldSequenceRange(session.id, ['c-1'])
     expect(foldRange).toEqual({ startSequence: 1, endSequence: 1 })
@@ -1013,5 +1026,145 @@ describe('InMemorySessionStore', () => {
             msg.parts[0].text.includes('Mid-turn checkpoint of Turn 1')
         )
     ).toBe(true)
+  })
+
+  it('user persists turns branches and checkpoints when backed by JsonlSessionStore, then flushing writes a reloadable JSONL tree', async () => {
+    const dir = await createTemporaryWorkspace('mico-memory-store-jsonl-')
+    const filePath = join(dir, 'session.jsonl')
+    const jsonlStore = await JsonlSessionStore.open(filePath, {
+      id: 'sess-jsonl',
+      cwd: '/workspace/app',
+      title: 'Backed session'
+    })
+    const store = createStore()
+    const created = store.createSession({ jsonlStore })
+    expect(created.id).toBe('sess-jsonl')
+
+    const turn1 = store.beginTurn({
+      sessionId: created.id,
+      requestId: 'req-1',
+      userMessage: userChat('First'),
+      profile: baseProfile
+    })
+    turn1.complete(assistantChat('Reply 1'))
+    const turn1Leaf = store.getTree(created.id).leafId
+
+    const turn2 = store.beginTurn({
+      sessionId: created.id,
+      requestId: 'req-2',
+      userMessage: userChat('Dead end'),
+      profile: baseProfile
+    })
+    turn2.complete(assistantChat('Wrong path'))
+
+    store.branchSession(created.id, turn1Leaf, { lesson: 'Avoid the dead end.' })
+
+    const source = store.getCompactionSource(created.id)
+    expect(source).not.toBeNull()
+    store.acceptContextCheckpoint({
+      sessionId: created.id,
+      coverage: { throughSequence: source!.throughSequence },
+      sourceDigest: source!.sourceDigest,
+      summary: 'Summary of First',
+      trigger: 'manual'
+    })
+    await store.flush(created.id)
+
+    const reopened = await JsonlSessionStore.open(filePath)
+    expect(reopened.tree.buildReplayMessages()).toEqual(
+      store.getTree(created.id).buildReplayMessages()
+    )
+    expect(reopened.tree.getBranch().some((entry) => entry.type === 'branch_summary')).toBe(true)
+    expect(reopened.tree.getBranch().some((entry) => entry.type === 'compaction')).toBe(true)
+  })
+
+  it('user escalates sensitivity tier and turn attribution when recording session taint, then upgrades stay monotonic and scoped', () => {
+    const store = createStore()
+    const session = store.createSession()
+    const cleanSession = store.createSession()
+
+    // 1. Turn 1 records workspace_source + untrusted external ingestion.
+    store.recordSessionTaint(session.id, {
+      sensitivityTier: 'workspace_source',
+      untrustedExternalIngested: true,
+      taintedTurnId: 'turn-1'
+    })
+    expect(store.readSessionTaint(session.id)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true,
+      sensitivityTier: 'workspace_source',
+      taintedTurnId: 'turn-1'
+    })
+
+    // 2. Turn 2 escalates to sensitive_secret without untrusted ingestion:
+    // upgrades tier monotonically while preserving Turn 1's untrusted attribution.
+    store.recordSessionTaint(session.id, {
+      sensitivityTier: 'sensitive_secret',
+      untrustedExternalIngested: false,
+      taintedTurnId: 'turn-2'
+    })
+    expect(store.readSessionTaint(session.id)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true,
+      sensitivityTier: 'sensitive_secret',
+      taintedTurnId: 'turn-1'
+    })
+
+    // 3. Turn 2 actively ingests untrusted data: refreshes taintedTurnId to turn-2.
+    store.recordSessionTaint(session.id, {
+      untrustedExternalIngested: true,
+      taintedTurnId: 'turn-2'
+    })
+    expect(store.readSessionTaint(session.id)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true,
+      sensitivityTier: 'sensitive_secret',
+      taintedTurnId: 'turn-2'
+    })
+
+    // 4. Turn 3 downgrade attempt and blank turn ID never downgrade tier or clobber attribution.
+    store.recordSessionTaint(session.id, {
+      privateDataRead: false,
+      sensitivityTier: 'workspace_source',
+      untrustedExternalIngested: false,
+      taintedTurnId: 'turn-3'
+    })
+    store.recordSessionTaint(session.id, {
+      sensitivityTier: 'none',
+      taintedTurnId: '   '
+    })
+    expect(store.readSessionTaint(session.id)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true,
+      sensitivityTier: 'sensitive_secret',
+      taintedTurnId: 'turn-2'
+    })
+
+    // 5. Clean workspace escalation (without prior untrusted ingestion) advances taintedTurnId.
+    store.recordSessionTaint(cleanSession.id, {
+      sensitivityTier: 'workspace_source',
+      untrustedExternalIngested: false,
+      taintedTurnId: 'turn-1'
+    })
+    store.recordSessionTaint(cleanSession.id, {
+      sensitivityTier: 'sensitive_secret',
+      untrustedExternalIngested: true,
+      taintedTurnId: 'turn-2'
+    })
+    expect(store.readSessionTaint(cleanSession.id)).toEqual({
+      privateDataRead: true,
+      untrustedExternalIngested: true,
+      sensitivityTier: 'sensitive_secret',
+      taintedTurnId: 'turn-2'
+    })
+
+    // 6. Resetting the session clears taint back to initial defaults.
+    store.resetSession(session.id, { preserveId: true })
+    expect(store.readSessionTaint(session.id)).toEqual({
+      privateDataRead: false,
+      untrustedExternalIngested: false,
+      sensitivityTier: 'none',
+      taintedTurnId: null
+    })
   })
 })

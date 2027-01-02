@@ -1,6 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import * as z from 'zod'
-import { extractFileOperations } from '../context/compaction/section-parsers'
+import { extractFileOperations } from '../../context/compaction/section-parsers'
 import type { SessionTreeEntry } from './types'
 
 /** Deterministic summary of an abandoned branch ready for `appendBranchSummary`. */
@@ -51,21 +51,20 @@ function summarizeAbandonedBranch(
   if (!trimmedLesson && (!includeDetails || entries.length === 0)) return null
 
   const messages: ChatProviderMessage[] = []
-  const readSet = new Set<string>()
-  const modifiedSet = new Set<string>()
+  const priorReadFiles: string[] = []
+  const priorModifiedFiles: string[] = []
   for (const entry of entries) {
     if (entry.type === 'message') messages.push(entry.message)
     else if (entry.type === 'compaction' || entry.type === 'branch_summary') {
-      for (const file of entry.readFiles ?? []) readSet.add(file)
-      for (const file of entry.modifiedFiles ?? []) modifiedSet.add(file)
+      if (entry.readFiles) priorReadFiles.push(...entry.readFiles)
+      if (entry.modifiedFiles) priorModifiedFiles.push(...entry.modifiedFiles)
     }
   }
 
-  const extractedOps = extractFileOperations(messages)
-  for (const file of extractedOps.readFiles) readSet.add(file)
-  for (const file of extractedOps.modifiedFiles) modifiedSet.add(file)
-  const modifiedFiles = [...modifiedSet].sort()
-  const readFiles = [...readSet].filter((file) => !modifiedSet.has(file)).sort()
+  const { readFiles, modifiedFiles } = extractFileOperations(messages, {
+    readFiles: priorReadFiles,
+    modifiedFiles: priorModifiedFiles
+  })
 
   const sections: string[] = []
   if (trimmedLesson) sections.push(`Dead-end lesson: ${trimmedLesson}`)

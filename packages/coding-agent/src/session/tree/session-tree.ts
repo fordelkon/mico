@@ -1,14 +1,12 @@
 import type { ChatProviderMessage, JsonValue } from '@mico/ai-providers'
-import { summarizeAbandonedBranch } from './branch-summary'
 import type { ChatMessage } from '@mico/protocol'
-import { toProviderCheckpointContext } from '../context/assembly/provider-messages'
+import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
+import { summarizeAbandonedBranch } from './branch-summary'
 import {
   type BranchSummaryTreeEntry,
   type CompactionTreeEntry,
-  type ContextEditTreeEntry,
   type LabelTreeEntry,
   type MessageTreeEntry,
-  type MetadataTreeEntry,
   type SessionTreeEntry,
   SessionTreeEntrySchema,
   type SessionTreeHeader,
@@ -44,6 +42,19 @@ function parseJsonLine(line: string, lineNumber: number): JsonValue {
     const detail = error instanceof Error ? error.message : 'Invalid JSON'
     throw new Error(`Invalid JSONL at line ${lineNumber}: ${detail}`, { cause: error })
   }
+}
+
+function findLatestLabel(
+  entries: readonly SessionTreeEntry[],
+  targetId: string
+): string | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry.type === 'label' && entry.targetId === targetId) {
+      return entry.label
+    }
+  }
+  return undefined
 }
 
 class SessionTree {
@@ -119,9 +130,6 @@ class SessionTree {
     }
     if (input.readFiles !== undefined) entry.readFiles = [...input.readFiles]
     if (input.modifiedFiles !== undefined) entry.modifiedFiles = [...input.modifiedFiles]
-    if (input.pinnedConstraints !== undefined) {
-      entry.pinnedConstraints = [...input.pinnedConstraints]
-    }
     return this.insertEntry(entry)
   }
 
@@ -141,24 +149,6 @@ class SessionTree {
     return this.insertEntry(entry)
   }
 
-  appendContextEdit(
-    targetId: string,
-    replacement: ChatProviderMessage | null
-  ): ContextEditTreeEntry {
-    if (!this.entriesById.has(targetId)) {
-      throw new Error(`Context edit target entry does not exist: ${targetId}`)
-    }
-    const entry: ContextEditTreeEntry = {
-      type: 'context_edit',
-      id: this.createId(),
-      parentId: this.currentLeafId,
-      timestamp: this.now(),
-      targetId,
-      replacement: replacement === null ? null : structuredClone(replacement)
-    }
-    return this.insertEntry(entry)
-  }
-
   appendLabel(targetId: string, label: string): LabelTreeEntry {
     if (!this.entriesById.has(targetId)) {
       throw new Error(`Label target entry does not exist: ${targetId}`)
@@ -170,18 +160,6 @@ class SessionTree {
       timestamp: this.now(),
       targetId,
       label
-    }
-    return this.insertEntry(entry)
-  }
-
-  appendMetadata(key: string, value: JsonValue): MetadataTreeEntry {
-    const entry: MetadataTreeEntry = {
-      type: 'metadata',
-      id: this.createId(),
-      parentId: this.currentLeafId,
-      timestamp: this.now(),
-      key,
-      value: structuredClone(value)
     }
     return this.insertEntry(entry)
   }
@@ -202,14 +180,12 @@ class SessionTree {
     }
 
     const targetAncestors = new Set<string>()
-    if (targetEntryId !== null) {
-      let cursor: string | null = targetEntryId
-      while (cursor !== null && !targetAncestors.has(cursor)) {
-        const entry = this.entriesById.get(cursor)
-        if (!entry) break
-        targetAncestors.add(cursor)
-        cursor = entry.parentId
-      }
+    let targetCursor: string | null = targetEntryId
+    while (targetCursor !== null && !targetAncestors.has(targetCursor)) {
+      const entry = this.entriesById.get(targetCursor)
+      if (!entry) break
+      targetAncestors.add(targetCursor)
+      targetCursor = entry.parentId
     }
 
     const abandoned: SessionTreeEntry[] = []
@@ -237,13 +213,12 @@ class SessionTree {
       throw new Error(`Session tree entry does not exist: ${entryId}`)
     }
     const previousLeafId = this.currentLeafId
-    const wantsSummary = Boolean(options?.lesson?.trim() || options?.summarizeAbandonedBranch)
-    const abandoned = wantsSummary
-      ? this.collectAbandonedBranch(previousLeafId, entryId)
-      : undefined
     this.currentLeafId = entryId
 
-    if (!wantsSummary || !abandoned) return undefined
+    const wantsSummary = Boolean(options?.lesson?.trim() || options?.summarizeAbandonedBranch)
+    if (!wantsSummary) return undefined
+
+    const abandoned = this.collectAbandonedBranch(previousLeafId, entryId)
     const built = summarizeAbandonedBranch(abandoned.entries, {
       lesson: options?.lesson,
       includeDetails: options?.summarizeAbandonedBranch === true
@@ -292,44 +267,21 @@ class SessionTree {
   }
 
   getLabel(targetId: string): string | undefined {
-    const branch = this.getBranch()
-    for (let index = branch.length - 1; index >= 0; index -= 1) {
-      const entry = branch[index]
-      if (entry.type === 'label' && entry.targetId === targetId) {
-        return entry.label
-      }
-    }
-    for (let index = this.orderedEntries.length - 1; index >= 0; index -= 1) {
-      const entry = this.orderedEntries[index]
-      if (entry.type === 'label' && entry.targetId === targetId) {
-        return entry.label
-      }
-    }
-    return undefined
+    return (
+      findLatestLabel(this.getBranch(), targetId) ?? findLatestLabel(this.orderedEntries, targetId)
+    )
   }
 
   buildReplayBindings(leafId?: string | null): SessionReplayBinding[] {
     const path = this.getBranch(leafId)
     if (path.length === 0) return []
 
-    const contextEdits = new Map<string, ChatProviderMessage | null>()
-    for (const entry of path) {
-      if (entry.type === 'context_edit') {
-        contextEdits.set(entry.targetId, entry.replacement)
-      }
-    }
-
     const bindings: SessionReplayBinding[] = []
-    const emitWithEdit = (
+    const emitMessage = (
       entryId: string,
-      fallback: ChatProviderMessage,
+      source: ChatProviderMessage,
       stripOpenAiContinuation: boolean
     ): void => {
-      let source: ChatProviderMessage | null | undefined = fallback
-      if (contextEdits.has(entryId)) {
-        source = contextEdits.get(entryId)
-      }
-      if (source === null || source === undefined) return
       const message = structuredClone(source)
       if (
         stripOpenAiContinuation &&
@@ -343,9 +295,9 @@ class SessionTree {
 
     const emitContentEntry = (entry: SessionTreeEntry, stripOpenAiContinuation: boolean): void => {
       if (entry.type === 'message') {
-        emitWithEdit(entry.id, entry.message, stripOpenAiContinuation)
+        emitMessage(entry.id, entry.message, stripOpenAiContinuation)
       } else if (entry.type === 'branch_summary') {
-        emitWithEdit(
+        emitMessage(
           entry.id,
           {
             role: 'user',
@@ -373,16 +325,13 @@ class SessionTree {
 
     const compaction = path[latestCompactionIndex]
     if (compaction.type === 'compaction') {
-      emitWithEdit(compaction.id, toProviderCheckpointContext(compaction.summary), false)
+      emitMessage(compaction.id, toProviderCheckpointContext(compaction.summary), false)
 
       if (compaction.firstKeptEntryId !== null) {
-        let keptStartIndex = -1
-        for (let index = 0; index < latestCompactionIndex; index += 1) {
-          if (path[index].id === compaction.firstKeptEntryId) {
-            keptStartIndex = index
-            break
-          }
-        }
+        const keptStartIndex = path.findIndex(
+          (entry, index) =>
+            index < latestCompactionIndex && entry.id === compaction.firstKeptEntryId
+        )
         if (keptStartIndex !== -1) {
           for (let index = keptStartIndex; index < latestCompactionIndex; index += 1) {
             // Responses continuation IDs inherit the full provider chain, including covered history.
@@ -449,10 +398,10 @@ class SessionTree {
           )
         }
       }
-      if (parsed.type === 'context_edit' || parsed.type === 'label') {
+      if (parsed.type === 'label') {
         if (!tree.entriesById.has(parsed.targetId)) {
           throw new Error(
-            `Invalid ${parsed.type} entry at line ${lineNumber}: missing targetId ${parsed.targetId}`
+            `Invalid label entry at line ${lineNumber}: missing targetId ${parsed.targetId}`
           )
         }
       }
@@ -471,8 +420,7 @@ class SessionTree {
       if (removedIds.has(candidate.id)) continue
       const dependsOnRemoved =
         (candidate.parentId !== null && removedIds.has(candidate.parentId)) ||
-        ((candidate.type === 'label' || candidate.type === 'context_edit') &&
-          removedIds.has(candidate.targetId)) ||
+        (candidate.type === 'label' && removedIds.has(candidate.targetId)) ||
         (candidate.type === 'compaction' &&
           candidate.firstKeptEntryId !== null &&
           removedIds.has(candidate.firstKeptEntryId))

@@ -4,15 +4,13 @@ import { extname, join, relative, resolve } from 'node:path'
 import { defineExtension, type Extension } from '../types'
 import { redactSecrets } from '../../governance/security/secret-redactor'
 import {
-  DEFAULT_IGNORED_WORKSPACE_DIRS,
   isTier0ProtectedRelativePath,
   prepareWorkspaceReadDenials,
   resolveDefaultDeniedHostReadPaths
-} from '../../workspace/fs/path-policy'
-import { extractExportOutline } from '../../workspace/outline/dispatch'
-import { OUTLINE_EXTENSIONS } from '../../workspace/outline/types'
+} from '../../governance/path-policy'
+import { DEFAULT_IGNORED_WORKSPACE_DIRS } from '../../workspace/paths'
+import { extractExportOutline, OUTLINE_EXTENSIONS } from '../../workspace/outline'
 import { buildHardenedGitEnv, HARDENED_GIT_FLAGS } from '../../workspace/snapshot'
-import { resolveSessionKey } from './session-key'
 import * as z from 'zod'
 
 const MAX_SNAPSHOT_SESSIONS = 64
@@ -313,7 +311,7 @@ export function createLocalContextSnapshotExtension(
     name: 'local-context-snapshot',
     setup(api) {
       api.onBeforeTurn(async (event) => {
-        const key = resolveSessionKey(event.sessionId)
+        const key = event.sessionId || '__default__'
         const generation = event.workspaceGeneration ?? 0
         const existing = snapshotsBySession.get(key)
         if (existing && existing.generation === generation && existing.cwd === event.cwd) {
@@ -328,7 +326,7 @@ export function createLocalContextSnapshotExtension(
       })
 
       api.onBeforeModelStep((event) => {
-        const cached = snapshotsBySession.get(resolveSessionKey(event.sessionId))
+        const cached = snapshotsBySession.get(event.sessionId || '__default__')
         if (!cached?.snapshot) return
         return {
           messages: [
