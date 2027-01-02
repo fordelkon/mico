@@ -561,9 +561,6 @@ importers:
       '@mico/ai-providers':
         specifier: workspace:*
         version: link:../ai-providers
-      '@mico/code-mode':
-        specifier: workspace:*
-        version: link:../code-mode
       '@mico/coding-agent':
         specifier: workspace:*
         version: link:../coding-agent
