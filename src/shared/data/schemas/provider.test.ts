@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   type CustomProvider,
+  ModelExtraBodySchema,
   ProviderBaseUrlSchema,
   toCustomProviderConfiguration
 } from './provider'
@@ -63,4 +64,12 @@ describe('provider schemas', () => {
       })
     }
   )
+
+  it('user configures extra request body when serialized JSON exceeds 8 KiB in UTF-8 bytes, then schema rejects it', () => {
+    // {"text":"..."} has 11 bytes of JSON overhead; 2,727 CJK chars * 3 + 11 = 8,192 bytes.
+    expect(ModelExtraBodySchema.safeParse({ text: '偏'.repeat(2727) }).success).toBe(true)
+    const oversized = ModelExtraBodySchema.safeParse({ text: '偏'.repeat(2728) })
+    expect(oversized.success).toBe(false)
+    expect(oversized.error?.issues[0]?.message).toBe('Extra request body must be 8 KiB or smaller.')
+  })
 })

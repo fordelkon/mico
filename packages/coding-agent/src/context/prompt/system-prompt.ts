@@ -1,5 +1,9 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { PROJECT_GUIDANCE_WRAPPER_PREFIX, type CodeModeLoadout } from '@mico/protocol'
+import {
+  type AgentPromptPreset,
+  type CodeModeLoadout,
+  PROJECT_GUIDANCE_WRAPPER_PREFIX
+} from '@mico/protocol'
 import {
   ASSISTANT_FALLBACK_POLICY,
   buildCodeModePolicy,
@@ -19,7 +23,7 @@ type RawPromptSection = {
   content: string
 }
 
-type PromptPreset = 'minimal' | 'frontier' | 'standard'
+type PromptPreset = AgentPromptPreset
 
 type ToolPromptInfo = {
   name: string

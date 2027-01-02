@@ -5,6 +5,7 @@ import type {
   ThinkingSelection
 } from '@mico/ai-providers'
 import type {
+  AgentPromptPreset,
   ContextMeasurement,
   ContextProjectionCompactionDecision,
   ContextProjectionFoldableSpan,
@@ -13,7 +14,8 @@ import type {
   ContextProjectionPlanFence,
   ContextProjectionSessionTaint,
   ContextProjectionSnapshot,
-  ContextProjectionYoungDaly
+  ContextProjectionYoungDaly,
+  MemoryTaskPhase
 } from '@mico/protocol'
 import { clampCalibrationFactor } from '../budget/calibration'
 import {
@@ -49,8 +51,8 @@ interface BuildContextProjectionInput {
   readonly thinkingEffortOriginal?: ThinkingSelection
   readonly thinkingEffortOverrideReason?: string
   readonly activeExtensions?: readonly string[]
-  readonly promptPreset: 'minimal' | 'frontier' | 'standard'
-  readonly taskPhase: 'focused_execution' | 'verification' | 'planning_or_qa'
+  readonly promptPreset: AgentPromptPreset
+  readonly taskPhase: MemoryTaskPhase
   readonly cacheRetention: CacheRetention
   readonly wireProtocol?: string
   readonly measurement: ContextMeasurement

@@ -3,6 +3,8 @@ import {
   type JsonValue,
   type SubagentEventRecord,
   type SubagentRunRecord,
+  type SubagentStreamDeltaKind,
+  sliceUtf16Safe,
   type ToolPermissionData,
   toolLabel
 } from '@mico/protocol'
@@ -20,7 +22,6 @@ import type {
   AgentsWorktreeDiffRequest,
   AgentsWorktreeDiffResponse,
   AgentsWrapUpRequest,
-  SubagentDeltaStream,
   SubagentIpcEvent,
   SubagentTranscriptPart
 } from '@shared/ipc/schemas/agents'
@@ -861,13 +862,8 @@ function stripAnsiSequences(text: string): string {
 
 function truncateCleanText(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
-  if (maxChars <= 1) return text.slice(0, maxChars)
-  let cut = maxChars - 1
-  const lastCode = text.charCodeAt(cut - 1)
-  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
-    cut -= 1
-  }
-  return `${text.slice(0, cut).trimEnd()}…`
+  if (maxChars <= 1) return sliceUtf16Safe(text, maxChars)
+  return `${sliceUtf16Safe(text, maxChars - 1).trimEnd()}…`
 }
 
 function extractTailPreviewFromSlice(slice: string): string | null {
@@ -1688,7 +1684,7 @@ function materializeDirtySubagentDelta(runId: string): void {
 function bufferSubagentDelta(
   sessionId: string,
   runId: string,
-  stream: SubagentDeltaStream,
+  stream: SubagentStreamDeltaKind,
   delta: string,
   step: number,
   timestamp: number,

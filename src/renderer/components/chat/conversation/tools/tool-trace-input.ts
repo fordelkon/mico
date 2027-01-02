@@ -3,18 +3,19 @@ import {
   type JsonObject,
   type JsonValue,
   MAX_CODE_PROGRAM_CHARS,
+  MAX_EDITS_PER_FILE,
+  prepareEditArguments,
   type SingleEditHunk,
   TOOL_TRACE_PRESENTATION_MAX_BYTES,
   type ToolTraceEditEntry,
-  type ToolTraceInput
+  type ToolTraceInput,
+  utf8ByteLength
 } from '@mico/protocol'
 import {
   decodeJsonObject,
   hasOnlyKeys,
   isJsonArray,
   isJsonObject,
-  isJsonString,
-  parseJsonText,
   readBoolean,
   readEnum,
   readString
@@ -23,7 +24,7 @@ import {
 const TOOL_NAME_RE = /^[A-Za-z0-9_.-]{1,128}$/
 const MAX_COMMAND_CHARS = 64 * 1024
 const MAX_PATH_CHARS = 4_096
-const MAX_ADDITIONAL_EDITS = 19
+const MAX_ADDITIONAL_EDITS = MAX_EDITS_PER_FILE - 1
 const MAX_PRESENTATION_EDITS = 100
 
 const parsedToolTraceInputCache = new WeakMap<
@@ -34,33 +35,6 @@ const parsedToolTraceInputCache = new WeakMap<
 function isObjectWeakKey<T>(value: T): value is T & object {
   if (!value) return false
   return Array.isArray(value) || Object.prototype.toString.call(value) === '[object Object]'
-}
-
-function isBoundedUtf8ByteLength(text: string, maxBytes: number): boolean {
-  if (text.length * 3 <= maxBytes) return true
-  if (text.length > maxBytes) return false
-
-  let bytes = 0
-  for (let index = 0; index < text.length; index += 1) {
-    const code = text.charCodeAt(index)
-    if (code <= 0x7f) {
-      bytes += 1
-    } else if (code <= 0x7ff) {
-      bytes += 2
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      const next = text.charCodeAt(index + 1)
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4
-        index += 1
-      } else {
-        bytes += 3
-      }
-    } else {
-      bytes += 3
-    }
-    if (bytes > maxBytes) return false
-  }
-  return true
 }
 
 const TRACE_MODES = [
@@ -79,7 +53,7 @@ const WRITE_OPERATIONS = ['created', 'replaced', 'unknown'] as const
 const SINGLE_EDIT_HUNK_KEYS = new Set(['old_string', 'new_string', 'replace_all'])
 
 const isBoundedToolPresentationText = (text: string): boolean =>
-  isBoundedUtf8ByteLength(text, TOOL_TRACE_PRESENTATION_MAX_BYTES)
+  utf8ByteLength(text) <= TOOL_TRACE_PRESENTATION_MAX_BYTES
 
 function decodeSingleEditHunk(value: JsonValue | undefined): SingleEditHunk | undefined {
   if (!isJsonObject(value) || !hasOnlyKeys(value, SINGLE_EDIT_HUNK_KEYS)) return undefined
@@ -139,55 +113,6 @@ function decodeToolTracePresentation(
   }
 
   return undefined
-}
-
-function promoteAlias(target: JsonObject, canonicalKey: string, aliases: readonly string[]): void {
-  if (target[canonicalKey] !== undefined) return
-  for (const alias of aliases) {
-    if (Object.hasOwn(target, alias) && target[alias] !== undefined) {
-      target[canonicalKey] = target[alias]
-      delete target[alias]
-      return
-    }
-  }
-}
-
-function normalizeEditHunkEntry(entry: JsonValue): JsonValue {
-  if (!isJsonObject(entry)) return entry
-  const copy: JsonObject = { ...entry }
-  promoteAlias(copy, 'old_string', ['oldText', 'old_text'])
-  promoteAlias(copy, 'new_string', ['newText', 'new_text'])
-  return copy
-}
-
-function parseAdditionalEditsJson(raw: string): JsonValue[] | JsonObject | undefined {
-  const parsed = parseJsonText(raw)
-  if (isJsonArray(parsed) || isJsonObject(parsed)) return parsed
-  return undefined
-}
-
-function prepareEditArguments(raw: JsonObject): JsonObject {
-  const copy: JsonObject = { ...raw }
-
-  promoteAlias(copy, 'file_path', ['path'])
-  promoteAlias(copy, 'old_string', ['oldText', 'old_text'])
-  promoteAlias(copy, 'new_string', ['newText', 'new_text'])
-
-  if (Object.hasOwn(copy, 'additional_edits')) {
-    let additional: JsonValue = copy.additional_edits
-    if (isJsonString(additional)) {
-      const parsed = parseAdditionalEditsJson(additional)
-      if (parsed !== undefined) additional = parsed
-    }
-    if (isJsonObject(additional)) {
-      additional = [additional]
-    }
-    if (isJsonArray(additional)) {
-      copy.additional_edits = additional.map(normalizeEditHunkEntry)
-    }
-  }
-
-  return copy
 }
 
 function prepareTraceInput(raw: JsonObject): JsonObject {

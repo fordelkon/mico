@@ -1,8 +1,4 @@
-const textEncoder = new TextEncoder()
-
-function utf8ByteLength(text: string): number {
-  return textEncoder.encode(text).byteLength
-}
+import { utf8ByteLength } from '@mico/protocol'
 
 function formatCompactBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes.toLocaleString('en-US')} B`

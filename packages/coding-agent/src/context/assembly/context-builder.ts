@@ -1,5 +1,5 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
-import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
+import type { ContextMeasurement, ContextTokenBucket } from '@mico/protocol'
 import { scaleCalibratedTokenCount } from '../budget/calibration'
 import { addContextMeasurementBucket, estimateInputTokens } from '../budget/estimator'
 import type {
@@ -12,14 +12,11 @@ import type { ContextDraftEntry } from './ring-taggers'
 
 interface OptionalReferenceItem {
   readonly message: ChatProviderMessage
-  readonly bucket: keyof ContextTokenBreakdown
+  readonly bucket: ContextTokenBucket
   readonly cost: number
 }
 
-function optionalReference(
-  text: string,
-  bucket: keyof ContextTokenBreakdown
-): OptionalReferenceItem {
+function optionalReference(text: string, bucket: ContextTokenBucket): OptionalReferenceItem {
   const message: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text }] }
   return { message, bucket, cost: estimateInputTokens([message]) }
 }

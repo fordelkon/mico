@@ -1,6 +1,6 @@
 import { parseDocument } from 'yaml'
 import { z } from 'zod'
-import { MAX_SKILL_DESCRIPTION_LENGTH } from '@mico/protocol'
+import { MAX_SKILL_DESCRIPTION_LENGTH, sliceUtf16Safe } from '@mico/protocol'
 
 // Compatibility with agents that allow dots, underscores, and leading digits in
 // skill names; the pattern still bounds the name to 1-64 lowercase characters.
@@ -52,9 +52,7 @@ interface ParsedSkillDocument {
 function catalogDescription(description: string): string {
   if (description.length <= MAX_SKILL_DESCRIPTION_LENGTH) return description
   // Reserve one UTF-16 unit for the ellipsis and keep surrogate pairs intact.
-  const end = MAX_SKILL_DESCRIPTION_LENGTH - 1
-  const last = description.charCodeAt(end - 1)
-  return description.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end).trimEnd() + '…'
+  return `${sliceUtf16Safe(description, MAX_SKILL_DESCRIPTION_LENGTH - 1).trimEnd()}…`
 }
 
 function derivedDescription(body: string): string {

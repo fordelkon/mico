@@ -1,4 +1,9 @@
-import type { ChatSkillInvocationPart, SkillCatalog, SkillSource } from '@mico/protocol'
+import {
+  type ChatSkillInvocationPart,
+  type SkillCatalog,
+  type SkillSource,
+  utf8ByteLength
+} from '@mico/protocol'
 import { desktopApi } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { PromptTemplate } from '@shared/ipc/schemas/workspace-settings'
@@ -48,7 +53,6 @@ type ComposerCompletion = {
 const EMPTY_MATCHES: readonly ComposerMenuItem[] = []
 const EMPTY_DIAGNOSTICS: readonly SkillCatalog['diagnostics'][number][] = []
 const MAX_SKILL_ARGUMENTS_BYTES = 64 * 1024
-const skillArgumentsEncoder = new TextEncoder()
 
 /** Everything after the leading invocation token; empty when there is none. */
 function commandArguments(draft: string): string {
@@ -254,7 +258,7 @@ function useComposerSkills(
       const skill = invocableSkills.find(({ name: candidate }) => candidate === dollarReference[1])
       if (!skill) return undefined
       const args = commandArguments(text)
-      if (skillArgumentsEncoder.encode(args).byteLength > MAX_SKILL_ARGUMENTS_BYTES)
+      if (utf8ByteLength(args) > MAX_SKILL_ARGUMENTS_BYTES)
         throw new Error('Skill arguments exceed the 64 KiB limit. Shorten them before sending.')
       return { skillId: skill.id, name: skill.name, arguments: args }
     },

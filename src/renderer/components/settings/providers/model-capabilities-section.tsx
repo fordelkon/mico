@@ -1,3 +1,4 @@
+import { snapReasoningLevel, THINKING_EFFORTS } from '@mico/protocol'
 import { Button, FieldLabel, TabsContent, Toggle } from '@mico/ui'
 import type { ThinkingEffort } from '@shared/data/schemas/provider'
 import { ArrowRightIcon, BrainIcon, EyeIcon, RotateCcwIcon, WrenchIcon } from 'lucide-react'
@@ -5,7 +6,6 @@ import type * as React from 'react'
 
 import { SettingsNumberField } from '../settings-controls'
 import { SettingsHelpTip } from '../settings-shell'
-import { snapReasoningEffort, THINKING_EFFORTS } from './model-validation'
 
 const THINKING_BUDGET_PRESETS = [
   ['4K', 4_096],
@@ -205,7 +205,7 @@ function ModelCapabilitiesSection({
                 <p className="text-[11px] font-medium text-text-secondary">Level snapping</p>
                 <div className="divide-y divide-border-hairline rounded-lg border border-border-hairline bg-surface-well">
                   {missingReasoningLevels.map((level) => {
-                    const snapped = snapReasoningEffort(level, activeReasoningLevels)
+                    const snapped = snapReasoningLevel(level, activeReasoningLevels)
                     return (
                       <div className="flex items-center gap-2 px-3 py-1.5 text-xs" key={level}>
                         <span className="w-16 text-text-tertiary">

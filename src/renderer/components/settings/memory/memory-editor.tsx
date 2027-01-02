@@ -1,7 +1,9 @@
-import type {
-  MemoryEnforcement,
-  MemoryKnowledgeClass,
-  MemoryVerificationState
+import {
+  MAX_MEMORY_CONTENT_BYTES,
+  type MemoryEnforcement,
+  type MemoryKnowledgeClass,
+  type MemoryVerificationState,
+  utf8ByteLength
 } from '@mico/protocol'
 import {
   Button,
@@ -35,7 +37,7 @@ import { MemoryEditorDetails } from './memory-editor-details'
 import { formatTimestamp, MemoryEvidence } from './memory-evidence'
 import { MemoryConditions } from './memory-record-card'
 
-const MAX_CONTENT_BYTES = 4096
+const MAX_CONTENT_BYTES = MAX_MEMORY_CONTENT_BYTES
 
 const categories = [
   { value: 'user', label: 'Preference' },
@@ -120,7 +122,7 @@ function MemoryEditor({
 
   const pinnedToggleId = React.useId()
 
-  const contentBytes = React.useMemo(() => new TextEncoder().encode(content).length, [content])
+  const contentBytes = React.useMemo(() => utf8ByteLength(content), [content])
   const overLimit = contentBytes > MAX_CONTENT_BYTES
   const byteRatio = Math.min(100, (contentBytes / MAX_CONTENT_BYTES) * 100)
   const showByteMeter = overLimit || byteRatio >= 80

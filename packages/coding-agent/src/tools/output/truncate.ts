@@ -1,4 +1,4 @@
-import { sliceUtf8HeadTail } from '@mico/protocol'
+import { sliceUtf8HeadTail, sliceUtf16Safe } from '@mico/protocol'
 
 const DEFAULT_HEAD_TAIL_MARKER = '\n\n[Output truncated.]\n\n'
 
@@ -64,12 +64,7 @@ function truncateLine(line: string, maxChars: number): string {
   if (line.length <= safeMax) return line
   if (safeMax === 0) return ''
   const suffix = safeMax >= 4 ? '...' : ''
-  let end = safeMax - suffix.length
-  if (end > 0) {
-    const code = line.charCodeAt(end - 1)
-    if (code >= 0xd800 && code <= 0xdbff) end--
-  }
-  return line.slice(0, end) + suffix
+  return `${sliceUtf16Safe(line, safeMax - suffix.length)}${suffix}`
 }
 
 export { DEFAULT_HEAD_TAIL_MARKER, truncateHeadTail, truncateLine, type TruncationResult }

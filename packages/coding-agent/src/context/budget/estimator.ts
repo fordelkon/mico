@@ -1,16 +1,16 @@
 import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
 import {
-  matchAttributedUserText,
-  stripGuidanceWrapper,
   type ContextMeasurement,
-  type ContextTokenBreakdown
+  type ContextTokenBreakdown,
+  type ContextTokenBucket,
+  matchAttributedUserText,
+  stripGuidanceWrapper
 } from '@mico/protocol'
 import { applyCalibrationToMeasurement } from './calibration'
 import { createToolArrayCache } from './tool-array-cache'
 
 const MAX_SCHEMA_NODES = 100_000
 
-type ContextTokenBucket = keyof ContextTokenBreakdown
 type MessagePart = ChatProviderMessage['parts'][number]
 
 interface CachedPartTokenCount {
@@ -138,7 +138,7 @@ function getBucketTokens(breakdown: ContextTokenBreakdown, bucket: ContextTokenB
  */
 function addContextMeasurementBucket(
   measurement: ContextMeasurement,
-  bucket: keyof ContextTokenBreakdown,
+  bucket: ContextTokenBucket,
   deltaTokens: number
 ): void {
   if (!Number.isFinite(deltaTokens)) return

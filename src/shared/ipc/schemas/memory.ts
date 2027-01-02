@@ -1,7 +1,8 @@
 import {
   MAX_MEMORY_CONTENT_BYTES,
   MAX_MEMORY_SOURCE_QUOTE_CHARS,
-  MAX_RECALLED_TOPICS
+  MAX_RECALLED_TOPICS,
+  utf8ByteLength
 } from '@mico/protocol'
 import {
   MemoryCategorySchema,
@@ -41,7 +42,12 @@ const identity = {
 const fields = {
   ...identity,
   summary: MemorySummarySchema,
-  content: z.string().min(1).max(MAX_MEMORY_CONTENT_BYTES),
+  content: z
+    .string()
+    .min(1)
+    .refine((value) => utf8ByteLength(value) <= MAX_MEMORY_CONTENT_BYTES, {
+      message: 'Memory content must not exceed 4 KiB of UTF-8 text.'
+    }),
   category: MemoryCategorySchema
 }
 const revision = z.number().int().positive()

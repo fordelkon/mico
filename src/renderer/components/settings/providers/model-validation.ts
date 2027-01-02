@@ -1,4 +1,4 @@
-import { snapReasoningLevel, THINKING_EFFORTS } from '@mico/protocol'
+import { THINKING_EFFORTS, utf8ByteLength } from '@mico/protocol'
 import type {
   ModelCapabilities,
   ModelParameters,
@@ -11,12 +11,11 @@ import {
   isJsonRecord,
   isJsonString,
   type JsonValue,
-  validateHttpHeaderName,
-  type ValidationResult
+  type ValidationResult,
+  validateHttpHeaderName
 } from './provider-validation'
 
 const MAX_EXTRA_BODY_BYTES = 8 * 1024
-const extraBodyEncoder = new TextEncoder()
 
 type SamplingPresetId = 'default' | 'precise' | 'balanced' | 'creative'
 
@@ -33,17 +32,6 @@ const SAMPLING_PRESETS: readonly SamplingPreset[] = [
   { id: 'balanced', label: 'Balanced', temperature: 0.7, topP: 0.95 },
   { id: 'creative', label: 'Creative', temperature: 1, topP: 0.98 }
 ]
-
-/**
- * Snaps a requested reasoning level to the closest allowed effort in `THINKING_EFFORTS`.
- * On equal distance (for example `medium` with `['low', 'high']`), prefers the higher level.
- */
-function snapReasoningEffort(
-  requested: ThinkingEffort,
-  allowed: readonly ThinkingEffort[]
-): ThinkingEffort {
-  return snapReasoningLevel(requested, allowed)
-}
 
 function parseOptionalNumber(raw: string): number | undefined {
   const trimmed = raw.trim()
@@ -131,7 +119,7 @@ function parseModelExtraBodyJson(
     return { ok: false, error: 'Extra request body must be a JSON object.' }
   }
   if (Object.keys(parsed).length === 0) return { ok: true, value: undefined }
-  if (extraBodyEncoder.encode(JSON.stringify(parsed)).byteLength > MAX_EXTRA_BODY_BYTES) {
+  if (utf8ByteLength(JSON.stringify(parsed)) > MAX_EXTRA_BODY_BYTES) {
     return { ok: false, error: 'Extra request body must be 8 KiB or smaller.' }
   }
   return { ok: true, value: parsed }
@@ -393,16 +381,15 @@ function buildValidatedModelPayload(input: {
 }
 
 export {
-  SAMPLING_PRESETS,
-  THINKING_EFFORTS,
   buildValidatedModelPayload,
   isValidTokenLimits,
   parseModelCustomHeadersJson,
   parseModelExtraBodyJson,
   parseOptionalNumber,
   parseStopSequences,
-  sameLevelSelection,
-  snapReasoningEffort,
+  SAMPLING_PRESETS,
   type SamplingPreset,
-  type SamplingPresetId
+  type SamplingPresetId,
+  sameLevelSelection,
+  THINKING_EFFORTS
 }

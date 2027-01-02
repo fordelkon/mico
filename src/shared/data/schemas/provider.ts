@@ -1,4 +1,4 @@
-import { snapReasoningLevel, THINKING_EFFORTS } from '@mico/protocol'
+import { THINKING_EFFORTS, utf8ByteLength } from '@mico/protocol'
 import { ModelEntryIdSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
@@ -146,19 +146,7 @@ const ProviderConfigurationSchema = z.discriminatedUnion('provider', [
     })
 ])
 const ThinkingEffortSchema = z.enum(THINKING_EFFORTS)
-
-/**
- * Snaps a requested reasoning level to the closest allowed effort in `THINKING_EFFORTS`.
- * On equal distance (for example `medium` with `['low', 'high']`), prefers the higher level.
- */
-function snapReasoningEffort(
-  requested: (typeof THINKING_EFFORTS)[number],
-  allowed: readonly (typeof THINKING_EFFORTS)[number][]
-): (typeof THINKING_EFFORTS)[number] {
-  return snapReasoningLevel(requested, allowed)
-}
 const MAX_EXTRA_BODY_BYTES = 8 * 1024
-const extraBodyEncoder = new TextEncoder()
 
 const ModelCustomHeadersSchema = z
   .record(
@@ -182,7 +170,7 @@ const ModelCustomHeadersSchema = z
 const ModelExtraBodySchema = z
   .record(z.string(), z.json())
   .refine(
-    (value) => extraBodyEncoder.encode(JSON.stringify(value)).byteLength <= MAX_EXTRA_BODY_BYTES,
+    (value) => utf8ByteLength(JSON.stringify(value)) <= MAX_EXTRA_BODY_BYTES,
     'Extra request body must be 8 KiB or smaller.'
   )
 
@@ -354,38 +342,6 @@ function toBuiltinOllamaConfiguration(config: {
   return configuration
 }
 
-export {
-  ModelCapabilitiesSchema,
-  ModelCustomHeadersSchema,
-  ModelDisplayNameSchema,
-  ModelExtraBodySchema,
-  ModelPricingSchema,
-  CustomProviderApiFormatSchema,
-  CustomProviderIconSchema,
-  CustomProviderIdSchema,
-  CustomProviderInputSchema,
-  CustomProviderSchema,
-  CustomProviderUpdateSchema,
-  ModelEntrySchema,
-  ModelParametersSchema,
-  ProviderBaseUrlSchema,
-  ProviderApiKeySchema,
-  ProviderConfigurationSchema,
-  ProviderHeadersSchema,
-  ProviderSecretHeaderSchema,
-  ProviderSecretHeadersSchema,
-  ProviderIdSchema,
-  ModelProviderSchema,
-  ProviderLibraryDraftSchema,
-  ProviderLibrarySchema,
-  ProviderMaxTokensSchema,
-  ProviderModelIdSchema,
-  THINKING_EFFORTS,
-  ThinkingEffortSchema,
-  snapReasoningEffort,
-  toBuiltinOllamaConfiguration,
-  toCustomProviderConfiguration
-}
 export type {
   CustomProvider,
   ModelCapabilities,
@@ -394,8 +350,39 @@ export type {
   ModelPricing,
   ModelProvider,
   ProviderConfiguration,
-  ProviderSecretHeader,
   ProviderId,
   ProviderLibrary,
+  ProviderSecretHeader,
   ThinkingEffort
+}
+export {
+  CustomProviderApiFormatSchema,
+  CustomProviderIconSchema,
+  CustomProviderIdSchema,
+  CustomProviderInputSchema,
+  CustomProviderSchema,
+  CustomProviderUpdateSchema,
+  ModelCapabilitiesSchema,
+  ModelCustomHeadersSchema,
+  ModelDisplayNameSchema,
+  ModelEntrySchema,
+  ModelExtraBodySchema,
+  ModelParametersSchema,
+  ModelPricingSchema,
+  ModelProviderSchema,
+  ProviderApiKeySchema,
+  ProviderBaseUrlSchema,
+  ProviderConfigurationSchema,
+  ProviderHeadersSchema,
+  ProviderIdSchema,
+  ProviderLibraryDraftSchema,
+  ProviderLibrarySchema,
+  ProviderMaxTokensSchema,
+  ProviderModelIdSchema,
+  ProviderSecretHeaderSchema,
+  ProviderSecretHeadersSchema,
+  THINKING_EFFORTS,
+  ThinkingEffortSchema,
+  toBuiltinOllamaConfiguration,
+  toCustomProviderConfiguration
 }
