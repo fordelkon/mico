@@ -1,23 +1,23 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { SessionDatabase } from '@main/data/sessions/database'
 import { type ChatProvider, type ProviderStreamChunk, providerFinish } from '@mico/ai-providers'
 import { CodingAgent } from '@mico/coding-agent'
 import type { TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionDatabase } from '@main/data/sessions/database'
-import { ToolApprovals } from './approvals'
-import { SqliteSessionStore } from './sqlite-session-store'
 import {
-  TEST_PROFILE,
   createModels,
   createSessionStore,
   createTemporaryWorkspace,
   disableTitles,
-  isTitleStream,
   isolatedSkillPreferences,
+  isTitleStream,
   removeTemporaryPaths,
-  streamFrom
+  streamFrom,
+  TEST_PROFILE
 } from './__tests__/test-helpers'
+import { ToolApprovals } from './governance/approvals'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 afterEach(removeTemporaryPaths)
 

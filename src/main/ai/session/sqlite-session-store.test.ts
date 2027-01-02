@@ -12,7 +12,7 @@ import {
   TEST_PROFILE,
   TOOL_CALL_FIXTURE
 } from './__tests__/test-helpers'
-import { SqliteSessionStore } from './sqlite-session-store'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 const profile = TEST_PROFILE
 

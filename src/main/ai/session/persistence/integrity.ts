@@ -1,0 +1,161 @@
+import { canonicalJson, canonicalJsonFromUnknown } from '@main/data/canonical-json'
+import type { CasBlobStore, CasJsonValue as JsonValue } from '@main/data/cas-blob-store'
+import type { ProviderUsage } from '@mico/ai-providers'
+import { sha256Utf8 } from './primitives'
+
+function digest(value: string): string {
+  return sha256Utf8(value)
+}
+
+function assertPayloadDigest(row: { payload_json: string; payload_digest: string }): void {
+  if (digest(row.payload_json) !== row.payload_digest)
+    throw new Error('Runtime event payload digest does not match its stored value.')
+}
+
+function assertDigestMatches(canonicalPayload: string, expectedDigest: string): void {
+  if (digest(canonicalPayload) !== expectedDigest)
+    throw new Error('Runtime event payload digest does not match its stored value.')
+}
+
+function readVerifiedBlob(
+  blobs: CasBlobStore,
+  blobDigest: string,
+  expectedDigest?: string
+): string {
+  const text = blobs.getVerifiedText(blobDigest, expectedDigest)
+  if (text === undefined) throw new Error('Stored payload blob does not exist.')
+  return text
+}
+
+type ModelStepUsageColumns = {
+  input_tokens: number | null
+  output_tokens: number | null
+  reasoning_tokens: number | null
+  cached_input_tokens: number | null
+  cache_write_tokens: number | null
+  total_tokens: number | null
+}
+
+function reconstructUsageFromRow(row: ModelStepUsageColumns): ProviderUsage | undefined {
+  const usage: ProviderUsage = {}
+  let hasAny = false
+  if (row.input_tokens !== null) {
+    usage.inputTokens = row.input_tokens
+    hasAny = true
+  }
+  if (row.output_tokens !== null) {
+    usage.outputTokens = row.output_tokens
+    hasAny = true
+  }
+  if (row.reasoning_tokens !== null) {
+    usage.reasoningTokens = row.reasoning_tokens
+    hasAny = true
+  }
+  if (row.cached_input_tokens !== null) {
+    usage.cachedInputTokens = row.cached_input_tokens
+    hasAny = true
+  }
+  if (row.cache_write_tokens !== null) {
+    usage.cacheWriteTokens = row.cache_write_tokens
+    hasAny = true
+  }
+  if (row.total_tokens !== null) {
+    usage.totalTokens = row.total_tokens
+    hasAny = true
+  }
+  return hasAny ? usage : undefined
+}
+
+function normalizeUsage(usage: ProviderUsage | undefined): ProviderUsage | undefined {
+  if (!usage) return undefined
+  return reconstructUsageFromRow({
+    input_tokens: usage.inputTokens ?? null,
+    output_tokens: usage.outputTokens ?? null,
+    reasoning_tokens: usage.reasoningTokens ?? null,
+    cached_input_tokens: usage.cachedInputTokens ?? null,
+    cache_write_tokens: usage.cacheWriteTokens ?? null,
+    total_tokens: usage.totalTokens ?? null
+  })
+}
+
+function buildModelStepDigestPayload(input: {
+  stepIndex: number
+  assistantJson: string
+  usage: ProviderUsage | undefined
+}): string {
+  const assistant: JsonValue = JSON.parse(input.assistantJson)
+  const normalizedUsage = normalizeUsage(input.usage)
+  if (normalizedUsage === undefined) {
+    return canonicalJsonFromUnknown({ index: input.stepIndex, assistant })
+  }
+  return canonicalJsonFromUnknown({
+    index: input.stepIndex,
+    assistant,
+    usage: normalizedUsage
+  })
+}
+
+function buildToolLedgerDigestPayload(input: {
+  stepIndex: number
+  toolCallId: string
+  toolName: string
+  isError: boolean
+  resultBlobDigest: string | null
+  resultHandle: string | null
+  traceMetaJson: string | null
+}): string {
+  const traceMeta: JsonValue = input.traceMetaJson ? JSON.parse(input.traceMetaJson) : null
+  return canonicalJsonFromUnknown({
+    stepIndex: input.stepIndex,
+    toolCallId: input.toolCallId,
+    toolName: input.toolName,
+    isError: input.isError,
+    resultBlobDigest: input.resultBlobDigest,
+    resultHandle: input.resultHandle,
+    traceMeta
+  })
+}
+
+function buildToolTraceDigestPayload(input: {
+  stepIndex: number | null
+  traceMetaJson: string
+  presentationRefJson: string | null
+}): string {
+  const traceMeta: JsonValue = JSON.parse(input.traceMetaJson)
+  const presentationRef: JsonValue = input.presentationRefJson
+    ? JSON.parse(input.presentationRefJson)
+    : null
+  return canonicalJsonFromUnknown({
+    stepIndex: input.stepIndex,
+    traceMeta,
+    presentationRef
+  })
+}
+
+function buildSteeringDigestPayload(input: {
+  sessionId: string
+  requestId: string
+  id: string
+  text: string
+}): string {
+  return canonicalJson({
+    sessionId: input.sessionId,
+    requestId: input.requestId,
+    id: input.id,
+    text: input.text
+  })
+}
+
+export type { ModelStepUsageColumns }
+export {
+  assertDigestMatches,
+  assertPayloadDigest,
+  buildModelStepDigestPayload,
+  buildSteeringDigestPayload,
+  buildToolLedgerDigestPayload,
+  buildToolTraceDigestPayload,
+  digest,
+  normalizeUsage,
+  readVerifiedBlob,
+  reconstructUsageFromRow
+}

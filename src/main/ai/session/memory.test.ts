@@ -7,7 +7,6 @@ import {
 } from '@mico/protocol/schemas'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from '../memory'
-import { SessionHost } from './session-host'
 import {
   createModels,
   createSessionStore,
@@ -18,6 +17,7 @@ import {
   runTurn,
   textReply
 } from './__tests__/test-helpers'
+import { SessionHost } from './host/session-host'
 
 async function* remember(): AsyncIterable<ProviderStreamPart> {
   yield {

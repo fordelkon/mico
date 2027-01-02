@@ -4,6 +4,8 @@ import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import { replayToolResults, toProviderReplayContext } from '@mico/coding-agent'
 import * as z from 'zod'
+import type { SessionEventLog } from '../persistence/event-log'
+import type { AppliedSteeringRow, StoredStepRow } from '../persistence/event-log-types'
 import {
   assertDigestMatches,
   assertPayloadDigest,
@@ -12,15 +14,9 @@ import {
   buildToolLedgerDigestPayload,
   readVerifiedBlob,
   reconstructUsageFromRow
-} from './event-integrity'
-import type { SessionEventLog } from './event-log'
-import {
-  type AppliedSteeringRow,
-  type ModelStepRow,
-  parseReconcileNote,
-  type ToolLedgerRow
-} from './tool-journal-types'
-import { parseVisibleMessage, toReplayAssistant } from './transcript'
+} from '../persistence/integrity'
+import { parseVisibleMessage, toReplayAssistant } from '../persistence/transcript-codec'
+import { parseReconcileNote, type ToolLedgerRow } from './tool-journal-types'
 
 /** Verifies ADR-002 payload digests on settled tool ledger rows for a failed/interrupted turn during recovery inspection. */
 function verifyTurnSettlementDigests(
@@ -79,7 +75,7 @@ function replayToolJournalRun(
 ): ChatProviderMessage[] {
   const db = database.connection
   const blobs = log.blobs
-  const stepRows = prepareCached<[string], ModelStepRow>(
+  const stepRows = prepareCached<[string], StoredStepRow>(
     db,
     `SELECT step_index, session_sequence, assistant_blob_digest,
             input_tokens, output_tokens, reasoning_tokens,

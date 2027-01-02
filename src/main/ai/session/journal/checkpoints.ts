@@ -1,39 +1,17 @@
 import { canonicalJson } from '@main/data/canonical-json'
-import { CasBlobStore } from '@main/data/cas-blob-store'
 import { visibleCheckpoints, visibleNodes } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
-import * as z from 'zod'
-import { assertDigestMatches, digest, readVerifiedBlob } from './event-integrity'
-
-const ContextCheckpointSchema = z
-  .object({
-    trigger: z.enum(['manual', 'auto']),
-    summary: z
-      .string()
-      .min(1)
-      .max(100_000)
-      .refine((value) => value.trim().length > 0),
-    coverage: z.object({ throughSequence: z.number().int().positive() }),
-    sourceDigest: z.string().regex(/^[a-f0-9]{64}$/)
-  })
-  .strict()
-type ContextCheckpoint = z.infer<typeof ContextCheckpointSchema>
-
-/**
- * Durable outcome record for one manual compaction attempt. A summary
- * rejection, a changed source or session profile, and a cancellation all land
- * here so a later process can explain why no checkpoint was accepted.
- */
-const CompactionNoticeSchema = z
-  .object({
-    reason: z.enum(['rejected', 'source_changed', 'profile_changed', 'cancelled', 'failed']),
-    message: z.string().min(1).max(2_000),
-    coverage: z.object({ throughSequence: z.number().int().positive() }),
-    sourceDigest: z.string().regex(/^[a-f0-9]{64}$/)
-  })
-  .strict()
-type CompactionNotice = z.infer<typeof CompactionNoticeSchema>
+import type { SessionEventLog } from '../persistence/event-log'
+import {
+  type AppendedNodeRecord,
+  type CheckpointEvents,
+  type CompactionNotice,
+  type ContextCheckpoint,
+  ContextCheckpointSchema
+} from '../persistence/event-log-types'
+import { assertDigestMatches, digest, readVerifiedBlob } from '../persistence/integrity'
+import { totalChanges } from '../persistence/primitives'
 
 /** Expected business rejection while selecting a safe compaction boundary. */
 class CheckpointBoundaryRejected extends Error {}
@@ -56,26 +34,6 @@ type StoredCheckpointRow = {
   summary_blob_digest: string
   payload_digest: string
 }
-
-type CheckpointEvents = {
-  context_checkpoint_recorded: ContextCheckpoint
-  compaction_notice_recorded: CompactionNotice
-}
-
-type AppendedCheckpointEvent = {
-  id: string
-  sessionSequence: number
-  txId: number
-  branchId: string
-  createdAt: number
-}
-
-type AppendCheckpoint = (input: {
-  run: { id: string; session_id: string }
-  kind: keyof CheckpointEvents
-  payloadDigest: string
-  throughSequence: number
-}) => AppendedCheckpointEvent
 
 function buildCheckpointCanonical(payload: ContextCheckpoint): string {
   return canonicalJson({
@@ -106,21 +64,36 @@ class SessionCheckpoints {
 
   constructor(
     private readonly database: SessionDatabase,
-    private readonly append: AppendCheckpoint,
-    private readonly getBlobs?: () => CasBlobStore
+    private readonly eventLog: SessionEventLog
   ) {}
 
-  private get blobs(): CasBlobStore {
-    return this.getBlobs ? this.getBlobs() : new CasBlobStore(this.database.connection)
-  }
-
-  private totalChanges(): number {
-    return (
-      prepareCached<[], { changes: number }>(
-        this.database.connection,
-        'SELECT total_changes() AS changes'
-      ).get()?.changes ?? -1
-    )
+  private appendCheckpointEvent(input: {
+    run: { id: string; session_id: string }
+    kind: keyof CheckpointEvents
+    payloadDigest: string
+    throughSequence: number
+  }): AppendedNodeRecord {
+    const appended = this.eventLog.appendNode({
+      sessionId: input.run.session_id,
+      runId: input.run.id,
+      kind: input.kind,
+      payloadDigest: input.payloadDigest,
+      actor: 'compactor',
+      meta: { throughSequence: input.throughSequence }
+    })
+    this.eventLog.recordAudit({
+      txId: appended.txId,
+      sessionId: input.run.session_id,
+      branchId: appended.branchId,
+      runId: input.run.id,
+      actor: 'compactor',
+      action: input.kind,
+      targetKind: input.kind === 'context_checkpoint_recorded' ? 'checkpoint' : 'compaction_notice',
+      targetId: appended.id,
+      details: { throughSequence: input.throughSequence },
+      now: appended.createdAt
+    })
+    return appended
   }
 
   latestId(sessionId: string): string | null {
@@ -136,25 +109,13 @@ class SessionCheckpoints {
     return id ? this.getCheckpoint(id, sessionId) : undefined
   }
 
-  forTurn(turnId: string): ContextCheckpoint | undefined {
-    const row = prepareCached<[string], { session_id: string; checkpoint_event_id: string | null }>(
-      this.database.connection,
-      'SELECT session_id, checkpoint_event_id FROM turns WHERE id = ?'
-    ).get(turnId)
-    // An unpinned turn replays in full; a non-null pin delegates to getCheckpoint,
-    // where a missing, corrupt, or stale checkpoint fails loudly.
-    if (!row) throw new Error('Turn does not exist.')
-    if (row.checkpoint_event_id === null) return undefined
-    return this.getCheckpoint(row.checkpoint_event_id, row.session_id)
-  }
-
   forCheckpointId(id: string | null, sessionId: string): ContextCheckpoint | undefined {
     if (id === null) return undefined
     return this.getCheckpoint(id, sessionId)
   }
 
   private getCheckpoint(id: string, sessionId: string): ContextCheckpoint {
-    const currentChanges = this.totalChanges()
+    const currentChanges = totalChanges(this.database.connection)
     const cacheKey = `${sessionId}\0${id}`
     const cached = this.verifiedCache.get(cacheKey)
     if (cached && currentChanges >= 0 && cached.totalChanges === currentChanges) {
@@ -169,7 +130,7 @@ class SessionCheckpoints {
     ).get(id, sessionId)
     if (!row) throw new Error('Pinned context checkpoint does not exist.')
 
-    const summary = readVerifiedBlob(this.blobs, row.summary_blob_digest)
+    const summary = readVerifiedBlob(this.eventLog.blobs, row.summary_blob_digest)
     const candidate = {
       coverage: { throughSequence: row.through_sequence },
       sourceDigest: row.source_digest,
@@ -230,7 +191,7 @@ class SessionCheckpoints {
          AND kind NOT IN ('context_checkpoint_recorded', 'compaction_notice_recorded')
        ORDER BY session_sequence`
     ).all(sessionId, throughSequence)
-    const blobs = this.blobs
+    const blobs = this.eventLog.blobs
     for (const row of rows) {
       if (row.payload_blob_digest !== null) {
         readVerifiedBlob(blobs, row.payload_blob_digest)
@@ -287,7 +248,7 @@ class SessionCheckpoints {
   recordNotice(sessionId: string, payload: CompactionNotice): string {
     const run = this.assertCheckpointBoundary(sessionId, payload.coverage.throughSequence)
     const payloadDigest = digest(buildNoticeCanonical(payload))
-    const appended = this.append({
+    const appended = this.appendCheckpointEvent({
       run,
       kind: 'compaction_notice_recorded',
       payloadDigest,
@@ -338,11 +299,7 @@ class SessionCheckpoints {
     if (sourceDigest(this.readSource(sessionId, throughSequence)) !== payload.sourceDigest)
       throw new Error('Checkpoint source digest no longer matches the captured history.')
 
-    const activeBranch =
-      prepareCached<[string], { active_branch_id: string }>(
-        this.database.connection,
-        'SELECT active_branch_id FROM sessions WHERE id = ?'
-      ).get(run.session_id)?.active_branch_id ?? 'main'
+    const activeBranch = this.eventLog.getActiveBranchId(run.session_id)
     const existing = prepareCached<[string, string, number], { id: string }>(
       this.database.connection,
       `SELECT id
@@ -359,13 +316,13 @@ class SessionCheckpoints {
     }
 
     const payloadDigest = digest(canonicalPayload)
-    const appended = this.append({
+    const appended = this.appendCheckpointEvent({
       run,
       kind: 'context_checkpoint_recorded',
       payloadDigest,
       throughSequence
     })
-    const summaryBlob = this.blobs.putText(payload.summary, {
+    const summaryBlob = this.eventLog.blobs.putText(payload.summary, {
       encoding: 'utf-8',
       txId: appended.txId,
       now: appended.createdAt
@@ -422,11 +379,4 @@ function sourceDigest(events: CompactionNodeRow[]): string {
   )
 }
 
-export type {
-  AppendCheckpoint,
-  AppendedCheckpointEvent,
-  CheckpointEvents,
-  CompactionNotice,
-  ContextCheckpoint
-}
-export { CompactionNoticeSchema, ContextCheckpointSchema, SessionCheckpoints }
+export { SessionCheckpoints }

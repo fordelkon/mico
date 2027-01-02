@@ -3,9 +3,8 @@ import { createHash } from 'node:crypto'
 import { canonicalJson } from '@main/data/canonical-json'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { afterEach, describe, expect, it } from 'vitest'
-
-import { AuthorizationLedger } from './authorization-ledger'
 import { openSessionDatabase, removeTemporaryPaths } from './__tests__/test-helpers'
+import { AuthorizationLedger } from './governance/authorization-ledger'
 
 function insertSessionRow(database: SessionDatabase, sessionId: string): void {
   database.connection

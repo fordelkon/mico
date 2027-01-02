@@ -1,13 +1,15 @@
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { afterEach, describe, expect, it } from 'vitest'
-
-import { computeRetainedIntentContentHash, RetainedUserIntentStore } from './retained-intents'
 import {
-  TEST_PROFILE,
   createSessionStore,
   openSessionDatabase,
-  removeTemporaryPaths
+  removeTemporaryPaths,
+  TEST_PROFILE
 } from './__tests__/test-helpers'
+import {
+  computeRetainedIntentContentHash,
+  RetainedUserIntentStore
+} from './governance/retained-intents'
 
 function insertSessionRow(database: SessionDatabase, sessionId: string): void {
   database.connection

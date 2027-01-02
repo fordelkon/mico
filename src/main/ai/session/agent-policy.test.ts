@@ -9,8 +9,12 @@ import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { DEFAULT_TIMEOUTS } from '@shared/ipc/schemas/system-settings'
 import { describe, expect, it } from 'vitest'
 
-import { buildDeniedReadPaths, buildWorkerSandboxPolicy, createAgentPolicy } from './agent-policy'
-import { WorktreeManager } from './worktree-manager'
+import {
+  buildDeniedReadPaths,
+  buildWorkerSandboxPolicy,
+  createAgentPolicy
+} from './host/agent-policy'
+import { WorktreeManager } from './subagents/worktree-manager'
 
 const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> = {
   classify: async () => ({

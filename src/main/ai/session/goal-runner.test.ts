@@ -8,13 +8,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   DEFAULT_GOAL_BUDGET,
-  GoalRunner,
   type GoalExecutionDriver,
+  GoalRunner,
   type GoalTurnRequest,
   type GoalTurnResult,
   type GoalVerificationOutput,
   type GoalVerificationRequest
-} from './goal-runner'
+} from './goals'
 
 const databases: SessionDatabase[] = []
 const temporaryDirs: string[] = []

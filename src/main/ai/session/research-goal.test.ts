@@ -11,8 +11,6 @@ import {
 import { verifyVerdictReceipt } from '@mico/coding-agent'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { afterEach, describe, expect, it } from 'vitest'
-import { digest } from './journal/event-integrity'
-import { SessionHost } from './session-host'
 import {
   createModels,
   createSessionStore,
@@ -23,6 +21,8 @@ import {
   TEST_PROFILE,
   TOOL_CALL_FIXTURE
 } from './__tests__/test-helpers'
+import { SessionHost } from './host/session-host'
+import { digest } from './persistence/integrity'
 
 const check = 'Result [1].'
 
@@ -118,7 +118,7 @@ describe('Research goal', () => {
     expect(result.goals[0]).toMatchObject({ status: 'completed', turns: 1 })
     const [attempt] = host.goalRunner.listAttempts(id)
     expect(attempt.stepsUsed).toBe(4)
-    const workers = await runtime.subagentRuns.listRuns({ sessionId: scope.sessionId })
+    const workers = runtime.subagentRuns.listRuns({ sessionId: scope.sessionId })
     expect(workers).toHaveLength(2)
     for (const worker of workers) {
       expect(worker).toMatchObject({

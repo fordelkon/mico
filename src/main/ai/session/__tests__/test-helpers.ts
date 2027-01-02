@@ -12,9 +12,14 @@ import {
   providerFinish
 } from '@mico/ai-providers'
 import type { CodingAgent } from '@mico/coding-agent'
-import type { SkillSource, TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
+import type {
+  ExecutionProfileSnapshot,
+  SkillSource,
+  TurnStartRequest,
+  TurnStreamEvent
+} from '@mico/protocol'
 import Database from 'better-sqlite3'
-import { type ExecutionProfileSnapshot, SqliteSessionStore } from '../sqlite-session-store'
+import { SqliteSessionStore } from '../store/sqlite-session-store'
 
 const temporaryPaths: string[] = []
 const connections: Database.Database[] = []
@@ -204,17 +209,17 @@ function isTitleStream(input: Parameters<ChatProvider['stream']>[0]): boolean {
 }
 
 export {
-  TEST_PROFILE,
-  TOOL_CALL_FIXTURE,
   createModels,
   createSessionStore,
   createTemporaryWorkspace,
   disableTitles,
-  isTitleStream,
   isolatedSkillPreferences,
+  isTitleStream,
   openSessionDatabase,
   removeTemporaryPaths,
   runTurn,
   streamFrom,
+  TEST_PROFILE,
+  TOOL_CALL_FIXTURE,
   textReply
 }

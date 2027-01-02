@@ -9,6 +9,8 @@ import type {
 } from '@mico/agent-core'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, toStoredToolTrace } from '@mico/coding-agent'
+import type { SessionEventLog } from '../persistence/event-log'
+import type { RunRow, StoredStepRow } from '../persistence/event-log-types'
 import {
   assertDigestMatches,
   buildModelStepDigestPayload,
@@ -17,21 +19,17 @@ import {
   normalizeUsage,
   readVerifiedBlob,
   reconstructUsageFromRow
-} from './event-integrity'
-import type { RunRow, SessionEventLog } from './event-log'
+} from '../persistence/integrity'
+import { isPermissionDeniedResult, sha256Utf8 } from '../persistence/primitives'
+import { stripToolTracePresentation } from '../persistence/transcript-codec'
 import { reconcileToolLedgerEntry } from './tool-journal-reconcile'
 import { replayToolJournalRun, verifyTurnSettlementDigests } from './tool-journal-replay'
 import {
-  isPermissionDeniedResult,
-  type ModelStepRow,
   ModelStepUsageSchema,
   type ReconciledToolExecution,
   type ReconcileToolExecutionInput,
-  type ReconcileToolOutcome,
-  sha256Utf8,
   type ToolLedgerRow
 } from './tool-journal-types'
-import { stripToolTracePresentation } from './transcript'
 
 type AssistantToolCallPart = Extract<
   Extract<ChatProviderMessage, { role: 'assistant' }>['parts'][number],
@@ -106,7 +104,7 @@ class SessionToolJournal {
 
     const db = this.database.connection
     const blobs = this.log.blobs
-    const existing = prepareCached<[string, number], ModelStepRow>(
+    const existing = prepareCached<[string, number], StoredStepRow>(
       db,
       `SELECT step_index, session_sequence, assistant_blob_digest,
               input_tokens, output_tokens, reasoning_tokens,
@@ -555,7 +553,7 @@ class SessionToolJournal {
       return cachedCall
     }
 
-    const row = prepareCached<[string, number], ModelStepRow>(
+    const row = prepareCached<[string, number], StoredStepRow>(
       this.database.connection,
       `SELECT step_index, session_sequence, assistant_blob_digest,
               input_tokens, output_tokens, reasoning_tokens,
@@ -589,12 +587,4 @@ class SessionToolJournal {
   }
 }
 
-export type {
-  ModelStepAccepted,
-  ReconciledToolExecution,
-  ReconcileToolExecutionInput,
-  ReconcileToolOutcome,
-  ToolExecutionSettled,
-  ToolExecutionStarted
-}
 export { SessionToolJournal }

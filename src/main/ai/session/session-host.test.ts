@@ -37,8 +37,10 @@ import {
   runTurn,
   textReply
 } from './__tests__/test-helpers'
-import { readUsage, SessionHost, type SessionHostOptions, WorktreeManager } from './index'
-import { SqliteSessionStore } from './sqlite-session-store'
+import { SessionHost, type SessionHostOptions } from './host/session-host'
+import { readUsage } from './observability/usage'
+import { SqliteSessionStore } from './store/sqlite-session-store'
+import { WorktreeManager } from './subagents/worktree-manager'
 
 function createHost(options: SessionHostOptions): SessionHost {
   return new SessionHost({
@@ -3678,7 +3680,7 @@ describe('SessionHost', () => {
     try {
       const lease = await worktreePool.acquire('waiting', { ownedPaths: ['app.ts'] })
       await writeFile(join(lease.worktreePath, 'app.ts'), 'export const version = 2\n')
-      await runtime.subagentRuns.createRun({
+      runtime.subagentRuns.createRun({
         runId: lease.runId,
         sessionId: session.id,
         task: 'Change app',
@@ -3772,7 +3774,7 @@ describe('SessionHost', () => {
       })
       expect(result).toMatchObject({ committed: false, rolledBack: true, stage: 'verify_failed' })
       expect(result.reason).toMatch(/sandbox/i)
-      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({
+      expect(runtime.subagentRuns.getRun('waiting')).toMatchObject({
         state: 'waiting_merge',
         worktree: { state: 'ready_for_merge' }
       })
@@ -3792,7 +3794,7 @@ describe('SessionHost', () => {
       await expect(host.mergeSubagentWorktree(request)).rejects.toThrow(/merge write failed/)
       expect(await readFile(join(cwd, 'app.ts'), 'utf8')).toContain('version = 1')
       expect(await readFile(join(lease.worktreePath, 'app.ts'), 'utf8')).toContain('version = 2')
-      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({ state: 'waiting_merge' })
+      expect(runtime.subagentRuns.getRun('waiting')).toMatchObject({ state: 'waiting_merge' })
 
       database.connection.exec('DROP TRIGGER reject_merge')
       await expect(host.mergeSubagentWorktree(request)).resolves.toMatchObject({
@@ -3811,7 +3813,7 @@ describe('SessionHost', () => {
       const { database, runtime, host, session, cwd, lease } = await createSavedWorker()
       const target = { sessionId: session.id, runId: 'waiting' }
       try {
-        await runtime.subagentRuns.updateRunProgress(target.runId, {
+        runtime.subagentRuns.updateRunProgress(target.runId, {
           state: 'needs_decision',
           worktree: { state, worktreePath: lease.worktreePath, mergePolicy: 'manual' },
           history: {
@@ -3882,7 +3884,7 @@ describe('SessionHost', () => {
       expect(await readFile(join(replacement.worktreePath, 'app.ts'), 'utf8')).toContain(
         'version = 1'
       )
-      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({
+      expect(runtime.subagentRuns.getRun('waiting')).toMatchObject({
         state: 'waiting_merge',
         worktree: { state: 'ready_for_merge' }
       })
@@ -3899,7 +3901,7 @@ describe('SessionHost', () => {
       database.connection.exec(`CREATE TEMP TRIGGER reject_discard BEFORE UPDATE OF state ON subagent_runs
         WHEN NEW.state = 'discarded' BEGIN SELECT RAISE(ABORT, 'discard write failed'); END`)
       await expect(host.discardSubagentWorktree(request)).rejects.toThrow(/discard write failed/)
-      expect(await runtime.subagentRuns.getRun('waiting')).toMatchObject({ state: 'waiting_merge' })
+      expect(runtime.subagentRuns.getRun('waiting')).toMatchObject({ state: 'waiting_merge' })
       expect((await host.inspectSubagentWorktreeDiff(request)).diffText).toContain('version = 2')
       database.connection.exec('DROP TRIGGER reject_discard')
       await expect(host.discardSubagentWorktree(request)).resolves.toMatchObject({

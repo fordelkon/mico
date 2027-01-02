@@ -1,10 +1,10 @@
 import { type ChatProviderMessage, createChatProvider } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  TEST_PROFILE,
-  TOOL_CALL_FIXTURE,
   createSessionStore,
-  removeTemporaryPaths
+  removeTemporaryPaths,
+  TEST_PROFILE,
+  TOOL_CALL_FIXTURE
 } from './__tests__/test-helpers'
 
 const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read the file.' }] }

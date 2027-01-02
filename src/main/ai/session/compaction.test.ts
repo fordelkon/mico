@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { CasBlobStore } from '@main/data/cas-blob-store'
+import { SessionDatabase } from '@main/data/sessions/database'
 import {
   type ChatProvider,
   type ProviderStreamChunk,
@@ -7,20 +9,18 @@ import {
 } from '@mico/ai-providers'
 import { CodingAgent } from '@mico/coding-agent'
 import { afterEach, describe, expect, it } from 'vitest'
-import { CasBlobStore } from '@main/data/cas-blob-store'
-import { SessionDatabase } from '@main/data/sessions/database'
-import { ToolApprovals } from './approvals'
-import { SqliteSessionStore } from './sqlite-session-store'
 import {
-  TEST_PROFILE,
   createModels,
   createSessionStore,
   createTemporaryWorkspace,
   openSessionDatabase,
   removeTemporaryPaths,
   streamFrom,
+  TEST_PROFILE,
   textReply
 } from './__tests__/test-helpers'
+import { ToolApprovals } from './governance/approvals'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 const configuration = {
   provider: 'ollama' as const,

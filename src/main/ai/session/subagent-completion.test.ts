@@ -1,6 +1,5 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it } from 'vitest'
-import { SessionHost } from './index'
 import {
   createModels,
   createSessionStore,
@@ -11,6 +10,7 @@ import {
   runTurn,
   textReply
 } from './__tests__/test-helpers'
+import { SessionHost } from './host/session-host'
 
 afterEach(removeTemporaryPaths)
 

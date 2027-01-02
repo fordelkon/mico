@@ -4,12 +4,17 @@ import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { toProviderCheckpointContext, toProviderReplayContext } from '@mico/coding-agent'
 import type { ChatMessage } from '@mico/protocol'
-import type { ContextCheckpoint } from './checkpoints'
-import { readVerifiedBlob } from './event-integrity'
-import type { ProviderUserMessage, RunRow, SessionEventLog } from './event-log'
-import { ContextPayloadSchema } from './event-log-types'
+import type { SessionEventLog } from '../persistence/event-log'
+import {
+  type ContextCheckpoint,
+  ContextPayloadSchema,
+  type ProviderUserMessage,
+  type RunRow
+} from '../persistence/event-log-types'
+import { readVerifiedBlob } from '../persistence/integrity'
+import { parseVisibleMessage, type VisibleMessage } from '../persistence/transcript-codec'
+import type { SessionCheckpoints } from './checkpoints'
 import type { SessionToolJournal } from './tool-journal'
-import { parseVisibleMessage, type VisibleMessage } from './transcript'
 
 type RelevantReplayRunRow = RunRow & {
   user_message_blob_digest: string | null
@@ -45,6 +50,7 @@ function hydrateTurnContext(
 function getSessionReplay(
   database: SessionDatabase,
   eventLog: SessionEventLog,
+  checkpoints: SessionCheckpoints,
   journal: SessionToolJournal,
   target:
     | RunRow
@@ -65,12 +71,12 @@ function getSessionReplay(
     )
     if (!turnRow) throw new Error('Turn does not exist.')
     targetCheckpointId = turnRow.checkpoint_event_id
-    checkpoint = eventLog.checkpoints.forCheckpointId(targetCheckpointId, turnRow.session_id)
+    checkpoint = checkpoints.forCheckpointId(targetCheckpointId, turnRow.session_id)
   } else if ('throughSequence' in target) {
     checkpoint = target.checkpoint
   } else {
-    targetCheckpointId = eventLog.checkpoints.latestId(sessionId)
-    checkpoint = eventLog.checkpoints.forCheckpointId(targetCheckpointId, sessionId)
+    targetCheckpointId = checkpoints.latestId(sessionId)
+    checkpoint = checkpoints.forCheckpointId(targetCheckpointId, sessionId)
   }
 
   const throughSequence = checkpoint?.coverage.throughSequence ?? 0
@@ -147,10 +153,7 @@ function getSessionReplay(
       if (checkpoint && prior.checkpoint_event_id !== null) {
         priorCheckpoint = verifiedCheckpointsById.get(prior.checkpoint_event_id)
         if (!priorCheckpoint) {
-          priorCheckpoint = eventLog.checkpoints.forCheckpointId(
-            prior.checkpoint_event_id,
-            sessionId
-          )
+          priorCheckpoint = checkpoints.forCheckpointId(prior.checkpoint_event_id, sessionId)
           if (priorCheckpoint) {
             verifiedCheckpointsById.set(prior.checkpoint_event_id, priorCheckpoint)
           }

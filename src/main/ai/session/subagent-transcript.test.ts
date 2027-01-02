@@ -1,7 +1,7 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { SubagentTranscriptPartSchema } from '@shared/ipc/schemas/agents'
 import { describe, expect, it } from 'vitest'
-import { subagentTranscript } from './subagent-transcript'
+import { subagentTranscript } from './subagents/transcript'
 
 describe('subagentTranscript', () => {
   it('user opens a worker when private replay data is present, then private instructions, reasoning metadata, and secrets are filtered out', () => {

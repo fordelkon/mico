@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import { expect, it } from 'vitest'
-import { HarnessExtensionCache } from './harness-extensions'
+import { HarnessExtensionCache } from './host/harness-extensions'
 
 it('user blocks files when continuing a session, then the cached snapshot cannot disclose their names or scripts', async () => {
   const cwd = await mkdtemp(join(tmpdir(), 'mico-harness-'))

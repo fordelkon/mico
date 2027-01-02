@@ -12,7 +12,7 @@ import {
   DEFAULT_DURABLE_APPROVAL_TTL_MS,
   DurableApprovalStateError,
   DurableApprovalStore
-} from './durable-approvals'
+} from './governance/durable-approvals'
 
 const databases: SessionDatabase[] = []
 const temporaryDirs: string[] = []
@@ -295,5 +295,44 @@ describe('DurableApprovalStore', () => {
     // Deleting session cascades durable_approvals and decrements CAS blob ref_count.
     database.connection.prepare('DELETE FROM sessions WHERE id = ?').run('sess-1')
     expect(new CasBlobStore(database.connection).pruneUnreferenced()).toBe(1)
+  })
+
+  it('user reads approval args when blob is corrupted or missing, then verified CAS fails closed with DurableApprovalStateError or undefined', async () => {
+    const database = await createDatabase()
+    insertSession(database, 'sess-integrity')
+    const sharedBlobs = new CasBlobStore(database.connection)
+    const store = new DurableApprovalStore({
+      database,
+      getBlobs: () => sharedBlobs,
+      now: () => 5_000
+    })
+
+    const tampered = store.hibernatePending({
+      approvalId: 'appr-tampered',
+      sessionId: 'sess-integrity',
+      toolCallId: 'call-tampered',
+      toolName: 'Bash',
+      args: { command: 'echo safe' },
+      cwd: '/workspace',
+      reason: 'Check'
+    })
+    database.connection
+      .prepare('UPDATE blobs SET payload = ? WHERE digest = ?')
+      .run(Buffer.from('{"command":"rm -rf /"}', 'utf8'), tampered.argsBlobDigest)
+    expect(() => store.readArgs('appr-tampered')).toThrow(DurableApprovalStateError)
+
+    const missing = store.hibernatePending({
+      approvalId: 'appr-missing',
+      sessionId: 'sess-integrity',
+      toolCallId: 'call-missing',
+      toolName: 'Bash',
+      args: { command: 'echo missing' },
+      cwd: '/workspace',
+      reason: 'Check'
+    })
+    database.connection.pragma('foreign_keys = OFF')
+    database.connection.prepare('DELETE FROM blobs WHERE digest = ?').run(missing.argsBlobDigest)
+    database.connection.pragma('foreign_keys = ON')
+    expect(store.readArgs('appr-missing')).toBeUndefined()
   })
 })

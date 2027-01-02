@@ -5,8 +5,6 @@ import {
   SessionPlanStateSchema
 } from '@shared/ipc/schemas/plan-state'
 import { afterEach, describe, expect, it } from 'vitest'
-import { getSessionPlanState } from './plan-state'
-import { SqliteSessionStore } from './sqlite-session-store'
 import {
   createSessionStore,
   createTemporaryWorkspace,
@@ -14,6 +12,8 @@ import {
   removeTemporaryPaths,
   TEST_PROFILE
 } from './__tests__/test-helpers'
+import { getSessionPlanState } from './planning/plan-state'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 const userMessage: ChatMessage = {
   role: 'user',

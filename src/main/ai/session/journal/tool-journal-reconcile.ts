@@ -2,8 +2,8 @@ import { canonicalJson } from '@main/data/canonical-json'
 import { computeArtifactHandle } from '@main/data/cas-blob-store'
 import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import { digest } from './event-integrity'
-import type { SessionEventLog } from './event-log'
+import type { SessionEventLog } from '../persistence/event-log'
+import { digest } from '../persistence/integrity'
 import type { ReconciledToolExecution, ReconcileToolExecutionInput } from './tool-journal-types'
 
 function reconcileToolLedgerEntry(

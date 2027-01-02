@@ -11,7 +11,7 @@ import {
   runTurn,
   TEST_PROFILE
 } from './__tests__/test-helpers'
-import { ToolApprovals } from './approvals'
+import { ToolApprovals } from './governance/approvals'
 
 const userMessage = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Review' }] }
 

@@ -11,8 +11,11 @@ import {
   SessionContextProjectionsSchema
 } from '@shared/ipc/schemas/context-projection'
 import { afterEach, describe, expect, it } from 'vitest'
-import { MAX_ARTIFACT_PREVIEW_CHARS, MAX_STORED_PROJECTION_STEPS } from './context-projections'
-import { SqliteSessionStore } from './sqlite-session-store'
+import {
+  MAX_ARTIFACT_PREVIEW_CHARS,
+  MAX_STORED_PROJECTION_STEPS
+} from './observability/projections'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 const databases: SessionDatabase[] = []
 const tempDirs: string[] = []

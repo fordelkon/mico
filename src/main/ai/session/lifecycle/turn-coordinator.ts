@@ -1,0 +1,520 @@
+import { canonicalJson } from '@main/data/canonical-json'
+import type { SessionDatabase } from '@main/data/sessions/database'
+import { prepareCached } from '@main/data/sqlite-database'
+import type { ToolExecution } from '@mico/agent-core'
+import type { ChatProviderMessage } from '@mico/ai-providers'
+import type {
+  TurnRunHandle as AgentTurnHandle,
+  PendingTurnContext,
+  SessionAuthorizationAuditRecord,
+  SessionStore
+} from '@mico/coding-agent'
+import { type ApprovalMode, type ChatMessage, matchesTurnSource } from '@mico/protocol'
+import * as z from 'zod'
+import type {
+  AuthorizationDecisionSource,
+  AuthorizationLedger,
+  AuthorizationLedgerDecision
+} from '../governance/authorization-ledger'
+import {
+  ApprovalRefusalSafetyError,
+  type DurableApprovalStore
+} from '../governance/durable-approvals'
+import type { RetainedUserIntentStore } from '../governance/retained-intents'
+import type { SessionCheckpoints } from '../journal/checkpoints'
+import type { SessionFollowUps } from '../journal/follow-ups'
+import { getSessionReplay } from '../journal/replay'
+import type { SessionSteering } from '../journal/steering'
+import type { SessionToolJournal } from '../journal/tool-journal'
+import {
+  ProjectionToolsCache,
+  prepareStepContextProjection
+} from '../observability/projections/manifest'
+import { recordStepContextProjection } from '../observability/projections/writer'
+import type { SessionEventLog } from '../persistence/event-log'
+import { type ProviderUserMessage, parseTurnContext } from '../persistence/event-log-types'
+import { findSessionRow, sha256Utf8, totalChanges } from '../persistence/primitives'
+import type { SubagentRunsRepo } from '../subagents'
+import type {
+  BeginTurnInput,
+  PrevalidatedStartReplay,
+  RunOutcome,
+  SessionRuns,
+  StartedRun
+} from './runs'
+
+const WaitSettlementDetailsSchema = z.object({ completedSettlementKeys: z.array(z.string()) })
+
+const NON_EXECUTED_ERROR_KINDS = new Set([
+  'denied',
+  'blocked',
+  'validation',
+  'not_found',
+  'aborted'
+])
+
+const CLASSIFIER_REASON_PREFIX = 'classifier:'
+
+const USER_AUTHORIZATION_DECISIONS = new Set<AuthorizationLedgerDecision>([
+  'user_approved',
+  'user_denied',
+  'user_modified'
+])
+
+function extractVerbatimUserMessageText(message: ChatMessage): string | null {
+  if (message.role !== 'user') return null
+  const textParts: string[] = []
+  for (const part of message.parts) {
+    if (part.type === 'text' && part.text.trim().length > 0) {
+      textParts.push(part.text)
+    }
+  }
+  if (textParts.length === 0) return null
+  return textParts.join('\n')
+}
+
+type AuthorizationAttribution = {
+  readonly actor: string
+  readonly decisionSource: AuthorizationDecisionSource
+  readonly rationale: string | null
+}
+
+function resolveAuthorizationAttribution(input: {
+  readonly decision: AuthorizationLedgerDecision
+  readonly reason: string
+}): AuthorizationAttribution {
+  if (input.reason.startsWith(CLASSIFIER_REASON_PREFIX)) {
+    const rationale = input.reason.slice(CLASSIFIER_REASON_PREFIX.length).trim() || null
+    return {
+      actor: 'classifier',
+      decisionSource: 'classifier',
+      rationale
+    }
+  }
+  if (USER_AUTHORIZATION_DECISIONS.has(input.decision)) {
+    return {
+      actor: 'user',
+      decisionSource: 'user',
+      rationale: null
+    }
+  }
+  return {
+    actor:
+      input.decision === 'auto_approved' || input.decision === 'policy_blocked' ? 'policy' : 'user',
+    decisionSource: 'policy',
+    rationale: null
+  }
+}
+
+type WitnessExecution = ToolExecution & { readonly index?: number }
+
+function computeExecutionWitnessDigest(runId: string, execution: WitnessExecution): string {
+  const outputSha256 = sha256Utf8(execution.result.output)
+  return sha256Utf8(
+    canonicalJson({
+      runId,
+      stepIndex: execution.index ?? null,
+      toolCallId: execution.result.toolCallId,
+      toolName: execution.result.toolName,
+      isError: execution.result.isError,
+      errorKind: execution.trace.errorKind ?? null,
+      outputSha256,
+      startedAt: execution.trace.startedAt,
+      finishedAt: execution.trace.finishedAt
+    })
+  )
+}
+
+type SessionAuthorizationDecisionInput = SessionAuthorizationAuditRecord & {
+  readonly sessionId: string
+  readonly runId?: string | null
+  readonly approvalMode?: ApprovalMode | null
+  readonly grantId?: string | null
+}
+
+interface TurnRunHandle extends AgentTurnHandle {
+  steering: NonNullable<AgentTurnHandle['steering']>
+}
+
+interface TurnHandleCoordinatorDependencies {
+  readonly database: SessionDatabase
+  readonly now: () => number
+  readonly ownerId: string
+  readonly eventLog: SessionEventLog
+  readonly checkpoints: SessionCheckpoints
+  readonly journal: SessionToolJournal
+  readonly subagentRuns: SubagentRunsRepo
+  readonly followUps: SessionFollowUps
+  readonly steering: SessionSteering
+  readonly runs: SessionRuns
+  readonly authorizationLedger: AuthorizationLedger
+  readonly durableApprovals: DurableApprovalStore
+  readonly retainedIntents: RetainedUserIntentStore
+  readonly projectionToolsCache?: ProjectionToolsCache
+  readonly assertNoCompaction: (sessionId: string) => void
+}
+
+type PreviewReplayWatermark = {
+  readonly sessionId: string
+  readonly activeBranchId: string
+  readonly headTxId: number
+  readonly totalChanges: number
+  readonly prevalidated: PrevalidatedStartReplay
+}
+
+/** Owns turn admission, preview, run-scoped `TurnRunHandle` wiring, witness digest, and auth settlement. */
+class TurnHandleCoordinator {
+  private readonly projectionToolsCache: ProjectionToolsCache
+  private lastPreviewWatermark: PreviewReplayWatermark | undefined
+
+  constructor(private readonly deps: TurnHandleCoordinatorDependencies) {
+    this.projectionToolsCache = deps.projectionToolsCache ?? new ProjectionToolsCache()
+  }
+
+  recordAuthorizationDecision(input: SessionAuthorizationDecisionInput): void {
+    findSessionRow(this.deps.database.connection, input.sessionId)
+    const { actor, decisionSource, rationale } = resolveAuthorizationAttribution({
+      decision: input.decision,
+      reason: input.reason
+    })
+    this.deps.authorizationLedger.recordDecision({
+      sessionId: input.sessionId,
+      runId: input.runId ?? null,
+      toolCallId: input.toolCallId,
+      toolName: input.toolName,
+      argsSha256: input.argsSha256,
+      decision: input.decision,
+      reason: input.reason,
+      intent: input.intent ?? null,
+      sandboxMode: input.sandboxMode ?? null,
+      approvalMode: input.approvalMode ?? null,
+      grantId: input.grantId ?? null,
+      actor,
+      ruleScope: input.ruleScope ?? null,
+      modifiedArgsSha256: input.modifiedArgsSha256 ?? null,
+      feedback: input.feedback ?? null,
+      decisionSource,
+      rationale
+    })
+  }
+
+  private recordTurnContext(runId: string, messages: ProviderUserMessage[]): void {
+    const context = parseTurnContext(messages)
+    this.deps.database.transaction(() => {
+      this.deps.eventLog.recordTurnContext(this.deps.runs.get(runId), context)
+    })
+  }
+
+  markRequestStarted(runId: string): void {
+    this.deps.database.transaction(() => {
+      this.deps.eventLog.markRequestStarted(this.deps.runs.get(runId))
+    })
+  }
+
+  getReplayMessages(runId: string): ChatProviderMessage[] {
+    return getSessionReplay(
+      this.deps.database,
+      this.deps.eventLog,
+      this.deps.checkpoints,
+      this.deps.journal,
+      this.deps.runs.get(runId)
+    ).messages
+  }
+
+  /** Projects a new request without allocating a run, accepting context, or choosing a new pin. */
+  previewTurn(input: Parameters<SessionStore['previewTurn']>[0]): PendingTurnContext {
+    if (!matchesTurnSource(input)) throw new Error('The request ID does not match the turn source.')
+    const { sessionId, requestId, userMessage, source } = input
+    const db = this.deps.database.connection
+    const session = findSessionRow(db, sessionId)
+    const existing = this.deps.eventLog.findRunByRequestId(sessionId, requestId)
+    if (source?.kind === 'queued') {
+      if (existing)
+        throw new Error(
+          'This queued message was already sent. Reopen the conversation to see its reply.'
+        )
+      this.deps.followUps.checkHead(sessionId, source.itemId, userMessage)
+    }
+    if (existing) {
+      return {
+        cwd: session.cwd,
+        projectId: session.project_id,
+        replayMessages: this.getReplayMessages(existing.id),
+        contextMessages: this.deps.eventLog.getTurnContext(existing.turn_id),
+        existing: true,
+        profile: this.deps.eventLog.getExecutionProfile(existing.id)
+      }
+    }
+
+    const totalChangesBefore = totalChanges(db)
+    const latestCheckpointId = this.deps.checkpoints.latestId(sessionId)
+    const replay = getSessionReplay(
+      this.deps.database,
+      this.deps.eventLog,
+      this.deps.checkpoints,
+      this.deps.journal,
+      {
+        sessionId,
+        userMessage
+      }
+    )
+    const totalChangesAfter = totalChanges(db)
+    if (totalChangesBefore >= 0 && totalChangesBefore === totalChangesAfter) {
+      this.lastPreviewWatermark = {
+        sessionId,
+        activeBranchId: session.active_branch_id,
+        headTxId: session.head_tx_id,
+        totalChanges: totalChangesAfter,
+        prevalidated: {
+          latestCheckpointId,
+          priorMessages: replay.messages.slice(0, -1),
+          checkpointCoverage: replay.checkpointCoverage
+        }
+      }
+    }
+    return {
+      cwd: session.cwd,
+      projectId: session.project_id,
+      replayMessages: replay.messages,
+      contextMessages: undefined,
+      existing: false,
+      profile: undefined
+    }
+  }
+
+  startTurn(input: BeginTurnInput): StartedRun {
+    return this.deps.database.transaction(() => this.admitInTransaction(input).started)
+  }
+
+  finishRun(runId: string, outcome: RunOutcome): void {
+    this.deps.runs.finish(runId, outcome)
+  }
+
+  private admitInTransaction(input: BeginTurnInput) {
+    if (!matchesTurnSource(input)) throw new Error('The request ID does not match the turn source.')
+    this.deps.assertNoCompaction(input.sessionId)
+    const wm = this.lastPreviewWatermark
+    this.lastPreviewWatermark = undefined
+    if (input.source?.kind === 'retry') return this.deps.runs.retry(input, input.source.runId)
+
+    const db = this.deps.database.connection
+    const session = findSessionRow(db, input.sessionId)
+    const prevalidated =
+      wm !== undefined &&
+      wm.sessionId === session.id &&
+      wm.activeBranchId === session.active_branch_id &&
+      wm.headTxId === session.head_tx_id &&
+      wm.totalChanges === totalChanges(db)
+        ? wm.prevalidated
+        : undefined
+    const accepted = this.deps.runs.start(input, prevalidated)
+    if (accepted.kind === 'existing') return accepted
+    const verbatimText = extractVerbatimUserMessageText(input.userMessage)
+    if (verbatimText !== null) {
+      this.deps.retainedIntents.record({
+        sessionId: input.sessionId,
+        runId: accepted.started.runId,
+        kind: 'user_message',
+        content: verbatimText
+      })
+    }
+    return accepted
+  }
+
+  /** Only a newly admitted attempt grants execution. A setup failure must also restore the queue. */
+  beginTurn(input: BeginTurnInput): TurnRunHandle {
+    return this.deps.database.transaction(() => {
+      const admission = this.admitInTransaction(input)
+      if (admission.kind === 'existing') throw new Error('Request ID was already used.')
+      this.deps.eventLog.markRequestStarted(this.deps.runs.get(admission.started.runId))
+      return this.createRunHandle(input.sessionId, admission.started, admission.replay)
+    })
+  }
+
+  private createRunHandle(
+    sessionId: string,
+    started: StartedRun,
+    replay: ReturnType<typeof getSessionReplay>
+  ): TurnRunHandle {
+    const { cwd, project_id: projectId } = findSessionRow(this.deps.database.connection, sessionId)
+    const runId = started.runId
+    let noticePolicyKey: string | undefined
+    const stagedNoticeKeys = new Set<string>()
+    return {
+      turnId: started.turnId,
+      runId,
+      hasPendingBackgroundNotices: (policyKey) =>
+        this.deps.subagentRuns
+          .pendingNotices(runId, policyKey)
+          .some(({ key }) => !stagedNoticeKeys.has(key)),
+      stageBackgroundNotices: (policyKey) => {
+        noticePolicyKey = policyKey
+        const notices = this.deps.subagentRuns.pendingNotices(runId, policyKey)
+        for (const notice of notices) stagedNoticeKeys.add(notice.key)
+        return notices
+      },
+      // A retry has its own run but refers to the same original user message.
+      getSourceEventSeq: () =>
+        prepareCached<[string], { session_sequence: number }>(
+          this.deps.database.connection,
+          `SELECT n.session_sequence FROM runs accepted
+           JOIN runs first ON first.turn_id = accepted.turn_id AND first.attempt = 1
+           JOIN session_nodes n ON n.run_id = first.id AND n.kind = 'user_message_recorded'
+           WHERE accepted.id = ?`
+        ).get(runId)?.session_sequence,
+      profile: started.profile,
+      steering: {
+        receive: (request) => this.deps.steering.receive(runId, request),
+        apply: (ids) => {
+          this.deps.database.transaction(() => {
+            const run = this.deps.runs.get(runId)
+            const pendingById = new Map(
+              this.deps.steering
+                .list(run.session_id, { runId: run.id })
+                .filter((item) => item.status === 'pending')
+                .map((item) => [item.id, item])
+            )
+            this.deps.steering.apply(run, ids)
+            for (const id of ids) {
+              const applied = pendingById.get(id)
+              if (!applied || applied.text.trim().length === 0) continue
+              this.deps.retainedIntents.recordSteering({
+                sessionId: run.session_id,
+                runId: run.id,
+                steeringId: applied.id,
+                content: applied.text
+              })
+            }
+          })
+        }
+      },
+      shouldGenerateTitle: started.shouldGenerateTitle,
+      cwd,
+      projectId,
+      replayMessages: replay.messages,
+      turnContextEnd: replay.turnContextEnd,
+      checkpointTaskProgress:
+        cwd && replay.checkpointCoverage
+          ? this.deps.eventLog.readLatestTaskProgress(sessionId, replay.checkpointCoverage)
+          : null,
+      recordModelStep: (step) => {
+        this.deps.database.transaction(() => {
+          this.deps.journal.recordModelStep(this.deps.runs.get(runId), step)
+          if (noticePolicyKey && stagedNoticeKeys.size) {
+            this.deps.subagentRuns.acknowledgeNotices(runId, noticePolicyKey, stagedNoticeKeys)
+          }
+        })
+        stagedNoticeKeys.clear()
+      },
+      recordToolExecutionStarted: (execution) =>
+        this.deps.database.transaction(() =>
+          this.deps.journal.recordStarted(this.deps.runs.get(runId), execution)
+        ),
+      recordNestedToolExecutionSettled: (execution) =>
+        this.deps.database.transaction(() =>
+          this.settleAuthorizationRecord(sessionId, runId, execution)
+        ),
+      recordToolExecutionSettled: (execution) =>
+        this.deps.database.transaction(() => {
+          const run = this.deps.runs.get(runId)
+          this.deps.journal.recordSettled(run, execution)
+          if (
+            noticePolicyKey &&
+            execution.result.toolName === 'WaitAgents' &&
+            !execution.result.isError
+          ) {
+            const parsed = WaitSettlementDetailsSchema.safeParse(execution.trace.details)
+            if (parsed.success) {
+              this.deps.subagentRuns.acknowledgeNotices(
+                runId,
+                noticePolicyKey,
+                parsed.data.completedSettlementKeys
+              )
+            }
+          }
+          this.deps.eventLog.recordToolTrace(run, execution.trace, execution.index)
+          this.settleAuthorizationRecord(run.session_id, run.id, execution)
+        }),
+      contextMessages: this.deps.eventLog.getTurnContext(started.turnId),
+      recordContext: (messages) => this.recordTurnContext(runId, messages),
+      recordContextProjection: (stepIndex, projection) => {
+        const prepared = prepareStepContextProjection(stepIndex, projection, {
+          runId,
+          defaultModelId: started.profile.modelId,
+          defaultProviderId: started.profile.providerId,
+          toolsCache: this.projectionToolsCache
+        })
+        this.deps.database.transaction(() =>
+          recordStepContextProjection(
+            this.deps.database,
+            this.deps.eventLog.blobs,
+            this.deps.runs.get(runId),
+            stepIndex,
+            projection,
+            this.deps.ownerId,
+            { prepared }
+          )
+        )
+      },
+      recordContinuationPrompt: (prompt) =>
+        this.deps.database.transaction(() =>
+          this.deps.journal.recordContinuationPrompt(this.deps.runs.get(runId), prompt)
+        ),
+      complete: (assistant) => this.finishRun(runId, { status: 'completed', assistant }),
+      fail: (failure, assistant) => this.finishRun(runId, { status: 'failed', failure, assistant }),
+      cancel: (assistant) =>
+        this.finishRun(
+          runId,
+          assistant ? { status: 'cancelled', assistant } : { status: 'cancelled' }
+        )
+    }
+  }
+
+  private settleAuthorizationRecord(
+    sessionId: string,
+    runId: string,
+    execution: WitnessExecution
+  ): void {
+    const didExecute =
+      !execution.result.isError ||
+      execution.trace.errorKind === undefined ||
+      !NON_EXECUTED_ERROR_KINDS.has(execution.trace.errorKind)
+    const now = this.deps.now()
+    const approval = this.deps.durableApprovals.findForSettlement(
+      sessionId,
+      runId,
+      execution.result.toolCallId
+    )
+    if (approval?.status === 'expired') return
+    if (!didExecute) {
+      if (approval) {
+        this.deps.durableApprovals.cancelApproved(
+          approval.approvalId,
+          execution.trace.errorKind ?? 'not_executed',
+          now
+        )
+      }
+      return
+    }
+    const witnessDigest = computeExecutionWitnessDigest(runId, execution)
+    if (approval) {
+      try {
+        this.deps.durableApprovals.discharge(approval.approvalId, witnessDigest, now)
+      } catch (error) {
+        // Expiry rejects both witnesses. Commit the known result and the expired row together.
+        if (error instanceof ApprovalRefusalSafetyError && error.status === 'expired') return
+        throw error
+      }
+    }
+    this.deps.authorizationLedger.dischargeDecisionForToolCall({
+      sessionId,
+      runId,
+      toolCallId: execution.result.toolCallId,
+      witnessDigest,
+      dischargedAt: execution.trace.finishedAt
+    })
+  }
+}
+
+export type { SessionAuthorizationDecisionInput, TurnHandleCoordinatorDependencies, TurnRunHandle }
+export { TurnHandleCoordinator }

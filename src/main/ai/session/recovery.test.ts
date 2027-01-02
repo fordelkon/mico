@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { afterEach, describe, expect, it } from 'vitest'
-import { SqliteSessionStore } from './sqlite-session-store'
 import {
-  TEST_PROFILE,
-  TOOL_CALL_FIXTURE,
   createSessionStore,
   createTemporaryWorkspace,
   openSessionDatabase,
-  removeTemporaryPaths
+  removeTemporaryPaths,
+  TEST_PROFILE,
+  TOOL_CALL_FIXTURE
 } from './__tests__/test-helpers'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 afterEach(removeTemporaryPaths)
 const userMessage = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read' }] }

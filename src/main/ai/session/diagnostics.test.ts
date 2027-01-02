@@ -1,22 +1,22 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { providerFinish, type ProviderStreamPart } from '@mico/ai-providers'
+import { type ProviderStreamPart, providerFinish } from '@mico/ai-providers'
 import { ToolPermissionDataSchema } from '@mico/protocol/schemas'
 import { SessionCacheDiagnosticsSchema } from '@shared/ipc/schemas/diagnostics'
 import { afterEach, describe, expect, it } from 'vitest'
-import { AuxiliaryUsageStore } from './auxiliary-usage'
-import { SessionHost } from './session-host'
-import { SqliteSessionStore } from './sqlite-session-store'
-import { readUsage } from './usage'
 import {
-  TEST_PROFILE,
   createModels,
   createSessionStore,
   createTemporaryWorkspace,
-  isTitleStream,
   isolatedSkillPreferences,
-  removeTemporaryPaths
+  isTitleStream,
+  removeTemporaryPaths,
+  TEST_PROFILE
 } from './__tests__/test-helpers'
+import { SessionHost } from './host/session-host'
+import { AuxiliaryUsageStore } from './observability/auxiliary-usage'
+import { readUsage } from './observability/usage'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 afterEach(removeTemporaryPaths)
 

@@ -1,25 +1,25 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { CasBlobStore } from '@main/data/cas-blob-store'
+import type { SessionDatabase } from '@main/data/sessions/database'
+import { runModelLoop } from '@mico/agent-core'
 import {
   type ChatProvider,
   type ChatProviderMessage,
   type ProviderStreamPart,
   providerFinish
 } from '@mico/ai-providers'
-import { afterEach, describe, expect, it } from 'vitest'
 import { createWorkspaceTools } from '@mico/coding-agent'
-import { runModelLoop } from '@mico/agent-core'
-import { CasBlobStore } from '@main/data/cas-blob-store'
-import type { SessionDatabase } from '@main/data/sessions/database'
-import { reconstructUsageFromRow } from './journal/event-integrity'
-import { SqliteSessionStore } from './sqlite-session-store'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
-  TEST_PROFILE,
   createSessionStore,
   createTemporaryWorkspace,
   openSessionDatabase,
-  removeTemporaryPaths
+  removeTemporaryPaths,
+  TEST_PROFILE
 } from './__tests__/test-helpers'
+import { reconstructUsageFromRow } from './persistence/integrity'
+import { SqliteSessionStore } from './store/sqlite-session-store'
 
 const prompt = { role: 'user' as const, parts: [{ type: 'text' as const, text: 'Read the file.' }] }
 const STEP_ONE_USAGE = { inputTokens: 100, outputTokens: 20, totalTokens: 120 }

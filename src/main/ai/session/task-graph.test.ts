@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { SessionDatabase } from '@main/data/sessions/database'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { SessionTaskGraphStore } from './task-graph'
+import { SessionTaskGraphStore } from './planning/task-graph'
 
 const databases: SessionDatabase[] = []
 const temporaryDirs: string[] = []
