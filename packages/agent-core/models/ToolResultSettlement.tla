@@ -1,5 +1,5 @@
 ---- MODULE ToolResultSettlement ----
-\* Maps to assistant-stream.ts and tool-batch.ts in packages/agent-core/src/loop.
+\* Maps to assistant-stream.ts, tool-call-ids.ts, and tool-batch.ts in packages/agent-core/src/loop.
 \* A successful port returns one result for each valid call in submission order
 \* within each ID. It can report any subset early, in any order. Invalid calls
 \* settle locally before dispatch. A slot represents a distinguishable outcome.

@@ -1,5 +1,5 @@
 ---- MODULE ModelStepRetry ----
-\* Maps to: packages/agent-core/src/execution/model-step-retry.ts (ModelStepRetry.stream),
+\* Maps to: packages/agent-core/src/retry/model-step-retry.ts (ModelStepRetry.stream),
 \*          packages/agent-core/src/loop/model-loop.ts (runModelLoop)
 EXTENDS Integers, TLC
 

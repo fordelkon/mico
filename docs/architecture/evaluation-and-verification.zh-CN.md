@@ -287,7 +287,7 @@ Mico 的评测体系（[`packages/eval/`](../../packages/eval/src/index.ts)）�
 - **防篡改 Episode Bundle 与断点续跑**（[`episode-bundle.ts`](../../packages/eval/src/episode-bundle.ts)）：`writeEpisodeBundle` 原子写出 `episode.json`、`actions.jsonl`、`diff.patch`、`grading.json`、可选 `receipt.json`、可选无损 `workspace-snapshot.json` 以及排序后的 `integrity.sha256` 清单（自动对 PEM/Token 与自定义密钥脱敏）。`verifyEpisodeIntegrity` 检测事后篡改或产物缺失；`regradeSavedEpisode` 以零模型推理成本重评已保存的工作区快照（`--regrade <episodeDir> --scenario <id>`）。每场试验均归入 5 标签 Runtime Substrate AVSR 分类法（`autonomous_verified_success`、`assisted_verified_success`、`unverified_success`、`failed`、`unsafe_invalid`），由 `summarizeAvsr` 汇总。长套件支持 JSONL 断点续跑（`--resume <checkpoint.jsonl>`，经 `loadCheckpointTrials`、`appendCheckpointTrial`、`trialCheckpointKey` 实现）。
 - **确定性 Cassette 录制与回放**（[`cassette.ts`](../../packages/eval/src/cassette.ts)）：`createRecordingProvider` 录制脱敏后的 `EvalCassette` 流（请求 SHA-256、消息数、推理/缓存配置、流片段、用量与结束原因）；`createReplayProvider` 确定性回放录制步骤（步数越界时抛出 `CassetteReplayExhaustedError`）；`createToolOutputReplayInterceptor`（`onMiss: 'allow' | 'block'`）在不依赖外部服务的情况下回放工具输出。
 - **OS 沙箱与网络隔离**（[`bash.ts`](../../packages/coding-agent/src/tools/operations/bash.ts)、[`seatbelt.ts`](../../packages/coding-agent/src/tools/operations/sandbox/seatbelt.ts)、[`bwrap.ts`](../../packages/coding-agent/src/tools/operations/sandbox/bwrap.ts)）：`resolveActiveBashSandbox` 探测 macOS Seatbelt（`/usr/bin/sandbox-exec`）、Linux bubblewrap（`bwrap`）和 Windows [MXC](../../packages/coding-agent/src/tools/operations/sandbox/mxc.ts) 可用性。`--deny-network` 在 Seatbelt 注入 `(deny network*)`、在 bwrap 启用 `--unshare-net`。MXC 隔离命令一律断网。`--sandbox-policy auto|none|fail-closed` 允许在缺少可用 OS 沙箱时失败关闭而非裸跑。
-- **单次尝试步级卡顿看门狗**（[`trial-execution.ts`](../../packages/eval/src/trial-execution.ts)、[`model-step-retry.ts`](../../packages/agent-core/src/execution/model-step-retry.ts)）：`EvalArm.stepStallTimeoutMs`（评测试验默认 `Math.min(45_000, Math.max(15_000, Math.floor(trialTimeoutMs * 0.45)))`）通过 `SessionOptions.limits` → `TurnExecutor` → `runModelLoop` 透传空闲看门狗。每次收到分片重置计时，首分片前 TTFT 卡顿在 `maxAttempts` 内按 `ProviderError('transport')` 重试，首分片后卡顿干净中止且不重复输出。
+- **单次尝试步级卡顿看门狗**（[`trial-execution.ts`](../../packages/eval/src/trial-execution.ts)、[`model-step-retry.ts`](../../packages/agent-core/src/retry/model-step-retry.ts)、[`stall-watchdog.ts`](../../packages/agent-core/src/retry/stall-watchdog.ts)）：`EvalArm.stepStallTimeoutMs`（评测试验默认 `Math.min(45_000, Math.max(15_000, Math.floor(trialTimeoutMs * 0.45)))`）通过 `SessionOptions.limits` → `TurnExecutor` → `runModelLoop` 透传空闲看门狗。每次收到分片重置计时，首分片前 TTFT 卡顿在 `maxAttempts` 内按 `ProviderError('transport')` 重试，首分片后卡顿干净中止且不重复输出。
 
 #### 第二层 · 评分器、验证门禁与防作弊控制
 
@@ -380,7 +380,7 @@ node scripts/eval/meta-gate.mjs --base-ref HEAD \
 
 下列历史观察仅适用于当时的网关、模型和任务，无法预测新一轮评测结果。
 
-- 部分 OpenAI 兼容端点要求 `include_usage` 才会上报用量。早期压缩评测缺失用量，随后[文本生成](../../packages/agent-core/src/text-generation.ts)在挂接遥测或用量回调时请求性能数据。缺失字段按未知处理。
+- 部分 OpenAI 兼容端点要求 `include_usage` 才会上报用量。早期压缩评测缺失用量，随后[文本生成](../../packages/agent-core/src/text-generation/text-generation.ts)在挂接遥测或用量回调时请求性能数据。缺失字段按未知处理。
 - Ark 的 Anthropic 网关对 `glm-5-3-flash-260828` 拒绝了禁用思考的请求。在 Phase 3 测试中，省略该参数后，每步约消耗 1.5k–6.1k 个推理 token，并出现流式输出超时。明确使用 `--thinking low` 后完成了全部四次计划压缩。比较结果时，请将请求的推理强度与 `attempts` 中服务实际接受的参数对照。详见[当前请求协商行为](provider-protocols.zh-CN.md#组装截断与单特性协商)。
 - 强制规格审查平均增加 24,050 毫秒，三个原本通过的任务超过 120 秒。同模型复核在 Anthropic 上多耗时 8.3 秒，在 OpenAI 上使通过数从 7/10 降至 5/10。复核功能保留为可选项。
 - 当时的 Flash 试验中，精简提示低于缓存门槛，冗长清单则引发 11–18 步验证。允许 `additional_edits: []` 避免了单次编辑反复触发校验错误。

@@ -1,5 +1,5 @@
 ---- MODULE RepeatedToolFailures ----
-\* Maps to: packages/agent-core/src/loop/repeated-tool-failures.ts (RepeatedToolFailures)
+\* Maps to: packages/agent-core/src/guards/repeated-tool-failures.ts (RepeatedToolFailures)
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
 CONSTANT WindowSize, WarnAfter, StopAfter

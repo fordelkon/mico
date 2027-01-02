@@ -46,7 +46,7 @@
 
 在 `src/main/ai/` 内，仅 `session` 组合其他领域模块。跨模块调用者使用 `@main/ai/{session,models,workspace,memory,mcp}` 公共入口。各入口见[模块地图](../src/main/ai/README.zh-CN.md)，生命周期与 IPC 见[桌面宿主](architecture/desktop-host.zh-CN.md)。
 
-非会话桌面适配器（`src/main/ai/{workspace,memory,mcp}`、`src/main/desktop` 与 `src/main/ipc/handlers`）通过只引入叶子子导出 [`@mico/coding-agent/knowledge`](../packages/coding-agent/src/knowledge.ts)、[`@mico/coding-agent/sandbox`](../packages/coding-agent/src/sandbox.ts) 以及 `@mico/protocol`（按需使用 `@mico/ai-providers` 类型）与完整运行时保持解耦。会话组合在 `src/main/ai/session/` 中装配 `@mico/coding-agent`，`src/main/ai/models/` 从 `@mico/coding-agent` 引入模型选择契约。包内的[执行原语](../packages/agent-core/src/execution/)、[Code Mode 端口](../packages/code-mode/src/ports/)与[coding-agent 叶子端口](../packages/coding-agent/src/ports/)均保持独立，避免反向依赖上层调用方。
+非会话桌面适配器（`src/main/ai/{workspace,memory,mcp}`、`src/main/desktop` 与 `src/main/ipc/handlers`）通过只引入叶子子导出 [`@mico/coding-agent/knowledge`](../packages/coding-agent/src/knowledge.ts)、[`@mico/coding-agent/sandbox`](../packages/coding-agent/src/sandbox.ts) 以及 `@mico/protocol`（按需使用 `@mico/ai-providers` 类型）与完整运行时保持解耦。会话组合在 `src/main/ai/session/` 中装配 `@mico/coding-agent`，`src/main/ai/models/` 从 `@mico/coding-agent` 引入模型选择契约。包内的 [agent-core 契约](../packages/agent-core/src/contracts/)（以及 `timing/`、`usage/`、`retry/`、`telemetry/` 与 `guards/`）、[Code Mode 端口](../packages/code-mode/src/ports/)与[coding-agent 叶子端口](../packages/coding-agent/src/ports/)均保持独立，避免反向依赖上层调用方。
 
 ## 评审接口
 
