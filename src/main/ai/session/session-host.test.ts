@@ -2449,11 +2449,13 @@ describe('SessionHost', () => {
       agentSettings: () => settings,
       resolveAutoClassifier: (sessionId, ownerId, config) => {
         resolverInvocations.push({ sessionId, ownerId, timeoutMs: config.timeoutMs })
-        return async (request) => {
-          classifiedCalls.push(request.toolName)
-          return {
-            decision: 'allow',
-            rationale: 'Matches user request to create package.json'
+        return {
+          classify: async (request) => {
+            classifiedCalls.push(request.toolName)
+            return {
+              decision: 'allow',
+              rationale: 'Matches user request to create package.json'
+            }
           }
         }
       }
@@ -2546,7 +2548,7 @@ describe('SessionHost', () => {
       agentSettings: () => settings,
       resolveAutoClassifier: () => {
         resolverCalls += 1
-        return async () => ({ decision: 'allow', rationale: 'Should not run.' })
+        return { classify: async () => ({ decision: 'allow', rationale: 'Should not run.' }) }
       }
     })
 
@@ -3355,9 +3357,11 @@ describe('SessionHost', () => {
         database,
         models: await createModels(() => provider),
         worktrees: new WorktreeManager({ poolRootDir }),
-        resolveAutoClassifier: () => async () => ({
-          decision: 'escalate',
-          reason: 'Review delegated write'
+        resolveAutoClassifier: () => ({
+          classify: async () => ({
+            decision: 'escalate',
+            reason: 'Review delegated write'
+          })
         }),
         agentSettings: () =>
           AgentSettingsSchema.parse({
@@ -3971,16 +3975,10 @@ describe('SessionHost', () => {
     }))
 
     const worktrees = new WorktreeManager({ poolRootDir })
-    let observedRootEvidence: unknown
     const host = createHost({
       database,
       models,
-      worktrees,
-      subagents: {
-        onBeforeDelegate: (ctx) => {
-          observedRootEvidence = ctx.rootEvidence
-        }
-      }
+      worktrees
     })
     const session = host.sessions.createSession({
       title: 'Subagent Control',
@@ -4005,16 +4003,6 @@ describe('SessionHost', () => {
 
       const runs = await host.listSubagentRuns({ sessionId: session.id })
       expect(runs).toHaveLength(1)
-      expect(observedRootEvidence).toMatchObject({
-        sessionId: session.id,
-        integrityValid: true,
-        intents: expect.arrayContaining([
-          expect.objectContaining({
-            kind: 'explicit_restriction',
-            content: 'Never modify production config files.'
-          })
-        ])
-      })
       const runId = runs[0].runId
 
       const direction = {

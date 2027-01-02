@@ -11,15 +11,16 @@ import {
   type HotCacheCompactionContext
 } from '../../context/compaction/summarizer'
 import { ProviderInputLimitExceeded } from '../../context/compaction/summary-envelope'
-import type { ExtensionRunner } from '../../extensions/runner'
 import {
   modelInputBudget,
   type ModelSelection,
   type SessionModelProfile
 } from '../session/model-profile'
-import type { SessionCompactionStore } from '../../ports/session-store'
-import type { CheckpointSource, CompactionNoticeReason } from '../../ports/thread-store'
-import { waitForSetup } from '../setup-cancellation'
+import type {
+  CheckpointSource,
+  CompactionNoticeReason,
+  SessionStore
+} from '../../ports/session-store'
 
 const MAX_NOTICE_MESSAGE_CHARS = 2_000
 const MAX_PERSISTENCE_FAILURE_SAMPLES = 10
@@ -50,7 +51,7 @@ export type CompactionFailureReason = Exclude<CompactionNoticeReason, 'cancelled
 export type SessionCompactionOutcome =
   { status: 'accepted'; checkpointEventId: string } | UncommittedCompaction
 
-export type MidTurnCompactionOutcome =
+type MidTurnCompactionOutcome =
   | {
       status: 'accepted'
       summary: string
@@ -62,7 +63,7 @@ export type MidTurnCompactionOutcome =
 type UncommittedCompaction =
   { status: 'cancelled' } | { status: 'failed'; reason?: CompactionFailureReason; message: string }
 
-export interface MidTurnCompactionOptions {
+interface MidTurnCompactionOptions {
   readonly runId?: string
   readonly messagesToSummarize: readonly ChatProviderMessage[]
   readonly signal?: AbortSignal
@@ -88,7 +89,7 @@ export interface CompactionRetentionDetails {
 }
 
 type SessionCompactorDependencies = {
-  runtime: SessionCompactionStore
+  runtime: SessionStore
   modelProfile: Pick<SessionModelProfile, 'resolveForSession' | 'toProfile'>
   resolveCompactionModel?: () => ModelSelection | undefined
   createTelemetry?: (
@@ -97,7 +98,6 @@ type SessionCompactorDependencies = {
     runId?: string
   ) => TelemetryContext | undefined
   maxSummaryChars?: number
-  getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
   getHotCacheContext?: (sessionId: string) => HotCacheCompactionContext | undefined
   /** Optional runtime taint probe for callers whose store does not persist `session_taint`. */
   isSessionUntrusted?: (sessionId: string) => boolean
@@ -292,47 +292,12 @@ class SessionCompactor {
       const capturedProfile = runtime.getDefaultProfile(sessionId)
       let committed: CompactionSummaryResult & {
         checkpointEventId: string
-        extensionRunner: ExtensionRunner | undefined
       }
       try {
-        const pendingRunner = this.dependencies.getExtensionRunner?.()
-        const extensionRunner = pendingRunner
-          ? await waitForSetup(signal, pendingRunner)
-          : undefined
-        signal.throwIfAborted()
-
-        let extensionCustomInstructions: string | undefined
-        if (extensionRunner) {
-          const beforeCompact = await waitForSetup(
-            signal,
-            extensionRunner.runBeforeCompact({
-              sessionId,
-              messageCount: source.messages.length,
-              estimatedTokens: tokensBefore
-            })
-          )
-          signal.throwIfAborted()
-          if (beforeCompact.cancel) {
-            this.recordNotice(
-              sessionId,
-              source,
-              'cancelled',
-              'The conversation summary was cancelled by an extension.'
-            )
-            return { status: 'cancelled' }
-          }
-          extensionCustomInstructions = beforeCompact.customInstructions
-        }
-        const combinedInstructions = [
-          options.customInstructions?.trim(),
-          extensionCustomInstructions?.trim()
-        ]
-          .filter((entry): entry is string => Boolean(entry))
-          .join('\n\n')
         const prepared = this.prepareSummary(sessionId, capturedProfile, options, {
           messages: source.messages,
           signal,
-          customInstructions: combinedInstructions || undefined
+          customInstructions: options.customInstructions?.trim() || undefined
         })
         const result = await generateCompactionSummary(prepared.input)
         signal.throwIfAborted()
@@ -347,7 +312,7 @@ class SessionCompactor {
           sourceDigest: source.sourceDigest
         })
         prepared.persistConstraints(result.hardConstraints)
-        committed = { ...result, checkpointEventId, extensionRunner }
+        committed = { ...result, checkpointEventId }
       } catch (error) {
         if (error instanceof CompactionPersistenceFailed) throw error
         return this.settleFailure(
@@ -381,14 +346,6 @@ class SessionCompactor {
         })
       } catch {
         // Ignore post-commit observer errors so the accepted checkpoint remains authoritative.
-      }
-      if (committed.extensionRunner) {
-        await committed.extensionRunner.runAfterCompact({
-          sessionId,
-          summary: committed.summary,
-          readFiles: committed.fileOps.readFiles,
-          modifiedFiles: committed.fileOps.modifiedFiles
-        })
       }
       return { status: 'accepted', checkpointEventId: committed.checkpointEventId }
     } finally {
@@ -739,9 +696,4 @@ function toCompactionFailure(error: Error): CompactionFailure {
   }
 }
 
-export {
-  CompactionPersistenceFailed,
-  CompactionRefused,
-  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
-  SessionCompactor
-}
+export { CompactionPersistenceFailed, CompactionRefused, SessionCompactor }

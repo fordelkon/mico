@@ -3,27 +3,30 @@ import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-p
 import { describe, expect, it, vi } from 'vitest'
 import { scaleCalibratedTokenCount } from '../../context/budget/calibration'
 import { estimatePreparedContextTokens } from '../../context/budget/estimator'
-import { ContextBuilder } from '../../context/assembly/context-builder'
-import { optionalReference } from '../../context/assembly/optional-input'
-import { ReplayAnchors } from '../../context/replay/replay-anchors'
-import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
+import { ContextBuilder, optionalReference } from '../../context/assembly/context-builder'
+import { ReplayAnchors } from '../../context/replay-anchors'
+import { ProjectionTraceCollector } from '../../context/trace-collector'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import type { AfterModelStepHookResult } from '../../extensions/types'
 import { createSessionRuntimeState } from '../session/runtime'
 import type { TurnExecutionHooks } from './executor'
 import { resolveTransformedBoundary } from '../step/extension-transform'
-import { ResponseValidationError } from './failure'
-import { resolveTurnLoopSettings, type TurnLoopDefaults } from './loop-settings'
+import { ResponseValidationError } from '../errors'
 import {
   createMidTurnCompactionController,
   type MidTurnCompactionInput
 } from '../compaction/mid-turn'
-import { createInitialOptionalDecisions } from '../context/optional-references'
-import { resolveTurnPolicyConfig, type TurnPolicy } from './policy'
+import { createInitialOptionalDecisions } from '../step/optional-references'
+import {
+  resolveTurnLoopSettings,
+  resolveTurnPolicyConfig,
+  type TurnLoopDefaults,
+  type TurnPolicy
+} from './policy'
 import { buildStepProjectionSnapshot } from '../step/projection-snapshot'
 import { createResponseFormatValidator } from '../step/response-validation'
 import { applyRuntimeMeterToStep } from '../step/metering'
-import type { TurnContextOptions } from './types'
+import type { TurnContextOptions } from '../step/types'
 
 function userMsg(text: string): ChatProviderMessage {
   return { role: 'user', parts: [{ type: 'text', text }] }
@@ -445,6 +448,86 @@ describe('resolveTurnPolicyConfig', () => {
       }).loop.validateResponse
     ).toBe(defaultValidator)
   })
+
+  it('user sets approval and sandbox modes when resolving turn policy, then override beats request and policy', () => {
+    const baseOptions = makeBaseOptions({ toolProfile: 'standard' })
+
+    const fromOverride = resolveTurnPolicyConfig({
+      baseOptions,
+      request: { approvalMode: 'auto', sandboxMode: 'workspace-write' },
+      policy: {
+        approvalModeOverride: 'dont-ask',
+        approvalMode: 'plan',
+        sandboxModeOverride: 'read-only',
+        sandboxMode: 'full-access'
+      },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(fromOverride.contextOptions.approvalMode).toBe('dont-ask')
+    expect(fromOverride.contextOptions.sandboxMode).toBe('read-only')
+
+    const fromRequest = resolveTurnPolicyConfig({
+      baseOptions,
+      request: { approvalMode: 'auto', sandboxMode: 'workspace-write' },
+      policy: {
+        approvalMode: 'plan',
+        sandboxMode: 'full-access'
+      },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(fromRequest.contextOptions.approvalMode).toBe('auto')
+    expect(fromRequest.contextOptions.sandboxMode).toBe('workspace-write')
+
+    const fromPolicy = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: {
+        approvalMode: 'plan',
+        sandboxMode: 'full-access'
+      },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(fromPolicy.contextOptions.approvalMode).toBe('plan')
+    expect(fromPolicy.contextOptions.sandboxMode).toBe('full-access')
+
+    const defaulted = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: {},
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(defaulted.contextOptions.approvalMode).toBe('ask')
+    expect(defaulted.contextOptions.sandboxMode).toBeUndefined()
+    expect(defaulted.contextOptions.toolProfile).toBe('standard')
+
+    const readOnlyNarrowed = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { readOnly: true },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(readOnlyNarrowed.contextOptions.toolProfile).toBe('read-only')
+
+    const readOnlyWithExplicitBuiltIns = resolveTurnPolicyConfig({
+      baseOptions,
+      request: {},
+      policy: { readOnly: true, onlyBuiltInTools: ['Read'] },
+      applicationInputBudgetTokens: false,
+      availableModelBudgetTokens: undefined,
+      loopDefaults: {}
+    })
+    expect(readOnlyWithExplicitBuiltIns.contextOptions.toolProfile).toBe('standard')
+  })
 })
 
 describe('createMidTurnCompactionController', () => {
@@ -612,6 +695,31 @@ describe('createMidTurnCompactionController', () => {
     // One-shot latch prevents a second compaction in the same turn.
     expect(await controller.maybeCompact(history, true)).toBeUndefined()
     expect(deps.compactMidTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it('user commits a mid-turn checkpoint when compaction returns checkpointEventId, then applyMidTurnCompaction receives the checkpoint id', async () => {
+    const deps = makeCompactionDeps()
+    deps.compactMidTurn.mockResolvedValue({
+      status: 'accepted',
+      summary: 'Summarized earlier tool steps.',
+      retainedObservationHandles: ['handle-a'],
+      checkpointEventId: 'ckpt-mid-42'
+    })
+    const controller = createMidTurnCompactionController(deps.input)
+
+    const compacted = await controller.maybeCompact(makeLargeHistory(), true)
+
+    expect(compacted).toBeDefined()
+    expect(deps.applyMidTurnCompaction).toHaveBeenCalledWith(
+      ['handle-a'],
+      {
+        outcome: 'compacted',
+        effectiveTokens: 2_500,
+        thresholdTokens: 2_000,
+        reason: 'Mid-turn automatic compaction accepted'
+      },
+      'ckpt-mid-42'
+    )
   })
 
   it('user keeps trailing steering messages when recent suffix exceeds budget, then fallback summarizes earlier steps only', async () => {

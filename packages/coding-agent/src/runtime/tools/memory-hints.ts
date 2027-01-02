@@ -1,14 +1,9 @@
 import { formatFileMemoryHint } from '../../knowledge/memory/projection'
 import type { MemoryContext } from '@mico/protocol'
 import type { AfterToolCallModification } from '../../ports/tool-contract'
+import type { ObservedFileChange } from '../../workspace/file-activity'
 
 const MAX_MEMORY_HINT_LINES_PER_EDIT = 2
-
-interface ObservedFileChange {
-  readonly filePath: string
-  readonly relativePath: string
-  readonly modified: boolean
-}
 
 interface SurfaceFileMemoryHintsInput {
   readonly toolName: string
@@ -76,4 +71,3 @@ async function surfaceFileMemoryHints({
 }
 
 export { surfaceFileMemoryHints }
-export type { ObservedFileChange }

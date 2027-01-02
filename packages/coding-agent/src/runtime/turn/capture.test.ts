@@ -18,16 +18,15 @@ import {
 } from '@mico/protocol/schemas'
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
-import { defineAgentTool, registerTool } from '../../tools/core/contract'
-import { InMemorySessionStore } from '../../session/memory-session-store'
+import { defineAgentTool, registerTool } from '../../tools/contract/contract'
+import { InMemorySessionStore } from '../../session/store/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
-import type { StoredSessionTaint } from '../../governance/ports/session-taint'
-import type { TurnRunHandle } from '../../ports/thread-store'
+import type { StoredSessionTaint, TurnRunHandle } from '../../ports/session-store'
 import { CodingAgent } from '../coding-agent'
 import { createSessionRuntimeState, SessionRuntime } from '../session/runtime'
-import { createMockTurnHandle, createTestModels, runAgentTurn } from '../test-helpers'
-import { captureTurnContext } from './turn-capture'
-import { SkillInvocationError } from '../turn/failure'
+import { createMockTurnHandle, createTestModels, runAgentTurn } from '../__tests__/test-helpers'
+import { SkillInvocationError } from '../errors'
+import { captureTurnContext } from './capture'
 
 afterEach(removeTemporaryPaths)
 
@@ -515,12 +514,6 @@ describe('Turn context skill admission', () => {
       defineExtension({
         name: 'guard-ext',
         setup(api) {
-          api.registerTool(pingTool)
-          api.registerPromptSection({
-            id: 'ext-policy',
-            heading: 'Extension Policy',
-            content: 'Always confirm pings.'
-          })
           api.onToolCall((event) => {
             if (event.toolName === 'Bash') {
               return { action: 'block', reason: 'Bash disabled by policy.' }
@@ -543,6 +536,7 @@ describe('Turn context skill admission', () => {
       { cwd, projectId: 'project', contextMessages: undefined },
       {
         extensions: runner,
+        customTools: [pingTool],
         toolProfile: 'minimal',
         promptPreset: 'minimal',
         cacheRetention: 'long',
@@ -565,9 +559,6 @@ describe('Turn context skill admission', () => {
     ])
     const systemMessage = step.request.messages[0]
     expect(systemMessage?.role).toBe('system')
-    const systemText = systemMessage?.parts[0]?.type === 'text' ? systemMessage.parts[0].text : ''
-    expect(systemText).toContain('# Extension Policy')
-    expect(systemText).toContain('Always confirm pings.')
 
     const pingResult = await preparedTurn.registry?.execute(
       { toolCallId: 'c1', toolName: 'Ping', input: { value: 'ok' } },
@@ -601,7 +592,6 @@ describe('Turn context skill admission', () => {
       defineExtension({
         name: 'modifier',
         setup(api) {
-          api.registerTool(pingTool)
           api.onToolCall((event) => {
             if (event.toolName === 'Ping') {
               return { action: 'modify', input: { value: 'rewritten' } }
@@ -630,6 +620,7 @@ describe('Turn context skill admission', () => {
       {
         sessionState: createSessionRuntimeState(),
         extensions: runner,
+        customTools: [pingTool],
         toolProfile: 'minimal',
         requestApproval: async (request) => {
           approvalCalls.push({
@@ -920,7 +911,9 @@ describe('Turn context skill admission', () => {
         signal
       )
       const prepared1 = captured1.accept(createMockHandle(cwd))
-      prepared1.prepareStep([...prepared1.history, turn1CallMsg, turn1ToolMsg], 'none', true)
+      const turn1History = [...prepared1.history, turn1CallMsg, turn1ToolMsg]
+      prepared1.prepareStep(turn1History, 'none', true, undefined, { step: 1, maxSteps: 10 })
+      prepared1.prepareStep(turn1History, 'none', true, undefined, { step: 2, maxSteps: 10 })
 
       // Advance clock past 5.5m short cache TTL before Turn 2 begins.
       vi.advanceTimersByTime(6 * 60_000)
@@ -960,7 +953,10 @@ describe('Turn context skill admission', () => {
         ...createMockHandle(cwd),
         replayMessages: turn2Replay
       })
-      const step2 = prepared2.prepareStep(prepared2.history, 'none', true)
+      const step2 = prepared2.prepareStep(prepared2.history, 'none', true, undefined, {
+        step: 1,
+        maxSteps: 10
+      })
       const sweptTool = step2.request.messages.find(
         (m) => m.role === 'tool' && m.parts[0]?.toolCallId === 'old-read'
       )
@@ -2709,7 +2705,7 @@ describe('Turn context skill admission', () => {
     )
     expect(foldAppliedStep.projection?.pipeline.newlyFoldedCount).toBeGreaterThanOrEqual(1)
     const foldAppliedBlock = foldAppliedStep.projection?.blocks.find((block) =>
-      block.transforms.includes('stage4_fold')
+      block.transforms.includes('fold_context')
     )
     expect(foldAppliedBlock).toBeDefined()
     expect(foldAppliedBlock?.parts[0]?.latchedFromPriorStep).not.toBe(true)
@@ -2737,7 +2733,7 @@ describe('Turn context skill admission', () => {
     })
     expect(latchedStep.projection?.pipeline.newlyFoldedCount).toBe(0)
     const latchedBlock = latchedStep.projection?.blocks.find((block) =>
-      block.transforms.includes('stage4_fold')
+      block.transforms.includes('fold_context')
     )
     expect(latchedBlock?.parts[0]?.latchedFromPriorStep).toBe(true)
     expect(
@@ -2770,7 +2766,7 @@ describe('Turn context skill admission', () => {
     })
     expect(updatedFoldStep.projection?.pipeline.newlyFoldedCount).toBeGreaterThanOrEqual(1)
     const updatedFoldBlock = updatedFoldStep.projection?.blocks.find((block) =>
-      block.transforms.includes('stage4_fold')
+      block.transforms.includes('fold_context')
     )
     expect(updatedFoldBlock?.parts[0]?.latchedFromPriorStep).not.toBe(true)
     expect(
@@ -2949,5 +2945,85 @@ describe('Turn context skill admission', () => {
     expect(foldedTool?.parts[0]?.output).toContain(
       '[Folded span explore-1-auth: Inspected src/auth.ts and src/token.ts.'
     )
+  })
+
+  it('user excludes SendAgent or enters plan mode when delegating, then tool schemas and system prompt stay aligned', async () => {
+    const cwd = await createTemporaryWorkspace('mico-turn-subagent-alignment-')
+    const signal = new AbortController().signal
+    const provider = createFauxChatProvider({ responses: [] })
+
+    const inspect = async (options: {
+      excludeTools?: readonly string[]
+      approvalMode?: 'ask' | 'plan'
+    }) => {
+      const sessionState = createSessionRuntimeState()
+      const handle = createMockHandle(cwd)
+      const captured = await captureTurnContext(
+        { role: 'user', parts: [{ type: 'text', text: 'Coordinate workspace review.' }] },
+        handle,
+        {
+          sessionId: 'sess-subagent-alignment',
+          sessionState,
+          approvalMode: options.approvalMode ?? 'ask',
+          excludeTools: options.excludeTools,
+          subagents: {
+            provider,
+            managedDelegation: true,
+            coordination: true
+          }
+        },
+        signal
+      )
+      const prepared = captured.accept(handle)
+      try {
+        const step = prepared.prepareStep(prepared.history, 'none', true)
+        const systemMessage = step.request.messages[0]
+        const systemText =
+          systemMessage?.role === 'system' && systemMessage.parts[0]?.type === 'text'
+            ? systemMessage.parts[0].text
+            : ''
+        const spawnTool = step.request.tools?.find((tool) => tool.name === 'SpawnAgent')
+        const waitTool = step.request.tools?.find((tool) => tool.name === 'WaitAgents')
+        const sendTool = step.request.tools?.find((tool) => tool.name === 'SendAgent')
+        return {
+          systemText,
+          spawnDescription: spawnTool?.description ?? '',
+          spawnSchemaJson: JSON.stringify(spawnTool?.inputSchema ?? {}),
+          waitDescription: waitTool?.description ?? '',
+          hasSendAgent: sendTool !== undefined
+        }
+      } finally {
+        prepared.closeParentTurn?.()
+        await sessionState.subagentCoordinator?.drain('Test completed.')
+      }
+    }
+
+    const baseline = await inspect({})
+    expect(baseline.hasSendAgent).toBe(true)
+    expect(baseline.spawnDescription).toContain('shareFrom')
+    expect(baseline.spawnSchemaJson).toContain('"shareFrom"')
+    expect(baseline.spawnDescription).toContain('Writable coder workers')
+    expect(baseline.spawnSchemaJson).toContain('"isolationMode"')
+    expect(baseline.systemText).toContain('shareFrom')
+    expect(baseline.systemText).toContain('Coders edit the shared local workspace')
+
+    const withoutSendAgent = await inspect({ excludeTools: ['SendAgent'] })
+    expect(withoutSendAgent.hasSendAgent).toBe(false)
+    expect(withoutSendAgent.spawnDescription).not.toContain('shareFrom')
+    expect(withoutSendAgent.spawnSchemaJson).not.toContain('"shareFrom"')
+    expect(withoutSendAgent.waitDescription).not.toContain('Match updates by assignmentId')
+    expect(withoutSendAgent.systemText).not.toContain('shareFrom')
+    expect(withoutSendAgent.systemText).not.toContain('intent:"steer"')
+    expect(withoutSendAgent.spawnDescription).toContain('Writable coder workers')
+    expect(withoutSendAgent.systemText).toContain('Coders edit the shared local workspace')
+
+    const planMode = await inspect({ approvalMode: 'plan' })
+    expect(planMode.hasSendAgent).toBe(true)
+    expect(planMode.spawnDescription).not.toContain('Writable coder workers')
+    expect(planMode.spawnSchemaJson).not.toContain('"isolationMode"')
+    expect(planMode.systemText).not.toContain('Coders edit the shared local workspace')
+    expect(planMode.systemText).not.toContain('coder for workspace edits')
+    expect(planMode.spawnDescription).toContain('shareFrom')
+    expect(planMode.systemText).toContain('shareFrom')
   })
 })

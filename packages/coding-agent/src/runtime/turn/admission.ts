@@ -9,26 +9,30 @@ import {
 } from '@mico/protocol'
 import type { ExtensionRunner } from '../../extensions/runner'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from '../../governance/authorization/types'
-import type { StoredSessionTaintUpdate } from '../../governance/ports/session-taint'
-import type { TurnAdmissionStore } from '../../ports/session-store'
-import type { TurnLoopDefaults } from './loop-settings'
-import { resolveTurnPolicyConfig, type ResolvedTurnPolicy, type TurnPolicy } from './policy'
+import type { SessionStore, StoredSessionTaintUpdate } from '../../ports/session-store'
+import {
+  resolveTurnPolicyConfig,
+  type ResolvedTurnPolicy,
+  type TurnLoopDefaults,
+  type TurnPolicy
+} from './policy'
 import {
   modelInputBudget,
   resolveEffectiveThinkingEffort,
   type SessionModelProfile
 } from '../session/model-profile'
-import { captureTurnContext } from '../context/turn-capture'
+import { captureTurnContext } from './capture'
 import type { ActiveTurn } from './active-turn'
-import type { CapturedTurnContext, TurnContextOptions } from './types'
+import type {
+  CapturedTurnContext,
+  TurnContextOptions,
+  TurnPromptContextOptions,
+  TurnToolPolicyOptions
+} from '../step/types'
 import type { SessionRuntimeState } from '../session/runtime'
 import type { SessionCompactor } from '../compaction/compactor'
-import { waitForSetup } from '../setup-cancellation'
-import {
-  compactPendingContext,
-  validateApplicationInputBudget,
-  type PendingContextOptions
-} from '../compaction/automatic'
+import { validateApplicationInputBudget, waitForSetup } from '../errors'
+import { compactPendingContext, type PendingContextOptions } from '../compaction/automatic'
 
 type RequestApproval = (
   request: ToolApprovalRequest & {
@@ -66,7 +70,7 @@ type SessionScopedRuntimePorts = Pick<
 >
 
 function bindSessionRuntimePorts(
-  runtime: TurnAdmissionStore,
+  runtime: SessionStore,
   sessionId: string,
   getActiveRunId: () => string | undefined
 ): SessionScopedRuntimePorts {
@@ -123,11 +127,10 @@ function bindSessionRuntimePorts(
   return {
     approvalGrants: runtime.approvalGrants,
     observationBackingStore: runtime.getObservationBackingStore?.(sessionId),
-    codeModeStore: runtime.getCodeModeStore?.(sessionId) ?? runtime.codeModeStore,
-    codeModeReplay:
-      runtime.getCodeModeReplayStore?.(sessionId, {
-        getRunId: () => getActiveRunId() ?? null
-      }) ?? runtime.codeModeReplay,
+    codeModeStore: runtime.getCodeModeStore?.(sessionId),
+    codeModeReplay: runtime.getCodeModeReplayStore?.(sessionId, {
+      getRunId: () => getActiveRunId() ?? null
+    }),
     readSessionTaint,
     recordSessionTaint,
     onAuthorizationDecision,
@@ -140,6 +143,8 @@ function bindSessionRuntimePorts(
 }
 
 type TurnAdmissionOptions = TurnLoopDefaults &
+  TurnPromptContextOptions &
+  TurnToolPolicyOptions &
   Pick<
     TurnContextOptions,
     | 'getProjectReferences'
@@ -149,21 +154,6 @@ type TurnAdmissionOptions = TurnLoopDefaults &
     | 'mcp'
     | 'customTools'
     | 'toolProfile'
-    | 'includeTools'
-    | 'excludeTools'
-    | 'codeMode'
-    | 'subagents'
-    | 'operations'
-    | 'promptPreset'
-    | 'appendSystemPrompt'
-    | 'overrideSystemPrompt'
-    | 'projectGuidance'
-    | 'discoverGuidance'
-    | 'discoverSkills'
-    | 'userHome'
-    | 'enableObservations'
-    | 'runtimeMeter'
-    | 'cacheRetention'
   > & {
     resolveTurnPolicy?: (projectId: string | null, sessionId?: string) => TurnPolicy
     requestApproval: RequestApproval
@@ -171,13 +161,12 @@ type TurnAdmissionOptions = TurnLoopDefaults &
     /** Optional fixed telemetry context (traceId + sink) forwarded directly to turns and compaction. */
     telemetry?: TelemetryContext
     profiles: SessionModelProfile
-    runtime: TurnAdmissionStore
+    runtime: SessionStore
     compactor?: Pick<SessionCompactor, 'compact'> &
       Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen' | 'compactMidTurn'>>
     /** A percentage triggers earlier summaries. False keeps the input cap and manual summaries. */
     getAutoCompactionPercent?: () => number | false | undefined
     onSubagentEvent?: (sessionId: string, event: SubagentStreamEvent) => void
-    onCodeModeEvent?: (sessionId: string, event: CodeModeExecutionEvent) => void
     /** When false, preserves explicit requested thinkingEffort even when provider capabilities are null. */
     resolveCapabilitiesThinking?: boolean
     getSessionState: (sessionId: string) => SessionRuntimeState
@@ -202,7 +191,6 @@ function createTurnAdmission({
   getSessionState,
   resolveTurnPolicy,
   onSubagentEvent,
-  onCodeModeEvent,
   maxSteps,
   maxAttempts,
   retryDelayMs,
@@ -286,13 +274,14 @@ function createTurnAdmission({
     try {
       let activeRunId: string | undefined
       const sessionPorts = bindSessionRuntimePorts(runtime, request.sessionId, () => activeRunId)
+      const upstreamCodeModeEvent = contextOptions.codeMode?.onCodeModeEvent
       const turnCodeModeEmitter = (event: CodeModeExecutionEvent): void => {
         if (!turn.terminal && !turn.controller.signal.aborted) {
           emit({ type: 'code-mode', requestId: request.requestId, event })
         }
-        if (onCodeModeEvent) {
+        if (upstreamCodeModeEvent) {
           try {
-            onCodeModeEvent(request.sessionId, event)
+            upstreamCodeModeEvent(event)
           } catch {
             // Best-effort Code Mode telemetry observer.
           }
@@ -312,11 +301,14 @@ function createTurnAdmission({
       const baseOptions: TurnContextOptions = {
         ...contextOptions,
         ...sessionPorts,
+        codeMode: {
+          ...contextOptions.codeMode,
+          onCodeModeEvent: turnCodeModeEmitter
+        },
         applicationInputBudgetTokens,
         extensions: extensionRunner,
         getCompactionDecision: () => latestCompactionDecision,
         sessionState,
-        onCodeModeEvent: turnCodeModeEmitter,
         onNestedExecutionSettled: (execution) =>
           turn.handle?.recordNestedToolExecutionSettled?.(execution),
         telemetry: turnTelemetry,
@@ -469,4 +461,4 @@ function createTurnAdmission({
   }
 }
 
-export { createTurnAdmission, type TurnAdmissionOptions, type TurnTelemetrySinkInput }
+export { createTurnAdmission, type TurnAdmissionOptions }

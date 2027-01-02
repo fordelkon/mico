@@ -7,7 +7,7 @@ import type { McpTool } from '../../ports/mcp'
 import {
   optionalReference,
   type OptionalReferenceItem
-} from '../../context/assembly/optional-input'
+} from '../../context/assembly/context-builder'
 import type { BeforeToolCallContext, BeforeToolCallDecision } from '../../ports/tool-contract'
 import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/protocol/schemas'
 import {
@@ -15,7 +15,7 @@ import {
   findStaleTaskDependencies,
   readSelfModifiedHash
 } from '../../tools/tasks/dependencies'
-import { evaluatePlanFenceBeforeAction } from '../../tools/tasks/plan-fence'
+import { evaluatePlanFenceBeforeAction } from './plan-fence'
 import { BashCommandInputSchema, lookupMcpTarget } from './taint-trifecta'
 
 const MAX_SELF_MODIFIED_HASH_ENTRIES = 128
@@ -229,4 +229,4 @@ function createPlanFenceGate({
 }
 
 export { createPlanFenceGate, needsHandoff }
-export type { OptionalReferenceItem, PlanFenceGate }
+export type { PlanFenceGate }

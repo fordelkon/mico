@@ -15,17 +15,18 @@ import {
   MAX_STEERING_UPDATES,
   type TurnTerminalEvent
 } from '@mico/protocol'
+import { joinTextParts } from '../context/assembly/provider-messages'
 import { estimatePreparedContextTokens } from '../context/budget/estimator'
-import type { JsonlSessionStore } from '../session/jsonl-session-store'
-import type { BranchOptions, SessionTree } from '../session/session-tree'
+import type { InMemorySessionStore } from '../session/store/memory-session-store'
+import type { JsonlSessionStore } from '../session/tree/jsonl-session-store'
+import type { BranchOptions, SessionTree } from '../session/tree/session-tree'
 import { type WorkspaceSnapshotRecord, WorkspaceSnapshotStore } from '../workspace/snapshot'
-import type { InMemorySessionStore } from '../session/memory-session-store'
 import type {
   McpAnnotationGate,
   McpToolAnnotationLookup,
   SetActiveToolsOptions,
   ToolCallPredicate
-} from '../tools/core/active-tools'
+} from './session/active-tools'
 import type { CodingAgent } from './coding-agent'
 import {
   type CompactionAcceptedDetails,
@@ -163,13 +164,6 @@ interface AgentSession {
     checkpoint(label?: string): Promise<WorkspaceCheckpoint>
     rewind(checkpointId: string, options?: BranchOptions): Promise<void>
   }
-}
-
-function extractStepText(step: AgentStep): string {
-  return step.assistant.parts
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('')
 }
 
 function openAgentSession(sessionOptions: OpenAgentSessionOptions): AgentSession {
@@ -311,7 +305,7 @@ function openAgentSession(sessionOptions: OpenAgentSessionOptions): AgentSession
               result.steps.push(event.step)
               result.usage = addProviderUsage(result.usage, event.usage)
               totalUsage = addProviderUsage(totalUsage, event.usage)
-              result.text = extractStepText(event.step)
+              result.text = joinTextParts(event.step.assistant.parts)
             }
           }
         }
@@ -616,7 +610,6 @@ function openAgentSession(sessionOptions: OpenAgentSessionOptions): AgentSession
 export type {
   AgentSession,
   AgentSessionCompactionResult,
-  AgentSessionCompactOptions,
   AgentSessionPromptOptions,
   AgentSessionTree,
   CompactionFailureReason,

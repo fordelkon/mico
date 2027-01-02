@@ -8,34 +8,34 @@ import type {
 } from '@mico/protocol'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
-import { computeFoldableSpans } from '../../context/pipeline/folding'
+import { collectFoldedCallIds, computeFoldableSpans } from '../../context/pipeline/folding'
 import {
   estimateTurnInput,
   prepareTurnInput,
   type TurnInput
 } from '../../context/pipeline/prepare-turn-input'
 import type { TurnObservations } from '../../context/observations/projection-state'
-import type { AttemptMemory } from '../../knowledge/memory/reference'
+import type { AttemptMemory } from './memory-reference'
 import type { ClassifyHistoryEntryOptions } from '../../context/assembly/history-classifier'
-import { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
-import type { TurnRunHandle } from '../../ports/thread-store'
-import type { ToolRegistry } from '../../tools/core/registry'
-import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
-import type { LatchedScopedGuidance, SessionRuntimeState } from '../session/runtime'
+import { ProjectionTraceCollector } from '../../context/trace-collector'
+import type { TurnRunHandle } from '../../ports/session-store'
+import type { ToolRegistry } from '../../tools/registry/registry'
+import type { WorkspaceDiscovery, WorkspaceSources } from './workspace-sources'
+import {
+  resetSharedCompactionContext,
+  type LatchedScopedGuidance,
+  type SessionRuntimeState
+} from '../session/runtime'
 import { createBackgroundNotices } from './background-notices'
 import type { PlanFenceGate } from '../guards/plan-fence-gate'
 import { type ProjectionTurnBinding, buildStepProjectionSnapshot } from './projection-snapshot'
-import {
-  admitOptionalReferences,
-  createInitialOptionalDecisions
-} from '../context/optional-references'
+import { admitOptionalReferences, createInitialOptionalDecisions } from './optional-references'
 import {
   assembleRingContext,
   buildInitialDynamicExtras,
-  collectFoldedCallIds,
   latchTailNotices,
   type TurnRings
-} from '../context/ring-assembly'
+} from './ring-assembly'
 import {
   applyReportedStepUsage,
   applyRuntimeMeterToStep,
@@ -44,7 +44,7 @@ import {
   enrichStepRequestAndMeasurement,
   updateSessionHotCache
 } from './metering'
-import type { PreparedTurnContext } from '../turn/types'
+import type { PreparedTurnContext } from './types'
 
 const SHORT_CACHE_TTL_MS = 5.5 * 60_000
 const LONG_CACHE_TTL_MS = 55 * 60_000
@@ -231,14 +231,8 @@ function createPreparedTurnContext(
       })
       return { estimatedInputTokens, applicationInputBudgetTokens }
     },
-    applyMidTurnCompaction(retainedHandles, compactionDecision) {
-      if (retainedHandles && retainedHandles.length > 0 && workspace.observations) {
-        workspace.observations.pruneRetaining(new Set(retainedHandles))
-      } else {
-        workspace.observations?.clear()
-      }
-      sessionState.activeFolds.length = 0
-      sessionState.latchedScopedGuidance.length = 0
+    applyMidTurnCompaction(retainedHandles, compactionDecision, checkpointEventId) {
+      resetSharedCompactionContext(sessionState, { retainedHandles, checkpointEventId })
       latchedTailNotices.length = 0
       notices.resetStaging()
       midTurnSnipEnabled = false
@@ -246,9 +240,6 @@ function createPreparedTurnContext(
       if (compactionDecision !== undefined) midTurnCompactionDecision = compactionDecision
       currentBoundary = 1
       preparedContext.boundary = 1
-      sessionState.workspaceGeneration += 1
-      sessionState.lastReportedInputTokens = undefined
-      sessionState.lastReclaimedObservationTokens = undefined
     },
     recordStepUsage(usage) {
       applyReportedStepUsage(usage, sessionState)

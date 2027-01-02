@@ -1,11 +1,9 @@
 import type { SteeringReceipt, TurnStreamEvent, TurnTerminalEvent } from '@mico/protocol'
-import type { TurnRunHandle } from '../../ports/thread-store'
+import type { TurnRunHandle } from '../../ports/session-store'
 import { getMessageText } from '../../context/assembly/provider-messages'
 import type { ExtensionRunner } from '../../extensions/runner'
 import { TurnDisplayAssembler } from '../../session/presentation/display'
-import { ContextAdmissionError, toTurnFailure } from './failure'
-
-class StepBudgetExceeded extends ContextAdmissionError {}
+import { StepBudgetExceeded, toTurnFailure } from '../errors'
 
 /** One attempt owns its terminal event and journal handle, including failures during admission. */
 class ActiveTurn {
@@ -122,4 +120,4 @@ class ActiveTurn {
   }
 }
 
-export { ActiveTurn, StepBudgetExceeded }
+export { ActiveTurn }

@@ -6,7 +6,7 @@ import {
   TurnSteerRequestSchema,
   type TurnStreamEvent
 } from '@mico/protocol/schemas'
-import type { SessionTitleStore } from '../../ports/session-store'
+import type { SessionStore } from '../../ports/session-store'
 import {
   runModelLoop,
   StepLimitError,
@@ -25,7 +25,7 @@ import {
 import { CompactionPersistenceFailed } from '../compaction/compactor'
 import { DEFAULT_MAX_ASSISTANT_TEXT_CHARS } from '../../session/presentation/display'
 import { projectAgentEventToTurnChunk } from '../../session/presentation/stream-projection'
-import { waitForSetup } from '../setup-cancellation'
+import { waitForSetup } from '../errors'
 import { createTurnAdmission, type TurnAdmissionOptions } from './admission'
 import {
   diffExtensionTransform,
@@ -37,7 +37,7 @@ import { createResponseFormatValidator } from '../step/response-validation'
 import { ActiveTurn } from './active-turn'
 import { evaluatePreparedStepBudget } from '../step/budget-gate'
 import { TurnRegistry, type TrackedTurn } from './registry'
-import type { StepPrepareDiagnostics } from './types'
+import type { StepPrepareDiagnostics } from '../step/types'
 
 interface TurnExecutionHooks {
   readonly onAgentEvent?: (event: AgentEvent) => void
@@ -59,7 +59,7 @@ function invokeSafely<Args extends readonly unknown[]>(
 
 type TurnExecutorOptions = TurnAdmissionOptions & {
   getTitleOptions?: () => TitleOptions
-  runtime: TurnAdmissionOptions['runtime'] & SessionTitleStore
+  runtime: SessionStore
   maxAssistantTextChars?: number
   getExtensionRunner?: () => Promise<ExtensionRunner> | undefined
 }
@@ -356,15 +356,10 @@ class TurnExecutor {
           let thinkingEffortReason: string | undefined
           let stepDiff: ExtensionStepDiff = {}
           if (extensionRunner) {
-            const transformed = await extensionRunner.runTransformContext(
-              currentHistory,
-              request.sessionId
-            )
-            turn.controller.signal.throwIfAborted()
             const beforeEvent: Parameters<ExtensionRunner['runBeforeModelStep']>[0] = {
               sessionId: request.sessionId,
               step: stepContext.step,
-              messages: transformed,
+              messages: currentHistory,
               toolsAllowed
             }
             const adaptiveThinking = provider.isAdaptiveThinking?.()

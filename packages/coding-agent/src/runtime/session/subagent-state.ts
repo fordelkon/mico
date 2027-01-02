@@ -1,11 +1,10 @@
 import type { SubagentRunRecord, SubagentStreamEvent } from '@mico/protocol'
-import type { SubagentEventSink } from '../../ports/subagent-events'
-import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
 import type { FileLeaseRegistry } from '../../agents/isolation/file-leases/registry'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import { InMemorySubagentRunStore } from '../../agents/orchestration/state/in-memory-run-store'
+import { createWorkerTree, drainWorkerTree } from '../../agents/orchestration/state/worker-state'
 import type { SharedOrchestrationTreeState } from '../../agents/orchestration/types'
-import { createWorkerTree, drainWorkerTree } from '../../agents/orchestration/state/worker-tree'
+import type { SubagentEventSink, SubagentRunStorePort } from '../../ports/subagent-store'
 
 interface SessionSubagentState {
   /**

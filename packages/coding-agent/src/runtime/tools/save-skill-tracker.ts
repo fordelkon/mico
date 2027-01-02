@@ -1,4 +1,4 @@
-import type { RegisteredAgentTool } from '../../tools/core/contract'
+import type { RegisteredAgentTool } from '../../tools/contract/contract'
 import type { SkillPreferences } from '../../knowledge/skills/snapshot'
 import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from '../../tools/knowledge/save-skill'
 import type { WorkspaceToolOptions } from './workspace-tools'
@@ -72,4 +72,4 @@ function createSaveSkillTracker(
 }
 
 export { createSaveSkillTracker }
-export type { SaveSkillSessionState, SaveSkillTracker }
+export type { SaveSkillTracker }

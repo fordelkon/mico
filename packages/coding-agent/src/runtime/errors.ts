@@ -1,7 +1,6 @@
 import { OutputTokenLimitError, StepLimitError, ToolLoopError } from '@mico/agent-core'
 import { ProviderError } from '@mico/ai-providers'
 import type { TurnFailure } from '@mico/protocol'
-import { ModelSelectionError } from '../session/model-profile'
 
 class SkillInvocationError extends Error {}
 
@@ -22,6 +21,8 @@ class ContextBudgetExceeded extends ContextAdmissionError {
   }
 }
 
+class StepBudgetExceeded extends ContextAdmissionError {}
+
 /** Session preparation errors are mapped here; provider retry policy belongs to execution. */
 function toTurnFailure(error: Error): TurnFailure {
   if (error instanceof StepLimitError) return { code: 'step_limit', message: error.message }
@@ -34,7 +35,7 @@ function toTurnFailure(error: Error): TurnFailure {
     error instanceof ToolLoopError
   )
     return { code: 'provider_error', message: error.message }
-  if (error instanceof ModelSelectionError) return { code: 'no_model', message: error.message }
+  if (error.name === 'ModelSelectionError') return { code: 'no_model', message: error.message }
   if (error instanceof OutputTokenLimitError) return { code: 'token_limit', message: error.message }
   return { code: 'provider_error', message: providerFailureMessage(error) }
 }
@@ -74,10 +75,33 @@ function providerFailureMessage(error: Error): string {
   return "Couldn't generate a response. Please try again."
 }
 
+/** Stop waiting on setup that lacks cancellation support. Journal writes, tool
+ * execution and compaction must instead run through settlement. */
+async function waitForSetup<T>(signal: AbortSignal, pending: Promise<T>): Promise<T> {
+  const cancelled = Promise.withResolvers<never>()
+  const abort = (): void => cancelled.reject(signal.reason)
+  signal.addEventListener('abort', abort, { once: true })
+  if (signal.aborted) abort()
+  try {
+    return await Promise.race([pending, cancelled.promise])
+  } finally {
+    signal.removeEventListener('abort', abort)
+  }
+}
+
+function validateApplicationInputBudget(value: number | false): number | false {
+  if (value !== false && (!Number.isSafeInteger(value) || value <= 0))
+    throw new Error('The application input budget must be a positive safe integer or false.')
+  return value
+}
+
 export {
   ContextAdmissionError,
   ContextBudgetExceeded,
   ResponseValidationError,
   SkillInvocationError,
-  toTurnFailure
+  StepBudgetExceeded,
+  toTurnFailure,
+  validateApplicationInputBudget,
+  waitForSetup
 }

@@ -1,76 +1,92 @@
-import type { ApprovalMode, SandboxMode, TurnStartRequest } from '@mico/protocol'
-import type { TurnExecutionPolicy } from '../../ports/execution-policy'
-import { resolveSandboxPosture } from '../../tools/operations/process/bash'
-import { validateApplicationInputBudget } from '../compaction/automatic'
-import {
-  resolveTurnLoopSettings,
-  type ResolvedTurnLoopSettings,
-  type TurnLoopDefaults,
-  type TurnLoopPolicy
-} from './loop-settings'
-import type { TurnContextOptions } from './types'
+import type { CodeModeExecutionEvent, TurnStartRequest } from '@mico/protocol'
+import type { TurnExecutionPolicy } from '../../ports/tool-contract'
+import { validateApplicationInputBudget } from '../errors'
+import type {
+  TurnContextOptions,
+  TurnGovernancePolicyOptions,
+  TurnPromptContextOptions,
+  TurnToolPolicyOptions
+} from '../step/types'
+import { resolveEffectiveSandboxPosture } from '../tools/sandbox-posture'
+
+interface TurnLoopPolicy {
+  maxSteps?: number
+  maxAttempts?: number
+  retryDelayMs?: number
+  stepStallTimeoutMs?: number
+  validateResponse?: (text: string) => string | null
+  disableMidTurnCompaction?: boolean
+  maxDurationMs?: number
+  disableCompaction?: boolean
+}
+
+type TurnLoopDefaults = Readonly<Omit<TurnLoopPolicy, 'maxDurationMs' | 'disableCompaction'>>
+
+interface ResolvedTurnLoopSettings {
+  readonly maxSteps: number | undefined
+  readonly maxDurationMs: number | undefined
+  readonly maxAttempts: number | undefined
+  readonly retryDelayMs: number | undefined
+  readonly stepStallTimeoutMs: number | undefined
+  readonly validateResponse: ((text: string) => string | null) | undefined
+  readonly disableMidTurnCompaction: boolean
+}
+
+function resolveTurnLoopSettings(
+  defaults: TurnLoopDefaults,
+  policy: TurnLoopPolicy | undefined,
+  overrides: Pick<TurnLoopDefaults, 'validateResponse'> | undefined
+): ResolvedTurnLoopSettings {
+  const maxSteps =
+    policy?.maxSteps !== undefined
+      ? Math.min(defaults.maxSteps ?? policy.maxSteps, policy.maxSteps)
+      : defaults.maxSteps
+  const maxDurationMs =
+    policy?.maxDurationMs && policy.maxDurationMs > 0 ? policy.maxDurationMs : undefined
+  return {
+    maxSteps,
+    maxDurationMs,
+    maxAttempts: policy?.maxAttempts ?? defaults.maxAttempts,
+    retryDelayMs: policy?.retryDelayMs ?? defaults.retryDelayMs,
+    stepStallTimeoutMs: policy?.stepStallTimeoutMs ?? defaults.stepStallTimeoutMs,
+    validateResponse:
+      overrides?.validateResponse ?? policy?.validateResponse ?? defaults.validateResponse,
+    disableMidTurnCompaction: Boolean(
+      defaults.disableMidTurnCompaction ||
+        policy?.disableMidTurnCompaction ||
+        policy?.disableCompaction
+    )
+  }
+}
 
 /** Resolved once for each turn attempt, including retries and nested read workers. */
-type TurnPolicy = Pick<
-  TurnContextOptions,
-  | 'onlyBuiltInTools'
-  | 'includeTools'
-  | 'excludeTools'
-  | 'interceptors'
-  | 'autoAllowSafeCommands'
-  | 'protectSensitiveReads'
-  | 'blockDangerousCommands'
-  | 'classifyPermission'
-  | 'classifyPermissionTimeoutMs'
-  | 'deniedReadPaths'
-  | 'activeSandbox'
-  | 'approvalMode'
-  | 'sandboxPosture'
-  | 'sandboxMode'
-  | 'approvalGrants'
-  | 'grantContext'
-  | 'onHumanApprovalConfirmed'
-  | 'onApprovalWaitChange'
-  | 'codeMode'
-  | 'subagents'
-  | 'operations'
-  | 'bashDefaultTimeoutMs'
-  | 'promptPreset'
-  | 'appendSystemPrompt'
-  | 'overrideSystemPrompt'
-  | 'projectGuidance'
-  | 'cacheRetention'
-  | 'discoverGuidance'
-  | 'discoverSkills'
-  | 'userHome'
-  | 'enableObservations'
-  | 'runtimeMeter'
-> &
+type TurnPolicy = TurnPromptContextOptions &
+  TurnToolPolicyOptions &
+  TurnGovernancePolicyOptions &
   TurnExecutionPolicy &
   TurnLoopPolicy & {
-    defaultApprovalMode?: ApprovalMode
-    defaultSandboxMode?: SandboxMode
-    applicationInputBudgetTokens?: number | false
+    onlyBuiltInTools?: TurnContextOptions['onlyBuiltInTools']
+    applicationInputBudgetTokens?: TurnContextOptions['applicationInputBudgetTokens']
   }
 
-function effectiveSandbox(policy: TurnPolicy, sandboxMode: SandboxMode | undefined) {
-  const { sandboxPosture, networkPolicy, allowlistDomains } = policy
-  if (sandboxPosture) {
-    return {
-      ...sandboxPosture,
-      mode: sandboxMode ?? sandboxPosture.mode,
-      networkPolicy: networkPolicy ?? sandboxPosture.networkPolicy,
-      allowlistDomains: allowlistDomains ? [...allowlistDomains] : sandboxPosture.allowlistDomains
+function composeCodeModeEventHandlers(
+  baseHandler: ((event: CodeModeExecutionEvent) => void) | undefined,
+  policyHandler: ((event: CodeModeExecutionEvent) => void) | undefined
+): ((event: CodeModeExecutionEvent) => void) | undefined {
+  if (!baseHandler) return policyHandler
+  if (!policyHandler || policyHandler === baseHandler) return baseHandler
+  return (event) => {
+    try {
+      baseHandler(event)
+    } catch {
+      // Best-effort Code Mode telemetry observer.
+    }
+    try {
+      policyHandler(event)
+    } catch {
+      // Best-effort Code Mode telemetry observer.
     }
   }
-  if (sandboxMode === undefined && networkPolicy === undefined) return undefined
-  return resolveSandboxPosture({
-    sandbox: policy.activeSandbox ?? 'auto',
-    sandboxMode,
-    networkPolicy,
-    allowlistDomains,
-    deniedReadPaths: policy.deniedReadPaths
-  })
 }
 
 /** Resolve host constraints and per-request choices once. Keep control callbacks and
@@ -80,24 +96,27 @@ function resolveContextOptions(
   request: Pick<TurnStartRequest, 'approvalMode' | 'sandboxMode'>,
   policy: TurnPolicy | undefined
 ): TurnContextOptions {
-  if (!policy)
+  if (!policy) {
     return { ...base, approvalMode: request.approvalMode, sandboxMode: request.sandboxMode }
-  const sandboxMode =
-    policy.sandboxModeOverride ??
-    request.sandboxMode ??
-    policy.sandboxMode ??
-    policy.defaultSandboxMode
+  }
+  const sandboxMode = policy.sandboxModeOverride ?? request.sandboxMode ?? policy.sandboxMode
   const restrictReads = policy.readOnly === true && policy.onlyBuiltInTools === undefined
+  const sandboxPosture = resolveEffectiveSandboxPosture({
+    sandboxPosture: policy.sandboxPosture,
+    activeSandbox: policy.activeSandbox,
+    sandboxMode,
+    networkPolicy: policy.networkPolicy,
+    allowlistDomains: policy.allowlistDomains,
+    deniedReadPaths: policy.deniedReadPaths
+  })
+
   return {
     ...base,
+    // Policy-governed authorization, sandbox, and runtime limits
     approvalMode:
-      policy.approvalModeOverride ??
-      request.approvalMode ??
-      policy.approvalMode ??
-      policy.defaultApprovalMode ??
-      'ask',
+      policy.approvalModeOverride ?? request.approvalMode ?? policy.approvalMode ?? 'ask',
     sandboxMode,
-    sandboxPosture: effectiveSandbox(policy, sandboxMode),
+    sandboxPosture,
     activeSandbox: policy.activeSandbox,
     networkPolicy: policy.networkPolicy,
     allowlistDomains: policy.allowlistDomains,
@@ -108,20 +127,31 @@ function resolveContextOptions(
     classifyPermission:
       policy.allowAutoApprovalClassifier === false ? undefined : policy.classifyPermission,
     classifyPermissionTimeoutMs: policy.classifyPermissionTimeoutMs,
-    approvalGrants: policy.approvalGrants ?? base.approvalGrants,
     grantContext: policy.grantContext,
     onHumanApprovalConfirmed: policy.onHumanApprovalConfirmed,
     onApprovalWaitChange: policy.onApprovalWaitChange,
     interceptors: policy.interceptors,
     onlyBuiltInTools: policy.onlyBuiltInTools,
-    includeTools: policy.includeTools ?? base.includeTools,
-    excludeTools: policy.excludeTools ?? base.excludeTools,
-    toolProfile: policy.allowedToolProfile ?? (restrictReads ? 'read-only' : base.toolProfile),
-    codeMode: policy.codeMode ? { ...base.codeMode, ...policy.codeMode } : base.codeMode,
-    subagents: policy.subagents ? { ...base.subagents, ...policy.subagents } : base.subagents,
-    operations: policy.operations ? { ...base.operations, ...policy.operations } : base.operations,
+    toolProfile: restrictReads ? 'read-only' : base.toolProfile,
     maxDurationMs: policy.maxDurationMs,
     bashDefaultTimeoutMs: policy.bashDefaultTimeoutMs,
+    // Nested capability sections
+    codeMode: policy.codeMode
+      ? {
+          ...base.codeMode,
+          ...policy.codeMode,
+          onCodeModeEvent: composeCodeModeEventHandlers(
+            base.codeMode?.onCodeModeEvent,
+            policy.codeMode.onCodeModeEvent
+          )
+        }
+      : base.codeMode,
+    subagents: policy.subagents ? { ...base.subagents, ...policy.subagents } : base.subagents,
+    operations: policy.operations ? { ...base.operations, ...policy.operations } : base.operations,
+    // Session/host defaults overridden only when policy specifies a value
+    approvalGrants: policy.approvalGrants ?? base.approvalGrants,
+    includeTools: policy.includeTools ?? base.includeTools,
+    excludeTools: policy.excludeTools ?? base.excludeTools,
     promptPreset: policy.promptPreset ?? base.promptPreset,
     appendSystemPrompt: policy.appendSystemPrompt ?? base.appendSystemPrompt,
     overrideSystemPrompt: policy.overrideSystemPrompt ?? base.overrideSystemPrompt,
@@ -198,5 +228,5 @@ function resolveTurnPolicyConfig({
   }
 }
 
-export { resolveTurnPolicyConfig }
-export type { ResolvedTurnPolicy, ResolveTurnPolicyInput, TurnPolicy }
+export { resolveTurnLoopSettings, resolveTurnPolicyConfig }
+export type { ResolvedTurnPolicy, TurnLoopDefaults, TurnPolicy }

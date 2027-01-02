@@ -19,7 +19,6 @@ import {
   createAutoPermissionClassifier,
   discardRetainedWorktree,
   mergeRetainedWorktree,
-  type OrchestrationRootEvidence,
   redactSecrets,
   resolveSandboxPosture,
   type SubagentSendResult,
@@ -547,9 +546,6 @@ class SessionHost {
         const sessionMeta = sessionId ? this.readSessionMeta(sessionId) : null
         const modes = this.sessionModes(sessionId, sessionMeta)
         const grantContext = sessionId ? this.buildGrantContext(sessionId, projectId) : undefined
-        const branchId = grantContext?.branchId
-        const getRootEvidence =
-          sessionId && !modes.report ? () => this.buildRootEvidence(sessionId, branchId) : undefined
         const onHumanApprovalConfirmed = sessionId
           ? () => {
               this.defaultAutoClassifiers
@@ -598,7 +594,6 @@ class SessionHost {
           userDataDir,
           cwd: sessionMeta?.cwd,
           worktrees: this.worktrees,
-          getRootEvidence,
           resolveSubagentProvider,
           isInWorktree: () => detectGitWorktree(sessionMeta?.cwd),
           approvalGrants: this.notifyingApprovalGrants,
@@ -979,8 +974,7 @@ class SessionHost {
         action: 'merge_worktree',
         sessionId: input.sessionId,
         runId: input.runId,
-        verifyCommand: input.verifyCommand,
-        requiredChecks: input.requiredChecks
+        verifyCommand: input.verifyCommand
       })
       if (outcome.action !== 'merge_worktree') {
         throw new IpcError('INTERNAL', 'Unexpected subagent merge response.')
@@ -1118,7 +1112,7 @@ class SessionHost {
     ])
     const existing = this.defaultAutoClassifiers.get(sessionId)
     if (existing && existing.key === cacheKey) {
-      return existing.instance.classifyPermission
+      return existing.instance
     }
     if (existing) {
       existing.instance.dispose()
@@ -1196,7 +1190,7 @@ class SessionHost {
       }
     })
     this.defaultAutoClassifiers.set(sessionId, { key: cacheKey, instance })
-    return instance.classifyPermission
+    return instance
   }
 
   respondToPermission(ownerId: string, response: PermissionResponse): void {
@@ -1425,39 +1419,6 @@ class SessionHost {
       } catch {
         // Listener failures must not disrupt subagent execution or sibling subscribers.
       }
-    }
-  }
-
-  private buildRootEvidence(
-    sessionId: string,
-    expectedBranchId?: string
-  ): OrchestrationRootEvidence | undefined {
-    let activeBranchId: string
-    try {
-      activeBranchId = this.sessions.activeBranchId(sessionId)
-    } catch {
-      return undefined
-    }
-    if (expectedBranchId !== undefined && activeBranchId !== expectedBranchId) {
-      return undefined
-    }
-    const retained = this.retainedIntents.list(sessionId, {
-      maxEntries: 16,
-      maxTotalChars: 8_000
-    })
-    if (retained.entries.length === 0) return undefined
-    return {
-      sessionId,
-      branchId: activeBranchId,
-      integrityValid: retained.integrityValid,
-      truncated: retained.truncated,
-      totalCount: retained.totalCount,
-      intents: retained.entries.map((entry) => ({
-        seq: entry.seq,
-        kind: entry.kind,
-        content: entry.content,
-        createdAt: entry.createdAt
-      }))
     }
   }
 

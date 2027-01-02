@@ -1,7 +1,6 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import type { ChatProvider, ModelReasoningCapabilities } from '@mico/ai-providers'
 import type {
-  CodeModeExecutionEvent,
   ExecutionProfileSnapshot,
   SteeringReceipt,
   SubagentRunRecord,
@@ -16,18 +15,19 @@ import type { SessionStore } from '../ports/session-store'
 import type {
   DiscardWorktreeResult,
   InspectWorktreeDiffRequest,
+  ListSubagentRunsFilter,
   MergeWorktreeResult,
+  SubagentRunStorePort,
   SubagentSendResult,
   SubagentStopResult,
   SubagentWorktreeDiffResult
-} from '../ports/subagent-orchestrator'
-import type { ListSubagentRunsFilter, SubagentRunStorePort } from '../ports/subagent-run-store'
+} from '../ports/subagent-store'
 import type {
   McpAnnotationGate,
   McpToolAnnotationLookup,
   SetActiveToolsOptions,
   ToolCallPredicate
-} from '../tools/core/active-tools'
+} from './session/active-tools'
 import {
   type CompactionOptions,
   type SessionCompactionOutcome,
@@ -41,9 +41,6 @@ import {
 import { SessionRuntime } from './session/runtime'
 import type { SessionTitleUpdate } from './session/title-generator'
 import { type TurnExecutionHooks, TurnExecutor, type TurnExecutorOptions } from './turn/executor'
-
-type SubagentControlAction =
-  'steer' | 'wrap_up' | 'abort' | 'resume' | 'merge_worktree' | 'discard_worktree'
 
 type SubagentControlRequest =
   | {
@@ -84,7 +81,6 @@ type SubagentControlRequest =
       readonly sessionId: string
       readonly runId: string
       readonly verifyCommand?: string
-      readonly requiredChecks?: readonly string[]
     }
   | {
       readonly action: 'discard_worktree'
@@ -132,9 +128,6 @@ class CodingAgent {
   private readonly subagentEventListeners = new Set<
     (sessionId: string, event: SubagentStreamEvent) => void
   >()
-  private readonly codeModeEventListeners = new Set<
-    (sessionId: string, event: CodeModeExecutionEvent) => void
-  >()
 
   constructor({
     runtime,
@@ -144,7 +137,6 @@ class CodingAgent {
     onTurnLifecycle,
     getExtensionRunner,
     onSubagentEvent: upstreamOnSubagentEvent,
-    onCodeModeEvent: upstreamOnCodeModeEvent,
     ...options
   }: CodingAgentOptions) {
     this.runtimeStore = runtime
@@ -155,7 +147,6 @@ class CodingAgent {
       modelProfile: this.profiles,
       resolveCompactionModel,
       maxSummaryChars,
-      getExtensionRunner,
       createTelemetry: (sessionId, profile, runId) => {
         if (options.telemetry) return options.telemetry
         if (!options.createTelemetrySink) return undefined
@@ -170,6 +161,8 @@ class CodingAgent {
         return sink ? { traceId, sink } : undefined
       },
       getHotCacheContext: (sessionId) => this.sessionStates.getHotCacheContext(sessionId),
+      isSessionUntrusted: (sessionId) =>
+        this.sessionStates.get(sessionId)?.untrustedExternalIngested === true,
       onCompacted: (sessionId, details) =>
         this.sessionStates.resetAfterCompaction(sessionId, details)
     })
@@ -204,33 +197,8 @@ class CodingAgent {
             // Observer failures must never disrupt subagent execution.
           }
         }
-      },
-      onCodeModeEvent: (sessionId, event) => {
-        if (upstreamOnCodeModeEvent) {
-          try {
-            upstreamOnCodeModeEvent(sessionId, event)
-          } catch {
-            // Observer failures must never disrupt Code Mode execution.
-          }
-        }
-        for (const listener of this.codeModeEventListeners) {
-          try {
-            listener(sessionId, event)
-          } catch {
-            // Observer failures must never disrupt Code Mode execution.
-          }
-        }
       }
     })
-  }
-
-  subscribeCodeModeEvents(
-    listener: (sessionId: string, event: CodeModeExecutionEvent) => void
-  ): () => void {
-    this.codeModeEventListeners.add(listener)
-    return () => {
-      this.codeModeEventListeners.delete(listener)
-    }
   }
 
   subscribeSubagentEvents(
@@ -246,7 +214,7 @@ class CodingAgent {
     return this.sessionStates.getSubagentCoordinator(sessionId)
   }
 
-  getSubagentRunStore(sessionId: string): SubagentRunStorePort | undefined {
+  private getSubagentRunStore(sessionId: string): SubagentRunStorePort | undefined {
     return this.sessionStates.get(sessionId)?.subagentRunStore ?? this.runtimeStore.subagentRuns
   }
 
@@ -261,12 +229,6 @@ class CodingAgent {
     const runStore = this.getSubagentRunStore(sessionId)
     if (!runStore) return []
     return runStore.listRuns({ ...filter, sessionId })
-  }
-
-  promoteSubagentToBackground(sessionId: string, runId: string): boolean {
-    const coordinator = this.getSubagentCoordinator(sessionId)
-    if (!coordinator) return false
-    return coordinator.promoteToBackground(runId)
   }
 
   async inspectSubagentWorktreeDiff(
@@ -318,8 +280,7 @@ class CodingAgent {
       }
       case 'merge_worktree': {
         const result = await coordinator.mergeWorktree(request.runId, {
-          verifyCommand: request.verifyCommand,
-          requiredChecks: request.requiredChecks
+          verifyCommand: request.verifyCommand
         })
         return { action: 'merge_worktree', result }
       }
@@ -462,15 +423,10 @@ class CodingAgent {
     return this.profiles.getCapabilities(sessionId)
   }
 
-  /** Stops summaries before shutting down foreground turns. */
-  stopCompactions(): void {
-    this.compactor.dispose()
-  }
-
   /** Close admission before the host awaits draft saves. Active turns settle during drain. */
   beginShutdown(): void {
     this.executor.stopAdmission()
-    this.stopCompactions()
+    this.compactor.dispose()
     this.codeModePool?.beginShutdown()
   }
 
@@ -506,7 +462,6 @@ class CodingAgent {
       } finally {
         void this.codeModePool?.dispose()
         this.subagentEventListeners.clear()
-        this.codeModeEventListeners.clear()
         this.sessionStates.clear()
       }
     }
@@ -524,7 +479,6 @@ class CodingAgent {
 export { CodingAgent }
 export type {
   CodingAgentOptions,
-  SubagentControlAction,
   SubagentControlRequest,
   SubagentControlResult,
   TurnLifecycleHooks

@@ -27,15 +27,15 @@ import * as z from 'zod'
 import { createTestHarness, type TestHarness } from '../testing'
 import { estimatePreparedContextTokens } from '../context/budget/estimator'
 import { defineExtension, type ExtensionErrorEvent } from '../extensions/types'
-import { defineAgentTool, registerTool } from '../tools/core/contract'
+import { defineAgentTool, registerTool } from '../tools/contract/contract'
 import { WorkspaceSnapshotStore } from '../workspace/snapshot'
 import { createLocalContextSnapshotExtension } from '../extensions/builtin/local-context-snapshot'
 import { createAgentSession } from '../create-agent-session'
-import { InMemorySessionStore } from '../session/memory-session-store'
+import { InMemorySessionStore } from '../session/store/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { CompactionFailedError } from './agent-session'
 import { CodingAgent } from './coding-agent'
-import { createTestModels, runAgentTurn } from './test-helpers'
+import { createTestModels, runAgentTurn } from './__tests__/test-helpers'
 
 const activeTestSessions: TestHarness[] = []
 
@@ -101,7 +101,7 @@ describe('AgentSession', () => {
       requestApproval: approvalSpy,
       resolveTurnPolicy: () => ({
         allowAutoApprovalClassifier: false,
-        classifyPermission: classifierSpy
+        classifyPermission: { classify: classifierSpy }
       })
     })
 
@@ -665,14 +665,9 @@ describe('AgentSession', () => {
     const abortSession = await createAgentSession({
       provider: abortProvider,
       cwd: null,
-      extensions: [
-        defineExtension({
-          name: 'custom-ext',
-          setup(api) {
-            api.registerTool(customTool)
-          }
-        })
-      ],
+      tools: {
+        customTools: [customTool]
+      },
       policy: {
         approval: 'auto-approve'
       }
@@ -933,18 +928,8 @@ describe('AgentSession', () => {
     const ext = defineExtension({
       name: 'workspace-policy',
       setup(api) {
-        api.registerTool(lookupTool)
-        api.registerPromptSection({
-          id: 'security',
-          heading: 'Security Rules',
-          content: 'Never invoke forbidden tools.'
-        })
         api.onBeforeTurn((event) => {
           lifecycle.push(`beforeTurn:${event.promptText}`)
-        })
-        api.onTransformContext(({ messages }) => {
-          lifecycle.push(`transform:${messages.length}`)
-          return undefined
         })
         api.onBeforeModelStep(({ step }) => {
           lifecycle.push(`beforeStep:${step}`)
@@ -1001,6 +986,9 @@ describe('AgentSession', () => {
     const session = await createAgentSession({
       provider,
       cwd,
+      tools: {
+        customTools: [lookupTool]
+      },
       extensions: [ext, faultyExt],
       onExtensionError: (event) => errors.push(event),
       policy: {
@@ -1015,8 +1003,6 @@ describe('AgentSession', () => {
     await session.dispose()
 
     expect(result.text).toBe('Completed with policies.')
-    const promptPart = provider.getState().requests[0]?.messages[0]?.parts[0]
-    expect(promptPart?.type === 'text' ? promptPart.text : '').toContain('Security Rules')
 
     const traceById = new Map(result.toolTraces.map((trace) => [trace.toolCallId, trace]))
     expect(traceById.get('c-lookup')?.output).toBe('found:rewritten[audited]')
@@ -1032,9 +1018,7 @@ describe('AgentSession', () => {
     expect(errors[0]?.extensionName).toBe('faulty-guard')
     expect(lifecycle).toEqual([
       'beforeTurn:Run checks',
-      'transform:1',
       'beforeStep:1',
-      'transform:3',
       'beforeStep:2',
       'afterTurn:2:false'
     ])
@@ -1124,20 +1108,6 @@ describe('AgentSession', () => {
     await writeFile(join(cwd, 'alpha.ts'), 'export const a = 1\n', 'utf8')
     await writeFile(join(cwd, 'beta.ts'), 'export const b = 1\n', 'utf8')
 
-    const compactHooks: string[] = []
-    const compactExt = defineExtension({
-      name: 'compact-observer',
-      setup(api) {
-        api.onBeforeCompact((event) => {
-          compactHooks.push(`before:${event.messageCount}`)
-          return { customInstructions: 'Preserve exact symbols.' }
-        })
-        api.onAfterCompact((event) => {
-          compactHooks.push(`after:${event.readFiles.join(',')}|${event.modifiedFiles.join(',')}`)
-        })
-      }
-    })
-
     const provider = createFauxChatProvider({
       responses: [
         fauxResponse([
@@ -1159,7 +1129,6 @@ describe('AgentSession', () => {
     const session = await createAgentSession({
       provider,
       cwd,
-      extensions: [compactExt],
       storage: {
         sessionFile
       },
@@ -1182,7 +1151,6 @@ describe('AgentSession', () => {
     expect(compactResult.summary).toContain('Compact checkpoint summary.')
     expect(compactResult.summary).toContain('<read-files>\nalpha.ts\n</read-files>')
     expect(compactResult.summary).toContain('<modified-files>\nbeta.ts\n</modified-files>')
-    expect(compactHooks).toEqual(['before:4', 'after:alpha.ts|beta.ts'])
 
     const replayAfterCompact = session.history.messages()
     expect(replayAfterCompact[0]?.role).toBe('user')
@@ -1191,9 +1159,6 @@ describe('AgentSession', () => {
     const summaryRequest = provider.getState().requests[3]
     const summarySystem = summaryRequest?.messages[0]?.parts[0]
     expect(summarySystem?.type === 'text' ? summarySystem.text : '').toContain('Focus on edits.')
-    expect(summarySystem?.type === 'text' ? summarySystem.text : '').toContain(
-      'Preserve exact symbols.'
-    )
 
     const nextResult = await session.prompt('Continue work')
     expect(nextResult.text).toBe('Continued after compaction.')
@@ -1418,11 +1383,13 @@ describe('AgentSession', () => {
         ]
       }),
       cwd,
+      tools: {
+        customTools: [failingTool]
+      },
       extensions: [
         defineExtension({
           name: 'observe-tools-allowed',
           setup(api) {
-            api.registerTool(failingTool)
             api.onBeforeModelStep(({ step, toolsAllowed }) => {
               observedSteps.push({ step, toolsAllowed })
               return undefined

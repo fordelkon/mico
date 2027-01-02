@@ -18,6 +18,7 @@ type ModelSelection = {
 class ModelSelectionError extends Error {
   constructor(message = 'Select an enabled model in Settings before chatting.') {
     super(message)
+    this.name = 'ModelSelectionError'
   }
 }
 

@@ -1,4 +1,4 @@
-import * as coding from '@mico/coding-agent'
+import * as knowledge from '@mico/coding-agent/knowledge'
 import { expect, it } from 'vitest'
 import { runSkillsOffline } from './skills-offline.mjs'
 import { runOfflineSubsystems, summarizeSubsystems } from './subsystem-offline.mjs'
@@ -10,7 +10,7 @@ it('user runs subsystems when context fails, then later probes still report resu
       context: () => {
         throw new Error('history mismatch')
       },
-      skills: () => runSkillsOffline(coding),
+      skills: () => runSkillsOffline(knowledge),
       calibration: () => ({ matched: 6, expected: 6, passed: true })
     },
     (key, error) => errors.push([key, error.message])

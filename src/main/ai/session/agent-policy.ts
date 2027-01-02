@@ -8,7 +8,6 @@ import {
   createLocalBashOperations,
   createPatchVerifyCommandRunner,
   createWorktreeWorkerBashOperations,
-  type OrchestrationRootEvidence,
   resolveSandboxPosture,
   type SubagentWiringOptions,
   type ToolInterceptors,
@@ -58,7 +57,6 @@ type AgentPolicyContext = {
   cwd?: string | null
   worktrees?: Pick<WorktreeManager, 'forWorkspace'>
   maxDelegationDepth?: number
-  getRootEvidence?: () => OrchestrationRootEvidence | undefined
   resolveSubagentProvider?: SubagentWiringOptions['resolveProvider']
   sandboxMode?: SandboxMode
   approvalMode?: ApprovalMode
@@ -391,9 +389,6 @@ function buildSubagentPolicy(
     }
   }
 
-  if (context.getRootEvidence) {
-    subagents.getRootEvidence = context.getRootEvidence
-  }
   if (context.resolveSubagentProvider) {
     subagents.resolveProvider = context.resolveSubagentProvider
   }
@@ -534,8 +529,6 @@ function createAgentPolicy(
   const policy: TurnPolicy = {
     ...shared,
     ...classifier,
-    defaultSandboxMode: settings.defaultSandboxMode,
-    defaultApprovalMode,
     sandboxMode: effectiveSandboxMode,
     approvalMode: effectiveApprovalMode,
     networkPolicy: sandboxPosture.networkPolicy,

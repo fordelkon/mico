@@ -4,44 +4,39 @@ import {
   type ContextProjectionPromptSection,
   type MemoryTaskPhase
 } from '@mico/protocol'
-import type { LatchedScopedGuidance, SessionRuntimeState } from '../session/runtime'
-import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
 import {
-  formatSessionConstraintsBlock,
-  parseSessionConstraintsSection
-} from '../../context/compaction/section-parsers'
-import { estimateInputTokens, estimateTextTokens } from '../../context/budget/estimator'
-import { deduplicateCheckpointConstraints } from '../../context/assembly/provider-messages'
-import {
-  buildAttributedContextMessages,
-  buildSystemPrompt,
-  type PromptPreset,
-  type PromptSection,
-  type SystemPromptCodeModeContext,
-  type ToolPromptInfo
-} from '../../context/prompt/system-prompt'
-import { ContextBuilder } from '../../context/assembly/context-builder'
+  ContextBuilder,
+  optionalReference,
+  type OptionalReferenceItem
+} from '../../context/assembly/context-builder'
 import {
   classifyHistoryEntry,
   type ClassifyHistoryEntryOptions
 } from '../../context/assembly/history-classifier'
-import {
-  optionalReference,
-  type OptionalReferenceItem
-} from '../../context/assembly/optional-input'
+import { deduplicateCheckpointConstraints } from '../../context/assembly/provider-messages'
 import {
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
   createTaggedStaticEntry
 } from '../../context/assembly/ring-taggers'
-import type { ProjectionTraceCollector } from '../../context/diagnostics/trace-collector'
-import type { ActiveContextFold } from '../../context/pipeline/folding'
-import type { McpTool } from '../../ports/mcp'
+import { estimateInputTokens, estimateTextTokens } from '../../context/budget/estimator'
+import { correctedIdentifier } from '../../context/compaction/identifier-corrections'
+import { formatSessionConstraintsBlock } from '../../context/compaction/section-parsers'
+import {
+  buildAttributedContextMessages,
+  buildSystemPrompt,
+  type PromptPreset,
+  type SystemPromptCodeModeContext,
+  type ToolPromptInfo
+} from '../../context/prompt/system-prompt'
+import type { ProjectionTraceCollector } from '../../context/trace-collector'
 import type { SkillPreferences } from '../../knowledge/skills/snapshot'
-import { buildL0McpServerMap } from '../../tools/mcp/mcp-tools'
+import type { McpTool } from '../../ports/mcp'
 import type { StoredSessionConstraint } from '../../ports/session-store'
-import { skillDiscovery } from '../../context/prompt/skill-discovery'
-import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
+import { buildL0McpServerMap } from '../../tools/mcp/mcp-tools'
+import type { WorkspaceDiscovery, WorkspaceSources } from './workspace-sources'
+import type { LatchedScopedGuidance, SessionRuntimeState } from '../session/runtime'
+import { skillDiscovery } from './skill-discovery'
 
 interface ScopedConstraint extends StoredSessionConstraint {
   readonly scope?: string
@@ -135,15 +130,6 @@ function classifyTaskPhase(requestText: string): MemoryTaskPhase {
   return 'planning_or_qa'
 }
 
-function collectFoldedCallIds(folds: readonly ActiveContextFold[]): Set<string> {
-  const ids = new Set<string>()
-  for (const fold of folds) {
-    if (!fold.coveredToolCallIds) continue
-    for (const id of fold.coveredToolCallIds) ids.add(id)
-  }
-  return ids
-}
-
 /** SQLite orders equal timestamps by ID. Prefer transaction order if the store supplies it. */
 function currentSessionConstraints(
   records: readonly ScopedConstraint[]
@@ -225,7 +211,6 @@ interface PrepareRing1PrefixInput {
   readonly effectivePreset: PromptPreset
   readonly toolPromptDescriptors: readonly ToolPromptInfo[]
   readonly codeMode?: SystemPromptCodeModeContext
-  readonly extensionPromptSections: readonly PromptSection[]
   readonly appendSystemPrompt: string | undefined
   readonly overrideSystemPrompt: string | undefined
 }
@@ -251,7 +236,6 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
     cwd: input.cwd,
     tools: input.toolPromptDescriptors,
     codeMode: input.codeMode,
-    customSections: input.extensionPromptSections,
     appendText: input.appendSystemPrompt,
     overrideSystemPrompt: input.overrideSystemPrompt
   })
@@ -318,7 +302,6 @@ function prepareRing1Prefix(input: PrepareRing1PrefixInput): Ring1PrefixBundle {
 interface TurnRings {
   readonly ring1: Ring1PrefixBundle
   readonly effectivePreset: PromptPreset
-  readonly extensionSectionCount: number
   readonly persistedConstraintCount: number
   readonly latchedScopedGuidance: LatchedScopedGuidance[]
 }
@@ -334,13 +317,7 @@ interface StepRings {
 }
 
 function assembleRingContext(
-  {
-    ring1,
-    effectivePreset,
-    extensionSectionCount,
-    persistedConstraintCount,
-    latchedScopedGuidance
-  }: TurnRings,
+  { ring1, effectivePreset, persistedConstraintCount, latchedScopedGuidance }: TurnRings,
   {
     history,
     boundary,
@@ -359,10 +336,6 @@ function assembleRingContext(
       source: 'system_prompt',
       bucket: 'systemAndTools',
       label: `System prompt (${effectivePreset})`,
-      detail:
-        extensionSectionCount > 0
-          ? `${extensionSectionCount} extension ${extensionSectionCount === 1 ? 'section' : 'sections'}`
-          : undefined,
       sections: ring1.systemSectionAnatomy.length > 0 ? ring1.systemSectionAnatomy : undefined
     })
   }
@@ -382,16 +355,7 @@ function assembleRingContext(
       detail: `${persistedConstraintCount} durable ${persistedConstraintCount === 1 ? 'rule' : 'rules'} outside checkpoint wrapper`
     })
   }
-  const coveredConstraintTexts =
-    ring1.quarantinedConstraintTexts ??
-    (ring1.quarantinedConstraints
-      ? parseSessionConstraintsSection(
-          ring1.quarantinedConstraints.parts
-            .filter((part) => part.type === 'text')
-            .map((part) => part.text)
-            .join('\n')
-        )
-      : undefined)
+  const coveredConstraintTexts = ring1.quarantinedConstraintTexts
   const resolveHistoryMessage = (msg: ChatProviderMessage): ChatProviderMessage =>
     coveredConstraintTexts?.length
       ? deduplicateCheckpointConstraints(msg, coveredConstraintTexts)
@@ -475,7 +439,6 @@ export {
   assembleRingContext,
   buildInitialDynamicExtras,
   classifyTaskPhase,
-  collectFoldedCallIds,
   currentSessionConstraints,
   latchTailNotices,
   prepareRing1Prefix,

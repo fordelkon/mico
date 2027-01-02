@@ -4,8 +4,7 @@ import {
   hasMutatingSubagentTool,
   type SandboxMode
 } from '@mico/protocol'
-import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
-import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
+import type { AgentOrchestrationPort, SubagentRunStorePort } from '../../ports/subagent-store'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { SubagentCoordinatorOptions } from '../../agents/orchestration/types'
 

@@ -17,10 +17,10 @@ import * as z from 'zod'
 import { WorktreePool } from '../agents/isolation/worktree-pool/pool'
 import { InMemorySubagentRunStore } from '../agents/orchestration/state/in-memory-run-store'
 import { createAgentSession } from '../create-agent-session'
-import { InMemorySessionStore } from '../session/memory-session-store'
+import { InMemorySessionStore } from '../session/store/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { CodingAgent } from './coding-agent'
-import { collectTurnEvents, createTestModels, runAgentTurn } from './test-helpers'
+import { collectTurnEvents, createTestModels, runAgentTurn } from './__tests__/test-helpers'
 
 afterEach(async () => {
   await removeTemporaryPaths()

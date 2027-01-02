@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type { CodeModeExecutionEvent } from '@mico/protocol'
-import { defineAgentTool, registerTool } from '../../tools/core/contract'
+import { defineAgentTool, registerTool } from '../../tools/contract/contract'
 import {
   computeContentHash,
   FileContentTracker,
@@ -18,20 +18,24 @@ import {
 } from '../../tools/filesystem/file-content-tracker'
 import { TurnObservations } from '../../context/observations/projection-state'
 import type { FoldContextOutcome, FoldContextRequest } from '../../tools/context/fold-context-tool'
-import type { IfcTaintFlags } from '../../governance/information-flow/ifc-sink-policy'
+import type { IfcTaintFlags } from '../../governance/information-flow/taint-policy'
 import type {
-  ClassifyPermissionFn,
+  PermissionClassifier,
   ToolApprovalRequest
 } from '../../governance/authorization/types'
-import { resolveSandboxPosture } from '../../tools/operations/process/bash'
+import { resolveSandboxPosture } from '../../tools/operations/bash'
 import type { McpTool } from '../../ports/mcp'
 import { createInMemoryTaskGraphStore } from '../../tools/tasks/task-graph-tool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createInMemoryCodeModeStore } from '../session/code-mode-state'
 import { createSessionRuntimeState } from '../session/runtime'
-import { createMockTurnHandle } from '../test-helpers'
-import { captureTurnContext } from '../context/turn-capture'
-import { createWorkspaceTools, type CodeModePromptSummary } from './workspace-tools'
+import { createMockTurnHandle } from '../__tests__/test-helpers'
+import { captureTurnContext } from '../turn/capture'
+import {
+  createWorkspaceTools,
+  type CodeModePromptSummary,
+  type SubagentPromptCapabilities
+} from './workspace-tools'
 
 describe('createWorkspaceTools', () => {
   afterEach(() => removeTemporaryPaths())
@@ -655,7 +659,7 @@ describe('createWorkspaceTools', () => {
     await writeFile(filePath, 'export const count = 1\n', 'utf8')
 
     const contentTracker = new FileContentTracker()
-    const classifyPermission = vi.fn<ClassifyPermissionFn>(async (request) => {
+    const classifyPermission = vi.fn<PermissionClassifier['classify']>(async (request) => {
       if (request.toolName === 'Edit' || request.toolName === 'Write') {
         return { decision: 'allow', rationale: 'Safe workspace edit.' }
       }
@@ -666,7 +670,7 @@ describe('createWorkspaceTools', () => {
     const registry = createWorkspaceTools(cwd, {
       toolProfile: 'standard',
       contentTracker,
-      classifyPermission,
+      classifyPermission: { classify: classifyPermission },
       classifyPermissionTimeoutMs: 2_000,
       requestApproval
     })
@@ -831,7 +835,7 @@ describe('createWorkspaceTools', () => {
     async ({ first, reviewer, prompts }) => {
       const cwd = await createTemporaryWorkspace('mico-code-review-denials-')
       const classifyPermission = vi
-        .fn<ClassifyPermissionFn>()
+        .fn<PermissionClassifier['classify']>()
         .mockResolvedValueOnce(
           reviewer === 'classifier'
             ? { decision: 'deny', reason: 'Outside the requested task.' }
@@ -841,7 +845,7 @@ describe('createWorkspaceTools', () => {
       const requestApproval = vi.fn<() => Promise<boolean>>().mockResolvedValue(false)
       const registry = createWorkspaceTools(cwd, {
         approvalMode: 'auto',
-        classifyPermission,
+        classifyPermission: { classify: classifyPermission },
         requestApproval
       })
       const signal = new AbortController().signal
@@ -1142,5 +1146,43 @@ describe('createWorkspaceTools', () => {
     expect(bashDef?.description).toContain(
       "Exit code is reported automatically; run verification commands directly without pipes or trailing '; echo'."
     )
+  })
+
+  it('user restricts mutating tools or enters plan mode when creating workspace tools, then subagent capabilities and SpawnAgent schema agree', async () => {
+    const cwd = await createTemporaryWorkspace('mico-subagent-capabilities-')
+    const provider = createFauxChatProvider({ responses: [] })
+
+    const inspectCapabilities = (options: {
+      approvalMode?: 'ask' | 'plan'
+      excludeTools?: readonly string[]
+    }) => {
+      let capabilities: SubagentPromptCapabilities | undefined
+      const registry = createWorkspaceTools(cwd, {
+        approvalMode: options.approvalMode,
+        excludeTools: options.excludeTools,
+        subagents: { provider, coordination: true },
+        onSubagentPromptCapabilities: (resolved) => {
+          capabilities = resolved
+        }
+      })
+      const spawnDef = registry.definitions.find((tool) => tool.name === 'SpawnAgent')
+      return {
+        capabilities,
+        spawnDescription: spawnDef?.description ?? '',
+        spawnSchemaJson: JSON.stringify(spawnDef?.inputSchema ?? {})
+      }
+    }
+
+    const plan = inspectCapabilities({ approvalMode: 'plan' })
+    expect(plan.capabilities).toEqual({ coordination: true, writableWorkers: false })
+    expect(plan.spawnDescription).not.toContain('Writable coder workers')
+    expect(plan.spawnSchemaJson).not.toContain('"isolationMode"')
+
+    const readOnlyTools = inspectCapabilities({
+      excludeTools: ['Write', 'Edit', 'Bash', 'ApplyEditPlan', 'SendAgent']
+    })
+    expect(readOnlyTools.capabilities).toEqual({ coordination: false, writableWorkers: false })
+    expect(readOnlyTools.spawnDescription).not.toContain('shareFrom')
+    expect(readOnlyTools.spawnDescription).not.toContain('Writable coder workers')
   })
 })

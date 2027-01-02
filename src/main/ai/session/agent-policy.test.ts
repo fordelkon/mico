@@ -12,10 +12,12 @@ import { describe, expect, it } from 'vitest'
 import { buildDeniedReadPaths, buildWorkerSandboxPolicy, createAgentPolicy } from './agent-policy'
 import { WorktreeManager } from './worktree-manager'
 
-const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> = async () => ({
-  decision: 'escalate',
-  reason: 'manual review'
-})
+const dummyClassifier: NonNullable<ToolPermissionOptions['classifyPermission']> = {
+  classify: async () => ({
+    decision: 'escalate',
+    reason: 'manual review'
+  })
+}
 
 describe('createAgentPolicy', () => {
   it.runIf(resolveActiveBashSandbox('auto') !== 'none')(

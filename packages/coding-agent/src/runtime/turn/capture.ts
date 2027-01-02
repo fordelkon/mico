@@ -1,25 +1,26 @@
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
 import type { ChatMessage, ChatSkillInvocationPart, MemoryQueryOptions } from '@mico/protocol'
-import type { PromptPreset, SystemPromptCodeModeContext } from '../../context/prompt/system-prompt'
-import { FileActivity } from '../../workspace/file-activity'
-import { TurnObservations } from '../../context/observations/projection-state'
-import { captureMemoryReference, type TurnMemoryBinding } from '../../knowledge/memory/reference'
-import type { McpTool } from '../../ports/mcp'
 import type { SubagentForkContext } from '../../agents/orchestration/types'
+import { TurnObservations } from '../../context/observations/projection-state'
 import { estimateTurnInput } from '../../context/pipeline/prepare-turn-input'
-import type { TurnRunHandle } from '../../ports/thread-store'
+import type { PromptPreset, SystemPromptCodeModeContext } from '../../context/prompt/system-prompt'
+import { captureMemoryReference, type TurnMemoryBinding } from '../step/memory-reference'
+import type { McpTool } from '../../ports/mcp'
+import type { TurnRunHandle } from '../../ports/session-store'
+import { FileActivity } from '../../workspace/file-activity'
 import {
   prepareWorkspaceSources,
   type WorkspaceDiscovery,
   type WorkspaceSources
-} from '../../workspace/sources'
-import {
-  hasWritableSubagentProfile,
-  resolveEffectiveCodeModeLoadout,
-  type WorkspaceToolOptions
-} from '../tools/workspace-tools'
-import { SkillInvocationError } from '../turn/failure'
+} from '../step/workspace-sources'
+import { SkillInvocationError } from '../errors'
 import { createPlanFenceGate } from '../guards/plan-fence-gate'
+import {
+  createSessionTaintSync,
+  declassifyTurnBoundaryTaint,
+  hydrateSessionTaint
+} from '../guards/taint-trifecta'
+import { createPreparedTurnContext } from '../step/preparer'
 import {
   assembleRingContext,
   classifyTaskPhase,
@@ -27,16 +28,14 @@ import {
   prepareRing1Prefix,
   textMessage,
   type TurnRings
-} from './ring-assembly'
+} from '../step/ring-assembly'
+import type { CapturedTurnContext, TurnCaptureSource, TurnContextOptions } from '../step/types'
 import { createSaveSkillTracker } from '../tools/save-skill-tracker'
-import { createPreparedTurnContext } from '../step/preparer'
-import {
-  createSessionTaintSync,
-  declassifyTurnBoundaryTaint,
-  hydrateSessionTaint
-} from '../guards/taint-trifecta'
 import { buildTurnToolRegistry } from '../tools/tool-wiring'
-import type { CapturedTurnContext, TurnContextOptions, TurnCaptureSource } from '../turn/types'
+import {
+  resolveEffectiveCodeModeLoadout,
+  type WorkspaceToolOptions
+} from '../tools/workspace-tools'
 
 async function loadSkillContext(
   workspace: WorkspaceSources | WorkspaceDiscovery | undefined,
@@ -101,7 +100,6 @@ async function captureTurnContext(
     sessionState,
     codeModeStore,
     codeModeReplay,
-    onCodeModeEvent,
     observationBackingStore,
     readSessionTaint,
     recordSessionTaint,
@@ -202,7 +200,8 @@ async function captureTurnContext(
     noticePolicyKey,
     foldContextAvailable,
     codeModeAgentTools,
-    codeModePromptSummary
+    codeModePromptSummary,
+    subagentCapabilities
   } = buildTurnToolRegistry({
     session: {
       sessionId,
@@ -227,8 +226,7 @@ async function captureTurnContext(
       extensions,
       toolOptions,
       codeModeStore,
-      codeModeReplay,
-      onCodeModeEvent
+      codeModeReplay
     },
     guards: {
       saveSkillTracker,
@@ -254,7 +252,6 @@ async function captureTurnContext(
     definitions: registry.definitions,
     historyBudgets: registry.historyBudgets
   }
-  const extensionPromptSections = extensions?.getPromptSections() ?? []
   const effectivePreset: PromptPreset = promptPreset ?? 'standard'
   const effectiveCodeModeLoadout = resolveEffectiveCodeModeLoadout(
     toolOptions.toolProfile ?? 'full',
@@ -267,16 +264,13 @@ async function captureTurnContext(
     codeModeAgentTools,
     delegationMode: toolOptions.subagents?.delegationMode,
     managedDelegation: toolOptions.subagents?.managedDelegation,
-    coordination:
-      toolOptions.subagents?.coordination === true &&
-      !toolOptions.subagents.onAfterDelegate &&
-      (toolOptions.subagents.currentDepth ?? 0) === 0,
+    coordination: subagentCapabilities.coordination,
     foregroundOnly: toolOptions.subagents?.foregroundOnly,
     workerLimit: toolOptions.subagents?.turnLimits?.maxTasks,
-    parentReadOnly: toolOptions.sandboxMode === 'read-only' || toolOptions.approvalMode === 'plan',
-    writableWorkers:
-      toolOptions.approvalMode !== 'plan' &&
-      hasWritableSubagentProfile(toolOptions.subagents, toolOptions.sandboxMode),
+    parentReadOnly:
+      (toolOptions.sandboxMode ?? toolOptions.sandboxPosture?.mode) === 'read-only' ||
+      toolOptions.approvalMode === 'plan',
+    writableWorkers: subagentCapabilities.writableWorkers,
     workerRoles: toolOptions.subagents?.replaceBuiltInProfiles
       ? toolOptions.subagents.profiles?.map((role) => role.id)
       : undefined,
@@ -298,7 +292,6 @@ async function captureTurnContext(
     effectivePreset,
     toolPromptDescriptors: registry?.toolPromptDescriptors ?? [],
     codeMode: codeModePromptContext,
-    extensionPromptSections,
     appendSystemPrompt,
     overrideSystemPrompt
   })
@@ -306,7 +299,6 @@ async function captureTurnContext(
   const rings: TurnRings = {
     ring1,
     effectivePreset,
-    extensionSectionCount: extensionPromptSections.length,
     persistedConstraintCount: persistedConstraints.length,
     latchedScopedGuidance: sessionState.latchedScopedGuidance
   }

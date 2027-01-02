@@ -229,11 +229,10 @@ function memoryTrial({ recallSummaries }) {
   }
 }
 
-function routingAndCrusherTrial({
-  searchHybridBm25,
-  crushLogOrDiffObservation,
-  buildL0McpServerMap
-}) {
+function routingAndCrusherTrial(
+  { crushLogOrDiffObservation, buildL0McpServerMap },
+  { searchHybridBm25 }
+) {
   // Negative-trigger anti-hijacking probe (OpenAI + Anthropic-Cybersecurity-Skills):
   const skillDocs = [
     {
@@ -336,7 +335,7 @@ export async function runContextOffline(coding, evalMod, providers, memory, esti
     skills: await skillTrial(evalMod, providers),
     mcp: await mcpTrial(coding),
     memory: memoryTrial(memory),
-    routingAndCrusher: routingAndCrusherTrial(coding),
+    routingAndCrusher: routingAndCrusherTrial(coding, memory),
     compaction: await compactionTrial(evalMod, providers, estimator),
     history: await runContextHistory(coding, providers)
   }

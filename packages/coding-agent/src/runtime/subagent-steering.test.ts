@@ -1,10 +1,10 @@
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it, vi } from 'vitest'
 import { defaultAbortableDelay } from '../agents/orchestration/planning/fork-stagger'
-import { InMemorySessionStore } from '../session/memory-session-store'
+import { InMemorySessionStore } from '../session/store/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../test-helpers'
 import { CodingAgent } from './coding-agent'
-import { createTestModels, runAgentTurn } from './test-helpers'
+import { createTestModels, runAgentTurn } from './__tests__/test-helpers'
 
 afterEach(() => {
   vi.useRealTimers()

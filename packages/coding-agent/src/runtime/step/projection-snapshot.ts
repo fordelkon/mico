@@ -14,18 +14,20 @@ import { estimateInputTokens } from '../../context/budget/estimator'
 import type { FoldableSpan } from '../../context/pipeline/folding'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import type { ContextBuilder } from '../../context/assembly/context-builder'
-import type { ReplayAnchorReconcileResult } from '../../context/replay/replay-anchors'
-import type { TurnRunHandle } from '../../ports/thread-store'
+import { buildContextProjectionSnapshot } from '../../context/diagnostics/projection-snapshot'
+import { ProjectionTraceCollector } from '../../context/trace-collector'
+import type { ReplayAnchorReconcileResult } from '../../context/replay-anchors'
+import type { TurnRunHandle } from '../../ports/session-store'
 import type { PromptPreset } from '../../context/prompt/system-prompt'
 import { redactSecrets } from '../../governance/security/secret-redactor'
-import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
+import type { WorkspaceDiscovery, WorkspaceSources } from './workspace-sources'
 import {
   formatStepOptionalDecision,
   type OptionalReferenceAdmissionState
-} from '../context/optional-references'
-import type { Ring1PrefixBundle } from '../context/ring-assembly'
+} from './optional-references'
+import type { Ring1PrefixBundle } from './ring-assembly'
 import { RECOMMENDED_VERIFY_INTERVAL } from './metering'
-import type { StepPrepareDiagnostics } from '../turn/types'
+import type { StepPrepareDiagnostics } from './types'
 
 interface ProjectionTurnBinding {
   readonly acceptedHandle: Pick<TurnRunHandle, 'runId' | 'profile'>
@@ -208,13 +210,15 @@ function buildStepProjectionSnapshot(input: RecordStepProjectionInput): ContextP
     input.diagnostics?.activeExtensions ??
     (turn.extensionNames?.length ? [...turn.extensionNames] : undefined)
 
-  const snapshot = input.stepBuilder.buildSnapshot({
+  const snapshot = buildContextProjectionSnapshot({
     stepIndex: stepNum,
     createdAt: input.now,
     runId: turn.acceptedHandle.runId,
     modelId: turn.acceptedHandle.profile.modelId,
     providerId: turn.acceptedHandle.profile.providerId,
     userPromptText: turn.userRequestText,
+    entries: input.stepBuilder.getEntries(),
+    messages: input.stepBuilder.getMessages(),
     tools: input.prepared.request.tools,
     toolChoice: input.tools.choice,
     toolsAllowed: input.tools.allowed,
@@ -227,6 +231,8 @@ function buildStepProjectionSnapshot(input: RecordStepProjectionInput): ContextP
     taskPhase: turn.taskPhase,
     cacheRetention: turn.effectiveCacheRetention,
     wireProtocol: turn.wireProtocol,
+    measurement: input.stepBuilder.measurement ?? input.prepared.measurement,
+    trace: input.stepBuilder.trace ?? new ProjectionTraceCollector(),
     decisions,
     idleTtlExpired: input.idle.expired,
     idleElapsedMs: input.idle.elapsedMs,

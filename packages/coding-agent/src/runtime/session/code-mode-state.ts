@@ -24,7 +24,6 @@ interface SessionCodeModeMetrics {
   blockedRpcCalls: number
   rawResultBytes: number
   selectedResultBytes: number
-  lastMetrics?: CodeModeMetrics
 }
 
 const MAX_IN_MEMORY_CODE_MODE_KEY_LENGTH = 256
@@ -139,7 +138,6 @@ function recordSessionCodeModeMetrics(state: SessionCodeModeState, metrics: Code
   target.blockedRpcCalls += metrics.blockedRpcCalls
   target.rawResultBytes += metrics.rawResultBytes
   target.selectedResultBytes += metrics.selectedResultBytes
-  target.lastMetrics = metrics
 }
 
 function ensureSessionCodeModeStore(

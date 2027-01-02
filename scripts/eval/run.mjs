@@ -542,7 +542,8 @@ async function main() {
       return
     }
     if (args.suite === 'skills-offline') {
-      const report = await runSkillsOffline(codingMod)
+      const knowledgeMod = await server.ssrLoadModule('/packages/coding-agent/src/knowledge.ts')
+      const report = await runSkillsOffline(knowledgeMod)
       console.log(JSON.stringify(report, null, 2))
       if (args.outDir) {
         await mkdir(resolve(args.outDir), { recursive: true })
@@ -620,7 +621,7 @@ async function main() {
         {
           context: () =>
             runContextOffline(codingMod, evalMod, providersTestingMod, memoryRecall, estimator),
-          skills: () => runSkillsOffline(codingMod),
+          skills: () => runSkillsOffline(memoryRecall),
           memoryPlanfence: () =>
             runMemoryPlanfenceOffline({ coding: codingMod, memory: memoryMod, memoryDbMod }),
           mcp: () => runMcpOffline(codingMod, mcpToolsMod),

@@ -1,11 +1,28 @@
 import type { ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
+import type { ContextProjectionCompactionDecision } from '@mico/protocol'
 import { findSafeCutPoint } from '../../context/compaction/cut-point'
 import { TOKEN_CALIBRATION_MAX_FACTOR } from '../../context/budget/calibration'
 import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
-import type { SessionCompactionStore } from '../../ports/session-store'
+import type { SessionStore } from '../../ports/session-store'
 import type { SessionCompactor } from './compactor'
-import type { PreparedTurnContext } from '../turn/types'
+
+interface MidTurnCompactionContext {
+  estimateMidTurnBudget(
+    history: readonly ChatProviderMessage[],
+    thinkingEffort: ThinkingSelection,
+    toolsAllowed: boolean,
+    stepBoundary?: number
+  ): {
+    readonly estimatedInputTokens: number
+    readonly applicationInputBudgetTokens?: number
+  }
+  applyMidTurnCompaction(
+    retainedHandles?: readonly string[],
+    compactionDecision?: ContextProjectionCompactionDecision,
+    checkpointEventId?: string
+  ): void
+}
 
 interface PreparedStepSnapshot {
   readonly estimatedTokens: number
@@ -23,8 +40,8 @@ interface MidTurnCompactionInput {
   readonly compactor?: Partial<
     Pick<SessionCompactor, 'compactMidTurn' | 'isAutoCompactionCircuitOpen'>
   >
-  readonly runtime: Pick<SessionCompactionStore, 'hasUnsettledToolOutcomes'>
-  readonly context: Pick<PreparedTurnContext, 'estimateMidTurnBudget' | 'applyMidTurnCompaction'>
+  readonly runtime: Pick<SessionStore, 'hasUnsettledToolOutcomes'>
+  readonly context: MidTurnCompactionContext
   readonly signal: AbortSignal
 }
 
@@ -149,16 +166,25 @@ function createMidTurnCompactionController(
       if (outcome.status !== 'accepted') {
         return undefined
       }
-      context.applyMidTurnCompaction(outcome.retainedObservationHandles, {
+      const decision: ContextProjectionCompactionDecision = {
         outcome: 'compacted',
         effectiveTokens: budgetCheck.estimatedInputTokens,
         thresholdTokens: budget,
         reason: 'Mid-turn automatic compaction accepted'
-      })
+      }
+      if (outcome.checkpointEventId !== undefined) {
+        context.applyMidTurnCompaction(
+          outcome.retainedObservationHandles,
+          decision,
+          outcome.checkpointEventId
+        )
+      } else {
+        context.applyMidTurnCompaction(outcome.retainedObservationHandles, decision)
+      }
       return [toProviderCheckpointContext(outcome.summary), ...toKeep]
     }
   }
 }
 
 export { createMidTurnCompactionController }
-export type { MidTurnCompactionController, MidTurnCompactionInput, PreparedStepSnapshot }
+export type { MidTurnCompactionInput }

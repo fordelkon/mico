@@ -6,8 +6,8 @@ import {
   maxSensitivityTier,
   observeTaintAfterTool,
   type ScopedTaintState
-} from '../../governance/information-flow/taint-gate'
-import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
+} from '../../governance/information-flow/taint-policy'
+import type { SandboxPosture } from '../../governance/sandbox-posture'
 import { analyzeShellCommand } from '../../governance/shell/analyzed-command'
 import { REDACTED_SECRET_PLACEHOLDER } from '../../governance/security/secret-redactor'
 import type { McpTool } from '../../ports/mcp'
@@ -15,8 +15,8 @@ import type {
   SessionSensitivityTier,
   StoredSessionTaint,
   StoredSessionTaintUpdate
-} from '../../governance/ports/session-taint'
-import { isSensitiveCredentialPath } from '../../workspace/fs/path-policy'
+} from '../../ports/session-store'
+import { isSensitiveCredentialPath } from '../../governance/path-policy'
 import type {
   AfterToolCallContext,
   BeforeToolCallContext,
@@ -50,18 +50,24 @@ function lookupMcpTarget(
   return index.get(`${parsed.data.serverId}:${parsed.data.tool}`)
 }
 
+function resolveNormalizedTier(
+  tier: SessionSensitivityTier | undefined,
+  privateDataRead: boolean
+): SessionSensitivityTier {
+  if (tier !== undefined && tier !== 'none') return tier
+  return privateDataRead ? 'workspace_source' : 'none'
+}
+
 function toScopedTaintState(sessionState: SessionRuntimeState): ScopedTaintState {
   const {
     sensitivityTier,
-    privateDataRead,
     untrustedExternalIngested,
     taintedTurnId,
     untrustedOrigin,
     declassifiedAtTx
   } = sessionState
   return {
-    sensitivityTier:
-      sensitivityTier === 'none' && privateDataRead ? 'workspace_source' : sensitivityTier,
+    sensitivityTier,
     untrustedExternalIngested,
     taintedTurnId,
     untrustedOrigin,
@@ -71,7 +77,6 @@ function toScopedTaintState(sessionState: SessionRuntimeState): ScopedTaintState
 
 function applyScopedTaintState(sessionState: SessionRuntimeState, next: ScopedTaintState): void {
   sessionState.sensitivityTier = next.sensitivityTier
-  sessionState.privateDataRead = next.sensitivityTier !== 'none'
   sessionState.untrustedExternalIngested = next.untrustedExternalIngested
   sessionState.taintedTurnId = next.taintedTurnId
   sessionState.untrustedOrigin = next.untrustedOrigin
@@ -88,24 +93,19 @@ function hydrateSessionTaint(
   try {
     const persistedTaint = readSessionTaint()
     if (persistedTaint) {
-      if (persistedTaint.privateDataRead) sessionState.privateDataRead = true
-      if (persistedTaint.untrustedExternalIngested) {
-        sessionState.untrustedExternalIngested = true
-      }
-      sessionState.sensitivityTier = maxSensitivityTier(
-        sessionState.sensitivityTier,
-        persistedTaint.sensitivityTier ??
-          (persistedTaint.privateDataRead ? 'workspace_source' : 'none')
+      const current = toScopedTaintState(sessionState)
+      const persistedTier = resolveNormalizedTier(
+        persistedTaint.sensitivityTier,
+        persistedTaint.privateDataRead
       )
-      if (persistedTaint.taintedTurnId) {
-        sessionState.taintedTurnId = persistedTaint.taintedTurnId
-      }
-      if (
-        persistedTaint.declassifiedAtTx !== undefined &&
-        persistedTaint.declassifiedAtTx !== null
-      ) {
-        sessionState.declassifiedAtTx = persistedTaint.declassifiedAtTx
-      }
+      applyScopedTaintState(sessionState, {
+        sensitivityTier: maxSensitivityTier(current.sensitivityTier, persistedTier),
+        untrustedExternalIngested:
+          current.untrustedExternalIngested || persistedTaint.untrustedExternalIngested,
+        taintedTurnId: persistedTaint.taintedTurnId || current.taintedTurnId,
+        untrustedOrigin: current.untrustedOrigin,
+        declassifiedAtTx: persistedTaint.declassifiedAtTx ?? current.declassifiedAtTx
+      })
     }
   } catch {
     // Best-effort hydration; session starts fail-safe from runtime state.
@@ -134,31 +134,25 @@ function createSessionTaintSync(
   recordSessionTaint: ((update: StoredSessionTaintUpdate) => void) | undefined
 ): SessionTaintSync {
   return (nextPrivate: boolean, nextUntrusted: boolean, meta?: SessionTaintSyncMeta): void => {
-    const prevPrivate = sessionState.privateDataRead
     const prevUntrusted = sessionState.untrustedExternalIngested
     const prevTier = sessionState.sensitivityTier
+    const current = toScopedTaintState(sessionState)
 
-    const candidateTier: SessionSensitivityTier =
-      meta?.sensitivityTier ?? (nextPrivate ? 'workspace_source' : 'none')
-    sessionState.sensitivityTier = maxSensitivityTier(sessionState.sensitivityTier, candidateTier)
-    if (nextPrivate || sessionState.sensitivityTier !== 'none') {
-      sessionState.privateDataRead = true
-    }
-    if (nextUntrusted) {
-      sessionState.untrustedExternalIngested = true
-    }
+    const nextTier = maxSensitivityTier(
+      current.sensitivityTier,
+      resolveNormalizedTier(meta?.sensitivityTier, nextPrivate)
+    )
+    const nextUntrustedState = current.untrustedExternalIngested || nextUntrusted
+    const escalated = (!prevUntrusted && nextUntrustedState) || nextTier !== prevTier
 
-    const escalated =
-      (!prevPrivate && sessionState.privateDataRead) ||
-      (!prevUntrusted && sessionState.untrustedExternalIngested) ||
-      sessionState.sensitivityTier !== prevTier
-
-    if (escalated && meta?.taintedTurnId) {
-      sessionState.taintedTurnId = meta.taintedTurnId
-    }
-    if (nextUntrusted && meta?.untrustedOrigin) {
-      sessionState.untrustedOrigin = meta.untrustedOrigin
-    }
+    applyScopedTaintState(sessionState, {
+      sensitivityTier: nextTier,
+      untrustedExternalIngested: nextUntrustedState,
+      taintedTurnId: escalated && meta?.taintedTurnId ? meta.taintedTurnId : current.taintedTurnId,
+      untrustedOrigin:
+        nextUntrusted && meta?.untrustedOrigin ? meta.untrustedOrigin : current.untrustedOrigin,
+      declassifiedAtTx: current.declassifiedAtTx
+    })
 
     if (recordSessionTaint && escalated) {
       try {
@@ -228,7 +222,7 @@ function observeTaintAfterToolCall(
   if (context.isError) return
   const { toolName, input, output } = context
   // Outer RunCode never unconditionally latches privateDataRead; inner tools
-  // executed through innerRegistry + ifc-sink-policy.ts record exact taint.
+  // executed through innerRegistry + taint-policy.ts record exact taint.
   if (toolName === 'RunCode') return
   const currentTaint = toScopedTaintState(sessionState)
   const secretRedacted = output.includes(REDACTED_SECRET_PLACEHOLDER)

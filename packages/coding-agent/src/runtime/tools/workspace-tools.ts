@@ -14,46 +14,39 @@ import {
   type SandboxNetworkPolicy
 } from '@mico/protocol'
 import { createSubagentTools, SubagentCoordinator } from '../../agents/orchestration'
+import { verifyStoredSubagentTaskReceipt } from '../../agents/orchestration/state/task-graph-sync'
 import type { TurnObservations } from '../../context/observations/projection-state'
 import { rememberDenials } from '../../governance/authorization'
-import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
 import { defaultShellAnalyzer } from '../../governance/shell'
-import type { ToolProfile } from '../../ports/execution-policy'
-import type { McpTool } from '../../ports/mcp'
-import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
-import type { ToolInterceptors } from '../../ports/tool-contract'
 import type { SkillSnapshot } from '../../knowledge/skills/snapshot'
-import { createBashTool } from '../../tools/shell/bash-tool'
+import type { ToolInterceptors, ToolProfile } from '../../ports/tool-contract'
+import type { McpTool } from '../../ports/mcp'
+import type { AgentOrchestrationPort } from '../../ports/subagent-store'
 import { createCodeModeBinding } from '../../tools/code-mode/binding'
 import { createRunCodeTool, type RunCodeToolOptions } from '../../tools/code-mode/run-code-tool'
-import { type RegisteredAgentTool, registerTool } from '../../tools/core/contract'
 import {
-  createEditPlanTools,
-  type EditPlanToolsOptions
-} from '../../tools/filesystem/edit-plan/edit-plan-tools'
+  createFoldContextTool,
+  type FoldContextOptions
+} from '../../tools/context/fold-context-tool'
+import { createReadToolResult } from '../../tools/context/read-tool-result'
+import { type RegisteredAgentTool, registerTool } from '../../tools/contract/contract'
+import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry/registry'
+import { createEditPlanTools } from '../../tools/filesystem/edit-plan/edit-plan-tools'
 import { createEditTool } from '../../tools/filesystem/edit-tool'
 import { FileContentTracker } from '../../tools/filesystem/file-content-tracker'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
-import {
-  createFoldContextTool,
-  type FoldContextOptions
-} from '../../tools/context/fold-context-tool'
-import { createMcpTools, type McpSpillObservationHook } from '../../tools/mcp/mcp-tools'
 import { createMemoryTools } from '../../tools/knowledge/memory-tools'
-import {
-  createLocalBashOperations,
-  resolveSandboxPosture
-} from '../../tools/operations/process/bash'
-import type { WorkspaceOperations } from '../../tools/operations/types'
-import { createReadToolResult } from '../../tools/context/read-tool-result'
-import { ToolRegistry, type ToolRegistryOptions } from '../../tools/core/registry'
 import {
   createLoadSkillTool,
   createReadSkillResourceTool,
   createSearchSkillsTool
 } from '../../tools/knowledge/skill-tools'
+import { createMcpTools, type McpSpillObservationHook } from '../../tools/mcp/mcp-tools'
+import { createLocalBashOperations } from '../../tools/operations/bash'
+import type { WorkspaceOperations } from '../../tools/operations/types'
+import { createBashTool } from '../../tools/shell/bash-tool'
 import {
   createTaskGraphTools,
   type TaskGraphEvidenceVerifier,
@@ -61,9 +54,15 @@ import {
 } from '../../tools/tasks/task-graph-tool'
 import { createTaskProgressTools, type TaskProgress } from '../../tools/tasks/task-progress-tool'
 import { createInMemoryCodeModeStore } from '../session/code-mode-state'
+import { resolveEffectiveSandboxPosture } from './sandbox-posture'
 import { hasWritableSubagentProfile, type SubagentWiringOptions } from './subagent-options'
 
 const CODE_ONLY_OUTER_TOOLS = new Set(['RunCode', 'ReadToolResult', 'FoldContext'])
+
+type SubagentPromptCapabilities = {
+  readonly coordination: boolean
+  readonly writableWorkers: boolean
+}
 
 type WorkspaceCodeModeOptions = Pick<
   RunCodeToolOptions,
@@ -78,10 +77,6 @@ type WorkspaceCodeModeOptions = Pick<
 > & {
   /** Full workspaces default to hybrid. Code-only narrows the outer catalog. */
   readonly loadout?: CodeModeLoadout
-  readonly editPlan?: Pick<
-    EditPlanToolsOptions,
-    'store' | 'contentTracker' | 'allowProtectedPaths' | 'useGitSnapshotBackup'
-  > & { readonly enabled?: boolean }
 }
 
 type WorkspaceToolOptions = ToolRegistryOptions & {
@@ -96,6 +91,7 @@ type WorkspaceToolOptions = ToolRegistryOptions & {
   subagents?: SubagentWiringOptions
   onCodeModeAgentTools?: (names: readonly string[]) => void
   onCodeModePromptSummary?: (summary: CodeModePromptSummary) => void
+  onSubagentPromptCapabilities?: (capabilities: SubagentPromptCapabilities) => void
   parentModelKey?: string
   projectInstructions?: string
   cacheRetention?: CacheRetention
@@ -168,7 +164,6 @@ function createDeferredOrchestrationPort(
     wait: (input, ctx) => requirePort().wait(input, ctx),
     stop: (req, ctx) => requirePort().stop(req, ctx),
     list: (filter) => requirePort().list(filter),
-    promoteToBackground: (runId) => requirePort().promoteToBackground(runId),
     inspectWorktreeDiff: (runId, opts) => requirePort().inspectWorktreeDiff(runId, opts),
     mergeWorktree: (runId, req) => requirePort().mergeWorktree(runId, req),
     discardWorktree: (runId, reason) => requirePort().discardWorktree(runId, reason),
@@ -196,75 +191,32 @@ function createWorkspaceRegistry(
   const profile = options.toolProfile ?? 'full'
   const effectiveLoadout = resolveEffectiveCodeModeLoadout(profile, cwd, options.codeMode)
   const requestApproval = rememberDenials(options.requestApproval)
-  let effectiveSandboxPosture: SandboxPosture | undefined
-  if (options.sandboxPosture !== undefined) {
-    effectiveSandboxPosture = {
-      ...options.sandboxPosture,
-      mode: options.sandboxMode ?? options.sandboxPosture.mode,
-      networkPolicy: options.networkPolicy ?? options.sandboxPosture.networkPolicy,
-      allowlistDomains:
-        options.allowlistDomains !== undefined
-          ? [...options.allowlistDomains]
-          : options.sandboxPosture.allowlistDomains
-    }
-  } else if (options.sandboxMode !== undefined || options.networkPolicy !== undefined) {
-    effectiveSandboxPosture = resolveSandboxPosture({
-      sandbox: options.activeSandbox ?? 'auto',
-      sandboxMode: options.sandboxMode,
-      networkPolicy: options.networkPolicy,
-      allowlistDomains: options.allowlistDomains,
-      deniedReadPaths: options.deniedReadPaths
-    })
-  }
+  const effectiveSandboxPosture = resolveEffectiveSandboxPosture(options)
 
-  const registryOptions: ToolRegistryOptions = {}
-  if (options.approvalMode !== undefined) registryOptions.approvalMode = options.approvalMode
-  if (effectiveSandboxPosture !== undefined) {
-    registryOptions.sandboxPosture = effectiveSandboxPosture
+  const registryOptions: ToolRegistryOptions = {
+    approvalMode: options.approvalMode,
+    sandboxPosture: effectiveSandboxPosture,
+    requestApproval,
+    childBaseRequestApproval: options.requestApproval,
+    classifyPermission: options.classifyPermission,
+    classifyPermissionTimeoutMs: options.classifyPermissionTimeoutMs,
+    autoAllowSafeCommands: options.autoAllowSafeCommands,
+    blockDangerousCommands: options.blockDangerousCommands,
+    protectSensitiveReads: options.protectSensitiveReads,
+    deniedReadPaths: options.deniedReadPaths,
+    activeSandbox: options.activeSandbox ?? effectiveSandboxPosture?.engine,
+    sessionRules: options.sessionRules,
+    allowGrantSuggestions: options.allowGrantSuggestions === false ? false : undefined,
+    approvalGrants: options.approvalGrants,
+    grantContext: options.grantContext,
+    onHumanApprovalConfirmed: options.onHumanApprovalConfirmed,
+    onApprovalWaitChange: options.onApprovalWaitChange,
+    pauseTimer: options.pauseTimer,
+    onAuthorizationDecision: options.onAuthorizationDecision,
+    onNestedExecutionSettled: options.onNestedExecutionSettled,
+    interceptors: options.interceptors,
+    hookTimeoutMs: options.hookTimeoutMs
   }
-  if (requestApproval !== undefined) registryOptions.requestApproval = requestApproval
-  if (options.requestApproval !== undefined) {
-    registryOptions.childBaseRequestApproval = options.requestApproval
-  }
-  if (options.classifyPermission !== undefined) {
-    registryOptions.classifyPermission = options.classifyPermission
-  }
-  if (options.classifyPermissionTimeoutMs !== undefined) {
-    registryOptions.classifyPermissionTimeoutMs = options.classifyPermissionTimeoutMs
-  }
-  if (options.autoAllowSafeCommands !== undefined) {
-    registryOptions.autoAllowSafeCommands = options.autoAllowSafeCommands
-  }
-  if (options.blockDangerousCommands !== undefined) {
-    registryOptions.blockDangerousCommands = options.blockDangerousCommands
-  }
-  if (options.protectSensitiveReads !== undefined) {
-    registryOptions.protectSensitiveReads = options.protectSensitiveReads
-  }
-  if (options.deniedReadPaths !== undefined) {
-    registryOptions.deniedReadPaths = options.deniedReadPaths
-  }
-  const effectiveActiveSandbox = options.activeSandbox ?? effectiveSandboxPosture?.engine
-  if (effectiveActiveSandbox !== undefined) registryOptions.activeSandbox = effectiveActiveSandbox
-  if (options.sessionRules !== undefined) registryOptions.sessionRules = options.sessionRules
-  if (options.allowGrantSuggestions === false) registryOptions.allowGrantSuggestions = false
-  if (options.approvalGrants !== undefined) registryOptions.approvalGrants = options.approvalGrants
-  if (options.grantContext !== undefined) registryOptions.grantContext = options.grantContext
-  if (options.onHumanApprovalConfirmed !== undefined) {
-    registryOptions.onHumanApprovalConfirmed = options.onHumanApprovalConfirmed
-  }
-  if (options.onApprovalWaitChange !== undefined) {
-    registryOptions.onApprovalWaitChange = options.onApprovalWaitChange
-  }
-  if (options.pauseTimer !== undefined) registryOptions.pauseTimer = options.pauseTimer
-  if (options.onAuthorizationDecision !== undefined) {
-    registryOptions.onAuthorizationDecision = options.onAuthorizationDecision
-  }
-  if (options.onNestedExecutionSettled) {
-    registryOptions.onNestedExecutionSettled = options.onNestedExecutionSettled
-  }
-  if (options.interceptors !== undefined) registryOptions.interceptors = options.interceptors
-  if (options.hookTimeoutMs !== undefined) registryOptions.hookTimeoutMs = options.hookTimeoutMs
 
   const readToolResultTool =
     profile === 'full' && cwd && options.observations
@@ -365,17 +317,8 @@ function createWorkspaceRegistry(
       baseTools.push(readTool, writeTool, editTool, bashTool, globTool, grepTool)
     } else {
       baseTools.push(readTool, globTool, grepTool, editTool, writeTool, bashTool)
-      // The legacy option lives under codeMode, but direct tools share the same plan store.
-      const editPlan = options.codeMode?.editPlan
-      if (editPlan?.enabled !== false) {
-        const [planEditsTool, applyEditPlanTool] = createEditPlanTools({
-          store: editPlan?.store,
-          contentTracker: editPlan?.contentTracker ?? contentTracker,
-          allowProtectedPaths: editPlan?.allowProtectedPaths,
-          useGitSnapshotBackup: editPlan?.useGitSnapshotBackup
-        })
-        baseTools.push(registerTool(planEditsTool), registerTool(applyEditPlanTool))
-      }
+      const [planEditsTool, applyEditPlanTool] = createEditPlanTools({ contentTracker })
+      baseTools.push(registerTool(planEditsTool), registerTool(applyEditPlanTool))
       if (readToolResultTool) baseTools.push(readToolResultTool)
       if (options.readTaskProgress) {
         const [read, record] = createTaskProgressTools(
@@ -459,18 +402,13 @@ function createWorkspaceRegistry(
     }
     const fallbackStore = subagents.store
     if (fallbackStore) {
-      taskEvidenceVerifier = (node) => {
-        const receiptId = node.evidenceReceiptId?.trim()
-        if (!receiptId || !receiptId.startsWith('subagent:')) return false
-        const runId = receiptId.slice('subagent:'.length)
-        if (!runId) return false
-        const maybeRun = fallbackStore.getRun(runId)
-        if (!maybeRun || 'then' in maybeRun) return false
-        if (maybeRun.sessionId !== sessionId) return false
-        if (maybeRun.state !== 'completed' && maybeRun.state !== 'merged') return false
-        if (maybeRun.taskNodeId !== undefined && maybeRun.taskNodeId !== node.nodeId) return false
-        return true
-      }
+      taskEvidenceVerifier = (node) =>
+        verifyStoredSubagentTaskReceipt(
+          fallbackStore,
+          sessionId,
+          node.evidenceReceiptId,
+          node.nodeId
+        )
     }
   }
   bindTaskEvidenceVerifier(
@@ -482,27 +420,26 @@ function createWorkspaceRegistry(
 
   const allWorkspaceTools: RegisteredAgentTool[] = [...baseTools]
   const parentOrchestrationTools: string[] = []
+  const parentCanMutate = baseTools.some((tool) => hasMutatingSubagentTool([tool.definition.name]))
   const coordination =
+    orchestratorPort !== undefined &&
     subagents.coordination === true &&
-    !subagents.onAfterDelegate &&
     currentDepth === 0 &&
     allowBuiltIn('SendAgent')
+  const writableWorkers =
+    orchestratorPort !== undefined &&
+    options.approvalMode !== 'plan' &&
+    parentCanMutate &&
+    hasWritableSubagentProfile(subagents, effectiveSandboxPosture?.mode ?? options.sandboxMode)
+  options.onSubagentPromptCapabilities?.({ coordination, writableWorkers })
   if (orchestratorPort !== undefined) {
-    const parentCanMutate = baseTools.some((tool) =>
-      hasMutatingSubagentTool([tool.definition.name])
-    )
     const subagentTools = createSubagentTools(
       orchestratorPort,
       subagents.foregroundOnly,
       subagents.managedDelegation,
       {
         coordination,
-        writableWorkers:
-          parentCanMutate &&
-          hasWritableSubagentProfile(
-            subagents,
-            effectiveSandboxPosture?.mode ?? options.sandboxMode
-          )
+        writableWorkers
       }
     ).filter((tool) => allowBuiltIn(tool.definition.name))
     allWorkspaceTools.push(...subagentTools)
@@ -629,6 +566,7 @@ function createWorkspaceRegistry(
 export type {
   CodeModePromptSummary,
   FoldContextOptions,
+  SubagentPromptCapabilities,
   SubagentWiringOptions,
   ToolProfile,
   WorkspaceToolOptions

@@ -1,31 +1,30 @@
 import { createHash } from 'node:crypto'
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
-import type {
-  ChatSkillInvocationPart,
-  CodeModeExecutionEvent,
-  MemoryContext,
-  SubagentRunRecord
-} from '@mico/protocol'
+import type { ChatSkillInvocationPart, MemoryContext, SubagentRunRecord } from '@mico/protocol'
 import * as z from 'zod'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import { subagentSettlementKey } from '../../agents/orchestration/tools'
 import { isSettledSubagentState, type SubagentForkContext } from '../../agents/orchestration/types'
 import { estimateTextTokens } from '../../context/budget/estimator'
 import type { ExtensionRunner } from '../../extensions/runner'
-import { registerTool } from '../../tools/core/contract'
-import { composeBeforeToolCall, composeToolInterceptors } from '../../tools/execution/compose'
+import { type RegisteredAgentTool, registerTool } from '../../tools/contract/contract'
+import { composeBeforeToolCall, composeToolInterceptors } from '../../tools/registry/compose'
 import type { FileActivity } from '../../workspace/file-activity'
-import { type ActiveContextFold, computeFoldableSpans } from '../../context/pipeline/folding'
+import {
+  type ActiveContextFold,
+  collectFoldedCallIds,
+  computeFoldableSpans
+} from '../../context/pipeline/folding'
 import type { TurnObservations } from '../../context/observations/projection-state'
 import { createReadToolResult } from '../../tools/context/read-tool-result'
 import type { McpTool } from '../../ports/mcp'
 import { isVerificationInput } from '../../governance/shell'
 import type { CodeModeReplayStorePort, CodeModeStorePort } from '@mico/code-mode'
-import type { SubagentEventSink } from '../../ports/subagent-events'
+import type { SubagentEventSink } from '../../ports/subagent-store'
 import type { ToolInterceptors } from '../../ports/tool-contract'
-import type { ToolRegistry } from '../../tools/core/registry'
+import type { ToolRegistry } from '../../tools/registry/registry'
 import { hasMutatedWorkspaceFlag, RECORD_TASK_PROGRESS } from '@mico/protocol/schemas'
-import type { WorkspaceDiscovery, WorkspaceSources } from '../../workspace/sources'
+import type { SkillSnapshot } from '../../knowledge/skills/snapshot'
 import type { SessionRuntimeState } from '../session/runtime'
 import {
   ensureSessionCodeModeStore,
@@ -39,12 +38,12 @@ import {
 import {
   type CodeModePromptSummary,
   createWorkspaceRegistry,
+  type SubagentPromptCapabilities,
   type SubagentWiringOptions,
   type WorkspaceToolOptions
 } from './workspace-tools'
 import { surfaceFileMemoryHints } from './memory-hints'
 import type { PlanFenceGate } from '../guards/plan-fence-gate'
-import { collectFoldedCallIds } from '../context/ring-assembly'
 import type { SaveSkillTracker } from './save-skill-tracker'
 import {
   evaluateTaintBeforeToolCall,
@@ -97,7 +96,12 @@ interface BuildTurnToolRegistryInput {
   readonly workspace: {
     readonly cwd: string | null
     readonly projectId: string | null
-    readonly sources: WorkspaceSources | WorkspaceDiscovery | undefined
+    readonly sources:
+      | {
+          readonly skills?: SkillSnapshot
+          readonly projectInstructions: string | null
+        }
+      | undefined
     readonly automaticSkills: boolean
     readonly invocation: ChatSkillInvocationPart | undefined
     readonly enableObservations: boolean | undefined
@@ -112,7 +116,6 @@ interface BuildTurnToolRegistryInput {
     readonly toolOptions: WorkspaceToolOptions
     readonly codeModeStore: CodeModeStorePort | undefined
     readonly codeModeReplay: CodeModeReplayStorePort | undefined
-    readonly onCodeModeEvent: ((event: CodeModeExecutionEvent) => void) | undefined
   }
   readonly guards: {
     readonly saveSkillTracker: SaveSkillTracker
@@ -141,6 +144,7 @@ interface BuiltTurnTools {
   readonly foldContextAvailable: boolean
   readonly codeModeAgentTools: readonly string[]
   readonly codeModePromptSummary: CodeModePromptSummary | undefined
+  readonly subagentCapabilities: SubagentPromptCapabilities
 }
 
 function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTools {
@@ -157,20 +161,13 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     mcpTools,
     mcpToolIndex
   } = input.workspace
-  const {
-    onlyBuiltInTools,
-    extensions,
-    toolOptions,
-    codeModeStore,
-    codeModeReplay,
-    onCodeModeEvent
-  } = input.tools
+  const { onlyBuiltInTools, extensions, toolOptions, codeModeStore, codeModeReplay } = input.tools
   const { saveSkillTracker, planFence, activity, syncSessionTaint } = input.guards
   const { recordContextFold, getLatestFoldHistory, getForkContext } = input.callbacks
   const unrestricted = onlyBuiltInTools === undefined
   const { activeTools, activeFolds, mutatedCodeModeCallIds, surfacedMemoryHintPaths } = sessionState
 
-  const combinedCustomTools = unrestricted ? [...(extensions?.getCustomTools() ?? [])] : []
+  const combinedCustomTools: RegisteredAgentTool[] = []
   const saveSkillTool = saveSkillTracker.createTool()
   if (saveSkillTool) combinedCustomTools.push(saveSkillTool)
   if (unrestricted && toolOptions.customTools) {
@@ -394,14 +391,14 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     sessionId
   }
   workspaceToolOptions.sessionRules ??= sessionState.sessionRules
+  const upstreamOnCodeModeEvent = toolOptions.codeMode?.onCodeModeEvent
   workspaceToolOptions.codeMode = {
     ...toolOptions.codeMode,
     store: toolOptions.codeMode?.store ?? codeModeStore,
     replayStore: toolOptions.codeMode?.replayStore ?? codeModeReplay,
     onCodeModeEvent: (event) => {
       if (event.type === 'completed') recordSessionCodeModeMetrics(sessionState, event.metrics)
-      toolOptions.codeMode?.onCodeModeEvent?.(event)
-      onCodeModeEvent?.(event)
+      upstreamOnCodeModeEvent?.(event)
     }
   }
   const configuredSubagents = toolOptions.subagents
@@ -518,6 +515,13 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   workspaceToolOptions.onCodeModePromptSummary = (summary) => {
     codeModePromptSummary = summary
   }
+  let subagentCapabilities: SubagentPromptCapabilities = {
+    coordination: false,
+    writableWorkers: false
+  }
+  workspaceToolOptions.onSubagentPromptCapabilities = (capabilities) => {
+    subagentCapabilities = capabilities
+  }
   const baseRegistry =
     onlyBuiltInTools?.length !== 0 && (cwd || memory || combinedCustomTools.length)
       ? createWorkspaceRegistry(cwd, workspaceToolOptions, {
@@ -541,11 +545,9 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
   const hasSubagentOrchestration = Boolean(
     tools?.includes('SpawnAgent') || tools?.includes('WaitAgents')
   )
-  // A later turn may use a different exit hook. Keep reviewed reports behind an explicit wait.
   if (
     configuredSubagents?.enabled !== false &&
     !configuredSubagents?.foregroundOnly &&
-    !configuredSubagents?.onAfterDelegate &&
     hasSubagentOrchestration
   ) {
     // Capture the originating policy once. A later, more restricted turn must not
@@ -574,7 +576,8 @@ function buildTurnToolRegistry(input: BuildTurnToolRegistryInput): BuiltTurnTool
     noticePolicyKey,
     foldContextAvailable: Boolean(workspaceToolOptions.foldContext),
     codeModeAgentTools: tools?.includes('RunCode') ? bridgeTools : [],
-    codeModePromptSummary: tools?.includes('RunCode') ? codeModePromptSummary : undefined
+    codeModePromptSummary: tools?.includes('RunCode') ? codeModePromptSummary : undefined,
+    subagentCapabilities
   }
 }
 

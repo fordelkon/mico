@@ -1,7 +1,6 @@
 import type { CacheRetention, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
 import type { ContextProjectionCompactionDecision } from '@mico/protocol'
 import {
-  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
   computeEffectiveCompactionTokens,
   evaluateCompactionTrigger,
   resolveCacheWriteReadRatio,
@@ -13,8 +12,8 @@ import {
 import { estimatePreparedContextTokens } from '../../context/budget/estimator'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
 import type { SessionCompactor } from './compactor'
-import type { SessionCompactionReadStore } from '../../ports/session-store'
-import { ContextAdmissionError, ContextBudgetExceeded } from '../turn/failure'
+import type { SessionStore } from '../../ports/session-store'
+import { ContextAdmissionError, ContextBudgetExceeded } from '../errors'
 
 interface PendingContextOptions {
   sessionId: string
@@ -24,7 +23,7 @@ interface PendingContextOptions {
     estimate: (replay: ChatProviderMessage[], thinkingEffort: ThinkingSelection) => number
   }
   replay: () => ChatProviderMessage[]
-  runtime: SessionCompactionReadStore
+  runtime: Pick<SessionStore, 'getCompactionSource' | 'getLatestCheckpointCoverage'>
   compactor:
     | (Pick<SessionCompactor, 'compact'> &
         Partial<Pick<SessionCompactor, 'isAutoCompactionCircuitOpen' | 'selectSource'>>)
@@ -301,15 +300,5 @@ async function compactPendingContext(options: PendingContextOptions): Promise<vo
   if (afterSummary > budget) throw new ContextBudgetExceeded(afterSummary, budget)
 }
 
-function validateApplicationInputBudget(value: number | false): number | false {
-  if (value !== false && (!Number.isSafeInteger(value) || value <= 0))
-    throw new Error('The application input budget must be a positive safe integer or false.')
-  return value
-}
-
-export {
-  MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
-  compactPendingContext,
-  validateApplicationInputBudget
-}
+export { compactPendingContext }
 export type { PendingContextOptions }

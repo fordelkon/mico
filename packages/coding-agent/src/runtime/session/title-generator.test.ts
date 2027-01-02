@@ -2,7 +2,7 @@ import { TextGeneration } from '@mico/agent-core'
 import { type ChatProvider, providerFinish } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
 import { describe, expect, it, vi } from 'vitest'
-import { TitleGenerator } from './title-generator'
+import { prepareTextRequest, TitleGenerator } from './title-generator'
 
 describe('TitleGenerator', () => {
   it('user chooses a title model when starting a chat, then only that model receives the title request at its own depth', async () => {
@@ -68,5 +68,22 @@ describe('TitleGenerator', () => {
     expect(await renameAttempt.promise).toBe('😀'.repeat(50))
     expect(renameIfCurrentTitle).toHaveBeenCalledWith('session', 'New chat', '😀'.repeat(50))
     await textGeneration.drain()
+  })
+
+  it('user prepares a plain text request when generating a title, then system and user turns are built without summary framing', () => {
+    const controller = new AbortController()
+    const request = prepareTextRequest({
+      instructions: 'Write a concise title.',
+      text: 'Refactor compaction codec',
+      signal: controller.signal
+    })
+    expect(request).toEqual({
+      messages: [
+        { role: 'system', parts: [{ type: 'text', text: 'Write a concise title.' }] },
+        { role: 'user', parts: [{ type: 'text', text: 'Refactor compaction codec' }] }
+      ],
+      thinkingEffort: 'none',
+      signal: controller.signal
+    })
   })
 })

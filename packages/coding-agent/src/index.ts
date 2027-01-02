@@ -3,19 +3,12 @@ export {
   type CodeModeStoredReplayRecord,
   type CodeModeStoreMutation,
   type CodeModeStorePort,
-  disposeSharedQuickJsWarmWorkerPool,
-  getSharedQuickJsWarmWorkerPool,
   MAX_CODE_MODE_STORE_KEY_BYTES,
   MAX_CODE_MODE_STORE_KEYS,
-  MAX_CODE_MODE_STORE_TOTAL_BYTES,
-  QuickJsWarmWorkerPool
+  MAX_CODE_MODE_STORE_TOTAL_BYTES
 } from '@mico/code-mode'
-export {
-  assertSafeKnowledgeText,
-  type CodeModeLoadout,
-  unsafeKnowledgeReason
-} from '@mico/protocol'
-export { FileLeaseRegistry, normalizeWorkspaceRelativePath } from './agents/isolation/file-leases'
+export type { CodeModeLoadout } from '@mico/protocol'
+export { FileLeaseRegistry } from './agents/isolation/file-leases'
 export {
   createPatchVerifyCommandRunner,
   isProtectedRelativePath
@@ -33,34 +26,26 @@ export {
   extractToolTarget,
   isActiveSubagentState,
   mergeRetainedWorktree,
-  type OrchestrationRootEvidence,
   sanitizeToolInputPreview,
-  summarizeToolResult,
-  truncateUtf16Safe
+  summarizeToolResult
 } from './agents/orchestration'
-export {
-  parseEvictionLandmarksSection,
-  parsePinnedConstraintsSection
-} from './context/compaction/section-parsers'
-export { crushLogOrDiffObservation } from './context/pipeline/rendering/log-crusher'
-export { TurnObservations } from './context/observations/projection-state'
-export { computeYoungDalyOptimalInterval } from './runtime/step/verification-interval'
 export {
   toProviderCheckpointContext,
   toProviderReplayContext
 } from './context/assembly/provider-messages'
 export {
-  type BuildVerdictReceiptInput,
-  buildVerdictReceipt,
-  computeFileMapTreeSha,
-  type RuntimeVerdictReceipt,
-  type VerdictCheckStatus,
-  type VerdictOutcome,
-  type VerdictReceipt,
-  type VerdictReceiptCheck,
-  type VerdictReceiptVerification,
-  verifyVerdictReceipt
-} from './governance/verification/receipt'
+  parseEvictionLandmarksSection,
+  parsePinnedConstraintsSection
+} from './context/compaction/section-parsers'
+export { TurnObservations } from './context/observations/projection-state'
+export { crushLogOrDiffObservation } from './context/pipeline/rendering/log-crusher'
+export type { PromptPreset } from './context/prompt/system-prompt'
+export {
+  type AgentSessionApprovalPolicy,
+  type AgentSessionAutoCompactionOptions,
+  createAgentSession,
+  type SessionOptions
+} from './create-agent-session'
 export {
   createFrontierHarnessExtensions,
   type FrontierHarnessExtensionOptions
@@ -79,63 +64,70 @@ export {
   type AutoClassifierPolicyRules,
   type AutoClassifierSandboxContext,
   type AutoPermissionClassifier,
-  canAutoApprove,
   type ClassifierToolHistoryEntry,
   createAutoPermissionClassifier,
+  type PermissionClassifier,
   suggestSessionRule,
   type ToolApprovalDecision,
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolPermissionOptions
 } from './governance/authorization'
+export { redactSecrets } from './governance/security/secret-redactor'
 export {
-  analyzeGitCommandAccess,
   classifyBashCommandIntent,
   hasMaskedExitCode,
   isVerificationInput,
   isVerificationSuiteCommand
 } from './governance/shell'
-export type { ApprovalGrantStorePort } from './governance/ports/approval-grants'
-export type { SessionAuthorizationAuditRecord } from './governance/ports/authorization-audit'
-export type {
-  SessionSensitivityTier,
-  StoredSessionTaint,
-  StoredSessionTaintUpdate
-} from './governance/ports/session-taint'
-export type { ToolProfile, TurnExecutionPolicy } from './ports/execution-policy'
+export { computeYoungDalyOptimalInterval } from './governance/verification/interval'
+export {
+  type BuildVerdictReceiptInput,
+  buildVerdictReceipt,
+  computeFileMapTreeSha,
+  type RuntimeVerdictReceipt,
+  type VerdictCheckStatus,
+  type VerdictOutcome,
+  type VerdictReceipt,
+  type VerdictReceiptCheck,
+  type VerdictReceiptVerification,
+  verifyVerdictReceipt
+} from './governance/verification/receipt'
+export { parseSkillDocument } from './knowledge/skills/document'
+export { lintSkillDocument } from './knowledge/skills/lint'
+export { gradeSkillTrust } from './knowledge/skills/trust'
 export type { McpTool, McpToolCallResult, McpToolSource } from './ports/mcp'
-export type { SessionStore } from './ports/session-store'
-export type { SubagentSendResult, SubagentStopResult } from './ports/subagent-orchestrator'
+export type {
+  ApprovalGrantStorePort,
+  PendingTurnContext,
+  ProviderUserMessage,
+  SessionAuthorizationAuditRecord,
+  SessionSensitivityTier,
+  SessionStore,
+  SessionTaskGraphPort,
+  StoredSessionTaint,
+  StoredSessionTaintUpdate,
+  TurnRunHandle
+} from './ports/session-store'
 export type {
   ListSubagentEventsOptions,
   ListSubagentRunsFilter,
   SubagentRunProgressUpdate,
   SubagentRunSettlement,
   SubagentRunStorePort,
+  SubagentSendResult,
   SubagentSteeringEntry,
+  SubagentStopResult,
   SubagentWorkerHistorySnapshot,
   SubagentWorktreeStateUpdate
-} from './ports/subagent-run-store'
-export type { SessionTaskGraphPort } from './ports/task-progress-store'
-export type { PendingTurnContext, ProviderUserMessage, TurnRunHandle } from './ports/thread-store'
-export type { ActiveBashSandbox, ToolExecutionGrant, ToolInterceptors } from './ports/tool-contract'
-export {
-  type InterruptedDisplayEntry,
-  restoreInterruptedReply
-} from './session/presentation/display'
-export {
-  parseToolTracePayload,
-  type StoredToolTrace,
-  toStoredToolTrace,
-  toToolTracePart
-} from './session/presentation/tool-trace'
-export {
-  type AgentSessionApprovalPolicy,
-  type AgentSessionAutoCompactionOptions,
-  createAgentSession,
-  type SessionOptions
-} from './create-agent-session'
-export type { PromptPreset } from './context/prompt/system-prompt'
+} from './ports/subagent-store'
+export type {
+  ActiveBashSandbox,
+  ToolExecutionGrant,
+  ToolInterceptors,
+  ToolProfile,
+  TurnExecutionPolicy
+} from './ports/tool-contract'
 export {
   type AgentSession,
   type AgentSessionCompactionResult,
@@ -156,46 +148,37 @@ export {
 export { type ModelSelection, ModelSelectionError } from './runtime/session/model-profile'
 export type { SessionTitleUpdate } from './runtime/session/title-generator'
 export { createWorkspaceTools, type SubagentWiringOptions } from './runtime/tools/workspace-tools'
-export { searchHybridBm25 } from './knowledge/search/hybrid-bm25'
-export { redactSecrets } from './governance/security/secret-redactor'
+export {
+  type InterruptedDisplayEntry,
+  restoreInterruptedReply
+} from './session/presentation/display'
+export {
+  parseToolTracePayload,
+  type StoredToolTrace,
+  toStoredToolTrace,
+  toToolTracePart
+} from './session/presentation/tool-trace'
 export { replayToolResults } from './session/tool-replay'
-export { parseSkillDocument } from './knowledge/skills/document'
-export { MAX_SKILL_DOCUMENT_BYTES } from './knowledge/skills/files'
-export { checkSkillCollisionAgainstCatalog, lintSkillDocument } from './knowledge/skills/lint'
-export {
-  buildL0SkillDomainMap,
-  clearSkillSnapshotCache,
-  createSkillSnapshot,
-  SKILL_ROOTS,
-  skillCatalog,
-  skillSettingsCatalog
-} from './knowledge/skills/snapshot'
-export { gradeSkillTrust } from './knowledge/skills/trust'
-export { defineAgentTool, registerTool } from './tools/core/contract'
-export {
-  createMcpAnnotationPredicate,
-  type McpAnnotationGate
-} from './tools/mcp/annotation-gate'
+export { defineAgentTool, registerTool } from './tools/contract/contract'
+export { ToolRegistry } from './tools/registry/registry'
+export { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from './tools/knowledge/save-skill'
+export { createMcpAnnotationPredicate } from './tools/mcp/annotation-gate'
 export {
   buildL0McpServerMap,
-  computeMcpToolSchemaDigest,
   createMcpTools,
   presentMcpCallOutput
 } from './tools/mcp/mcp-tools'
 export {
-  createLocalBashOperations,
-  resolveActiveBashSandbox,
-  resolveSandboxPosture
-} from './tools/operations/process/bash'
-export {
-  createLocalSearchOperations,
   defaultEditOperations,
   defaultReadOperations,
   defaultSearchOperations,
-  defaultWriteOperations,
-  type LocalSearchOperationsOptions
+  defaultWriteOperations
 } from './tools/operations/filesystem'
-export { discoverLocalToolchains } from './tools/operations/toolchains/discovery'
+export {
+  createLocalBashOperations,
+  resolveActiveBashSandbox,
+  resolveSandboxPosture
+} from './tools/operations/bash'
 export type {
   BashOperations,
   EditOperations,
@@ -206,15 +189,8 @@ export type {
   WorkspaceOperations,
   WriteOperations
 } from './tools/operations/types'
-export { ToolRegistry } from './tools/core/registry'
-export { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from './tools/knowledge/save-skill'
 export {
   RECORD_TASK_PROGRESS,
   type TaskProgress,
   TaskProgressSchema
 } from './tools/tasks/task-progress-tool'
-export {
-  extractSymbolOutline,
-  extractSymbolSourceBlock,
-  isOutlineSourceExtension
-} from './workspace/outline'

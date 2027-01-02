@@ -6,10 +6,7 @@ import { createTestHarness } from '../../testing'
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
 import type { ToolApprovalRequest } from '../../governance/authorization/types'
-import type {
-  ApprovalGrantStorePort,
-  StoredApprovalGrant
-} from '../../governance/ports/approval-grants'
+import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../../ports/session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createWorkspaceTools } from './workspace-tools'
 

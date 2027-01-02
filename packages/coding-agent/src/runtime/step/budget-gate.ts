@@ -1,7 +1,7 @@
 import type { TurnStreamEvent } from '@mico/protocol'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
-import type { TurnRunHandle } from '../../ports/thread-store'
-import { StepBudgetExceeded } from '../turn/active-turn'
+import type { TurnRunHandle } from '../../ports/session-store'
+import { StepBudgetExceeded } from '../errors'
 
 interface StepBudgetGateInput {
   readonly prepared: PreparedProviderInput

@@ -9,21 +9,20 @@ import type { ContextProjectionSnapshot, TurnStartRequest, TurnStreamEvent } fro
 import { createReasoningSandwichExtension } from '../../extensions/builtin/reasoning-sandwich'
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
-import { defineAgentTool, registerTool } from '../../tools/core/contract'
-import { InMemorySessionStore } from '../../session/memory-session-store'
+import { defineAgentTool, registerTool } from '../../tools/contract/contract'
+import { InMemorySessionStore } from '../../session/store/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { CodingAgent } from '../coding-agent'
 import { SessionRuntime } from '../session/runtime'
 import { SessionModelProfile } from '../session/model-profile'
-import type { SessionStore } from '../../ports/session-store'
-import type { TurnRunHandle } from '../../ports/thread-store'
+import type { SessionStore, TurnRunHandle } from '../../ports/session-store'
 import {
   collectTurnEvents,
   createMockTurnHandle,
   createTestModels,
   runAgentTurn,
   TEST_PROFILE
-} from '../test-helpers'
+} from '../__tests__/test-helpers'
 import { TurnExecutor, type TurnExecutorOptions } from './executor'
 
 const request: TurnStartRequest = {
@@ -100,7 +99,13 @@ function createMockRuntime(
     getLatestCheckpointCoverage: vi.fn<SessionStore['getLatestCheckpointCoverage']>(),
     getDefaultProfile: vi.fn<SessionStore['getDefaultProfile']>(() => null),
     updateDefaultProfile: vi.fn<SessionStore['updateDefaultProfile']>(),
-    updateDefaultProfileIfCurrent: vi.fn<SessionStore['updateDefaultProfileIfCurrent']>()
+    updateDefaultProfileIfCurrent: vi.fn<SessionStore['updateDefaultProfileIfCurrent']>(),
+    beginCompaction: vi.fn<SessionStore['beginCompaction']>(),
+    endCompaction: vi.fn<SessionStore['endCompaction']>(),
+    acceptContextCheckpoint: vi.fn<SessionStore['acceptContextCheckpoint']>(() => ({
+      checkpointEventId: 'cp-1'
+    })),
+    recordCompactionNotice: vi.fn<SessionStore['recordCompactionNotice']>()
   }
 }
 
@@ -447,18 +452,8 @@ describe('TurnExecutor event delivery', () => {
     const extension = defineExtension({
       name: 'e2e-extension',
       setup(api) {
-        api.registerTool(echoTool)
-        api.registerPromptSection({
-          id: 'custom-instructions',
-          heading: 'Custom Rules',
-          content: 'Prefer Echo over Bash.'
-        })
         api.onBeforeTurn((event) => {
           hookOrder.push(`beforeTurn:${event.promptText}`)
-        })
-        api.onTransformContext(({ messages }) => {
-          hookOrder.push(`transformContext:${messages.length}`)
-          return undefined
         })
         api.onBeforeModelStep(({ step }) => {
           hookOrder.push(`beforeModelStep:${step}`)
@@ -491,6 +486,7 @@ describe('TurnExecutor event delivery', () => {
       models: createTestModels(provider),
       requestApproval: async () => true,
       toolProfile: 'minimal',
+      customTools: [echoTool],
       promptPreset: 'minimal',
       cacheRetention: 'short',
       getExtensionRunner: () => Promise.resolve(runner)
@@ -503,8 +499,6 @@ describe('TurnExecutor event delivery', () => {
     const firstRequest = provider.getState().requests[0]
     expect(firstRequest?.cacheRetention).toBe('short')
     expect(firstRequest?.sessionId).toBe(session.id)
-    const systemPart = firstRequest?.messages[0]?.parts[0]
-    expect(systemPart?.type === 'text' ? systemPart.text : '').toContain('Prefer Echo over Bash.')
 
     const secondRequest = provider.getState().requests[1]
     const toolMessage = secondRequest?.messages.find((message) => message.role === 'tool')
@@ -521,16 +515,14 @@ describe('TurnExecutor event delivery', () => {
 
     expect(hookOrder).toEqual([
       'beforeTurn:Run tools',
-      'transformContext:1',
       'beforeModelStep:1',
-      'transformContext:3',
       'beforeModelStep:2',
       'afterTurn:2:false'
     ])
     expect(store.getDisplayMessages(session.id)).toHaveLength(2)
   })
 
-  it('user drops earlier messages in onTransformContext when project guidance exists, then guidance stays before tool exchanges', async () => {
+  it('user drops earlier messages in onBeforeModelStep when project guidance exists, then guidance stays before tool exchanges', async () => {
     const cwd = await createTemporaryWorkspace('mico-turn-boundary-')
     await writeFile(join(cwd, 'AGENTS.md'), 'PROJECT_GUIDANCE_MARKER', 'utf8')
     await writeFile(join(cwd, 'note.txt'), 'hello workspace', 'utf8')
@@ -544,9 +536,9 @@ describe('TurnExecutor event delivery', () => {
         api.onBeforeTurn(() => {
           turnNumber += 1
         })
-        api.onTransformContext(({ messages }) => {
+        api.onBeforeModelStep(({ messages }) => {
           if (turnNumber === 2 && messages.length >= 5) {
-            return messages.slice(2)
+            return { messages: messages.slice(2) }
           }
           return undefined
         })
@@ -698,7 +690,6 @@ describe('TurnExecutor event delivery', () => {
     const extension = defineExtension({
       name: 'step-observer',
       setup(api) {
-        api.registerTool(failingTool)
         api.onBeforeModelStep(({ step, toolsAllowed }) => {
           observedSteps.push({ step, toolsAllowed })
           return undefined
@@ -744,6 +735,7 @@ describe('TurnExecutor event delivery', () => {
       models: anthropicModels,
       requestApproval: async () => true,
       toolProfile: 'minimal',
+      customTools: [failingTool],
       getExtensionRunner: () => Promise.resolve(runner)
     })
     agents.push(agent)

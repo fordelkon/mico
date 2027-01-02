@@ -6,11 +6,11 @@ import {
 } from '../../context/budget/calibration'
 import type { TurnObservations } from '../../context/observations/projection-state'
 import { SessionApprovalRules } from '../../governance/authorization/grants/session-rules'
-import type { SessionSensitivityTier } from '../../governance/ports/session-taint'
+import type { SessionSensitivityTier } from '../../ports/session-store'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { ActiveContextFold } from '../../context/pipeline/folding'
-import { ReplayAnchors } from '../../context/replay/replay-anchors'
-import { ActiveToolController } from '../../tools/core/active-tools'
+import { ReplayAnchors } from '../../context/replay-anchors'
+import { ActiveToolController } from './active-tools'
 import {
   clearSessionCodeModeState,
   createSessionCodeModeState,
@@ -69,8 +69,8 @@ interface SessionContextState {
 }
 
 interface SessionSafetyState {
-  /** Lethal Trifecta leg 1: preserved across compaction summaries. */
-  privateDataRead: boolean
+  /** Lethal Trifecta leg 1 (derived from `sensitivityTier !== 'none'`): preserved across compaction summaries. */
+  readonly privateDataRead: boolean
   /** Lethal Trifecta leg 2: preserved across compaction summaries. */
   untrustedExternalIngested: boolean
   /** Scoped sensitivity tier (`none | workspace_source | sensitive_secret`). */
@@ -126,7 +126,9 @@ function createSessionRuntimeState(): SessionRuntimeState {
     workspaceGeneration: 0,
     usageCalibration: createUsageCalibrationState(),
     activeFolds: [],
-    privateDataRead: false,
+    get privateDataRead(): boolean {
+      return this.sensitivityTier !== 'none'
+    },
     untrustedExternalIngested: false,
     sensitivityTier: 'none',
     taintHydrated: false,
@@ -144,8 +146,14 @@ function createSessionRuntimeState(): SessionRuntimeState {
   return state
 }
 
-// Context resets keep taint, session permissions, Code Mode storage and active workers.
-function resetContextState(state: SessionRuntimeState, details?: SessionResetDetails): void {
+/**
+ * Resets compacted working-context state while preserving ongoing-turn counters,
+ * plan-fence state, anchors, and cache metrics when invoked mid-turn.
+ */
+function resetSharedCompactionContext(
+  state: SessionRuntimeState,
+  details?: SessionResetDetails
+): void {
   // Keep the archived evidence referenced by the accepted checkpoint.
   if (details?.retainedHandles && details.retainedHandles.length > 0 && state.observations) {
     state.observations.pruneRetaining(
@@ -156,20 +164,25 @@ function resetContextState(state: SessionRuntimeState, details?: SessionResetDet
   } else {
     state.observations?.clear()
   }
-  state.lastStepAtMs = undefined
-  state.modelStepCount = 0
-  state.workspaceGeneration += 1
-  state.lastEstimatedInputTokens = undefined
-  state.lastCacheHitRate = undefined
-  state.lastReportedInputTokens = undefined
-  state.lastReclaimedObservationTokens = undefined
   state.activeFolds.length = 0
-  state.planFence = createPlanFenceState()
-  state.stepsSinceLastVerify = 0
   // Clear scoped guidance tracking on reset/compaction so subdirectories touched after a
   // checkpoint can lazily re-inject their local instructions into the fresh context window.
   state.loadedScopedGuidanceKeys.clear()
   state.latchedScopedGuidance.length = 0
+  state.workspaceGeneration += 1
+  state.lastReportedInputTokens = undefined
+  state.lastReclaimedObservationTokens = undefined
+}
+
+// Context resets keep taint, session permissions, Code Mode storage and active workers.
+function resetContextState(state: SessionRuntimeState, details?: SessionResetDetails): void {
+  resetSharedCompactionContext(state, details)
+  state.lastStepAtMs = undefined
+  state.modelStepCount = 0
+  state.lastEstimatedInputTokens = undefined
+  state.lastCacheHitRate = undefined
+  state.planFence = createPlanFenceState()
+  state.stepsSinceLastVerify = 0
   state.mutatedCodeModeCallIds.clear()
   state.anchors = new ReplayAnchors()
   state.hotCacheContext = undefined
@@ -251,7 +264,6 @@ export class SessionRuntime {
       return
     }
     releaseConversation(existing, 'Session reset for new conversation.')
-    existing.privateDataRead = false
     existing.untrustedExternalIngested = false
     existing.sensitivityTier = 'none'
     existing.taintedTurnId = undefined
@@ -278,4 +290,9 @@ export class SessionRuntime {
   }
 }
 
-export { createSessionRuntimeState, type LatchedScopedGuidance, type SessionRuntimeState }
+export {
+  createSessionRuntimeState,
+  resetSharedCompactionContext,
+  type LatchedScopedGuidance,
+  type SessionRuntimeState
+}

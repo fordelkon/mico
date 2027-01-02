@@ -1,6 +1,7 @@
 import type { AfterStepContext, AfterStepDecision, AgentStep } from '@mico/agent-core'
+import { joinTextParts } from '../../context/assembly/provider-messages'
 import type { AfterModelStepHookResult } from '../../extensions/types'
-import { ResponseValidationError } from '../turn/failure'
+import { ResponseValidationError } from '../errors'
 
 interface ResponseFormatValidator {
   isRepairing(): boolean
@@ -36,10 +37,7 @@ function createResponseFormatValidator(
         }
         return afterDecision
       }
-      const assistantText = step.assistant.parts
-        .filter((part) => part.type === 'text')
-        .map((part) => part.text)
-        .join('')
+      const assistantText = joinTextParts(step.assistant.parts)
       const validationError = validateResponse(assistantText)
       if (validationError === null) {
         return afterDecision
@@ -71,4 +69,3 @@ function createResponseFormatValidator(
 }
 
 export { createResponseFormatValidator }
-export type { ResponseFormatValidator }

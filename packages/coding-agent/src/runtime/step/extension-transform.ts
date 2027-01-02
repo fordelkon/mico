@@ -169,5 +169,5 @@ function formatThinkingEffortOverrideReason(
   return `Overridden by beforeModelStep extension hook (${input.original} -> ${input.overridden})`
 }
 
-export type { ExtensionStepDiff, ThinkingEffortOverrideInput }
+export type { ExtensionStepDiff }
 export { diffExtensionTransform, formatThinkingEffortOverrideReason, resolveTransformedBoundary }

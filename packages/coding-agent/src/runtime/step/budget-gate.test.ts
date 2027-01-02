@@ -3,7 +3,7 @@ import type { ContextMeasurement, ContextProjectionSnapshot, TurnStreamEvent } f
 import { describe, expect, it, vi } from 'vitest'
 import type { PreparedProviderInput } from '../../context/pipeline/prepare-turn-input'
 import { diffExtensionTransform, formatThinkingEffortOverrideReason } from './extension-transform'
-import { StepBudgetExceeded } from '../turn/active-turn'
+import { StepBudgetExceeded } from '../errors'
 import { evaluatePreparedStepBudget, type StepBudgetGateInput } from './budget-gate'
 
 function userMsg(text: string): ChatProviderMessage {

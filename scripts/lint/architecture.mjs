@@ -80,15 +80,33 @@ function leafGuard(pkg, directory) {
   }
 }
 
+const toolDomainFolders = ['filesystem', 'shell', 'mcp', 'knowledge', 'tasks', 'context']
+
+function toolDomainGuard(folder) {
+  const forbidden = [...toolDomainFolders.filter((other) => other !== folder), 'code-mode'].join(
+    '|'
+  )
+  return {
+    source: new RegExp(`^packages/coding-agent/src/tools/${folder}/`),
+    target: new RegExp(`^packages/coding-agent/src/tools/(?:${forbidden})(?:/|$)`),
+    reason: `packages/coding-agent/src/tools/${folder} (T2) must stay independent of sibling domain tools and tools/code-mode`,
+    remediation:
+      'Share primitives via tools/contract/, tools/output/, tools/operations/, tools/registry/, or lower package layers.'
+  }
+}
+
 const internalPackageGuards = [
   leafGuard('ai-providers', 'provider'),
   leafGuard('code-mode', 'ports'),
   leafGuard('code-mode', 'schema'),
   leafGuard('code-mode', 'timing'),
-  leafGuard('coding-agent', 'governance/ports'),
+  leafGuard('coding-agent', 'context/budget'),
+  leafGuard('coding-agent', 'context/prompt'),
   leafGuard('coding-agent', 'governance/security'),
   leafGuard('coding-agent', 'knowledge/search'),
+  leafGuard('coding-agent', 'ports'),
   leafGuard('coding-agent', 'session/presentation'),
+  leafGuard('coding-agent', 'workspace'),
   leafGuard('coding-agent', 'workspace/outline'),
   leafGuard('eval', 'types'),
   {
@@ -125,40 +143,20 @@ const internalPackageGuards = [
   },
   // Strict internal directional layers inside packages/coding-agent/src/
   {
-    source: /^packages\/coding-agent\/src\/ports\//,
-    target: /^packages\/coding-agent\/src\/(?!ports(?:\/|$)|governance\/ports(?:\/|$))/,
-    reason: 'packages/coding-agent/src/ports must remain leaf port interfaces',
-    remediation:
-      'Keep host and harness port contracts decoupled from concrete modules; depend only on @mico/protocol, @mico/agent-core, @mico/ai-providers, @mico/code-mode, sibling ports, or governance/ports.'
-  },
-  {
     source: /^packages\/coding-agent\/src\/knowledge\/skills\//,
-    target: /^packages\/coding-agent\/src\/(?!knowledge\/(?:skills|search)(?:\/|$))/,
+    target:
+      /^packages\/coding-agent\/src\/(?!knowledge\/(?:skills|search)(?:\/|$)|workspace\/paths(?:\.[cm]?[jt]s)?$)/,
     reason: 'packages/coding-agent/src/knowledge/skills must stay a low-level knowledge slice',
-    remediation: 'Depend only on sibling skills/ modules, ../search, or @mico/protocol.'
+    remediation:
+      'Depend only on sibling skills/ modules, ../search, ../../workspace/paths, or @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/knowledge\/memory\//,
     target:
-      /^packages\/coding-agent\/src\/(?!(?:knowledge\/(?:memory|search)|governance\/security|workspace\/outline)(?:\/|$))/,
+      /^packages\/coding-agent\/src\/(?!(?:knowledge\/(?:memory|search)|governance\/security|workspace\/outline)(?:\/|$)|workspace\/paths(?:\.[cm]?[jt]s)?$)/,
     reason: 'packages/coding-agent/src/knowledge/memory must stay a low-level knowledge slice',
     remediation:
-      'Depend only on knowledge/memory, knowledge/search, governance/security, workspace/outline, or @mico/protocol.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/workspace\//,
-    target: /^packages\/coding-agent\/src\/(?!(?:workspace|knowledge\/skills)(?:\/|$))/,
-    reason: 'packages/coding-agent/src/workspace must stay independent of upper harness layers',
-    remediation: 'Keep workspace helpers independent of tools, governance, context, and runtime.'
-  },
-  {
-    source: /^packages\/coding-agent\/src\/context\/prompt\//,
-    target:
-      /^packages\/coding-agent\/src\/(?!(?:context\/prompt|knowledge\/(?:search|skills))(?:\/|$))/,
-    reason:
-      'packages/coding-agent/src/context/prompt must stay independent of context assembly, tools, and runtime',
-    remediation:
-      'Keep prompt templates pure and reusable; pass runtime options in instead of importing upper layers.'
+      'Depend only on knowledge/memory, knowledge/search, governance/security, workspace/outline, workspace/paths, or @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/governance\//,
@@ -169,36 +167,123 @@ const internalPackageGuards = [
       'Keep shell parsing, sandbox posture, policy evaluation, and verification beneath tools/, context/, agents/, and runtime/.'
   },
   {
+    source: /^packages\/coding-agent\/src\/governance\/path-policy(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/coding-agent\/src\/(?!workspace\/paths(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'packages/coding-agent/src/governance/path-policy must stay a low-level governance leaf',
+    remediation:
+      'Keep protection tiers and read-denial matchers layered strictly over ../workspace/paths and @mico/protocol.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/governance\/sandbox-posture(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/coding-agent\/src\//,
+    reason: 'packages/coding-agent/src/governance/sandbox-posture must stay a pure leaf',
+    remediation:
+      'Keep SandboxPosture and containment predicates pure over @mico/protocol so governance/, tools/, and runtime/ can share them acyclically.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/governance\/shell\//,
+    target:
+      /^packages\/coding-agent\/src\/governance\/(?:authorization|information-flow|verification)(?:\/|$)/,
+    reason:
+      'packages/coding-agent/src/governance/shell must stay independent of authorization, information-flow, and verification',
+    remediation:
+      'Keep shell syntax and analysis underneath governance/{authorization,information-flow,verification}.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/governance\/verification\//,
+    target: /^packages\/coding-agent\/src\/governance\/(?:authorization|information-flow)(?:\/|$)/,
+    reason:
+      'packages/coding-agent/src/governance/verification must stay independent of authorization and information-flow',
+    remediation:
+      'Keep verification evidence and anti-cheat scanners layered over governance/security, governance/shell, and workspace/.'
+  },
+  {
     source: /^packages\/coding-agent\/src\/runtime\/session\/model-profile(?:\.[cm]?[jt]s)?$/,
     target: /^packages\/coding-agent\/src\/(?!ports(?:\/|$))/,
     reason: 'Session model selection must stay independent of its runtime consumers',
     remediation: 'Inject model access and store profiles through ports/session-store.'
   },
   {
-    source: /^packages\/coding-agent\/src\/context\/(?!prompt\/)/,
-    target:
-      /^packages\/coding-agent\/src\/(?!(?:context|ports|workspace|knowledge\/search|governance\/security)(?:\/|$))/,
-    reason:
-      'packages/coding-agent/src/context must stay independent of tools, extensions, agents, and runtime',
+    source: /^packages\/coding-agent\/src\/context\/trace-collector(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/coding-agent\/src\//,
+    reason: 'packages/coding-agent/src/context/trace-collector must stay a pure leaf',
     remediation:
-      'Keep context assembly, compaction, and observations beneath tools/, extensions/, agents/, and runtime/.'
+      'Keep ProjectionTraceCollector pure and depend only on @mico/protocol so pipeline/, assembly/, and diagnostics/ can share it acyclically.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/context\//,
+    target:
+      /^packages\/coding-agent\/src\/(?!(?:context|ports|workspace|governance\/security)(?:\/|$))/,
+    reason:
+      'packages/coding-agent/src/context must stay independent of knowledge, tools, extensions, agents, and runtime',
+    remediation:
+      'Keep context assembly, compaction, and observations beneath knowledge/, tools/, extensions/, agents/, and runtime/.'
   },
   {
     source: /^packages\/coding-agent\/src\/context\/observations\//,
-    target:
-      /^packages\/coding-agent\/src\/context\/(?:pipeline|assembly|replay|diagnostics|compaction)(?:\/|$)/,
+    target: /^packages\/coding-agent\/src\/(?!(?:context\/observations|ports|workspace)(?:\/|$))/,
     reason:
-      'packages/coding-agent/src/context/observations must stay independent of pipeline, assembly, replay, diagnostics, and compaction',
-    remediation: 'Keep observation storage, latches, and handle encoding independent of consumers.'
+      'packages/coding-agent/src/context/observations must stay independent of budget, prompt, trace-collector, replay-anchors, pipeline, assembly, diagnostics, and compaction',
+    remediation:
+      'Keep observation storage, latches, and handle encoding independent of consumers; depend only on sibling observations/, ports/, workspace/, or @mico/protocol.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/context\/replay-anchors(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/coding-agent\/src\/(?!context\/budget(?:\/|$))/,
+    reason:
+      'packages/coding-agent/src/context/replay-anchors must stay independent of observations, prompt, trace-collector, compaction, pipeline, assembly, and diagnostics',
+    remediation:
+      'Keep ReplayAnchors layered over ./budget/ and @mico/ai-providers / @mico/protocol.'
   },
   {
     source: /^packages\/coding-agent\/src\/context\/compaction\//,
     target:
-      /^packages\/coding-agent\/src\/context\/(?:pipeline|assembly|replay|diagnostics)(?:\/|$)/,
+      /^packages\/coding-agent\/src\/context\/(?:(?:pipeline|assembly|prompt|diagnostics)(?:\/|$)|(?:replay-anchors|trace-collector)(?:\.[cm]?[jt]s)?$)/,
     reason:
-      'packages/coding-agent/src/context/compaction must stay independent of pipeline, assembly, replay, and diagnostics',
+      'packages/coding-agent/src/context/compaction must stay independent of pipeline, assembly, prompt, replay-anchors, trace-collector, and diagnostics',
     remediation:
       'Share primitives through ../observations/handle-codec, ../budget/estimator, or @mico/protocol.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/context\/pipeline\//,
+    target:
+      /^packages\/coding-agent\/src\/context\/(?:assembly|compaction|prompt|diagnostics)(?:\/|$)/,
+    reason:
+      'packages/coding-agent/src/context/pipeline must stay independent of assembly, compaction, prompt, and diagnostics',
+    remediation:
+      'Depend only on ../budget/, ../observations/, ../replay-anchors, and ../trace-collector inside context/.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/context\/assembly\//,
+    target:
+      /^packages\/coding-agent\/src\/context\/(?:pipeline|prompt|observations|diagnostics)(?:\/|$)/,
+    reason:
+      'packages/coding-agent/src/context/assembly must stay independent of pipeline, prompt, observations, and diagnostics',
+    remediation:
+      'Depend only on ../budget/, ../compaction/, ../replay-anchors, and ../trace-collector inside context/; materialize snapshots in runtime/step/ using ../../context/diagnostics/projection-snapshot.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/context\/diagnostics\//,
+    target: /^packages\/coding-agent\/src\/context\/(?:pipeline|prompt)(?:\/|$)/,
+    reason:
+      'packages/coding-agent/src/context/diagnostics must stay independent of pipeline and prompt',
+    remediation:
+      'Consume trace data from ../trace-collector, draft entries from ../assembly/, and budget/compaction/observations/replay-anchors primitives directly.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/session\/tool-replay(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/coding-agent\/src\//,
+    reason: 'packages/coding-agent/src/session/tool-replay must stay a pure leaf',
+    remediation: 'Keep tool-replay pure and depend only on @mico/ai-providers or @mico/protocol.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/session\/tree\//,
+    target: /^packages\/coding-agent\/src\/session\/(?!tree(?:\/|$))/,
+    reason:
+      'packages/coding-agent/src/session/tree must stay independent of session/store, session/tool-replay, and session/presentation',
+    remediation:
+      'Keep session tree and JSONL persistence decoupled from store orchestration, tool replay, and reply presentation.'
   },
   {
     source: /^packages\/coding-agent\/src\/session\/(?!presentation\/)/,
@@ -223,12 +308,73 @@ const internalPackageGuards = [
     remediation:
       'Keep tool definitions, registry, and execution decoupled from upper orchestration layers; inject host callbacks instead.'
   },
+  // Strict 4-tier acyclic DAG inside packages/coding-agent/src/tools/ (T3 -> T2 -> T1 -> T0)
+  {
+    source: /^packages\/coding-agent\/src\/tools\/contract\//,
+    target: /^packages\/coding-agent\/src\/tools\/(?!contract(?:\/|$))/,
+    reason: 'packages/coding-agent/src/tools/contract (T0) must remain a pure leaf inside tools/',
+    remediation:
+      'Keep tool contracts, input snapshotting, and size limits independent of sibling tools/ modules.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/tools\/output\//,
+    target: /^packages\/coding-agent\/src\/tools\/(?!output(?:\/|$))/,
+    reason: 'packages/coding-agent/src/tools/output (T0) must remain a pure leaf inside tools/',
+    remediation: 'Keep JSON parsing and truncation helpers independent of sibling tools/ modules.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/tools\/operations\//,
+    target:
+      /^packages\/coding-agent\/src\/tools\/(?!operations(?:\/|$)|contract(?:\/|$)|output(?:\/|$))/,
+    reason:
+      'packages/coding-agent/src/tools/operations (T1) must stay independent of tools/registry, domain tools, and tools/code-mode',
+    remediation:
+      'Depend only on sibling tools/operations/, tools/contract/, tools/output/, or lower package layers.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/tools\/registry\//,
+    target:
+      /^packages\/coding-agent\/src\/tools\/(?!registry(?:\/|$)|contract(?:\/|$)|output(?:\/|$))/,
+    reason:
+      'packages/coding-agent/src/tools/registry (T1) must stay independent of tools/operations, domain tools, and tools/code-mode',
+    remediation:
+      'Depend only on sibling tools/registry/, tools/contract/, tools/output/, or lower package layers.'
+  },
+  // Strict 4-tier acyclic DAG inside packages/coding-agent/src/tools/operations/ (O3 -> O2 -> O1 -> O0)
+  {
+    source:
+      /^packages\/coding-agent\/src\/tools\/operations\/(?:paths|cmd|child|types|file-mutation-queue)(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/coding-agent\/src\/tools\/operations\/(?:toolchains(?:\/|$)|sandbox(?:\/|$)|(?:bash|filesystem)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'packages/coding-agent/src/tools/operations O0 leaves (paths, cmd, child, types, file-mutation-queue) must stay independent of toolchains, sandbox, bash, and filesystem',
+    remediation:
+      'Keep low-level path, cmd, child-process, type, and mutation-queue primitives at O0 without importing upper operations/ layers.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/tools\/operations\/toolchains\//,
+    target:
+      /^packages\/coding-agent\/src\/tools\/operations\/(?:sandbox(?:\/|$)|(?:bash|filesystem)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'packages/coding-agent/src/tools/operations/toolchains (O1) must stay independent of sandbox, bash, and filesystem',
+    remediation: 'Depend only on sibling toolchains/ modules and O0 leaves (../paths, ../types).'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/tools\/operations\/sandbox\//,
+    target:
+      /^packages\/coding-agent\/src\/tools\/operations\/(?:bash|filesystem)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/coding-agent/src/tools/operations/sandbox (O2) must stay independent of bash and filesystem facades',
+    remediation:
+      'Depend only on sibling sandbox/ modules, O1 ../toolchains/, and O0 leaves (../paths, ../cmd, ../child, ../types).'
+  },
+  ...toolDomainFolders.map(toolDomainGuard),
   {
     source: /^packages\/coding-agent\/src\/extensions\//,
     target:
-      /^packages\/coding-agent\/src\/(?:agents|session|runtime|create-agent-session|testing)(?=\/|$|\.)/,
+      /^packages\/coding-agent\/src\/(?:context|agents|session|runtime|create-agent-session|testing)(?=\/|$|\.)/,
     reason:
-      'packages/coding-agent/src/extensions must not import agents, session, runtime, or the session factory',
+      'packages/coding-agent/src/extensions must not import context, agents, session, runtime, or the session factory',
     remediation: 'Compose extensions in runtime/ or create-agent-session.ts.'
   },
   {
@@ -247,6 +393,67 @@ const internalPackageGuards = [
       'packages/coding-agent/src/runtime must not import the session factory or test harnesses',
     remediation:
       'Share contracts through ../ports or @mico/protocol. The session factory composes runtime.'
+  },
+  // Strict 5-tier acyclic DAG inside packages/coding-agent/src/runtime/ (R4 -> R3 -> R2 -> R1 -> R0)
+  {
+    source: /^packages\/coding-agent\/src\/runtime\/errors(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/coding-agent\/src\/runtime(?=\/|$)/,
+    reason: 'packages/coding-agent/src/runtime/errors must stay a pure leaf inside runtime/',
+    remediation:
+      'Keep turn/context error classes, waitForSetup, and budget validation decoupled from runtime/ siblings.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/runtime\/session\//,
+    target:
+      /^packages\/coding-agent\/src\/runtime\/(?:guards|tools|compaction|step|turn|coding-agent|agent-session)(?:\/|\.[cm]?[jt]s|$)/,
+    reason:
+      'packages/coding-agent/src/runtime/session (R0) must stay independent of upper runtime layers',
+    remediation:
+      'Depend only on lower package layers, sibling runtime/session/ modules, or runtime/errors.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/runtime\/guards\//,
+    target:
+      /^packages\/coding-agent\/src\/runtime\/(?:tools|compaction|step|turn|coding-agent|agent-session)(?:\/|\.[cm]?[jt]s|$)/,
+    reason:
+      'packages/coding-agent/src/runtime/guards (R1) must stay independent of tools, compaction, step, turn, and top runtime facades',
+    remediation: 'Depend only on lower package layers, runtime/session/, and runtime/errors.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/runtime\/tools\//,
+    target:
+      /^packages\/coding-agent\/src\/runtime\/(?:compaction|step|turn|coding-agent|agent-session)(?:\/|\.[cm]?[jt]s|$)/,
+    reason:
+      'packages/coding-agent/src/runtime/tools (R1) must stay independent of compaction, step, turn, and top runtime facades',
+    remediation:
+      'Depend only on lower package layers, runtime/guards/, runtime/session/, and runtime/errors.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/runtime\/compaction\//,
+    target:
+      /^packages\/coding-agent\/src\/runtime\/(?:step|turn|coding-agent|agent-session)(?:\/|\.[cm]?[jt]s|$)/,
+    reason:
+      'packages/coding-agent/src/runtime/compaction (R1) must stay independent of step, turn, and top runtime facades',
+    remediation:
+      'Depend only on lower package layers, runtime/session/, and runtime/errors; pass step callbacks through a minimal structural interface.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/runtime\/step\//,
+    target:
+      /^packages\/coding-agent\/src\/runtime\/(?:turn|coding-agent|agent-session)(?:\/|\.[cm]?[jt]s|$)/,
+    reason:
+      'packages/coding-agent/src/runtime/step (R2) must stay independent of runtime/turn and top runtime facades',
+    remediation:
+      'Keep step preparation contracts in runtime/step/types.ts and depend only on R0/R1 and lower package layers.'
+  },
+  {
+    source: /^packages\/coding-agent\/src\/runtime\/turn\//,
+    target:
+      /^packages\/coding-agent\/src\/runtime\/(?:coding-agent|agent-session)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/coding-agent/src/runtime/turn (R3) must stay independent of top runtime facades',
+    remediation:
+      'Compose TurnExecutor and SessionCompactor from runtime/coding-agent.ts or runtime/agent-session.ts.'
   },
   {
     source: /^packages\/coding-agent\/src\/create-agent-session(?:\.[cm]?[jt]s)?$/,
@@ -298,7 +505,7 @@ const internalPackageGuards = [
     target: /^packages\/coding-agent\/src(?:\/(?:index|knowledge|sandbox)(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/coding-agent/src modules must not import package entry barrels',
     remediation:
-      'Import sibling modules directly (e.g., ../ports/tool-contract, ../tools/core/contract, ../context/assembly/provider-messages) instead of package entry barrels.'
+      'Import sibling modules directly (e.g., ../ports/tool-contract, ../tools/contract/contract, ../context/assembly/provider-messages) instead of package entry barrels.'
   },
   {
     source: /^packages\/eval\/src\//,

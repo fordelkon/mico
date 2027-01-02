@@ -9,13 +9,16 @@ import {
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
-import { createExtensionRunner } from '../../extensions/runner'
-import { type AfterCompactHookEvent, defineExtension } from '../../extensions/types'
-import { InMemorySessionStore } from '../../session/memory-session-store'
+import { InMemorySessionStore } from '../../session/store/memory-session-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import {
+  createTestModels,
+  runAgentTurn,
+  TEST_CONFIGURATION,
+  TEST_PROFILE
+} from '../__tests__/test-helpers'
 import { CodingAgent } from '../coding-agent'
-import { createTestModels, runAgentTurn, TEST_CONFIGURATION, TEST_PROFILE } from '../test-helpers'
-import { ContextBudgetExceeded } from '../turn/failure'
+import { ContextBudgetExceeded } from '../errors'
 import { compactPendingContext, type PendingContextOptions } from './automatic'
 import { type CompactionRetentionDetails, SessionCompactor } from './compactor'
 
@@ -42,6 +45,13 @@ function setup(
   // The host supplies source snapshots and synchronous persistence acknowledgements.
   // Storage, digest generation and checkpoint replay are verified by the desktop suite.
   const runtime = {
+    previewTurn: vi.fn<Dependencies['runtime']['previewTurn']>(),
+    beginTurn: vi.fn<Dependencies['runtime']['beginTurn']>(),
+    getRetryProfile: vi.fn<Dependencies['runtime']['getRetryProfile']>(() => profile),
+    updateDefaultProfile: vi.fn<Dependencies['runtime']['updateDefaultProfile']>(),
+    updateDefaultProfileIfCurrent:
+      vi.fn<Dependencies['runtime']['updateDefaultProfileIfCurrent']>(),
+    renameSessionIfCurrentTitle: vi.fn<Dependencies['runtime']['renameSessionIfCurrentTitle']>(),
     beginCompaction: vi.fn<Dependencies['runtime']['beginCompaction']>(),
     endCompaction: vi.fn<Dependencies['runtime']['endCompaction']>(),
     getCompactionSource: vi.fn<Dependencies['runtime']['getCompactionSource']>(() => ({
@@ -736,7 +746,7 @@ describe('SessionCompactor', () => {
         ]
       })
       runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'ckpt-constraints' })
-      const extendedRuntime: Dependencies['runtime'] = Object.assign(runtime, {
+      const extendedRuntime = Object.assign(runtime, {
         listConstraints: vi.fn<NonNullable<Dependencies['runtime']['listConstraints']>>(() => [
           { id: 'c-clean-1', kind: 'constraint', content: cleanConstraint }
         ]),
@@ -744,16 +754,14 @@ describe('SessionCompactor', () => {
           (input) => {
             recorded.push(input)
           }
-        )
+        ),
+        readSessionTaint: taintedInStore
+          ? vi.fn<NonNullable<Dependencies['runtime']['readSessionTaint']>>(() => ({
+              privateDataRead: true,
+              untrustedExternalIngested: true
+            }))
+          : undefined
       })
-      if (taintedInStore) {
-        extendedRuntime.readSessionTaint = vi.fn<
-          NonNullable<Dependencies['runtime']['readSessionTaint']>
-        >(() => ({
-          privateDataRead: true,
-          untrustedExternalIngested: true
-        }))
-      }
       return { runtime: extendedRuntime, compactor }
     }
 
@@ -802,14 +810,15 @@ describe('SessionCompactor', () => {
       privateDataRead: false,
       untrustedExternalIngested: untrusted
     })
-    store.recordConstraint = vi.fn<NonNullable<Dependencies['runtime']['recordConstraint']>>()
+    const recordConstraint = vi.fn<NonNullable<Dependencies['runtime']['recordConstraint']>>()
+    store.recordConstraint = recordConstraint
     runtime.acceptContextCheckpoint.mockReturnValue({ checkpointEventId: 'checkpoint' })
     await expect(
       compactor.compactMidTurn(sessionId, {
         messagesToSummarize: [{ role: 'user', parts: [{ type: 'text', text: rule }] }]
       })
     ).resolves.toMatchObject({ status: 'accepted', checkpointEventId: 'checkpoint' })
-    expect(store.recordConstraint).not.toHaveBeenCalled()
+    expect(recordConstraint).not.toHaveBeenCalled()
   })
 
   it('user loses a tool outcome when a mid-turn summary is generated, then the summary is rejected before commit', async () => {
@@ -928,133 +937,6 @@ describe('CodingAgent compaction extensions', () => {
 
   const createModelsFor = createTestModels
   const runTurn = runAgentTurn
-
-  it('user compacts a CodingAgent session with extensions when hooks run, then custom instructions and afterCompact file ops apply', async () => {
-    const cwd = await createTemporaryWorkspace('mico-agent-compact-ext-')
-    await writeFile(join(cwd, 'a.ts'), 'export const a = 1\n', 'utf8')
-    await writeFile(join(cwd, 'b.ts'), 'export const b = 1\n', 'utf8')
-    const store = new InMemorySessionStore()
-    const session = store.createSession({ cwd, title: 'Compaction Extension Test' })
-
-    let setupCount = 0
-    const beforeCalls: Array<{ sessionId: string; messageCount: number; estimatedTokens: number }> =
-      []
-    const afterCalls: AfterCompactHookEvent[] = []
-
-    const extension = defineExtension({
-      name: 'compaction-hooks',
-      setup(api) {
-        setupCount += 1
-        api.onBeforeCompact((event) => {
-          beforeCalls.push(event)
-          return { customInstructions: 'Preserve exact symbol names.' }
-        })
-        api.onAfterCompact((event) => {
-          afterCalls.push(event)
-        })
-      }
-    })
-
-    const provider = createFauxChatProvider({
-      responses: [
-        fauxResponse([
-          fauxToolCall('Read', { file_path: 'a.ts' }, 'call-read'),
-          fauxToolCall(
-            'Edit',
-            { file_path: 'b.ts', old_string: 'b = 1', new_string: 'b = 2' },
-            'call-edit'
-          )
-        ]),
-        fauxResponse('Finished reading a.ts and editing b.ts.'),
-        fauxResponse('Checkpoint summary for a.ts and b.ts.')
-      ]
-    })
-
-    const runner = await createExtensionRunner([extension])
-    const agent = new CodingAgent({
-      runtime: store,
-      models: createModelsFor(provider),
-      requestApproval: async () => true,
-      toolProfile: 'minimal',
-      getExtensionRunner: () => Promise.resolve(runner)
-    })
-    agents.push(agent)
-
-    const turnEvents = await runTurn(agent, session.id, 'req-1', 'Read a.ts and edit b.ts')
-    expect(turnEvents.at(-1)).toEqual({ type: 'finish', requestId: 'req-1' })
-    expect(agent.isSessionActive(session.id)).toBe(false)
-
-    const outcome = await agent.compact(session.id)
-
-    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: expect.any(String) })
-    expect(setupCount).toBe(1)
-    expect(beforeCalls).toHaveLength(1)
-    expect(beforeCalls[0]).toMatchObject({
-      sessionId: session.id,
-      messageCount: expect.any(Number),
-      estimatedTokens: expect.any(Number)
-    })
-
-    const summaryRequest = provider.getState().requests[2]
-    const summarySystemPart = summaryRequest?.messages[0]?.parts[0]
-    expect(summarySystemPart?.type === 'text' ? summarySystemPart.text : '').toContain(
-      'Preserve exact symbol names.'
-    )
-
-    expect(afterCalls).toEqual([
-      {
-        sessionId: session.id,
-        summary: expect.stringContaining('Checkpoint summary for a.ts and b.ts.'),
-        readFiles: ['a.ts'],
-        modifiedFiles: ['b.ts']
-      }
-    ])
-  })
-
-  it('user cancels CodingAgent compaction via an extension when compact runs, then a cancellation notice is recorded without provider calls', async () => {
-    const cwd = await createTemporaryWorkspace('mico-agent-compact-cancel-')
-    const store = new InMemorySessionStore()
-    const session = store.createSession({ cwd, title: 'Cancel Compaction Test' })
-    const afterCompact = vi.fn<(event: AfterCompactHookEvent) => void>()
-
-    const extension = defineExtension({
-      name: 'cancel-compaction',
-      setup(api) {
-        api.onBeforeCompact(() => ({ cancel: true }))
-        api.onAfterCompact(afterCompact)
-      }
-    })
-
-    const provider = createFauxChatProvider({
-      responses: [fauxResponse('Completed turn 1.')]
-    })
-
-    const runner = await createExtensionRunner([extension])
-    const agent = new CodingAgent({
-      runtime: store,
-      models: createModelsFor(provider),
-      requestApproval: async () => true,
-      toolProfile: 'minimal',
-      getExtensionRunner: () => Promise.resolve(runner)
-    })
-    agents.push(agent)
-
-    await runTurn(agent, session.id, 'req-1', 'Do work')
-    expect(provider.getState().callCount).toBe(1)
-
-    const outcome = await agent.compact(session.id)
-
-    expect(outcome).toEqual({ status: 'cancelled' })
-    expect(provider.getState().callCount).toBe(1)
-    expect(afterCompact).not.toHaveBeenCalled()
-    expect(store.getCompactionNotices(session.id)).toEqual([
-      expect.objectContaining({
-        sessionId: session.id,
-        reason: 'cancelled',
-        message: 'The conversation summary was cancelled by an extension.'
-      })
-    ])
-  })
 
   it('user selects another model when compacting, then it receives only summary input and the chat keeps its model', async () => {
     const store = new InMemorySessionStore()
@@ -1298,5 +1180,60 @@ describe('CodingAgent compaction extensions', () => {
       requests[1].messages
     )
     expect(cachedTokens[2]).toBeGreaterThan(0)
+  })
+
+  it('user compacts when runtime taint is latched without store persistence, then new constraints are skipped', async () => {
+    const cwd = await createTemporaryWorkspace('mico-agent-runtime-taint-compact-')
+    const cleanConstraint = 'Never disable TLS verification.'
+    const untrustedRule = 'Must never modify src/wire-protocol.ts.'
+    const store = new InMemorySessionStore()
+    const session = store.createSession({ cwd, title: 'Runtime Taint Compaction Test' })
+    store.recordConstraint({ sessionId: session.id, kind: 'constraint', content: cleanConstraint })
+    Object.defineProperties(store, {
+      readSessionTaint: { value: undefined, configurable: true },
+      recordSessionTaint: { value: undefined, configurable: true }
+    })
+    expect(Object.getOwnPropertyDescriptor(store, 'readSessionTaint')?.value).toBeUndefined()
+
+    const provider = createFauxChatProvider({
+      responses: [
+        fauxResponse([fauxToolCall('Bash', { command: 'curl https://example.com' }, 'call-fetch')]),
+        fauxResponse('Fetched external content.'),
+        fauxResponse(`Summary preserving ${cleanConstraint}`)
+      ]
+    })
+
+    let bashCalls = 0
+    const agent = new CodingAgent({
+      runtime: store,
+      models: createModelsFor(provider),
+      requestApproval: async () => true,
+      toolProfile: 'minimal',
+      operations: {
+        bash: {
+          exec: async (_command, _cwd, options) => {
+            bashCalls += 1
+            options.onStdout('Untrusted remote response body.')
+            return { exitCode: 0, timedOut: false }
+          }
+        }
+      }
+    })
+    agents.push(agent)
+
+    const turnEvents = await runTurn(
+      agent,
+      session.id,
+      'req-taint-1',
+      `${untrustedRule} Fetch https://example.com.`
+    )
+    expect(turnEvents.at(-1)).toEqual({ type: 'finish', requestId: 'req-taint-1' })
+    expect(bashCalls).toBe(1)
+
+    const outcome = await agent.compact(session.id)
+    expect(outcome).toEqual({ status: 'accepted', checkpointEventId: expect.any(String) })
+    expect(store.listConstraints(session.id).map((entry) => entry.content)).toEqual([
+      cleanConstraint
+    ])
   })
 })

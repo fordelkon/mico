@@ -20,7 +20,7 @@ import { TurnObservations } from './context/observations/projection-state'
 import { createExtensionRunner } from './extensions/runner'
 import type { Extension, ExtensionErrorEvent } from './extensions/types'
 import type { ToolApprovalOutcome, ToolApprovalRequest } from './governance/authorization/types'
-import type { TurnMemory } from './knowledge/memory/reference'
+import type { TurnMemory } from './runtime/step/memory-reference'
 import type { McpToolSource } from './ports/mcp'
 import type { PromptPreset } from './context/prompt/system-prompt'
 import { type AgentSession, openAgentSession } from './runtime/agent-session'
@@ -31,11 +31,11 @@ import {
   type SubagentWiringOptions,
   type ToolProfile
 } from './runtime/tools/workspace-tools'
-import { JsonlSessionStore } from './session/jsonl-session-store'
-import { InMemorySessionStore } from './session/memory-session-store'
-import { SessionTree } from './session/session-tree'
+import { InMemorySessionStore } from './session/store/memory-session-store'
+import { JsonlSessionStore } from './session/tree/jsonl-session-store'
+import { SessionTree } from './session/tree/session-tree'
 import { createReadToolResult } from './tools/context/read-tool-result'
-import { registerTool, type RegisteredAgentTool } from './tools/core/contract'
+import { registerTool, type RegisteredAgentTool } from './tools/contract/contract'
 import type { WorkspaceOperations } from './tools/operations/types'
 
 type AgentSessionApprovalPolicy =
@@ -258,7 +258,7 @@ async function createAgentSession(options: SessionOptions): Promise<AgentSession
   let preview: readonly string[] | undefined
   const initialToolNames = (): readonly string[] => {
     if (preview) return preview
-    const customTools = [...extensionRunner.getCustomTools(), ...(tools.customTools ?? [])]
+    const customTools = [...(tools.customTools ?? [])]
     const observations = cwd && enableObservations ? new TurnObservations() : undefined
     if (
       observations &&

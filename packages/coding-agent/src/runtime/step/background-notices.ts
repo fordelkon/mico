@@ -2,7 +2,7 @@ import * as z from 'zod'
 import type { JsonValue } from '@mico/ai-providers'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import type { WorkerMessage } from '../../agents/orchestration/communication/worker-mailbox'
-import type { TurnRunHandle } from '../../ports/thread-store'
+import type { TurnRunHandle } from '../../ports/session-store'
 import type { SessionRuntimeState } from '../session/runtime'
 
 const WaitSettlementDetailsSchema = z.object({ completedSettlementKeys: z.array(z.string()) })
