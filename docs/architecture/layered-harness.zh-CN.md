@@ -2,7 +2,7 @@
 
 [English](layered-harness.md) · [架构总览](README.zh-CN.md) · [会话执行](session-runtime.zh-CN.md) · [交互图](../diagrams/mico-coding-agent.zh-CN.html) · [ADR-003](../adr/003-layered-agent-host.zh-CN.md) · [ADR-011](../adr/011-unified-coding-agent-and-code-mode.zh-CN.md)
 
-桌面端的 [SessionHost](../../src/main/ai/session/session-host.ts) 使用 SQLite 持久化并按窗口审批。无头工厂 [createAgentSession](../../packages/coding-agent/src/create-agent-session.ts) 使用内存存储，可选 JSONL 历史。两者都创建 `@mico/coding-agent` 的 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts)，共用[回合执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)。
+桌面端的 [SessionHost](../../src/main/ai/session/host/session-host.ts) 使用 SQLite 持久化并按窗口审批。无头工厂 [createAgentSession](../../packages/coding-agent/src/create-agent-session.ts) 使用内存存储，可选 JSONL 历史。两者都创建 `@mico/coding-agent` 的 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts)，共用[回合执行器](../../packages/coding-agent/src/runtime/turn/executor.ts)。
 
 ![桌面和无头调用方共用 CodingAgent 与模型循环](../diagrams/mico-coding-agent.zh-CN.svg)
 
@@ -14,7 +14,7 @@
 
 | 职责 | 判断与交接 | 代码入口 |
 | --- | --- | --- |
-| 宿主接入 | 响应是否来自发起请求的窗口？确认归属后传递修改后的参数。 | [窗口审批](../../src/main/ai/session/approvals.ts) |
+| 宿主接入 | 响应是否来自发起请求的窗口？确认归属后传递修改后的参数。 | [窗口审批](../../src/main/ai/session/governance/approvals.ts) |
 | 工具与授权 | 新参数能否通过钩子和操作校验？重新准备操作，失败时停止。 | [调用准备](../../packages/coding-agent/src/tools/registry/preparation.ts) |
 | 执行与持久化 | 是否真的开始了写入？记录开始与结果，保留调用 ID。 | [批次与日志](../../packages/agent-core/src/loop/tool-batch.ts) |
 | 上下文与重放 | 结果属于哪条请求？按模型提出调用的次序排列，再决定下一步保留多少内容。 | [重放](../../packages/coding-agent/src/session/tool-replay.ts) · [步骤准备](../../packages/coding-agent/src/runtime/step/preparer.ts) |
@@ -33,9 +33,9 @@
 | 指令、观察结果压力或检查点 | [上下文采集](../../packages/coding-agent/src/runtime/turn/capture.ts)、[步骤准备](../../packages/coding-agent/src/runtime/step/preparer.ts)与[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | 移动重放边界附近的内容前，检查[上下文与记忆](context-and-memory.zh-CN.md)。 |
 | 工具可用性、审批或路径安全 | [工具组合](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)、[注册表](../../packages/coding-agent/src/tools/registry/registry.ts)、[授权策略](../../packages/coding-agent/src/governance/authorization/evaluator.ts)与[路径检查](../../packages/coding-agent/src/governance/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
 | 代码执行与嵌套调用 | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts)、[工作线程](../../packages/code-mode/src/worker/host.ts)与[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) | 检查工具筛选、暂停审批和[重放](../../packages/code-mode/src/replay/runner.ts)。 |
-| 子代理范围与委托修改 | [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)、[执行器](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)与[工作树隔离](../../packages/coding-agent/src/agents/isolation/) | 根据[宿主策略](../../src/main/ai/session/agent-policy.ts)、角色与租约判断是否可写。 |
-| 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/stores/approval-grants-repo.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
-| 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/session-store.ts)、[内存存储](../../packages/coding-agent/src/session/store/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
+| 子代理范围与委托修改 | [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)、[执行器](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)与[工作树隔离](../../packages/coding-agent/src/agents/isolation/) | 根据[宿主策略](../../src/main/ai/session/host/agent-policy.ts)、角色与租约判断是否可写。 |
+| 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/governance/approval-grants/store.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
+| 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/session-store.ts)、[内存存储](../../packages/coding-agent/src/session/store/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/store/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
 | 桌面请求或事件 | [协议类型](../../packages/protocol/src/types/)、[运行时校验](../../packages/protocol/src/schemas/)与 [IPC 契约](../../src/shared/ipc/contracts.ts) | [桌面宿主](desktop-host.zh-CN.md)负责校验、发送方身份与窗口投递。 |
 | 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/coding-agent/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
 
@@ -142,9 +142,9 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
 
 ### Level 4 · 桌面组合
 
-[SessionHost](../../src/main/ai/session/session-host.ts) 为 `CodingAgent` 装配 `SqliteSessionStore`、`ToolApprovals`、回合策略与遥测。[存储契约](../../packages/coding-agent/src/ports/session-store.ts)组合对话、观察结果与任务进度操作，并支持按需持久化治理、子代理、Code Mode 与上下文折叠状态。桌面实现提供租约与日志，无头实现使用内存会话树。存储实现细节留在各自的端口后面。
+[SessionHost](../../src/main/ai/session/host/session-host.ts) 为 `CodingAgent` 装配 `SqliteSessionStore`、`ToolApprovals`、回合策略与遥测。[存储契约](../../packages/coding-agent/src/ports/session-store.ts)组合对话、观察结果与任务进度操作，并支持按需持久化治理、子代理、Code Mode 与上下文折叠状态。桌面实现提供租约与日志，无头实现使用内存会话树。存储实现细节留在各自的端口后面。
 
-[桌面策略](../../src/main/ai/session/agent-policy.ts)分别解析文件系统范围 `sandboxMode` 和审批方式 `approvalMode`。审批请求返回发起窗口，子代理只能收窄继承的权限。定时任务和只读研究目标固定使用 `read-only` 和 `dont-ask`，关闭自动分类与代码模式。定时任务和 Run once 禁用委派。Auto run 在设置允许且剩余预算充足时，最多可使用两个前台只读助手。详见[桌面宿主](desktop-host.zh-CN.md)和[会话执行](session-runtime.zh-CN.md)。
+[桌面策略](../../src/main/ai/session/host/agent-policy.ts)分别解析文件系统范围 `sandboxMode` 和审批方式 `approvalMode`。审批请求返回发起窗口，子代理只能收窄继承的权限。定时任务和只读研究目标固定使用 `read-only` 和 `dont-ask`，关闭自动分类与代码模式。定时任务和 Run once 禁用委派。Auto run 在设置允许且剩余预算充足时，最多可使用两个前台只读助手。详见[桌面宿主](desktop-host.zh-CN.md)和[会话执行](session-runtime.zh-CN.md)。
 
 ### Level 5 · 确定性测试
 

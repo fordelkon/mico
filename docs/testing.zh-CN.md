@@ -63,7 +63,7 @@
 - 端到端测试负责关键用户旅程与跨进程集成，只替换外部边界。参见[端到端指南](../tests/e2e/README.zh-CN.md)。
 - 迭代期间可以运行聚焦检查，交付前仍需执行项目要求的检查。命令和 CI 路由由脚本与工作流定义。
 
-区分运行时、存储和评测的验证目标。[RunCode 测试](../packages/coding-agent/src/tools/code-mode/run-code-tool.test.ts)验证审批重放、嵌套调用和存储提交。[编排测试](../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)及[预算测试](../packages/coding-agent/src/agents/orchestration/budget-and-compaction.test.ts)验证委派、收尾和等待。跨重启断言归属 [SQLite 存储测试](../src/main/ai/session/stores/)。[代码模式评测](../packages/eval/src/code-mode.test.ts)与[多代理评测](../packages/eval/src/multi-agent.test.ts)覆盖组合场景。
+区分运行时、存储和评测的验证目标。[RunCode 测试](../packages/coding-agent/src/tools/code-mode/run-code-tool.test.ts)验证审批重放、嵌套调用和存储提交。[编排测试](../packages/coding-agent/src/agents/orchestration/orchestration.test.ts)及[预算测试](../packages/coding-agent/src/agents/orchestration/budget-and-compaction.test.ts)验证委派、收尾和等待。跨重启断言归属 [SQLite 领域存储测试](../src/main/ai/session/store/sqlite-session-store.ts)。[代码模式评测](../packages/eval/src/code-mode.test.ts)与[多代理评测](../packages/eval/src/multi-agent.test.ts)覆盖组合场景。
 
 ### 哪一层能发现回归
 

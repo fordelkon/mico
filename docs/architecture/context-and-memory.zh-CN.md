@@ -10,8 +10,8 @@
 | --- | --- |
 | 回合开始时有哪些输入？ | [`captureTurnContext`](../../packages/coding-agent/src/runtime/turn/capture.ts) → [`prepareRing1Prefix`](../../packages/coding-agent/src/runtime/step/ring-assembly.ts) |
 | 某条引用为什么被保留或跳过？ | [`admitOptionalReferences`](../../packages/coding-agent/src/runtime/step/optional-references.ts) → [`prepareStep`](../../packages/coding-agent/src/runtime/step/preparer.ts) |
-| 哪些内容被缩短，缓存前缀从何处发生变化？ | [投影记录](../../packages/coding-agent/src/runtime/step/projection-snapshot.ts) → [块对比](../../packages/coding-agent/src/context/diagnostics/projection-diff.ts) → [桌面查询](../../src/main/ai/session/context-projections/queries.ts) |
-| 某条记忆为什么入选或消失？ | [快照](../../src/main/ai/memory/context-snapshot.ts) → [共享排序逻辑](../../packages/coding-agent/src/knowledge/memory/recall/ranking.ts) → [主动搜索](../../packages/coding-agent/src/knowledge/memory/recall/search.ts)或[自动召回](../../packages/coding-agent/src/knowledge/memory/recall/selection.ts) |
+| 哪些内容被缩短，缓存前缀从何处发生变化？ | [投影记录](../../packages/coding-agent/src/runtime/step/projection-snapshot.ts) → [块对比](../../packages/coding-agent/src/context/diagnostics/projection-diff.ts) → [桌面查询](../../src/main/ai/session/observability/projections/queries.ts) |
+| 某条记忆为什么入选或消失？ | [快照](../../src/main/ai/memory/recall/context-snapshot.ts) → [共享排序逻辑](../../packages/coding-agent/src/knowledge/memory/recall/ranking.ts) → [主动搜索](../../packages/coding-agent/src/knowledge/memory/recall/search.ts)或[自动召回](../../packages/coding-agent/src/knowledge/memory/recall/selection.ts) |
 
 ## 提示词封装与前缀稳定性
 
@@ -152,17 +152,17 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 [`@mico/protocol`](../../packages/protocol/src/types/memory.ts) 定义记忆类型、限制和分类规则，[`@mico/protocol/schemas`](../../packages/protocol/src/schemas/memory.ts) 校验输入。`resolveMemoryPolicy` 使用 `category` 补全缺失的 `knowledgeClass` 和 `enforcement`，并结合置顶与否定状态确定召回优先级和分组。提示词投影、设置页预览和上下文诊断共用 `MemoryRecallSummarySchema`。诊断也使用 `resolveMemoryPolicy`，仅统计显式给出的 `driftState`。[记忆模块](../../packages/coding-agent/src/knowledge/memory/)负责写入治理、证据校验、排序、预算分配与提示词投影，[步骤记忆引用](../../packages/coding-agent/src/runtime/step/memory-reference.ts)负责按尝试冻结引用。桌面适配器通过 [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 复用这些功能，无需加载回合运行时。
 
-[`Memories`](../../src/main/ai/memory/memories.ts) 负责管理 [SQLite 存储](../../src/main/data/memory/migrations.ts)与桌面设置 IPC（[`manage-dispatcher.ts`](../../src/main/ai/memory/manage-dispatcher.ts)、[`ipc-mappers.ts`](../../src/main/ai/memory/ipc-mappers.ts)）。[版本查询](../../src/main/ai/memory/repository.ts)区分事实生效时间和宿主记录时间。[回合快照](../../src/main/ai/memory/context-snapshot.ts)固定提交序号并包含本回合自己的后续写入。对同一条目，本回合最后一次写入覆盖快照，即使中间有其他写入者。删除也会隐藏快照中的旧版。`asOf` 重建历史视图，回滚则追加新版本。
+[`Memories`](../../src/main/ai/memory/memories.ts) 负责管理 [SQLite 存储](../../src/main/data/memory/migrations.ts)与桌面设置 IPC（[`manage-dispatcher.ts`](../../src/main/ai/memory/ipc/manage-dispatcher.ts)、[`ipc-mappers.ts`](../../src/main/ai/memory/ipc/mappers.ts)）。[版本查询](../../src/main/ai/memory/store/repository.ts)区分事实生效时间和宿主记录时间。[回合快照](../../src/main/ai/memory/recall/context-snapshot.ts)固定提交序号并包含本回合自己的后续写入。对同一条目，本回合最后一次写入覆盖快照，即使中间有其他写入者。删除也会隐藏快照中的旧版。`asOf` 重建历史视图，回滚则追加新版本。
 
 ### 写入治理、防投毒与防伪造
 
 [`governance.ts`](../../packages/coding-agent/src/knowledge/memory/governance.ts) 校验作用域、用户原文、版本和删除墓碑。`assertSafeMemoryWrite` 结合[单层解码](../../packages/coding-agent/src/governance/security/secret-safety-view.ts)、[凭证检测](../../packages/coding-agent/src/governance/security/secret-redactor.ts)与[共享知识规则](../../packages/protocol/src/knowledge-safety.ts)，检查原始和解码后的文本。宿主标记来源和污点，[`MemoryToolRememberInputSchema`](../../packages/protocol/src/schemas/memory.ts) 允许助手提供工作区证据路径。文件哈希、来源和污点均由宿主提供。
 
-`untrusted_context` 不能写入 `hard_guardrail` 或 `pinned` 记忆。[写入事务](../../src/main/ai/memory/mutations.ts)会按当前数据库中的条目复核最终生效的属性，涵盖更新或重建时继承的置顶状态。删除会保留历史、写入墓碑，并列出仍然有效的相关键供复核。
+`untrusted_context` 不能写入 `hard_guardrail` 或 `pinned` 记忆。[写入事务](../../src/main/ai/memory/store/mutations.ts)会按当前数据库中的条目复核最终生效的属性，涵盖更新或重建时继承的置顶状态。删除会保留历史、写入墓碑，并列出仍然有效的相关键供复核。
 
 ### 非对称 FTS5 预过滤、TypeRetrieve 4 槽预算与 `taskPhase` 路由
 
-超过 64 条活跃记录时，搜索可使用 SQLite [FTS5 预过滤](../../src/main/ai/memory/fts.ts)。索引只覆盖当前版本。历史快照或其他回合的并发写入需要按快照可见性读取，避免遗漏旧版本。
+超过 64 条活跃记录时，搜索可使用 SQLite [FTS5 预过滤](../../src/main/ai/memory/store/fts.ts)。索引只覆盖当前版本。历史快照或其他回合的并发写入需要按快照可见性读取，避免遗漏旧版本。
 
 [主动搜索](../../packages/coding-agent/src/knowledge/memory/recall/search.ts)和[自动召回](../../packages/coding-agent/src/knowledge/memory/recall/selection.ts)共用[查询解析、字段匹配和 BM25 评分](../../packages/coding-agent/src/knowledge/memory/recall/ranking.ts)。主动搜索匹配键、摘要与正文。它在初始候选集上统计词频并评分，再校验命中项的证据，用漂移权重调整分数、应用匹配阈值并排序。警告在评分后附加。`abstained` 表示没有合格的记录，`corpusMissing` 列出所有候选均未命中的词。自动召回按任务阶段筛选，以键和摘要匹配主题。同键时项目版本优先，与输入顺序无关。
 

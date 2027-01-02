@@ -1,5 +1,5 @@
 ---- MODULE ApprovalSenderLifecycle ----
-\* Maps to: src/main/ai/session/approvals.ts (ToolApprovals.request, respond),
+\* Maps to: src/main/ai/session/governance/approvals.ts (ToolApprovals.request, respond),
 \*          src/main/ipc/renderer-sender-gate.ts (RendererSenderGate.connectTurn, trackSender),
 \*          packages/coding-agent/src/runtime/turn/active-turn.ts (ActiveTurn),
 \*          packages/coding-agent/src/runtime/turn/executor.ts (TurnExecutor),

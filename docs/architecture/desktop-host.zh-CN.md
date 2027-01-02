@@ -20,7 +20,7 @@
 2. 密钥库就绪后，初始化 [Models](../../src/main/ai/models/models.ts) 及其 Provider 数据库。
 3. 初始化工作区、MCP 服务与记忆。工作区与 MCP 共享目录索引。
 
-[SessionHost](../../src/main/ai/session/session-host.ts) 为 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 提供 SQLite 存储、审批、遥测和[回合策略](../../src/main/ai/session/agent-policy.ts)。启动时先恢复中断运行及活动目标，清理过期审批，再启动定时任务。主进程随后初始化窗口、托盘和终端管理器并[注册 IPC](../../src/main/ipc/register.ts)。启动失败时显示原生错误提示并退出。遇到未知迁移时，先备份数据再使用兼容版本。开发时可将 `MICO_USER_DATA_DIR` 指向空目录。
+[SessionHost](../../src/main/ai/session/host/session-host.ts) 为 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 提供 SQLite 存储、审批、遥测和[回合策略](../../src/main/ai/session/host/agent-policy.ts)。启动时先恢复中断运行及活动目标，清理过期审批，再启动定时任务。主进程随后初始化窗口、托盘和终端管理器并[注册 IPC](../../src/main/ipc/register.ts)。启动失败时显示原生错误提示并退出。遇到未知迁移时，先备份数据再使用兼容版本。开发时可将 `MICO_USER_DATA_DIR` 指向空目录。
 
 [MainWindow](../../src/main/desktop/main-window.ts) 优先使用离指针最近的显示器，读取失败时回退到主显示器。还原窗口在工作区居中，大小不超过可用区域及 1,000 × 800。无法读取显示器信息时使用该默认尺寸。收到 `ready-to-show` 后，主进程先最大化再显示窗口。
 
@@ -49,7 +49,7 @@
 | [`agents.onEvent`](../../src/main/ipc/handlers/agents.ts) | 按会话、运行、工作线程、流、步骤与工具调用分桶合并连续子代理增量，并在刷新发送时执行机密脱敏。运行状态更新和时间线事件仅刷新对应运行的缓冲输出，不影响并发同级运行。 |
 | [`approvals.onGrantsChanged`](../../src/main/ipc/handlers/approvals.ts) | 授权变更逐条通知。查询授权列表可获取当前记录。 |
 
-[RendererSenderGate](../../src/main/ipc/renderer-sender-gate.ts) 监听崩溃、主帧跨文档导航与销毁。清理时中止该发送方的轮次，释放流缓冲和终端订阅，取消其手动压缩。[ToolApprovals](../../src/main/ai/session/approvals.ts) 拒绝其他窗口代为回应。建模范围见 [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)。
+[RendererSenderGate](../../src/main/ipc/renderer-sender-gate.ts) 监听崩溃、主帧跨文档导航与销毁。清理时中止该发送方的轮次，释放流缓冲和终端订阅，取消其手动压缩。[ToolApprovals](../../src/main/ai/session/governance/approvals.ts) 拒绝其他窗口代为回应。建模范围见 [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)。
 
 ## 模型与 Provider 库
 
@@ -73,14 +73,14 @@
 
 ### 编辑技能与浏览文件
 
-- [WorkspaceSkillManager](../../src/main/ai/workspace/skill-manager.ts) 按需加载技能正文并向目录同步元数据。输入框应用技能偏好，[设置页](../../src/renderer/components/settings/skills/use-skills-catalog.ts)列出未经过该过滤的有效技能，必要时回退到默认项目或首个项目。按 ID 读取技能不会获得调用权限。
-- 编辑仅写入项目或用户的 `.agents/skills`。其他来源需先复制。重命名会移动整个目录和辅助文件。删除操作移除 `SKILL.md` 以及空的父目录。[导入器](../../src/main/ai/workspace/skill-importer.ts)将预览令牌与项目绑定。新预览会替换上次快照。导入 Markdown 时仅包含该文档。导入目录时拒绝链接和特殊文件，辅助资源上限为 16 MiB 和 512 项。
+- [WorkspaceSkillManager](../../src/main/ai/workspace/skills/manager.ts) 按需加载技能正文并向目录同步元数据。输入框应用技能偏好，[设置页](../../src/renderer/components/settings/skills/use-skills-catalog.ts)列出未经过该过滤的有效技能，必要时回退到默认项目或首个项目。按 ID 读取技能不会获得调用权限。
+- 编辑仅写入项目或用户的 `.agents/skills`。其他来源需先复制。重命名会移动整个目录和辅助文件。删除操作移除 `SKILL.md` 以及空的父目录。[导入器](../../src/main/ai/workspace/skills/importer.ts)将预览令牌与项目绑定。新预览会替换上次快照。导入 Markdown 时仅包含该文档。导入目录时拒绝链接和特殊文件，辅助资源上限为 16 MiB 和 512 项。
 - [Files](../../src/main/ai/workspace/inspector/file-tree.ts) 最多列出 600 项，深度到第 6 层，跳过忽略项和符号链接。搜索及 **Touched** 可深入更多层级，只对匹配项计数。预览会校验路径范围，检查二进制内容并遮蔽检测到的密钥。[Changes](../../src/renderer/components/chat/workspace-dock/changes-tab.tsx) 在对话记录之外展示工作区变更。
 - [终端进程](../../src/main/desktop/terminal/pty-session.ts)在 Windows 上默认通过 `node-pty` 使用 PowerShell 和 ConPTY，POSIX 使用 `python3` PTY 桥。[创建终端](../../src/main/ipc/handlers/terminal.ts)时由主进程选择已注册的工作目录。
 
 ### 会话管理
 
-[会话控件](../../src/renderer/components/chat/conversation/session-controls.tsx)向当前分支发送[操作](../../src/main/ai/session/session-actions.ts)。除了停止目标，修改状态都要求会话空闲。
+[会话控件](../../src/renderer/components/chat/conversation/session-controls.tsx)向当前分支发送[操作](../../src/main/ai/session/host/session-actions.ts)。除了停止目标，修改状态都要求会话空闲。
 
 - **Branches** 要求跟进队列为空且已核对所有未知工具结果。分叉还要求当前会话末尾与请求一致，且没有待恢复的轮次。切换时清除运行时缓存。各分支共享工作区文件。
 - **Plan** 支持添加、替换或撤销约束，以及撤销已记录的折叠。
@@ -89,7 +89,7 @@
 
 ### 隔离范围与审批
 
-[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置当前会话的访问范围（Workspace、Read-only、Full）与审批方式（Request、Auto、Turbo、Plan）。[Chat 和 Permissions](../../src/renderer/components/settings/new-chat-access.tsx) 共用新会话默认值，初始为 **Workspace · Request**。新会话保存两项选择，现有会话通过 [`sessions.setExecutionModes`](../../src/main/ipc/handlers/sessions.ts) 更新。[SessionHost](../../src/main/ai/session/session-host.ts) 优先使用轮次显式设置，再使用会话已保存值。[桌面策略](../../src/main/ai/session/agent-policy.ts)补齐默认值，并对无人值守任务施加只读限制。Chat → Tools 会限制所有会话下一轮可用的工具。
+[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置当前会话的访问范围（Workspace、Read-only、Full）与审批方式（Request、Auto、Turbo、Plan）。[Chat 和 Permissions](../../src/renderer/components/settings/new-chat-access.tsx) 共用新会话默认值，初始为 **Workspace · Request**。新会话保存两项选择，现有会话通过 [`sessions.setExecutionModes`](../../src/main/ipc/handlers/sessions.ts) 更新。[SessionHost](../../src/main/ai/session/host/session-host.ts) 优先使用轮次显式设置，再使用会话已保存值。[桌面策略](../../src/main/ai/session/host/agent-policy.ts)补齐默认值，并对无人值守任务施加只读限制。Chat → Tools 会限制所有会话下一轮可用的工具。
 
 - **Model review** 为 Auto 和 Turbo 提供审核建议、快速模型、审批模型、超时与拒绝次数限制。模型可接收用户指令、近期决策和操作上下文，审核可能产生费用。需要强制询问或阻止时，使用 **Permissions by tool** 或 **Hooks**。恢复权限默认值保留已保存授权及 Hooks。
 - [OS command sandbox](../../src/renderer/components/settings/agents/permissions-sandbox-section.tsx) 控制隔离不可用时的处理方式及网络策略（Deny all、Allowlist only 或 Unrestricted）。`approvals.getContainmentStatus` 报告实际后端和降级原因。单凭选定的工作区模式无法证明内核隔离已生效。
@@ -102,7 +102,7 @@
 
 将 **Chat → Available tools** 设为 **Read-only** 或 **No tools** 后，**Agents** 会将 Code Mode 显示为 **Off**，并提示已启用的委派处于暂停状态。恢复 **Default** 后，之前保存的偏好会重新生效。状态栏分别统计排队中和运行中的子代理。点击队列可查看等待最久的任务。详情面板显示子代理的工作区、访问模式和审批模式。命令审批卡还会显示实际使用的沙箱后端和联网限制。
 
-[Settings → Agents](../../src/renderer/components/settings/agents/agents-settings.tsx) 集中管理委派、角色、工作线程限额和代码检查。[桌面策略](../../src/main/ai/session/agent-policy.ts)要求工具访问为默认模式才可使用委派和 Code Mode。**Enable delegation** 控制是否提供子代理，**Allow shared context** 控制能否继承上下文。**Automatic delegation** 在新配置中默认开启，已保存的选择继续生效。开启时鼓励模型委派独立任务，可能额外消耗令牌。关闭时提示模型仅在明确要求时委派。工具是否可用由 **Enable delegation** 控制。Explorer、Planner、Verifier 与 Adversary 为只读角色。Coder 另需可写的工作区及[支持的操作系统沙箱](../../packages/coding-agent/src/agents/isolation/worktree-pool/sandbox.ts)。Windows 上需由 [MXC](../../packages/coding-agent/src/tools/operations/sandbox/mxc.ts) 探测到原生 ProcessContainer 与拒绝路径能力。可写角色不可用时，其他角色仍可并行调查和复核，主代理可在授权范围内编辑。选择 Auto 审批不会改变隔离范围或开启委派。
+[Settings → Agents](../../src/renderer/components/settings/agents/agents-settings.tsx) 集中管理委派、角色、工作线程限额和代码检查。[桌面策略](../../src/main/ai/session/host/agent-policy.ts)要求工具访问为默认模式才可使用委派和 Code Mode。**Enable delegation** 控制是否提供子代理，**Allow shared context** 控制能否继承上下文。**Automatic delegation** 在新配置中默认开启，已保存的选择继续生效。开启时鼓励模型委派独立任务，可能额外消耗令牌。关闭时提示模型仅在明确要求时委派。工具是否可用由 **Enable delegation** 控制。Explorer、Planner、Verifier 与 Adversary 为只读角色。Coder 另需可写的工作区及[支持的操作系统沙箱](../../packages/coding-agent/src/agents/isolation/worktree-pool/sandbox.ts)。Windows 上需由 [MXC](../../packages/coding-agent/src/tools/operations/sandbox/mxc.ts) 探测到原生 ProcessContainer 与拒绝路径能力。可写角色不可用时，其他角色仍可并行调查和复核，主代理可在授权范围内编辑。选择 Auto 审批不会改变隔离范围或开启委派。
 
 [切换对话](../../src/renderer/components/chat/chat-main.tsx)时预加载该会话已持久化的子运行，标题徽标和状态栏无需等待打开面板即可更新。右侧 [Agents 面板](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx)读取[会话独立的子代理树](../../src/renderer/stores/subagent-store.ts)，支持 **All**、**Active** 和 **Needs attention** 筛选。[Chat](../../src/renderer/components/chat/workspace-dock/agents-inspector-pane.tsx) 汇集实时输出、审批、时间线和报告。活动运行提供 **Steer**、**Force Wrap-Up** 与 **Cancel**。保留历史的已停止子代理可接收 **Resume** 请求。[Changes](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx) 展示分配的路径、文件差异和冲突。检查后再选择 **Merge worktree** 或确认 **Discard**。
 
@@ -157,7 +157,7 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 ### 待发跟进队列
 
-[跟进消息](../../src/main/ai/session/follow-ups.ts)保存在 `session_follow_ups`，排队时不进入模型历史。[上限](../../src/shared/ipc/schemas/follow-ups.ts)为十条，每条最多 65,536 个 UTF-16 码元。请求 ID `follow-up:<item.id>` 同时用于队列和已记录运行的去重。准入时在同一事务内复核队首 ID 与完整文本、移除队首并记录轮次。准入被拒时保留队首。
+[跟进消息](../../src/main/ai/session/journal/follow-ups.ts)保存在 `session_follow_ups`，排队时不进入模型历史。[上限](../../src/shared/ipc/schemas/follow-ups.ts)为十条，每条最多 65,536 个 UTF-16 码元。请求 ID `follow-up:<item.id>` 同时用于队列和已记录运行的去重。准入时在同一事务内复核队首 ID 与完整文本、移除队首并记录轮次。准入被拒时保留队首。
 
 [FollowUpQueue](../../src/renderer/hooks/chat/follow-up-queue.ts) 派发时采用当前会话选项。编辑期间暂缓派发。切换会话后，未保存的编辑内容保留在内存中。**Save** 写入修改，**Cancel** 放弃修改。成功后可继续下一条。取消、失败或重新打开会话时暂停队列，等待用户恢复。参见 [FollowUpQueue.tla](../../packages/coding-agent/models/FollowUpQueue.tla)。
 
@@ -169,6 +169,6 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 ### 运行历史与用量诊断
 
-[运行诊断](../../src/main/ai/session/diagnostics.ts)汇总规范化记录，不传输提示词正文、工具参数或输出。[契约](../../src/shared/ipc/schemas/diagnostics.ts)包含总计与最近最多十次尝试。缺失的耗时和令牌计数可为 `null`。工具总计包含已结算调用及核对后确认的成功与失败。每种工具首次失败之后的错误计为重复失败。
+[运行诊断](../../src/main/ai/session/observability/diagnostics.ts)汇总规范化记录，不传输提示词正文、工具参数或输出。[契约](../../src/shared/ipc/schemas/diagnostics.ts)包含总计与最近最多十次尝试。缺失的耗时和令牌计数可为 `null`。工具总计包含已结算调用及核对后确认的成功与失败。每种工具首次失败之后的错误计为重复失败。
 
-缓存诊断纳入辅助模型步骤，包括没有关联运行的会话级用量。[用量报表](../../src/main/ai/session/usage.ts)按模型和工作区汇总所选时间段内的常规与辅助用量。[SystemSettings](../../src/main/desktop/system-settings.ts) 负责报表及导出。
+缓存诊断纳入辅助模型步骤，包括没有关联运行的会话级用量。[用量报表](../../src/main/ai/session/observability/usage.ts)按模型和工作区汇总所选时间段内的常规与辅助用量。[SystemSettings](../../src/main/desktop/system-settings.ts) 负责报表及导出。

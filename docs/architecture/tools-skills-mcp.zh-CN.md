@@ -2,7 +2,7 @@
 
 [English](tools-skills-mcp.md) · [架构总览](README.zh-CN.md) · [架构决策记录](../adr/README.zh-CN.md)
 
-[工具执行图](../diagrams/mico-tool-execution.zh-CN.html)展示从提议到结算的一次调用。[桌面策略](../../src/main/ai/session/agent-policy.ts)决定本次尝试可用的能力。[回合组装](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts)结合活跃工具、会话状态、钩子及工作区服务。[ADR-006](../adr/006-side-effect-governance.zh-CN.md)说明执行授权归属。
+[工具执行图](../diagrams/mico-tool-execution.zh-CN.html)展示从提议到结算的一次调用。[桌面策略](../../src/main/ai/session/host/agent-policy.ts)决定本次尝试可用的能力。[回合组装](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts)结合活跃工具、会话状态、钩子及工作区服务。[ADR-006](../adr/006-side-effect-governance.zh-CN.md)说明执行授权归属。
 
 **审批覆盖哪些操作？** 从具体操作查起。[嵌套调用](#runcode)使用调用者绑定的注册表。[MCP 请求](#mcp-目录与调用前重验)在派发时还会复核访问权限和目录有效性。核实副作用时，查找该调用的[开始记录与结算记录](storage-and-durability.zh-CN.md)。
 
@@ -51,9 +51,9 @@
 按执行顺序查看[策略求值器](../../packages/coding-agent/src/governance/authorization/evaluator.ts)。
 
 1. 解析目标文件，阻止禁止读取的路径及配置为拦截的危险命令。钩子要求显式确认时，跳过自动批准、会话规则、持久授权及分类器。
-2. 依次检查确定性策略、[会话规则](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)和[持久授权](../../src/main/ai/session/stores/approval-grants-repo.ts)。两种授权与审批建议使用[同一套匹配规则](../../packages/coding-agent/src/governance/authorization/grants/matcher.ts)检查实际参数。Bash 前缀和文件路径按规范工作目录匹配。MCP 使用精确的服务器与工具组合及模式摘要。只有实际派发时才登记授权使用记录。
+2. 依次检查确定性策略、[会话规则](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)和[持久授权](../../src/main/ai/session/governance/approval-grants/store.ts)。两种授权与审批建议使用[同一套匹配规则](../../packages/coding-agent/src/governance/authorization/grants/matcher.ts)检查实际参数。Bash 前缀和文件路径按规范工作目录匹配。MCP 使用精确的服务器与工具组合及模式摘要。只有实际派发时才登记授权使用记录。
 3. 符合条件的请求可交给[分类器](../../packages/coding-agent/src/governance/authorization/classifier/classifier.ts)。第一阶段可直接允许，第二阶段审核不确定的调用。拒绝时可向模型返回阻止结果。超时、无效结论或熔断时升级为人工审核。
-4. [桌面审批](../../src/main/ai/session/approvals.ts)将回复绑定到请求窗口。运行时在审核后重新验证目标，重新检查改写的输入，并在本次尝试中记住拒绝决定。[授权账本](../../src/main/ai/session/authorization-ledger.ts)记录决策来源和授权 ID。[定时只读回合](../../src/main/ai/session/agent-policy.ts)强制使用 `read-only` 和 `dont-ask`，限制工具并禁用分类、代码模式与子代理。
+4. [桌面审批](../../src/main/ai/session/governance/approvals.ts)将回复绑定到请求窗口。运行时在审核后重新验证目标，重新检查改写的输入，并在本次尝试中记住拒绝决定。[授权账本](../../src/main/ai/session/governance/authorization-ledger.ts)记录决策来源和授权 ID。[定时只读回合](../../src/main/ai/session/host/agent-policy.ts)强制使用 `read-only` 和 `dont-ask`，限制工具并禁用分类、代码模式与子代理。
 
 ### 路径保护与编辑
 
@@ -105,7 +105,7 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 
 桌面端的[首轮摘要](../../packages/coding-agent/src/extensions/builtin/local-context-snapshot.ts)遵守拒读路径，拒读配置改变后会重新计算。它不在宿主执行 Git。SDK 仅在受信任仓库显式设置 `includeGitStatus: true` 且没有冲突的拒读限制时采集状态。此选项在回合沙箱外运行 Git。Windows 的 **Git → Review Git access** 可直接定位 MXC 元数据授权。**Changes** 面板使用独立的只读 Git 查询，最多同时请求四份文件差异。
 
-RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对权限。[合并验证](../../src/main/ai/session/agent-policy.ts)在自动或延迟合并前检查当前工具设置、项目 Hooks 和沙箱策略。验证阶段不能弹出新审批窗口，命令被阻止、需要单独确认或被判定为危险时，合并会回滚。
+RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对权限。[合并验证](../../src/main/ai/session/host/agent-policy.ts)在自动或延迟合并前检查当前工具设置、项目 Hooks 和沙箱策略。验证阶段不能弹出新审批窗口，命令被阻止、需要单独确认或被判定为危险时，合并会回滚。
 
 解析失败时，`unavailableBackend` 记录原始请求，`engine` 保持为 `none`。重建本地执行器时会保留这一差别，直接 Bash 和 `RunCode` 内嵌调用遵循相同规则。显式关闭后端或选择 `full-access` 仍会关闭隔离。
 
@@ -254,7 +254,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 [发现流程](../../packages/coding-agent/src/knowledge/skills/discovery.ts)检查路径归属、合并重复文件，并可向目录集合内额外下探一层。[快照](../../packages/coding-agent/src/knowledge/skills/snapshot.ts)先确定同名条目的优先项，再应用偏好。禁用优先项不会激活被遮蔽的副本。[文档头](../../packages/coding-agent/src/knowledge/skills/document.ts)描述适用性和调用方式。`allowed-tools` 不授予权限。
 
-[文件状态缓存](../../packages/coding-agent/src/knowledge/skills/cache.ts)复用未变文件的解析结果。[文件读取](../../packages/coding-agent/src/knowledge/skills/files.ts)复核身份及路径归属。指令上限为 256 KiB，相对资源上限为 48 KiB。[桌面技能管理器](../../src/main/ai/workspace/skill-manager.ts)为目录视图按需加载正文并同步 [SQLite 索引](../../src/main/data/catalog/skills-index.ts)。设置内的编辑与[导入](../../src/main/ai/workspace/skill-importer.ts)也经过该管理器。
+[文件状态缓存](../../packages/coding-agent/src/knowledge/skills/cache.ts)复用未变文件的解析结果。[文件读取](../../packages/coding-agent/src/knowledge/skills/files.ts)复核身份及路径归属。指令上限为 256 KiB，相对资源上限为 48 KiB。[桌面技能管理器](../../src/main/ai/workspace/skills/manager.ts)为目录视图按需加载正文并同步 [SQLite 索引](../../src/main/data/catalog/skills-index.ts)。设置内的编辑与[导入](../../src/main/ai/workspace/skills/importer.ts)也经过该管理器。
 
 ### 静态 Linter 与冲突检测（`knowledge/skills/lint.ts`）
 
@@ -330,4 +330,4 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 - 开放世界 MCP 结果和入站网络命令可能引入不可信数据。不可信上下文禁止通过 `RememberMemory` 写入 `hard_guardrail`。
 - 会话与 RunCode 重放共用 [`taint-policy.ts`](../../packages/coding-agent/src/governance/information-flow/taint-policy.ts)。私有数据与不可信输入同时存在时，即使只读的开放世界 MCP 请求也可能需要确认。如果操作系统后端没有实际限制网络，两条路径都会审核出站 Shell 命令。由于查询参数可能携带私有数据，重放还会审核入站请求。
-- 压缩保留污点。新的人类用户回合可以清除上回合的不可信输入标志和普通工作区敏感等级，同时保留敏感秘密分类。[宿主账本](../../src/main/ai/session/authorization-ledger.ts)持久化敏感等级和回合元数据。
+- 压缩保留污点。新的人类用户回合可以清除上回合的不可信输入标志和普通工作区敏感等级，同时保留敏感秘密分类。[宿主账本](../../src/main/ai/session/governance/authorization-ledger.ts)持久化敏感等级和回合元数据。

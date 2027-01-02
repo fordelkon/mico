@@ -1,5 +1,5 @@
 ---- MODULE GoalLifecycle ----
-\* Maps to: src/main/ai/session/goal-runner/runner.ts (GoalRunner.runGoalStep)
+\* Maps to: src/main/ai/session/goals/runner.ts (GoalRunner.runGoalStep)
 EXTENDS Integers, TLC
 
 CONSTANT MaxTurns, MaxSteps, MaxDuration, MaxConsecutiveFailures, MaxHitlWaitTicks

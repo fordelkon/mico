@@ -1,6 +1,6 @@
 ---- MODULE DurableApprovalExpiry ----
-\* Maps to: src/main/ai/session/durable-approvals/{store,transitions}.ts
-\* and stores/turn-handle.ts. One top-level call with a durable approval and
+\* Maps to: src/main/ai/session/governance/durable-approvals/{store,transitions}.ts
+\* and lifecycle/turn-coordinator.ts. One top-level call with a durable approval and
 \* an authorization decision. Start is journaled before symbolic dispatch.
 \* Expiry is checked at decision and settlement, not at external execution.
 EXTENDS Integers, FiniteSets, TLC

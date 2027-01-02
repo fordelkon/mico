@@ -456,6 +456,6 @@ L0–L5 全面升级后在 4 个专项套件上采集的真实 API 基线（**18
 | 功能 | 仍需验证的真实行为 |
 | --- | --- |
 | [回合内压缩](../../packages/coding-agent/src/runtime/compaction/mid-turn.ts) | 在压缩前后打断运行，验证恢复时不会重复执行工具。 |
-| [可写工作者](../../packages/coding-agent/src/agents/orchestration/execution/worktree-runner.ts) | 先检查[宿主策略](../../src/main/ai/session/agent-policy.ts)是否允许。验证工作树隔离、补丁审阅、基线漂移与回滚。 |
+| [可写工作者](../../packages/coding-agent/src/agents/orchestration/execution/worktree-runner.ts) | 先检查[宿主策略](../../src/main/ai/session/host/agent-policy.ts)是否允许。验证工作树隔离、补丁审阅、基线漂移与回滚。 |
 | [记忆召回](../../packages/coding-agent/src/knowledge/memory/recall/) | 新的语义整合方案需与 BM25 和 FTS5 基线对照准确率、遗漏率、删除效果与跨项目隔离。 |
-| [目标恢复](../../src/main/ai/session/goal-runner/) | 检查预算持久化、结果未知时禁止恢复，以及重启后失效的审批。 |
+| [目标恢复](../../src/main/ai/session/goals/) | 检查预算持久化、结果未知时禁止恢复，以及重启后失效的审批。 |

@@ -16,9 +16,9 @@
 
 *图中展示请求从准入、[授权](#5-授权与外部工具)、执行到结算的过程。[交互图](../diagrams/mico-runtime-workflow.zh-CN.html)提供各阶段的源码链接。*
 
-1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[桌面客户端](../../src/renderer/api/desktop-client.ts)和[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
+1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[桌面客户端](../../src/renderer/api/desktop-client.ts)和[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/host/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
 2. [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 协调活动请求与摘要任务。[TurnExecutor](../../packages/coding-agent/src/runtime/turn/executor.ts) 管理回复生命周期，委托[回合准入](../../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查输入预算。同一会话同时只能有一条活动回复，其他会话可独立运行。
-3. [SQLite 会话存储](../../src/main/ai/session/sqlite-session-store.ts)在范式化的 `sessions.db`（[`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts)）中开启 MVCC 事务。[SessionRuns](../../src/main/ai/session/runs.ts) 在 `session_leases` 中获取带纪元防护的 `run` 租约（`run` / `compaction` / `delete` 租约纪元），为新回合固定最新检查点、记录执行配置，将消息正文存入去重的 [CAS Blob 存储](../../src/main/data/cas-blob-store.ts)（`blobs`，>= 2 KiB 自动 gzip 压缩），并在同一事务中消费匹配的追问队首。准备期间切换的默认模型对后续新回合生效；重试沿用原配置和原检查点。[Models](../../src/main/ai/models/models.ts) 允许修正 API 密钥，但原模型或端点变更会阻止重试。详见[存储与持久性](storage-and-durability.zh-CN.md)。
+3. [SQLite 会话存储](../../src/main/ai/session/store/sqlite-session-store.ts)在范式化的 `sessions.db`（[`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts)）中开启 MVCC 事务。[SessionRuns](../../src/main/ai/session/lifecycle/runs.ts) 在 `session_leases` 中获取带纪元防护的 `run` 租约（`run` / `compaction` / `delete` 租约纪元），为新回合固定最新检查点、记录执行配置，将消息正文存入去重的 [CAS Blob 存储](../../src/main/data/cas-blob-store.ts)（`blobs`，>= 2 KiB 自动 gzip 压缩），并在同一事务中消费匹配的追问队首。准备期间切换的默认模型对后续新回合生效；重试沿用原配置和原检查点。[Models](../../src/main/ai/models/models.ts) 允许修正 API 密钥，但原模型或端点变更会阻止重试。详见[存储与持久性](storage-and-durability.zh-CN.md)。
 4. [服务商工厂](../../packages/ai-providers/src/create-provider.ts)在适配器序列化前规整历史。[模型循环](../../packages/agent-core/src/loop/model-loop.ts)收集[助手响应流](../../packages/agent-core/src/loop/assistant-stream.ts)，将模型步骤写入 `model_steps`，再[派发可执行调用](../../packages/agent-core/src/loop/tool-batch.ts)。若模型同时请求读取 A 和 B 而 B 先完成，桌面端会立即记录并显示 B，下一步模型仍按 A、B 顺序接收结果；恢复时[工具重放](../../packages/coding-agent/src/session/tool-replay.ts)还原相同顺序。[标题生成](../../packages/coding-agent/src/runtime/session/title-generator.ts)使用独立请求，不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
@@ -34,7 +34,7 @@
 
 排队消息在准入前不进入模型历史。运行中的会话在上一条回复成功后投递队首；编辑期间暂缓，取消、失败或重开后暂停直至 **Resume queue**。准入事务会原子复核队首 ID 与正文并移除该项，准入失败则保留在队列中。两条队列的状态机均由 [`SteeringQueue.tla`](../../packages/coding-agent/models/SteeringQueue.tla) 与 [`FollowUpQueue.tla`](../../packages/coding-agent/models/FollowUpQueue.tla) 形式化验证。
 
-[纠正日志](../../src/main/ai/session/journal/steering.ts) · [队列存储](../../src/main/ai/session/follow-ups.ts) · [队列投递](../../src/renderer/hooks/chat/follow-up-queue.ts)
+[纠正日志](../../src/main/ai/session/journal/steering.ts) · [队列存储](../../src/main/ai/session/journal/follow-ups.ts) · [队列投递](../../src/renderer/hooks/chat/follow-up-queue.ts)
 
 ## 3. 模型究竟能看到什么
 
@@ -107,13 +107,13 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 打开 **Agents** 并选择子代理，即可[查看交接记录](../../src/renderer/components/chat/workspace-dock/agents-conversation.tsx)。**Queued** 表示消息正在等待纳入请求。**Included in model input** 表示运行时准备的模型请求中包含这条消息。子代理实际执行了什么仍需通过答复或测试核实。**Inclusion unconfirmed** 表示视图中没有本次分派对应的回执。
 
-[桌面策略](../../src/main/ai/session/agent-policy.ts)可以提供直接编辑共享工作区的 coder。隔离工作树中处于 `waiting_merge` 的补丁仍需审查。应用或丢弃前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。在共享工作区执行的测试只能覆盖该目录中已有的改动。
+[桌面策略](../../src/main/ai/session/host/agent-policy.ts)可以提供直接编辑共享工作区的 coder。隔离工作树中处于 `waiting_merge` 的补丁仍需审查。应用或丢弃前请审阅[工作树差异](../../src/renderer/components/chat/workspace-dock/agents-worktree-diff.tsx)。在共享工作区执行的测试只能覆盖该目录中已有的改动。
 
 [工作区工具](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) · [工具、技能与 MCP](tools-skills-mcp.zh-CN.md)
 
 ## 5. 授权与外部工具
 
-桌面宿主在派发前记录工具意图。[批量调度器](../../packages/coding-agent/src/tools/registry/batch.ts)保存输入快照，并在 [beforeToolCall 钩子](../../packages/coding-agent/src/tools/registry/interceptors.ts)改写参数时重判并发资格；钩子异常或超时均失败关闭。[注册表](../../packages/coding-agent/src/tools/registry/registry.ts)将参数校验和权限检查交给 [`ToolCallPreparer`](../../packages/coding-agent/src/tools/registry/preparation.ts)。[执行回调](../../packages/coding-agent/src/tools/registry/settlement.ts)在副作用发生前记录启动事件，结果确定后记录结算事件。[ToolApprovals](../../src/main/ai/session/approvals.ts) 仅接受发起窗口的决定（由 [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) 验证）；[渲染端队列](../../src/renderer/hooks/chat/pending-approvals.ts)独立于会话流跟踪待审批卡片。
+桌面宿主在派发前记录工具意图。[批量调度器](../../packages/coding-agent/src/tools/registry/batch.ts)保存输入快照，并在 [beforeToolCall 钩子](../../packages/coding-agent/src/tools/registry/interceptors.ts)改写参数时重判并发资格；钩子异常或超时均失败关闭。[注册表](../../packages/coding-agent/src/tools/registry/registry.ts)将参数校验和权限检查交给 [`ToolCallPreparer`](../../packages/coding-agent/src/tools/registry/preparation.ts)。[执行回调](../../packages/coding-agent/src/tools/registry/settlement.ts)在副作用发生前记录启动事件，结果确定后记录结算事件。[ToolApprovals](../../src/main/ai/session/governance/approvals.ts) 仅接受发起窗口的决定（由 [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) 验证）；[渲染端队列](../../src/renderer/hooks/chat/pending-approvals.ts)独立于会话流跟踪待审批卡片。
 
 [输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置 **Access**（Workspace、Read-only、Full）与 **Approval**（Request、Auto、Turbo、Plan）。[默认值](../../packages/protocol/src/types/agent-defaults.ts)为 `workspace-write` 和 `ask`。判断实际隔离情况时请核对沙箱后端与网络策略。定时只读回合使用协议中的额外模式 `dont-ask`，需要提示审批的调用会被拒绝。
 
@@ -125,7 +125,7 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 | 拒绝 | [权限层](../../packages/coding-agent/src/governance/authorization/evaluator.ts)在同一尝试内抑制相同工具和参数的重复弹窗（含嵌套读取）。请求变更后按[策略](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)重新评估。 |
 | [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/information-flow/taint-policy.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 或 `pinned` 记忆。 |
 
-[授权检查](../../packages/coding-agent/src/governance/authorization/evaluator.ts)在调用[可选分类器](../../packages/coding-agent/src/governance/authorization/classifier/gate.ts)之前检查策略、[会话规则](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)和适用的[授权记录](../../src/main/ai/session/stores/approval-grants-repo.ts)。钩子强制要求审批时不会自动放行。审批前请核实实际参数、来源与作用范围。修改参数后运行时会再次检查。
+[授权检查](../../packages/coding-agent/src/governance/authorization/evaluator.ts)在调用[可选分类器](../../packages/coding-agent/src/governance/authorization/classifier/gate.ts)之前检查策略、[会话规则](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)和适用的[授权记录](../../src/main/ai/session/governance/approval-grants/store.ts)。钩子强制要求审批时不会自动放行。审批前请核实实际参数、来源与作用范围。修改参数后运行时会再次检查。
 
 ### MCP
 
@@ -228,11 +228,11 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 | 重复或交替工具失败 | [循环守卫](../../packages/agent-core/src/guards/repeated-tool-failures.ts)（由 [`RepeatedToolFailures.tla`](../../packages/agent-core/models/RepeatedToolFailures.tla) 验证）跟踪连续相同失败批次及 20 条失败滑动窗口：3 次警告、5 次禁用工具（仍保留工具声明维持缓存）并在 `maxSteps` 额度内进入单步无工具收尾（`stopReason: 'wrapped_up'`），成功后清理对应目标失败计数，撤回后继续调用工具会触发 `ToolLoopError`。 |
 | 连续三轮单操作修改同一路径 | 工具与预算允许时，提醒模型检查 diff 并验证行为。 |
 | 准备卡住或用户取消 | 释放只读等待并等待已启动工具结算；未知结果在核实对账前阻止不安全重试。 |
-| 应用重启或工具执行中崩溃 | [启动流程](../../src/main/main.ts)在注册 IPC 前标记中断运行。范式化 [`tool_ledger`](../../src/main/data/sessions/migrations.ts) 维护 **7 种状态**：`accepted`、`started`、`settled`、`unknown_pending_reconcile`、`reconciled_completed`、`reconciled_failed`、`reconciled_not_executed`。未启动的 `accepted` 调用在[重放](../../src/main/ai/session/journal/replay.ts)时合成错误；中断的 `started` 调用转入 **`unknown_pending_reconcile`**，阻塞重试与压缩（[`runs.ts`](../../src/main/ai/session/runs.ts)，由 [`DurableJournal.tla`](../../packages/coding-agent/models/DurableJournal.tla) 验证），直至显式调用 [`reconcileToolExecution`](../../src/main/ai/session/sqlite-session-store.ts) 记录该工具属于 `completed`、`failed` 还是 `not_executed`。追问队列需手动恢复。 |
+| 应用重启或工具执行中崩溃 | [启动流程](../../src/main/main.ts)在注册 IPC 前标记中断运行。范式化 [`tool_ledger`](../../src/main/data/sessions/migrations.ts) 维护 **7 种状态**：`accepted`、`started`、`settled`、`unknown_pending_reconcile`、`reconciled_completed`、`reconciled_failed`、`reconciled_not_executed`。未启动的 `accepted` 调用在[重放](../../src/main/ai/session/journal/replay.ts)时合成错误；中断的 `started` 调用转入 **`unknown_pending_reconcile`**，阻塞重试与压缩（[`runs.ts`](../../src/main/ai/session/lifecycle/runs.ts)，由 [`DurableJournal.tla`](../../packages/coding-agent/models/DurableJournal.tla) 验证），直至显式调用 [`reconcileToolExecution`](../../src/main/ai/session/store/sqlite-session-store.ts) 记录该工具属于 `completed`、`failed` 还是 `not_executed`。追问队列需手动恢复。 |
 
 ## 10. 如何检查一次运行
 
-打开 **Runs** 查看状态、模型步骤、工具结果、纠正与用量。[诊断查询](../../src/main/ai/session/diagnostics.ts)聚合规范化记录并单列辅助模型用量。缺失用量视为未知。对于中断的工具，请先[检查调用参数](../../src/main/ai/session/tool-recovery.ts)和工作区实际状态，再确认结果。确认只记录决定，不会重新执行工具。
+打开 **Runs** 查看状态、模型步骤、工具结果、纠正与用量。[诊断查询](../../src/main/ai/session/observability/diagnostics.ts)聚合规范化记录并单列辅助模型用量。缺失用量视为未知。对于中断的工具，请先[检查调用参数](../../src/main/ai/session/journal/tool-recovery.ts)和工作区实际状态，再确认结果。确认只记录决定，不会重新执行工具。
 
 要了解某项上下文为何被纳入或省略，打开[上下文投影检查器](../../src/renderer/components/chat/conversation/context-projection-inspector.tsx)。[投影记录器](../../packages/coding-agent/src/runtime/step/projection-snapshot.ts)按步骤记录项目指导、技能、MCP、交接与记忆的选择依据。排查时应区分预算不足和目录为空。
 

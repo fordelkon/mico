@@ -1,5 +1,7 @@
 ---- MODULE MemoryStoreMvcc ----
-\* Maps to: src/main/ai/memory/{context-snapshot,repository,memories,mutations}.ts,
+\* Maps to: src/main/ai/memory/memories.ts,
+\*          src/main/ai/memory/recall/context-snapshot.ts,
+\*          src/main/ai/memory/store/{repository,mutations}.ts,
 \*          packages/coding-agent/src/knowledge/memory/governance.ts,
 \*          src/main/data/memory/migrations.ts (memory_commits, memory_entries,
 \*          memory_versions, memory_tombstones)
