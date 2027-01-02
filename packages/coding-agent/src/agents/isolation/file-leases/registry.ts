@@ -1,8 +1,9 @@
 import { realpath } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
-import type { ToolInterceptors } from '../../../ports/tool-contract'
-import { normalizePolicySegment, resolveWorkspacePath } from '../../../workspace/fs/path-policy'
 import * as z from 'zod'
+import type { ToolInterceptors } from '../../../ports/tool-contract'
+import { resolveWorkspacePath } from '../../../governance/path-policy'
+import { normalizePolicySegment } from '../../../workspace/paths'
 import {
   type CompiledLeasePattern,
   compileLeasePattern,
@@ -291,10 +292,10 @@ function createFileLeaseInterceptor(
 }
 
 export {
-  FileLeaseConflictError,
-  FileLeaseRegistry,
   createFileLeaseInterceptor,
   type FileLeaseAcquireResult,
   type FileLeaseConflict,
-  type FileLeaseInterceptorOptions
+  FileLeaseConflictError,
+  type FileLeaseInterceptorOptions,
+  FileLeaseRegistry
 }

@@ -12,14 +12,17 @@ import {
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 import { LINUX_BWRAP_EXEC } from '../../../tools/operations/sandbox/bwrap'
 import { isSeatbeltAvailable, MACOS_SANDBOX_EXEC } from '../../../tools/operations/sandbox/seatbelt'
+import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
 import { createBulkheadGuardInterceptor, detectBulkheadBashHazard } from './bulkhead-guard'
-import { resolveWorktreeProtectedPaths } from './sandbox'
 import { WorktreePool } from './pool'
-import { assertWritableWorkerSandboxSupported, createWorktreeWorkerBashOperations } from './sandbox'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
+import {
+  assertWritableWorkerSandboxSupported,
+  createWorktreeWorkerBashOperations,
+  resolveWorktreeProtectedPaths
+} from './sandbox'
 
 afterEach(removeTemporaryPaths)
 

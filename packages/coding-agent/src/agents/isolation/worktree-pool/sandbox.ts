@@ -5,9 +5,9 @@ import {
   createLocalBashOperations,
   type HardenedLocalBashOperationsOptions,
   resolveActiveBashSandbox
-} from '../../../tools/operations/process/bash'
+} from '../../../tools/operations/bash'
 import type { BashOperations, LocalBashSandboxMode } from '../../../tools/operations/types'
-import { isContainedWithinPath } from '../../../workspace/fs/path-policy'
+import { isContainedWithinPath } from '../../../workspace/paths'
 import type {
   WorktreeProtectedPaths,
   WorktreeWorkerBashOperationsOptions,

@@ -1,11 +1,11 @@
 export { computeWorkspaceFileHashes, computeWorkspaceTreeHash } from '../worktree-pool/hash'
 export {
   createPatchVerifyCommandRunner,
+  type ExtractSecurityGateOutcome,
   isProtectedRelativePath,
   isTier1ExplicitlyLeased,
   runExtractAndSecurityGate,
-  withWorkspaceMergeLock,
-  type ExtractSecurityGateOutcome
+  withWorkspaceMergeLock
 } from './security-gate'
 export { executePatchTransaction } from './transaction'
 export {

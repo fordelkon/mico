@@ -1,13 +1,13 @@
 import { lstat, readdir, readFile } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
-import {
-  isContainedWithinPath,
-  isTier0ProtectedRelativePath,
-  normalizePolicySegment,
-  resolveWorkspacePath
-} from '../../../workspace/fs/path-policy'
+import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../../governance/path-policy'
+import { isContainedWithinPath, normalizePolicySegment } from '../../../workspace/paths'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
-import { isGitMetadataPath, normalizeWorkspaceRelativePath } from '../file-leases/patterns'
+import {
+  compileGlobSegmentsBody,
+  isGitMetadataPath,
+  normalizeWorkspaceRelativePath
+} from '../file-leases/patterns'
 import { copyWorkspaceEntry, DEFAULT_IO_CONCURRENCY, mapConcurrent } from './hash'
 
 const WORKTREE_INCLUDE_FILENAME = '.worktreeinclude'
@@ -42,10 +42,6 @@ interface ApplyWorktreeIncludeOptions {
   readonly prediscoveredGitignoredCandidates?: readonly string[] | null
 }
 
-function escapeRegexLiteral(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
 function stripTrailingUnescapedSpaces(line: string): string {
   let end = line.length
   while (end > 0 && line[end - 1] === ' ') {
@@ -55,66 +51,6 @@ function stripTrailingUnescapedSpaces(line: string): string {
     end -= 1
   }
   return line.slice(0, end)
-}
-
-function compileGitignoreGlobSegment(segment: string): string {
-  let out = ''
-  let index = 0
-  while (index < segment.length) {
-    const ch = segment[index]
-    if (ch === '\\' && index + 1 < segment.length) {
-      out += escapeRegexLiteral(segment[index + 1])
-      index += 2
-      continue
-    }
-    if (ch === '*') {
-      out += '[^/]*'
-      index += 1
-      continue
-    }
-    if (ch === '?') {
-      out += '[^/]'
-      index += 1
-      continue
-    }
-    if (ch === '[') {
-      const closeIndex = segment.indexOf(']', index + 1)
-      if (closeIndex > index + 1) {
-        const inner = segment.slice(index + 1, closeIndex)
-        const negated = inner.startsWith('!') || inner.startsWith('^')
-        const body = negated ? inner.slice(1) : inner
-        out += `[${negated ? '^' : ''}${body.replaceAll('\\', '\\\\')}]`
-        index = closeIndex + 1
-        continue
-      }
-    }
-    out += escapeRegexLiteral(ch)
-    index += 1
-  }
-  return out
-}
-
-function compileSegmentsToBody(segments: readonly string[]): string {
-  let source = ''
-  for (let index = 0; index < segments.length; index += 1) {
-    const segment = segments[index]
-    const isLast = index === segments.length - 1
-    if (segment === '**') {
-      if (index === 0 && isLast) {
-        source += '.*'
-      } else if (isLast) {
-        source += '(?:/.*)?'
-      } else if (index === 0) {
-        source += '(?:.*/)?'
-      } else {
-        source += '(?:/.*)?/'
-      }
-      continue
-    }
-    const prefix = index > 0 && segments[index - 1] !== '**' ? '/' : ''
-    source += prefix + compileGitignoreGlobSegment(segment)
-  }
-  return source
 }
 
 /**
@@ -159,7 +95,7 @@ function parseWorktreeIncludeLines(content: string): WorktreeIncludeRule[] {
     }
 
     const anchored = leadingSlash || segments.length > 1
-    const compiledBody = compileSegmentsToBody(segments)
+    const compiledBody = compileGlobSegmentsBody(segments)
     const prefix = anchored ? '^' : '^(?:.*/)?'
     const regex = directoryOnly
       ? new RegExp(`${prefix}${compiledBody}/.*$`)
@@ -437,13 +373,13 @@ async function applyWorktreeInclude(
 }
 
 export {
-  WORKTREE_INCLUDE_FILENAME,
+  type ApplyWorktreeIncludeOptions,
   applyWorktreeInclude,
   discoverGitignoredCandidates,
   matchesWorktreeInclude,
   parseWorktreeIncludeLines,
   rulesReferenceNodeModules,
-  type ApplyWorktreeIncludeOptions,
+  WORKTREE_INCLUDE_FILENAME,
   type WorktreeIncludeResult,
   type WorktreeIncludeRule,
   type WorktreeIncludeSkippedEntry

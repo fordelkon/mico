@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path'
-import { normalizePolicySegment } from '../../../workspace/fs/path-policy'
+import { normalizePolicySegment } from '../../../workspace/paths'
 
 const PROTECTED_GIT_METADATA_SEGMENTS = new Set(['.git', '.gitconfig'])
 
@@ -105,8 +105,8 @@ function compileSegmentPattern(segment: string): string {
   return out
 }
 
-function compileGlobRegex(segments: readonly string[]): RegExp {
-  let source = '^'
+function compileGlobSegmentsBody(segments: readonly string[]): string {
+  let source = ''
   for (let index = 0; index < segments.length; index += 1) {
     const segment = segments[index]
     const isLast = index === segments.length - 1
@@ -125,8 +125,11 @@ function compileGlobRegex(segments: readonly string[]): RegExp {
     const prefix = index > 0 && segments[index - 1] !== '**' ? '/' : ''
     source += prefix + compileSegmentPattern(segment)
   }
-  source += '$'
-  return new RegExp(source)
+  return source
+}
+
+function compileGlobRegex(segments: readonly string[]): RegExp {
+  return new RegExp(`^${compileGlobSegmentsBody(segments)}$`)
 }
 
 function getCachedSegmentRegex(segment: string): RegExp {
@@ -430,7 +433,8 @@ function matchesAnyLeasePattern(relPath: string, patterns: readonly string[]): b
 }
 
 export {
-  PROTECTED_GIT_METADATA_SEGMENTS,
+  type CompiledLeasePattern,
+  compileGlobSegmentsBody,
   compileLeasePattern,
   isGitMetadataPath,
   leasePatternsOverlap,
@@ -438,5 +442,5 @@ export {
   matchesAnyLeasePattern,
   matchesCompiledLease,
   normalizeWorkspaceRelativePath,
-  type CompiledLeasePattern
+  PROTECTED_GIT_METADATA_SEGMENTS
 }

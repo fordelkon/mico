@@ -1,8 +1,5 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defineAgentTool, registerTool } from '../../tools/core/contract'
-import { createReadTool } from '../../tools/filesystem/read-tool'
-import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
 import {
   type ChatProvider,
   type ChatProviderMessage,
@@ -13,13 +10,13 @@ import { DEFAULT_SUBAGENT_PROFILES, type SubagentStreamEvent } from '@mico/proto
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
-import {
-  computeForkPrefixDigest,
-  createForkStaggerPlan,
-  DEFAULT_FORK_STAGGER_MS,
-  SubagentCoordinator
-} from './index'
-import { ToolRegistry } from '../../tools/core/registry'
+import { defineAgentTool, registerTool } from '../../tools/contract/contract'
+import { ToolRegistry } from '../../tools/registry/registry'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
+import { SubagentCoordinator } from './coordinator'
+import { computeForkPrefixDigest, createForkStaggerPlan } from './planning/fork-stagger'
+import { DEFAULT_FORK_STAGGER_MS } from './types'
 
 afterEach(() => {
   vi.useRealTimers()

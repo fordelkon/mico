@@ -1,12 +1,13 @@
 import { getEventListeners } from 'node:events'
-import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
-import { registerTool } from '../../tools/core/contract'
-import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { afterEach, expect, it, vi } from 'vitest'
+import type { SubagentRunStorePort } from '../../ports/subagent-store'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
-import { InMemorySubagentRunStore, SubagentCoordinator } from './index'
-import { ToolRegistry } from '../../tools/core/registry'
+import { registerTool } from '../../tools/contract/contract'
+import { ToolRegistry } from '../../tools/registry/registry'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { SubagentCoordinator } from './coordinator'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
 
 afterEach(() => {
   vi.useRealTimers()

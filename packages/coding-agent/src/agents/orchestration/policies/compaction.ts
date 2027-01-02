@@ -1,9 +1,9 @@
 import type { TelemetryContext, TextGeneration } from '@mico/agent-core'
 import type { ChatProvider, ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
+import { toProviderCheckpointContext } from '../../../context/assembly/provider-messages'
+import { estimatePreparedContextTokens } from '../../../context/budget/estimator'
 import { findSafeCutPoint } from '../../../context/compaction/cut-point'
 import { generateCompactionSummary } from '../../../context/compaction/summarizer'
-import { estimatePreparedContextTokens } from '../../../context/budget/estimator'
-import { toProviderCheckpointContext } from '../../../context/assembly/provider-messages'
 import {
   DEFAULT_COMPACTION_MIN_REMAINING_STEPS,
   DEFAULT_COMPACTION_THRESHOLD_RATIO

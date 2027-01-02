@@ -1,3 +1,9 @@
+import {
+  attenuateApprovalMode,
+  attenuateSandboxMode,
+  type SubagentEventRecord,
+  type SubagentRunRecord
+} from '@mico/protocol'
 import type {
   ListSubagentEventsOptions,
   ListSubagentRunsFilter,
@@ -7,13 +13,7 @@ import type {
   SubagentSteeringEntry,
   SubagentWorkerHistorySnapshot,
   SubagentWorktreeStateUpdate
-} from '../../../ports/subagent-run-store'
-import {
-  attenuateApprovalMode,
-  attenuateSandboxMode,
-  type SubagentEventRecord,
-  type SubagentRunRecord
-} from '@mico/protocol'
+} from '../../../ports/subagent-store'
 import { isActiveSubagentState } from '../types'
 
 /**

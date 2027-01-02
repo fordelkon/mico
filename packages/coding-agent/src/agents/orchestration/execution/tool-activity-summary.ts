@@ -1,7 +1,7 @@
-import { redactSecrets } from '../../../governance/security/secret-redactor'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
+import { sliceUtf16Safe } from '@mico/protocol'
 import * as z from 'zod'
-import { truncateUtf16Safe } from '../policies/budget-guard'
+import { redactSecrets } from '../../../governance/security/secret-redactor'
 
 const MAX_TOOL_TARGET_CHARS = 200
 const MAX_TOOL_INPUT_FIELD_CHARS = 512
@@ -104,8 +104,8 @@ function stripAnsi(text: string): string {
 
 function truncateWithEllipsis(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text
-  if (maxChars <= 1) return truncateUtf16Safe(text, maxChars)
-  return `${truncateUtf16Safe(text, maxChars - 1).trimEnd()}…`
+  if (maxChars <= 1) return sliceUtf16Safe(text, maxChars)
+  return `${sliceUtf16Safe(text, maxChars - 1).trimEnd()}…`
 }
 
 function cleanOneLine(value: string, maxChars: number): string | undefined {
@@ -281,7 +281,6 @@ function extractToolTarget(toolName: string, input: JsonObject | undefined): str
     }
     case 'RunCode':
     case 'RunCodeProgram':
-    case 'RunToolProgram':
       return extractRunCodeTarget(
         input,
         toolName === 'RunCodeProgram' ? 'RunCodeProgram' : 'RunCode'

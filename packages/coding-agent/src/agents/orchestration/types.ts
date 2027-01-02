@@ -4,7 +4,6 @@ import type {
   ChatProvider,
   ChatProviderMessage,
   ChatProviderTool,
-  JsonObject,
   JsonValue,
   ThinkingSelection
 } from '@mico/ai-providers'
@@ -31,12 +30,9 @@ import {
 } from '@mico/protocol'
 import type { TurnObservations } from '../../context/observations/projection-state'
 import type { McpTool } from '../../ports/mcp'
-import type { SubagentEventSink } from '../../ports/subagent-events'
-import type { SubagentRunStorePort } from '../../ports/subagent-run-store'
-import type { SessionTaskGraphPort } from '../../ports/task-progress-store'
-import type { ToolInterceptors } from '../../ports/tool-contract'
-import type { RegisteredAgentTool } from '../../tools/core/contract'
-import type { ToolRegistry } from '../../tools/core/registry'
+import type { SubagentEventSink, SubagentRunStorePort } from '../../ports/subagent-store'
+import type { SessionTaskGraphPort } from '../../ports/session-store'
+import type { ToolRegistry } from '../../tools/registry/registry'
 import type { FileLeaseRegistry } from '../isolation/file-leases'
 import type { ExecutePatchTransactionInput } from '../isolation/patch-transaction'
 import type { WorktreePool, WorktreeWorkerBashOperationsOptions } from '../isolation/worktree-pool'
@@ -51,7 +47,6 @@ const DEFAULT_COMPACTION_THRESHOLD_RATIO = 0.85
 const DEFAULT_COMPACTION_MIN_REMAINING_STEPS = 3
 const DEFAULT_MAX_RETRY_ATTEMPTS = 2
 const DEFAULT_RETRY_DELAY_MS = 250
-const HANDLE_PATTERN = /^[a-f0-9]{24}$/
 
 type DelayFn = (ms: number, signal?: AbortSignal) => Promise<void>
 
@@ -81,85 +76,6 @@ interface SubagentBudgetConfig {
   readonly stepStallTimeoutMs?: number
   readonly compactionThresholdRatio?: number
   readonly compactionMinRemainingSteps?: number
-}
-
-interface SubagentOutputValidator {
-  readonly validate: (
-    value: JsonValue
-  ) =>
-    | { readonly ok: true; readonly value: JsonValue }
-    | { readonly ok: false; readonly error: string }
-  readonly description?: string
-}
-
-interface OrchestrationArtifactSpillMeta {
-  readonly runId: string
-  readonly role: SubagentRoleId
-  readonly byteLength: number
-}
-
-type OrchestrationRootEvidence = string | JsonObject
-
-interface OrchestrationBeforeDelegateContext {
-  readonly runId: string
-  readonly role: SubagentRoleId
-  readonly profile: SubagentProfile
-  readonly parentToolCallId?: string
-  readonly task: string
-  readonly isResume: boolean
-  readonly delegationDepth: number
-  readonly allowedTools: readonly string[]
-  readonly approvalMode: ApprovalMode
-  readonly sandboxMode: SandboxMode
-  readonly isWritable: boolean
-  readonly ownedPaths?: readonly string[]
-  readonly verifyCommand?: string
-  readonly rootEvidence?: OrchestrationRootEvidence
-  readonly signal: AbortSignal
-}
-
-type OrchestrationBeforeDelegateDecision =
-  | { readonly action: 'allow' }
-  | { readonly action: 'block'; readonly reason: string }
-  | {
-      readonly action: 'modify'
-      readonly task?: string
-      readonly ownedPaths?: readonly string[]
-    }
-
-interface OrchestrationAfterDelegateContext {
-  readonly runId: string
-  readonly role: SubagentRoleId
-  readonly profile: SubagentProfile
-  readonly parentToolCallId?: string
-  readonly task: string
-  readonly isResume: boolean
-  readonly delegationDepth: number
-  readonly allowedTools: readonly string[]
-  readonly isWritable: boolean
-  readonly ownedPaths?: readonly string[]
-  readonly outcome: SubagentRunOutcome
-  readonly rawReport?: string
-  readonly rootEvidence?: OrchestrationRootEvidence
-  readonly signal: AbortSignal
-}
-
-type OrchestrationAfterDelegateDecision =
-  | { readonly action: 'allow' }
-  | { readonly action: 'block'; readonly reason: string }
-  | { readonly action: 'redact'; readonly summary: string; readonly reason?: string }
-
-interface Tier1AuthorizationContext {
-  readonly runId: string
-  readonly role: SubagentRoleId
-  readonly tier1Paths: readonly string[]
-  readonly ownedPaths: readonly string[]
-  readonly signal: AbortSignal
-}
-
-interface Tier1AuthorizationDecision {
-  readonly allowed: boolean
-  readonly reason?: string
 }
 
 interface SubagentPatchOptions {
@@ -224,7 +140,7 @@ interface LiveSubagentHandle {
   isBackground: boolean
   readonly abortController: AbortController
   readonly promise: Promise<SubagentRunOutcome>
-  /** A worker may still be reviewing its report or releasing its worktree after the loop ends. */
+  /** A worker may still be settling its report or releasing its worktree after the loop ends. */
   readonly acceptingSteering?: boolean
   readonly enqueueSteering: (entry: SteeringMessageItem) => void
   readonly requestWrapUp: (reason?: string) => void
@@ -240,42 +156,15 @@ interface ActiveWorkerSemaphore {
   readonly listActiveRunIds: () => readonly string[]
 }
 
-interface ChildRegistryBuildRequest {
-  readonly runId: string
-  readonly role: SubagentRoleId
-  readonly parentToolCallId?: string
-  readonly allowedTools: readonly string[]
-  readonly approvalMode: ApprovalMode
-  readonly sandboxMode: SandboxMode
-  readonly profile: SubagentProfile
-  readonly delegationDepth: number
-  readonly cwd?: string
-  readonly interceptors?: ToolInterceptors
-}
-
 interface SharedOrchestrationTreeState {
   readonly semaphore: ActiveWorkerSemaphore
   readonly liveHandles: Map<string, LiveSubagentHandle>
+  readonly pendingLaunches: Set<Promise<void>>
   readonly workerObservationsByRunId: Map<string, TurnObservations>
   readonly sessionAbortController: AbortController
   readonly fileLeases: FileLeaseRegistry
   settlementRevision?: number
 }
-
-interface SubagentChildRunCodeBuildContext {
-  readonly innerRegistry: ToolRegistry
-  readonly allowedTools: readonly string[]
-  readonly mcpToolCatalog?: readonly McpTool[]
-  readonly mcpGatePredicate?: (serverId: string, toolName: string) => boolean
-  readonly dontAsk?: boolean
-  readonly getWorkerTaint: () => IfcTaintFlags
-  readonly observeWorkerTaint: (summary: IfcTaintFlags) => void
-  readonly onSpillObservation: (fullOutput: string) => { readonly handle?: string } | undefined
-}
-
-type SubagentChildRunCodeToolFactory = (
-  context: SubagentChildRunCodeBuildContext
-) => RegisteredAgentTool | undefined
 
 interface SubagentCoordinatorOptions {
   readonly sessionId: string
@@ -283,17 +172,10 @@ interface SubagentCoordinatorOptions {
   readonly parentRegistry: ToolRegistry
   /** Host-enabled agent controls, separate from the worker's workspace tool registry. */
   readonly parentOrchestrationTools?: readonly string[]
-  readonly createChildRegistry?: (request: ChildRegistryBuildRequest) => ToolRegistry
   readonly runStore?: SubagentRunStorePort
   readonly taskGraphStore?: SessionTaskGraphPort
   readonly eventSink?: SubagentEventSink
   readonly parentObservations?: TurnObservations
-  /** Optional custom child-scoped `RunCode` factory override (defaults to local Code Mode binding). */
-  readonly createChildRunCodeTool?: SubagentChildRunCodeToolFactory
-  readonly onSpillArtifact?: (
-    content: string,
-    meta: OrchestrationArtifactSpillMeta
-  ) => string | undefined
   readonly profiles?: readonly SubagentProfile[]
   readonly replaceBuiltInProfiles?: boolean
   readonly resolveProvider?: (profile: SubagentProfile) => OrchestratedSubagentProvider | undefined
@@ -328,14 +210,12 @@ interface SubagentCoordinatorOptions {
   readonly allowFork?: boolean
   readonly forkStaggerMs?: number
   readonly delay?: DelayFn
-  readonly foregroundPromoteAfterMs?: number
   readonly defaultMaxOutputTokens?: number
   readonly stepStallTimeoutMs?: number
   readonly maxAttempts?: number
   readonly retryDelayMs?: number
   readonly dontAsk?: boolean
   readonly getForkContext?: () => SubagentForkContext | undefined
-  readonly outputValidator?: SubagentOutputValidator
   readonly telemetry?: TelemetryContext
   readonly textGeneration?: TextGeneration
   readonly mcpToolCatalog?: readonly McpTool[]
@@ -349,23 +229,6 @@ interface SubagentCoordinatorOptions {
   readonly fileLeases?: FileLeaseRegistry
   readonly patchTransaction?: SubagentPatchOptions
   readonly worktreeBash?: WorktreeWorkerBashOperationsOptions
-  readonly authorizeTier1Manifests?: (
-    context: Tier1AuthorizationContext
-  ) => Promise<Tier1AuthorizationDecision> | Tier1AuthorizationDecision
-  readonly onBeforeDelegate?: (
-    context: OrchestrationBeforeDelegateContext
-  ) =>
-    | Promise<OrchestrationBeforeDelegateDecision | void>
-    | OrchestrationBeforeDelegateDecision
-    | void
-  readonly onAfterDelegate?: (
-    context: OrchestrationAfterDelegateContext
-  ) =>
-    | Promise<OrchestrationAfterDelegateDecision | void>
-    | OrchestrationAfterDelegateDecision
-    | void
-  readonly rootEvidence?: OrchestrationRootEvidence
-  readonly getRootEvidence?: () => OrchestrationRootEvidence | undefined
   readonly createRunId?: (role: SubagentRoleId) => string
   readonly now?: () => number
   readonly parentRunId?: string
@@ -438,28 +301,16 @@ function mergeTaintSummary(base: IfcTaintFlags, delta: Partial<IfcTaintFlags>): 
 
 export type {
   ActiveWorkerSemaphore,
-  ChildRegistryBuildRequest,
   DelayFn,
   LiveSubagentHandle,
   OrchestratedSubagentProvider,
-  OrchestrationAfterDelegateContext,
-  OrchestrationAfterDelegateDecision,
-  OrchestrationArtifactSpillMeta,
-  OrchestrationBeforeDelegateContext,
-  OrchestrationBeforeDelegateDecision,
-  OrchestrationRootEvidence,
   SharedOrchestrationTreeState,
   SteeringMessageItem,
   SubagentBudgetConfig,
-  SubagentChildRunCodeBuildContext,
-  SubagentChildRunCodeToolFactory,
   SubagentCoordinatorOptions,
   SubagentForkContext,
-  SubagentOutputValidator,
   SubagentPatchOptions,
   SubagentRunOutcome,
-  Tier1AuthorizationContext,
-  Tier1AuthorizationDecision,
   WorkerCoordinationHandle,
   WorkerFinding
 }
@@ -476,7 +327,6 @@ export {
   DEFAULT_RETRY_DELAY_MS,
   DEFAULT_SOFT_WARNING_RATIO,
   emptySubagentUsage,
-  HANDLE_PATTERN,
   isActiveSubagentState,
   isSettledSubagentState,
   MAX_PEER_FINDINGS,

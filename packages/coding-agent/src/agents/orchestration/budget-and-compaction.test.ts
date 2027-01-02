@@ -2,13 +2,13 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { TextGeneration } from '@mico/agent-core'
 import {
-  providerFinish,
   type ChatProvider,
   type ChatProviderMessage,
   type ChatProviderStreamInput,
   type JsonObject,
   type ProviderStreamPart,
-  type ProviderUsage
+  type ProviderUsage,
+  providerFinish
 } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import {
@@ -17,26 +17,24 @@ import {
   type SubagentProfile,
   type SubagentStreamEvent
 } from '@mico/protocol'
-import * as z from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createBashTool } from '../../tools/shell/bash-tool'
-import { registerTool } from '../../tools/core/contract'
+import { estimatePreparedContextTokens } from '../../context/budget/estimator'
+import { decodeCheckpointPayload } from '../../context/compaction/section-parsers'
+import { TurnObservations } from '../../context/observations/projection-state'
+import { defaultShellAnalyzer } from '../../governance/shell'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { createReadToolResult } from '../../tools/context/read-tool-result'
+import { registerTool } from '../../tools/contract/contract'
+import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry/registry'
 import { createEditTool } from '../../tools/filesystem/edit-tool'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
-import { decodeCheckpointPayload } from '../../context/compaction/section-parsers'
-import { estimatePreparedContextTokens } from '../../context/budget/estimator'
-import { TurnObservations } from '../../context/observations/projection-state'
-import { createReadToolResult } from '../../tools/context/read-tool-result'
-import { defaultShellAnalyzer } from '../../governance/shell'
-import { ToolRegistry, type ToolRegistryOptions } from '../../tools/core/registry'
+import { createBashTool } from '../../tools/shell/bash-tool'
+import { SubagentCoordinator } from './coordinator'
 import { SubagentBudgetGuard } from './policies/budget-guard'
 import { maybeCompactSubagentHistory } from './policies/compaction'
 import { InMemorySubagentRunStore } from './state/in-memory-run-store'
-import { createZodOutputValidator } from './execution/runner'
-import { SubagentCoordinator } from './coordinator'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -739,13 +737,9 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     }
   )
 
-  it('user validates outputSchema and premises when output is malformed, then 1-shot JSON repair succeeds and bad premises fail', async () => {
+  it('user requests JSON output when initial output is malformed, then 1-shot JSON repair succeeds', async () => {
     const cwd = await createTemporaryWorkspace('mico-orch-schema-')
     const { registry } = buildRegistry(cwd)
-    const OutputSchema = z.strictObject({
-      verdict: z.enum(['pass', 'fail']),
-      premiseVerdicts: z.record(z.string(), z.string())
-    })
 
     let calls = 0
     const provider = makeProvider(async () => {
@@ -757,7 +751,7 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
         textChunk(
           JSON.stringify({
             verdict: 'pass',
-            premiseVerdicts: { 'project/auth': 'confirmed' }
+            findings: ['auth verified']
           })
         ),
         finishPart('stop')
@@ -767,28 +761,18 @@ describe('Unified SubagentRunner budget wrap-up, CAS spillover, compaction, and 
     const coordinator = new SubagentCoordinator({
       sessionId: 'sess-schema',
       provider,
-      parentRegistry: registry,
-      outputValidator: createZodOutputValidator(OutputSchema, '{ verdict, premiseVerdicts }')
+      parentRegistry: registry
     })
 
-    // Unlabelled Fact: line fails Premise-Guard fail-closed.
-    await expect(
-      coordinator.spawn({
-        role: 'explorer',
-        task: 'Fact: auth uses JWT tokens.\nVerify auth.'
-      })
-    ).rejects.toThrow(/Premise-Guard rejected/)
-
-    // Valid structured [memory: ...] premise + invalid initial JSON -> triggers 1-shot repair turn and succeeds.
     const repaired = await coordinator.spawn({
       role: 'explorer',
-      task: 'Verify [memory: project/auth] claim about token expiry.',
+      task: 'Verify auth token expiry.',
       outputFormat: 'json'
     })
     expect(repaired.runs[0].state).toBe('completed')
     expect(repaired.runs[0].structuredOutput).toEqual({
       verdict: 'pass',
-      premiseVerdicts: { 'project/auth': 'confirmed' }
+      findings: ['auth verified']
     })
   })
 

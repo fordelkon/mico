@@ -4,9 +4,9 @@ import type {
   TaskGraphNode,
   TaskGraphNodeUpsert
 } from '@mico/protocol'
-import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
 import { redactSecrets } from '../../../governance/security/secret-redactor'
-import { ToolValidationError } from '../../../tools/core/contract'
+import type { SubagentRunStorePort } from '../../../ports/subagent-store'
+import { ToolValidationError } from '../../../tools/contract/contract'
 import type { SharedOrchestrationTreeState, SubagentCoordinatorOptions } from '../types'
 
 const SUBAGENT_RECEIPT_PREFIX = 'subagent:'
@@ -34,6 +34,48 @@ function formatTaskNodeFailureNote(
 
 function verified(state: SubagentRunRecord['state']): boolean {
   return state === 'completed' || state === 'merged'
+}
+
+function parseSubagentReceiptRunId(receiptId: string | undefined): string | undefined {
+  const trimmed = receiptId?.trim()
+  if (!trimmed?.startsWith(SUBAGENT_RECEIPT_PREFIX)) return undefined
+  const runId = trimmed.slice(SUBAGENT_RECEIPT_PREFIX.length)
+  return runId || undefined
+}
+
+function lookupVerifiedStoredSubagentRun(
+  runStore: Pick<SubagentRunStorePort, 'getRun'>,
+  sessionId: string,
+  runId: string
+): SubagentRunRecord | undefined {
+  try {
+    const run = runStore.getRun(runId)
+    if (!run || 'then' in run) return undefined
+    if (run.sessionId !== sessionId || !verified(run.state)) return undefined
+    return run
+  } catch {
+    return undefined
+  }
+}
+
+function matchesExpectedTaskNode(
+  taskNodeId: string | undefined,
+  expectedNodeId: string | undefined
+): boolean {
+  return expectedNodeId === undefined || taskNodeId === undefined || taskNodeId === expectedNodeId
+}
+
+/** Synchronously verify a stored `subagent:<runId>` receipt against the session and optional node. */
+function verifyStoredSubagentTaskReceipt(
+  runStore: Pick<SubagentRunStorePort, 'getRun'>,
+  sessionId: string,
+  receiptId: string | undefined,
+  expectedNodeId?: string
+): boolean {
+  const runId = parseSubagentReceiptRunId(receiptId)
+  if (!runId) return false
+  const run = lookupVerifiedStoredSubagentRun(runStore, sessionId, runId)
+  return run !== undefined && matchesExpectedTaskNode(run.taskNodeId, expectedNodeId)
 }
 
 class TaskGraphSync {
@@ -79,29 +121,21 @@ class TaskGraphSync {
   }
 
   isVerifiedTaskReceipt(receiptId: string, expectedNodeId?: string): boolean {
-    const trimmed = receiptId.trim()
-    if (!trimmed.startsWith(SUBAGENT_RECEIPT_PREFIX)) return false
-    const runId = trimmed.slice(SUBAGENT_RECEIPT_PREFIX.length)
+    const runId = parseSubagentReceiptRunId(receiptId)
     if (!runId) return false
     const live = this.tree.liveHandles.get(runId)
     if (live && !verified(live.getRecord().state)) return false
+    const normalizedReceiptId = SUBAGENT_RECEIPT_PREFIX + runId
     const receipts = this.#receipts.nodes
-    const cached = receipts.has(trimmed)
-    let nodeId = receipts.get(trimmed)
+    const cached = receipts.has(normalizedReceiptId)
+    let nodeId = receipts.get(normalizedReceiptId)
     if (!cached) {
-      try {
-        const run = this.runs.getRun(runId)
-        if (!run || 'then' in run) return false
-        if (run.sessionId !== this.options.sessionId || !verified(run.state)) return false
-        nodeId = run.taskNodeId
-      } catch {
-        return false
-      }
+      const run = lookupVerifiedStoredSubagentRun(this.runs, this.options.sessionId, runId)
+      if (!run) return false
+      nodeId = run.taskNodeId
     }
-    if (expectedNodeId !== undefined && nodeId !== undefined && nodeId !== expectedNodeId) {
-      return false
-    }
-    if (!cached) receipts.set(trimmed, nodeId)
+    if (!matchesExpectedTaskNode(nodeId, expectedNodeId)) return false
+    if (!cached) receipts.set(normalizedReceiptId, nodeId)
     return true
   }
 
@@ -250,4 +284,4 @@ class TaskGraphSync {
   }
 }
 
-export { TaskGraphSync }
+export { parseSubagentReceiptRunId, TaskGraphSync, verifyStoredSubagentTaskReceipt }

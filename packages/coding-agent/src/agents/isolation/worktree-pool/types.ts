@@ -1,9 +1,10 @@
 import * as z from 'zod'
 import type { ActiveBashSandbox } from '../../../ports/tool-contract'
-import type { HardenedLocalBashOperationsOptions } from '../../../tools/operations/process/bash'
+import type { HardenedLocalBashOperationsOptions } from '../../../tools/operations/bash'
 import type { LocalBashSandboxMode } from '../../../tools/operations/types'
 import type { FileLeaseRegistry } from '../file-leases'
 import type { ExecutePatchTransactionInput } from '../patch-transaction/types'
+import type { GitWorktreeMeta } from './hash'
 
 const DEFAULT_MAX_ACTIVE_WORKTREES = 8
 const DEFAULT_MAX_STANDBY_WORKTREES = 4
@@ -41,6 +42,8 @@ interface WorktreeLease extends Readonly<WorktreeMetadata> {
   readonly deniedReadPaths?: readonly string[]
   /** Workspace-relative paths synced from dirty main working tree or `.worktreeinclude` at acquisition. */
   readonly overlayPaths?: ReadonlySet<string>
+  /** Git worktree metadata enabling O(|touched|) diff extraction without global registries. */
+  readonly gitWorktreeMeta?: GitWorktreeMeta
   /** True when `deniedReadPaths` forced a filtered directory copy that must never enter warm standby. */
   readonly isRestrictedCopy?: boolean
 }
@@ -99,12 +102,12 @@ export {
   DEFAULT_MAX_STANDBY_WORKTREES,
   META_FILE_SUFFIX,
   STANDBY_META_FILE_SUFFIX,
-  WorktreeMetadataSchema,
   type WorktreeAcquireOptions,
   type WorktreeLease,
   type WorktreeLeaseLifecycleState,
   type WorktreeMergeOptions,
   type WorktreeMetadata,
+  WorktreeMetadataSchema,
   type WorktreePoolOptions,
   type WorktreeProtectedPaths,
   type WorktreePruneReport,

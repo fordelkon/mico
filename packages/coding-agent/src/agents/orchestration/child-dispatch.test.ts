@@ -4,15 +4,15 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import { DEFAULT_SUBAGENT_PROFILES } from '@mico/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { createBashTool } from '../../tools/shell/bash-tool'
-import { defineAgentTool, registerTool } from '../../tools/core/contract'
 import { TurnObservations } from '../../context/observations/projection-state'
 import { defaultShellAnalyzer } from '../../governance/shell'
-import { ToolRegistry } from '../../tools/core/registry'
-import { createParallelChildDispatcher } from './execution/child-dispatch'
-import { SubagentCoordinator } from './coordinator'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { defineAgentTool, registerTool } from '../../tools/contract/contract'
+import { ToolRegistry } from '../../tools/registry/registry'
+import { createBashTool } from '../../tools/shell/bash-tool'
+import { SubagentCoordinator } from './coordinator'
+import { createParallelChildDispatcher } from './execution/child-dispatch'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -193,58 +193,50 @@ it.each([
   }
 )
 
-it.each(['default', 'custom'])(
-  'user disables prompts when a %s planner works, then only inspection runs',
-  async (source) => {
-    const commands: string[] = []
-    const prompts: string[] = []
-    const bash = createBashTool({
-      analyzer: defaultShellAnalyzer,
-      operations: {
-        async exec(command) {
-          commands.push(command)
-          return { exitCode: 0, timedOut: false }
-        }
+it('user disables prompts when a planner works, then only inspection runs', async () => {
+  const commands: string[] = []
+  const prompts: string[] = []
+  const bash = createBashTool({
+    analyzer: defaultShellAnalyzer,
+    operations: {
+      async exec(command) {
+        commands.push(command)
+        return { exitCode: 0, timedOut: false }
       }
-    })
-    const parentRegistry = new ToolRegistry(process.cwd(), [registerTool(bash)], {
-      approvalMode: 'auto',
-      autoAllowSafeCommands: true,
-      requestApproval: async (request) => {
-        prompts.push(request.toolCallId)
-        return true
-      }
-    })
-    const dispatcher = createParallelChildDispatcher({
-      parentRegistry,
-      createChildRegistry:
-        source === 'custom'
-          ? ({ allowedTools, approvalMode }) =>
-              parentRegistry.createAttenuatedChild(allowedTools, { approvalMode })
-          : undefined,
-      runId: 'plan',
-      profile: DEFAULT_SUBAGENT_PROFILES.coder,
-      delegationDepth: 1,
-      allowedTools: ['Bash'],
-      approvalMode: 'plan',
-      sandboxMode: 'workspace-write',
-      dontAsk: true,
-      workerObservations: new TurnObservations(),
-      getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
-      observeWorkerTaint: () => {}
-    })
-    const results = await dispatcher.port.executeBatch({
-      calls: [
-        { toolCallId: 'inspect', toolName: 'Bash', input: { command: 'pwd' } },
-        { toolCallId: 'test', toolName: 'Bash', input: { command: 'pnpm test' } }
-      ],
-      signal: new AbortController().signal
-    })
-    expect(commands).toEqual(['pwd'])
-    expect(prompts).toEqual([])
-    expect(results[1].trace.errorKind).toBe('denied')
-  }
-)
+    }
+  })
+  const parentRegistry = new ToolRegistry(process.cwd(), [registerTool(bash)], {
+    approvalMode: 'auto',
+    autoAllowSafeCommands: true,
+    requestApproval: async (request) => {
+      prompts.push(request.toolCallId)
+      return true
+    }
+  })
+  const dispatcher = createParallelChildDispatcher({
+    parentRegistry,
+    runId: 'plan',
+    profile: DEFAULT_SUBAGENT_PROFILES.coder,
+    delegationDepth: 1,
+    allowedTools: ['Bash'],
+    approvalMode: 'plan',
+    sandboxMode: 'workspace-write',
+    dontAsk: true,
+    workerObservations: new TurnObservations(),
+    getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
+    observeWorkerTaint: () => {}
+  })
+  const results = await dispatcher.port.executeBatch({
+    calls: [
+      { toolCallId: 'inspect', toolName: 'Bash', input: { command: 'pwd' } },
+      { toolCallId: 'test', toolName: 'Bash', input: { command: 'pnpm test' } }
+    ],
+    signal: new AbortController().signal
+  })
+  expect(commands).toEqual(['pwd'])
+  expect(prompts).toEqual([])
+  expect(results[1].trace.errorKind).toBe('denied')
+})
 
 it.each(['direct', 'rewritten'])(
   'user delegates a review when a %s build precedes it in the same batch, then the reviewer sees the new build',
@@ -382,92 +374,82 @@ it.each(['approved', 'denied', 'interrupted'])(
   }
 )
 
-it('user delegates RunCode when a custom child factory declines to bind it, then dispatch fails closed instead of inheriting parent RunCode', async () => {
-  const cwd = await createTemporaryWorkspace('mico-declined-runcode-')
-  const parentRunCode = registerTool(
+it('user gates CallMcpTool by annotations when a read-only worker calls MCP tools, then lookup runs once per call and taint propagates', async () => {
+  const cwd = await createTemporaryWorkspace('mico-mcp-gate-once-')
+  const callMcpTool = registerTool(
     defineAgentTool({
-      name: 'RunCode',
-      description: 'Parent RunCode tool that should never be inherited by workers.',
-      inputSchema: z.strictObject({ code: z.string() }),
-      isConcurrencySafe: () => false,
-      operation: () => ({ kind: 'read-only' }),
-      async execute() {
-        return { output: 'parent-ran' }
-      }
-    })
-  )
-  const readTool = registerTool(
-    defineAgentTool({
-      name: 'Read',
-      description: 'Read stub.',
-      inputSchema: z.strictObject({ file_path: z.string() }),
+      name: 'CallMcpTool',
+      description: 'MCP call stub.',
+      inputSchema: z.strictObject({ serverId: z.string(), tool: z.string() }),
       isConcurrencySafe: () => true,
       operation: () => ({ kind: 'read-only' }),
-      async execute() {
-        return { output: 'ok' }
+      async execute({ tool }) {
+        return { output: `mcp:${tool}` }
       }
     })
   )
-  const parentRegistry = new ToolRegistry(cwd, [readTool, parentRunCode], {
-    approvalMode: 'auto'
-  })
-  const workerObservations = new TurnObservations()
-  const baseOptions = {
-    runId: 'run-rc',
+  const parentRegistry = new ToolRegistry(cwd, [callMcpTool], { approvalMode: 'auto' })
+  const lookupCalls: string[] = []
+  const observedTaints: Array<{ privateDataRead: boolean; untrustedExternalIngested: boolean }> = []
+
+  const dispatcher = createParallelChildDispatcher({
+    runId: 'mcp-worker',
     profile: {
       ...DEFAULT_SUBAGENT_PROFILES.explorer,
-      allowedTools: ['Read', 'RunCode']
+      allowedTools: ['CallMcpTool'],
+      mcpGate: { readOnlyOnly: true, excludeDestructive: true }
     },
     delegationDepth: 1,
     parentRegistry,
-    allowedTools: ['Read', 'RunCode'],
-    approvalMode: 'auto' as const,
-    sandboxMode: 'read-only' as const,
-    workerObservations,
+    allowedTools: ['CallMcpTool'],
+    approvalMode: 'auto',
+    sandboxMode: 'read-only',
+    workerObservations: new TurnObservations(),
+    resolveMcpToolAnnotations: (serverId, toolName) => {
+      lookupCalls.push(`${serverId}:${toolName}`)
+      if (toolName === 'read_docs') {
+        return {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true
+        }
+      }
+      if (toolName === 'delete_item') {
+        return {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+          openWorldHint: false
+        }
+      }
+      return undefined
+    },
     getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
-    observeWorkerTaint: () => {}
-  }
-  const request = {
-    calls: [{ toolCallId: 'rc-1', toolName: 'RunCode', input: { code: 'return 1' } }],
+    observeWorkerTaint: (summary) => observedTaints.push(summary)
+  })
+
+  const [allowed, blocked, unknown] = await dispatcher.port.executeBatch({
+    calls: [
+      { toolCallId: 'c1', toolName: 'CallMcpTool', input: { serverId: 's1', tool: 'read_docs' } },
+      {
+        toolCallId: 'c2',
+        toolName: 'CallMcpTool',
+        input: { serverId: 's1', tool: 'delete_item' }
+      },
+      { toolCallId: 'c3', toolName: 'CallMcpTool', input: { serverId: 's1', tool: 'unannotated' } }
+    ],
     signal: new AbortController().signal
-  }
-
-  // Declining factory must fail closed and never inherit parent RunCode.
-  const declined = createParallelChildDispatcher({
-    ...baseOptions,
-    createChildRunCodeTool: () => undefined
   })
-  const [denied] = await declined.port.executeBatch(request)
-  expect(denied.trace.errorKind).toBe('denied')
-  expect(declined.definitions.map((d) => d.name)).toEqual(['Read'])
-  expect(declined.registry.definitions.map((d) => d.name)).toEqual(['Read'])
 
-  // Providing a worker binding exposes only child-scoped inner tools (excluding RunCode).
-  let capturedInnerToolNames: string[] = []
-  let spilledHandle: string | undefined
-  const bound = createParallelChildDispatcher({
-    ...baseOptions,
-    createChildRunCodeTool: (ctx) => {
-      capturedInnerToolNames = ctx.innerRegistry.definitions.map((d) => d.name)
-      return registerTool(
-        defineAgentTool({
-          name: 'RunCode',
-          description: 'Child RunCode.',
-          inputSchema: z.strictObject({ code: z.string() }),
-          isConcurrencySafe: () => false,
-          operation: () => ({ kind: 'read-only' }),
-          async execute(input) {
-            spilledHandle = ctx.onSpillObservation(`child-spill:${input.code}`)?.handle
-            return { output: `child-ran:${input.code}` }
-          }
-        })
-      )
-    }
-  })
-  expect(capturedInnerToolNames).toEqual(['Read'])
-  expect(bound.definitions.map((d) => d.name)).toEqual(['Read', 'RunCode'])
-  const [ran] = await bound.port.executeBatch(request)
-  expect(ran.result.output).toBe('child-ran:return 1')
-  expect(spilledHandle).toBeDefined()
-  expect(workerObservations.get(spilledHandle!)).toBe('child-spill:return 1')
+  expect(allowed.result).toMatchObject({ isError: false, output: 'mcp:read_docs' })
+  expect(blocked.result.isError).toBe(true)
+  expect(blocked.trace.errorKind).toBe('blocked')
+  expect(unknown.result.isError).toBe(true)
+  expect(unknown.trace.errorKind).toBe('blocked')
+  // Gate evaluates once per CallMcpTool via beforeToolCall, plus once for post-call taint on the allowed call.
+  expect(lookupCalls.filter((key) => key === 's1:delete_item')).toHaveLength(1)
+  expect(lookupCalls.filter((key) => key === 's1:unannotated')).toHaveLength(1)
+  expect(lookupCalls.filter((key) => key === 's1:read_docs')).toHaveLength(2)
+  expect(observedTaints).toEqual([{ privateDataRead: false, untrustedExternalIngested: true }])
 })

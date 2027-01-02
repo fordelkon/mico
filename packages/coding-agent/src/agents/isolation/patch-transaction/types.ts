@@ -1,6 +1,7 @@
 import type { AntiCheatViolation } from '../../../governance/verification/anti-cheat'
-import type { VerdictReceipt } from '../../../governance/verification/receipt'
 import type { LocalBashSandboxMode } from '../../../tools/operations/types'
+import type { WorkspaceSnapshotStore } from '../../../workspace/snapshot'
+import type { GitWorktreeMeta } from '../worktree-pool/hash'
 
 const DEFAULT_VERIFY_TIMEOUT_MS = 300_000
 
@@ -16,17 +17,18 @@ interface ExecutePatchTransactionInput {
   readonly worktreePath: string
   readonly baseFileHashes: ReadonlyMap<string, string>
   readonly ownedPaths?: readonly string[]
+  /** Optional git-worktree metadata for O(|touched|) diff extraction. */
+  readonly gitWorktreeMeta?: GitWorktreeMeta
+  /** Optional shared shadow-git backup store owned by the caller (e.g. WorktreePool). */
+  readonly snapshotStore?: WorkspaceSnapshotStore
   readonly verifyCommand?: string
   readonly verifyTimeoutMs?: number
   readonly verifySandboxMode?: LocalBashSandboxMode
   readonly verifySandboxFailClosed?: boolean
   readonly verifyDenyNetwork?: boolean
-  readonly requiredChecks?: readonly string[]
-  readonly scenarioId?: string
   /** Persist the verified decision while the workspace lock and rollback snapshot are still held. */
   readonly persistMerge?: (appliedFiles: readonly string[]) => Promise<void>
   readonly gitExecutable?: string
-  readonly now?: () => number
   readonly runVerifyCommand?: (
     command: string,
     cwd: string,
@@ -40,7 +42,6 @@ type PatchTransactionFailureStage =
   | 'backup_snapshot'
   | 'apply_failed'
   | 'verify_failed'
-  | 'receipt_invalid'
 
 type PatchTransactionResult =
   | {
@@ -51,7 +52,6 @@ type PatchTransactionResult =
       readonly addedFiles: readonly string[]
       readonly modifiedFiles: readonly string[]
       readonly deletedFiles: readonly string[]
-      readonly receipt: VerdictReceipt
       readonly verifyResult?: PatchVerifyCommandResult
     }
   | {

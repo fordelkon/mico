@@ -1,8 +1,8 @@
 export { createBulkheadGuardInterceptor, detectBulkheadBashHazard } from './bulkhead-guard'
 export {
   DEFAULT_MAX_DIFF_BYTES,
-  inspectWorktreeDiff,
   type InspectWorktreeDiffOptions,
+  inspectWorktreeDiff,
   type WorktreeDiffFileEntry,
   type WorktreeDiffFileStatus,
   type WorktreeDiffResult

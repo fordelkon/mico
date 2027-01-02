@@ -5,14 +5,10 @@ import { join, relative, resolve } from 'node:path'
 import {
   isSensitiveCredentialPath,
   prepareWorkspaceReadDenials
-} from '../../../workspace/fs/path-policy'
+} from '../../../governance/path-policy'
 import { buildHardenedGitEnv, runGit, WorkspaceSnapshotStore } from '../../../workspace/snapshot'
 import type { FileLeaseRegistry } from '../file-leases'
-import {
-  executePatchTransaction,
-  registerWorkspaceSnapshotStore,
-  unregisterWorkspaceSnapshotStore
-} from '../patch-transaction/transaction'
+import { executePatchTransaction } from '../patch-transaction/transaction'
 import type {
   ExecutePatchTransactionInput,
   PatchTransactionResult
@@ -23,13 +19,12 @@ import {
   copyWorkspaceEntry,
   copyWorkspaceTree,
   DEFAULT_IO_CONCURRENCY,
+  type GitWorktreeMeta,
   hashEntry,
   hasIgnoredSegment,
   mapConcurrent,
-  registerGitWorktreeMetadata,
   sanitizeSegment,
   toSubpathRelative,
-  unregisterGitWorktreeMetadata,
   walkWorkspaceFiles
 } from './hash'
 import {
@@ -340,12 +335,11 @@ class WorktreePool {
     return this.#standby.length
   }
 
-  private ensureSnapshotStore(): void {
-    if (this.#snapshotStore !== undefined) return
-    this.#snapshotStore = new WorkspaceSnapshotStore(this.#mainCwd, {
+  private ensureSnapshotStore(): WorkspaceSnapshotStore {
+    this.#snapshotStore ??= new WorkspaceSnapshotStore(this.#mainCwd, {
       gitExecutable: this.#gitExecutable
     })
-    registerWorkspaceSnapshotStore(this.#mainCwd, this.#snapshotStore)
+    return this.#snapshotStore
   }
 
   /**
@@ -615,6 +609,7 @@ class WorktreePool {
     // while every file present in the worktree (tracked, dirty, and .worktreeinclude) has
     // its exact initial hash recorded.
     let baseFileHashes: Map<string, string>
+    let gitWorktreeMeta: GitWorktreeMeta | undefined
     if (backend === 'git-worktree' && cleanHeadHashes !== undefined) {
       baseFileHashes = new Map(cleanHeadHashes)
       if (overlayPaths.size > 0) {
@@ -638,18 +633,15 @@ class WorktreePool {
           }
         }
       }
-      registerGitWorktreeMetadata(worktreePath, {
+      gitWorktreeMeta = {
         gitExecutable: this.#gitExecutable,
         worktreeRoot,
-        worktreePath,
         subpath: gitInfo?.subpath ?? '',
         overlayPaths
-      })
+      }
     } else {
       baseFileHashes = await computeWorkspaceFileHashes(worktreePath)
     }
-
-    this.ensureSnapshotStore()
 
     const metadata: WorktreeMetadata = {
       entryId,
@@ -676,6 +668,7 @@ class WorktreePool {
       ownedPaths: options.ownedPaths !== undefined ? [...options.ownedPaths] : undefined,
       includedPaths: includeResult.copiedPaths.length > 0 ? includeResult.copiedPaths : undefined,
       overlayPaths,
+      gitWorktreeMeta,
       isRestrictedCopy
     }
     this.#active.set(trimmedRunId, lease)
@@ -790,11 +783,16 @@ class WorktreePool {
   ): Promise<PatchTransactionResult> {
     const { cleanupOnCommit = true, releaseLeases, ...txOptions } = patchOptions
     const ownedPaths = txOptions.ownedPaths ?? lease.ownedPaths
+    const snapshotStore =
+      txOptions.snapshotStore ??
+      (txOptions.gitExecutable === undefined ? this.ensureSnapshotStore() : undefined)
     const txInput: ExecutePatchTransactionInput = {
       ...txOptions,
       mainCwd: lease.mainCwd,
       worktreePath: lease.worktreePath,
       baseFileHashes: lease.baseFileHashes,
+      gitWorktreeMeta: txOptions.gitWorktreeMeta ?? lease.gitWorktreeMeta,
+      snapshotStore,
       ownedPaths
     }
     const result = await executePatchTransaction(txInput)
@@ -905,7 +903,6 @@ class WorktreePool {
 
   private async removeLease(lease: WorktreeLease): Promise<boolean> {
     this.#active.delete(lease.runId)
-    unregisterGitWorktreeMetadata(lease.worktreePath)
     if (await this.tryRecycleToStandby(lease)) {
       return true
     }
@@ -956,7 +953,6 @@ class WorktreePool {
       if (this.#snapshotStore !== undefined) {
         const store = this.#snapshotStore
         this.#snapshotStore = undefined
-        unregisterWorkspaceSnapshotStore(this.#mainCwd, store)
         await store.dispose().catch(() => {})
       }
       return count
@@ -1007,7 +1003,6 @@ class WorktreePool {
           if (memIdx >= 0) this.#standby.splice(memIdx, 1)
         } else {
           if (this.isDeciding(meta.runId)) continue
-          unregisterGitWorktreeMetadata(meta.worktreePath)
         }
 
         await removeWorktreeOnDisk(
@@ -1060,4 +1055,4 @@ class WorktreePool {
   }
 }
 
-export { WorktreePool, type WorktreeDecision }
+export { type WorktreeDecision, WorktreePool }

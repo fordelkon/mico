@@ -4,17 +4,16 @@ import {
   type AntiCheatViolation,
   scanAddedAntiCheatViolations
 } from '../../../governance/verification/anti-cheat'
-import { createLocalBashOperations } from '../../../tools/operations/process/bash'
+import { createLocalBashOperations } from '../../../tools/operations/bash'
 import type { BashOperations, LocalBashSandboxMode } from '../../../tools/operations/types'
 import {
   getPathProtectionTier,
-  isContainedWithinPath,
   isProtectedRelativePath,
   isTier0ProtectedRelativePath,
-  normalizePolicySegment,
   resolveWorkspacePath,
   TIER1_MANIFEST_DIRECTORY_NAMES
-} from '../../../workspace/fs/path-policy'
+} from '../../../governance/path-policy'
+import { isContainedWithinPath, normalizePolicySegment } from '../../../workspace/paths'
 import {
   type CompiledLeasePattern,
   compileLeasePattern,
@@ -226,11 +225,12 @@ type ExtractSecurityGateOutcome =
 async function runExtractAndSecurityGate(
   mainCwd: string,
   worktreePath: string,
-  input: Pick<ExecutePatchTransactionInput, 'baseFileHashes' | 'ownedPaths'>
+  input: Pick<ExecutePatchTransactionInput, 'baseFileHashes' | 'ownedPaths' | 'gitWorktreeMeta'>
 ): Promise<ExtractSecurityGateOutcome> {
   const { added, modified, deleted, touchedFiles } = await extractWorktreeChanges(
     worktreePath,
-    input.baseFileHashes
+    input.baseFileHashes,
+    input.gitWorktreeMeta
   )
 
   const protectedPaths: string[] = []
@@ -442,11 +442,11 @@ async function runExtractAndSecurityGate(
 export {
   createDefaultVerifyCommandRunner,
   createPatchVerifyCommandRunner,
+  type DefaultVerifyCommandOptions,
+  type ExtractSecurityGateOutcome,
   hashSinglePath,
   isProtectedRelativePath,
   isTier1ExplicitlyLeased,
   runExtractAndSecurityGate,
-  withWorkspaceMergeLock,
-  type DefaultVerifyCommandOptions,
-  type ExtractSecurityGateOutcome
+  withWorkspaceMergeLock
 }

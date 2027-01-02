@@ -1,30 +1,15 @@
-import { registerTool } from '../../tools/core/contract'
-import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { DEFAULT_SUBAGENT_PROFILES } from '@mico/protocol'
 import { afterEach, expect, it } from 'vitest'
-import { FileLeaseRegistry } from '../isolation/file-leases'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
-import {
-  createActiveWorkerSemaphore,
-  DEFAULT_MAX_ACTIVE_WORKERS,
-  InMemorySubagentRunStore,
-  type SharedOrchestrationTreeState,
-  SubagentCoordinator
-} from './index'
-import { ToolRegistry } from '../../tools/core/registry'
+import { registerTool } from '../../tools/contract/contract'
+import { ToolRegistry } from '../../tools/registry/registry'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { SubagentCoordinator } from './coordinator'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
+import { createWorkerTree } from './state/worker-state'
 
 afterEach(removeTemporaryPaths)
-
-function createSharedTreeState(): SharedOrchestrationTreeState {
-  return {
-    semaphore: createActiveWorkerSemaphore(DEFAULT_MAX_ACTIVE_WORKERS),
-    liveHandles: new Map(),
-    workerObservationsByRunId: new Map(),
-    sessionAbortController: new AbortController(),
-    fileLeases: new FileLeaseRegistry()
-  }
-}
 
 async function treeOptions() {
   const cwd = await createTemporaryWorkspace('mico-worker-ownership-')
@@ -32,7 +17,7 @@ async function treeOptions() {
     sessionId: 'ownership',
     parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
     runStore: new InMemorySubagentRunStore(),
-    sharedTreeState: createSharedTreeState(),
+    sharedTreeState: createWorkerTree(),
     provider: createFauxChatProvider({
       responses: ['Lead', 'Peer', 'Child', 'Other', 'Continued', 'Reviewed'].map((s) =>
         fauxResponse(s)

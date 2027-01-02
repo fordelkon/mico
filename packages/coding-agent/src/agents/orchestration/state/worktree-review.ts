@@ -2,15 +2,12 @@ import type { SubagentRunRecord } from '@mico/protocol'
 import type {
   DiscardWorktreeResult,
   MergeWorktreeRequest,
-  MergeWorktreeResult
-} from '../../../ports/subagent-orchestrator'
-import type {
+  MergeWorktreeResult,
   SubagentRunStorePort,
   SubagentWorktreeStateUpdate
-} from '../../../ports/subagent-run-store'
-import { ToolValidationError } from '../../../tools/core/contract'
-import { getPathProtectionTier } from '../../../workspace/fs/path-policy'
-import { inspectWorktreeDiff, type WorktreePool } from '../../isolation/worktree-pool'
+} from '../../../ports/subagent-store'
+import { ToolValidationError } from '../../../tools/contract/contract'
+import type { WorktreePool } from '../../isolation/worktree-pool'
 import { isSettledSubagentState, type SubagentCoordinatorOptions } from '../types'
 
 interface ReviewContext {
@@ -24,10 +21,6 @@ interface ReviewContext {
 interface MergeContext extends ReviewContext {
   request?: MergeWorktreeRequest
   patchTransaction?: SubagentCoordinatorOptions['patchTransaction']
-  authorization?: {
-    check: NonNullable<SubagentCoordinatorOptions['authorizeTier1Manifests']>
-    signal: AbortSignal
-  }
   redact?: (message: string) => string
 }
 
@@ -56,7 +49,7 @@ async function saveDecision(context: ReviewContext, update: SubagentWorktreeStat
 
 /** Manual merges share a decision boundary across live coordinators and saved desktop workers. */
 async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktreeResult> {
-  const { run, store, pool, request, authorization } = context
+  const { run, store, pool, request } = context
   if (run.state === 'needs_decision') {
     throw new ToolValidationError(
       'Resolve the pending decision and resume the worker before merging.'
@@ -97,37 +90,11 @@ async function mergeRetainedWorktree(context: MergeContext): Promise<MergeWorktr
       }
     }
 
-    if (authorization) {
-      const diff = await inspectWorktreeDiff(lease)
-      const tier1Paths = diff.files
-        .map((file) => file.path)
-        .filter((path) => getPathProtectionTier(path) === 1)
-      if (tier1Paths.length) {
-        const decision = await authorization.check({
-          runId,
-          role: run.role,
-          tier1Paths,
-          ownedPaths: ownedPaths ?? [],
-          signal: authorization.signal
-        })
-        if (!decision.allowed) {
-          return reject(
-            'extract_security_gate',
-            decision.reason ??
-              `Tier-1 manifest merge authorization denied for: ${tier1Paths.join(', ')}.`
-          )
-        }
-      }
-      authorization.signal.throwIfAborted()
-    }
-
     let saved: SubagentRunRecord | undefined
     const result = await merge({
       ...context.patchTransaction,
       ownedPaths,
       verifyCommand: request?.verifyCommand ?? history?.verifyCommand,
-      requiredChecks: request?.requiredChecks,
-      scenarioId: `subagent-merge:${run.role}:${runId}`,
       releaseLeases: context.releaseLeases,
       persistMerge: async () => {
         const ts = context.now()

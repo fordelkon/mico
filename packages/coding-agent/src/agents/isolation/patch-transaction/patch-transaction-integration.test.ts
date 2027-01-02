@@ -1,14 +1,13 @@
 import { access, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { verifyVerdictReceipt } from '../../../governance/verification/receipt'
-import { resolveActiveBashSandbox } from '../../../tools/operations/process/bash'
-import { isSeatbeltAvailable } from '../../../tools/operations/sandbox/seatbelt'
-import type { PatchTransactionResult } from './types'
-import { computeWorkspaceTreeHash } from '../worktree-pool/hash'
-import { executePatchTransaction } from './transaction'
-import { WorktreePool } from '../worktree-pool/pool'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
+import { resolveActiveBashSandbox } from '../../../tools/operations/bash'
+import { isSeatbeltAvailable } from '../../../tools/operations/sandbox/seatbelt'
+import { computeWorkspaceTreeHash } from '../worktree-pool/hash'
+import { WorktreePool } from '../worktree-pool/pool'
+import { executePatchTransaction } from './transaction'
+import type { PatchTransactionResult } from './types'
 
 afterEach(removeTemporaryPaths)
 
@@ -42,7 +41,7 @@ function isProcessAlive(pid: number): boolean {
 }
 
 describe('Five-stage atomic patch transaction', () => {
-  it('user merges worktree edits when security, currency, and verification pass, then changes commit with a sealed verdict receipt', async () => {
+  it('user merges worktree edits when security, currency, and verification pass, then changes commit cleanly', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-ptx-ok-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-ptx-ok-pool-')
     await mkdir(join(mainCwd, 'src'), { recursive: true })
@@ -71,10 +70,7 @@ describe('Five-stage atomic patch transaction', () => {
       worktreePath: lease.worktreePath,
       baseFileHashes: lease.baseFileHashes,
       ownedPaths: ['src/**'],
-      verifyCommand: 'node -e "console.log(\'verify-ok\')"',
-      requiredChecks: ['unit-tests'],
-      scenarioId: 'merge-test-1',
-      now: () => 1_700_000_000_000
+      verifyCommand: 'node -e "console.log(\'verify-ok\')"'
     })
 
     expect(result.committed).toBe(true)
@@ -84,13 +80,11 @@ describe('Five-stage atomic patch transaction', () => {
     expect(await readFile(join(mainCwd, 'src', 'mul.ts'), 'utf8')).toContain('return a * b')
     expect(await pathExists(join(mainCwd, 'src', 'obsolete.ts'))).toBe(false)
 
-    // Sealed RuntimeVerdictReceipt passes strict cryptographic verification.
     if (!result.committed) {
       throw new Error(`Expected committed patch transaction, got: ${result.reason}`)
     }
-    const check = verifyVerdictReceipt(result.receipt, ['unit-tests'])
-    expect(check.valid).toBe(true)
-    expect(result.receipt.claimedTreeSha).toBe(await computeWorkspaceTreeHash(mainCwd))
+    expect(result.verifyResult?.exitCode).toBe(0)
+    expect(result.verifyResult?.stdout).toContain('verify-ok')
 
     await pool.cleanupAll()
   })
@@ -592,6 +586,7 @@ describe('Five-stage atomic patch transaction', () => {
           mainCwd,
           worktreePath: lease.worktreePath,
           baseFileHashes: lease.baseFileHashes,
+          gitWorktreeMeta: lease.gitWorktreeMeta,
           ownedPaths: ['src/**'],
           persistMerge: async () => {
             throw new Error('simulated durability failure')
@@ -607,11 +602,12 @@ describe('Five-stage atomic patch transaction', () => {
       )
       expect(await pathExists(join(mainCwd, 'src', 'added.ts'))).toBe(false)
 
-      // 2. Subsequent commit without verifyCommand succeeds and stat-cached computeWorkspaceTreeHash matches fresh computation.
+      // 2. Subsequent commit without verifyCommand succeeds cleanly via explicit gitWorktreeMeta fast path.
       const committed = await executePatchTransaction({
         mainCwd,
         worktreePath: lease.worktreePath,
         baseFileHashes: lease.baseFileHashes,
+        gitWorktreeMeta: lease.gitWorktreeMeta,
         ownedPaths: ['src/**']
       })
       expect(committed.committed).toBe(true)
@@ -621,7 +617,9 @@ describe('Five-stage atomic patch transaction', () => {
       expect(committed.appliedFiles).toEqual(['src/added.ts', 'src/modify.ts', 'src/remove.ts'])
       const postCommitSha = await computeWorkspaceTreeHash(mainCwd)
       expect(postCommitSha).not.toBe(baselineTreeSha)
-      expect(committed.receipt.claimedTreeSha).toBe(postCommitSha)
+      expect(await readFile(join(mainCwd, 'src', 'added.ts'), 'utf8')).toBe(
+        'export const added = 42\n'
+      )
     } finally {
       await pool.cleanupAll()
     }

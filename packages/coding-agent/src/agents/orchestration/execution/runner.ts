@@ -18,45 +18,28 @@ import type {
   JsonValue,
   ThinkingSelection
 } from '@mico/ai-providers'
-import type {
-  SubagentContextMode,
-  SubagentEventKind,
-  SubagentEventRecord,
-  SubagentForkFallbackReason,
-  SubagentOutputFormat,
-  SubagentProfile,
-  SubagentRunRecord,
-  SubagentRunState,
-  SubagentUsage,
-  SubagentWorktreeInfo
+import {
+  type SubagentContextMode,
+  type SubagentEventKind,
+  type SubagentEventRecord,
+  type SubagentForkFallbackReason,
+  type SubagentOutputFormat,
+  type SubagentProfile,
+  type SubagentRunRecord,
+  type SubagentRunState,
+  type SubagentUsage,
+  type SubagentWorktreeInfo,
+  sliceUtf16Safe
 } from '@mico/protocol'
-import * as z from 'zod'
 import { estimateInputTokens } from '../../../context/budget/estimator'
 import type { TurnObservations } from '../../../context/observations/projection-state'
 import { prepareTurnInput } from '../../../context/pipeline/prepare-turn-input'
-import type { SubagentEventSink } from '../../../ports/subagent-events'
-import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
-import { snapshotWorkerHistory } from '../state/worker-history'
-import { emitEventSafe, publishActivity } from '../state/worker-events'
 import { redactSecrets } from '../../../governance/security/secret-redactor'
-import {
-  type SubagentBudgetGuard,
-  truncateUtf16Safe,
-  type WrapUpTriggerReason
-} from '../policies/budget-guard'
-import type { ChildDispatcherHandle } from './child-dispatch'
+import type { SubagentEventSink, SubagentRunStorePort } from '../../../ports/subagent-store'
+import { JsonValueSchema } from '../../../tools/output/structured-json'
+import type { SubagentBudgetGuard, WrapUpTriggerReason } from '../policies/budget-guard'
 import { maybeCompactSubagentHistory } from '../policies/compaction'
-import {
-  findMissingPremiseVerdicts,
-  mergePremiseVerdictsFollowUp,
-  type RequiredMemoryPremise,
-  stripOptionalJsonFence
-} from '../policies/premise-guard'
-import {
-  extractToolTarget,
-  sanitizeToolInputPreview,
-  summarizeToolResult
-} from './tool-activity-summary'
+import { emitEventSafe, publishActivity, snapshotWorkerHistory } from '../state/worker-state'
 import {
   addSubagentUsage,
   DEFAULT_MAX_RETRY_ATTEMPTS,
@@ -65,14 +48,18 @@ import {
   MAX_PEER_FINDINGS,
   type SteeringMessageItem,
   type SubagentBudgetConfig,
-  type SubagentOutputValidator,
   type SubagentRunOutcome,
   toSubagentUsage,
   type WorkerCoordinationHandle,
   type WorkerFinding
 } from '../types'
+import type { ChildDispatcherHandle } from './child-dispatch'
+import {
+  extractToolTarget,
+  sanitizeToolInputPreview,
+  summarizeToolResult
+} from './tool-activity-summary'
 
-const JsonValueSchema = z.json()
 const TOOL_UPDATE_FLUSH_INTERVAL_MS = 200
 const TOOL_UPDATE_MAX_BUFFERED_CHARS = 4_096
 
@@ -83,6 +70,12 @@ interface PendingToolUpdateEntry {
   readonly stream: ToolUpdateStream
   buffer: string
   timer?: ReturnType<typeof setTimeout>
+}
+
+function stripOptionalJsonFence(text: string): string {
+  const trimmed = text.trim()
+  const fenced = /^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n```\s*$/i.exec(trimmed)
+  return fenced ? fenced[1].trim() : trimmed
 }
 
 function tryParseJsonValue(text: string): JsonValue | undefined {
@@ -96,26 +89,6 @@ function tryParseJsonValue(text: string): JsonValue | undefined {
   }
 }
 
-function createZodOutputValidator(
-  schema: z.ZodType<JsonValue>,
-  description?: string
-): SubagentOutputValidator {
-  return {
-    description,
-    validate(value: JsonValue) {
-      const parsed = schema.safeParse(value)
-      if (parsed.success) {
-        return { ok: true, value: parsed.data }
-      }
-      const issues = parsed.error.issues
-        .slice(0, 3)
-        .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
-        .join('; ')
-      return { ok: false, error: issues || 'Output did not match schema.' }
-    }
-  }
-}
-
 interface SubagentRunnerInput {
   readonly runId: string
   readonly sessionId: string
@@ -123,8 +96,6 @@ interface SubagentRunnerInput {
   readonly delegationDepth: number
   readonly resumed: boolean
   readonly outputFormat: SubagentOutputFormat
-  readonly outputValidator?: SubagentOutputValidator
-  readonly requiredMemoryPremises: readonly RequiredMemoryPremise[]
   readonly effectiveContextMode: SubagentContextMode
   readonly forkFallbackReason?: SubagentForkFallbackReason
   readonly forkPrefix: readonly ChatProviderMessage[]
@@ -146,7 +117,6 @@ interface SubagentRunnerInput {
   readonly childDispatcher: ChildDispatcherHandle
   readonly workerObservations: TurnObservations
   readonly onSteeringClosed: () => void
-  readonly holdOutputForReview: boolean
   readonly runStore: SubagentRunStorePort
   readonly eventSink?: SubagentEventSink
   readonly signal: AbortSignal
@@ -179,10 +149,9 @@ function peerEvidenceMessage(finding: WorkerFinding): ChatProviderMessage {
  * - Projects remaining allowances in `prepareStep`. At 100% or `StopAgent({ mode: 'wrap_up' })`
  *   the worker gets one tool-free report via `onAfterStep` (`action: 'wrap_up'`).
  * - Performs independent mid-run subagent auto-compaction inside `prepareStep` (>85% tokens, >=3 steps).
- * - Supports mid-run steering via `getSteering`, 1-shot JSON / `outputSchema` repair turn and
- *   Premise Verdicts follow-up inside `onAfterStep`, transient retries (`maxAttempts: 2`), and
- *   `stepStallTimeoutMs`.
- * - Returns the full history for the coordinator to settle after exit review.
+ * - Supports mid-run steering via `getSteering`, 1-shot JSON repair turn inside `onAfterStep`,
+ *   transient retries (`maxAttempts: 2`), and `stepStallTimeoutMs`.
+ * - Returns the full history for the coordinator to settle.
  */
 async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentRunOutcome> {
   const now = input.now ?? (() => Date.now())
@@ -214,13 +183,10 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   let invocationSteps = 0
   let latestHistory: ChatProviderMessage[] = structuredClone([...input.initialMessages])
   let rawReport = ''
-  let pendingBaseReportForVerdicts: string | undefined
   let jsonRepairUsed = false
-  let premiseRepairUsed = false
   let repairWrapUpActive = false
   let firstStepNotified = false
   let lastThinkingStep = 0
-  let lastWritingStep = 0
   let compactionsPerformed = 0
   let consecutiveCompactionFailures = 0
   let activeLoopElapsedMs = 0
@@ -277,7 +243,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
     }
     const boundedDelta =
       delta.length > TOOL_UPDATE_MAX_BUFFERED_CHARS
-        ? truncateUtf16Safe(delta, TOOL_UPDATE_MAX_BUFFERED_CHARS)
+        ? sliceUtf16Safe(delta, TOOL_UPDATE_MAX_BUFFERED_CHARS)
         : delta
     if (entry) {
       entry.buffer += boundedDelta
@@ -475,23 +441,12 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         readonly normalizedReport: string
       }
     | { readonly ok: false; readonly error: string } => {
-    if (input.outputFormat !== 'json' && input.outputValidator === undefined) {
+    if (input.outputFormat !== 'json') {
       return { ok: true, normalizedReport: reportText }
     }
     const parsed = tryParseJsonValue(reportText)
     if (parsed === undefined) {
       return { ok: false, error: 'Response was not valid JSON.' }
-    }
-    if (input.outputValidator) {
-      const checked = input.outputValidator.validate(parsed)
-      if (!checked.ok) {
-        return { ok: false, error: checked.error }
-      }
-      return {
-        ok: true,
-        structuredOutput: checked.value,
-        normalizedReport: JSON.stringify(checked.value)
-      }
     }
     return {
       ok: true,
@@ -606,16 +561,6 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         if (event.type === 'text_delta') {
           notifyFirstStepOnce()
           input.budgetGuard.observeStreamDeltaChars(event.delta.length)
-          if (input.holdOutputForReview) {
-            if (lastWritingStep !== event.step) {
-              lastWritingStep = event.step
-              persistEvent('progress', {
-                message: 'Drafting report',
-                payload: { phase: 'writing', step: event.step }
-              })
-            }
-            return
-          }
           emitEventSafe(input.eventSink, {
             type: 'output_delta',
             runId: input.runId,
@@ -741,16 +686,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
             for (const part of step.assistant.parts) {
               if (part.type === 'text') stepText += part.text
             }
-            if (pendingBaseReportForVerdicts !== undefined) {
-              rawReport = mergePremiseVerdictsFollowUp(
-                pendingBaseReportForVerdicts,
-                stepText,
-                input.outputFormat
-              )
-              pendingBaseReportForVerdicts = undefined
-            } else {
-              rawReport = stepText
-            }
+            rawReport = stepText
           }
           invocationUsage = addProviderUsage(invocationUsage, event.usage)
           input.budgetGuard.recordStepEnd(step, event.usage, lastEstimatedInputTokens)
@@ -846,51 +782,15 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
 
           const candidateReport = rawReport.trim()
 
-          // 1-shot outputFormat / outputSchema JSON repair step (runs a single tool-free
-          // wrap_up step, asking for premiseVerdicts inline when required).
-          if (
-            (input.outputFormat === 'json' || input.outputValidator !== undefined) &&
-            !jsonRepairUsed
-          ) {
+          // 1-shot outputFormat JSON repair step (runs a single tool-free wrap_up step).
+          if (input.outputFormat === 'json' && !jsonRepairUsed) {
             const validation = validateStructuredReport(candidateReport)
             if (!validation.ok) {
               jsonRepairUsed = true
               repairWrapUpActive = true
               input.onSteeringClosed()
-              const schemaNote = input.outputValidator?.description
-                ? ` Expected schema: ${input.outputValidator.description}.`
-                : ''
-              const premiseNote =
-                input.requiredMemoryPremises.length > 0
-                  ? ` Include "premiseVerdicts" for: ${input.requiredMemoryPremises.map((item) => item.label).join(', ')}.`
-                  : ''
-              const repairPrompt = `Your previous response failed JSON validation (${validation.error}).${schemaNote}${premiseNote} Reformat ONLY your previous findings into strictly valid JSON with no markdown fences or surrounding prose. Do not call any tools.`
+              const repairPrompt = `Your previous response failed JSON validation (${validation.error}). Reformat ONLY your previous findings into strictly valid JSON with no markdown fences or surrounding prose. Do not call any tools.`
               return wrapUp(repairPrompt)
-            }
-          }
-
-          // 1-shot Premise Verdicts follow-up if required [memory: ...] entries were omitted.
-          if (
-            candidateReport.length > 0 &&
-            input.requiredMemoryPremises.length > 0 &&
-            !premiseRepairUsed
-          ) {
-            const missing = findMissingPremiseVerdicts(
-              candidateReport,
-              input.requiredMemoryPremises,
-              input.outputFormat
-            )
-            if (missing.length > 0) {
-              premiseRepairUsed = true
-              repairWrapUpActive = true
-              input.onSteeringClosed()
-              pendingBaseReportForVerdicts = candidateReport
-              const labels = missing.map((item) => item.label).join(', ')
-              const verdictPrompt =
-                input.outputFormat === 'json'
-                  ? `Your previous JSON report omitted required premiseVerdicts for: ${labels}. Return ONLY a valid JSON object {"premiseVerdicts": {...}} mapping each key to "confirmed", "contradicted (evidence)", or "not checked". Do not call any tools.`
-                  : `Your previous report omitted required Premise Verdicts for: ${labels}. Reply ONLY with a "Premise Verdicts:" section classifying each item as "confirmed", "contradicted (evidence)", or "not checked". Do not call any tools.`
-              return wrapUp(verdictPrompt)
             }
           }
 
@@ -920,7 +820,7 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
         : input.budgetGuard.wrapUpCause()
       if (!needsDecision) terminalError = cause
       finalReport = trimmedReport || cause
-      if (trimmedReport && (input.outputFormat === 'json' || input.outputValidator !== undefined)) {
+      if (trimmedReport && input.outputFormat === 'json') {
         const parsed = validateStructuredReport(trimmedReport)
         if (parsed.ok) {
           structuredOutput = parsed.structuredOutput
@@ -1012,4 +912,4 @@ async function runUnifiedSubagent(input: SubagentRunnerInput): Promise<SubagentR
   }
 }
 
-export { createZodOutputValidator, runUnifiedSubagent, type SubagentRunnerInput, tryParseJsonValue }
+export { runUnifiedSubagent, type SubagentRunnerInput, tryParseJsonValue }

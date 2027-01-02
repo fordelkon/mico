@@ -19,18 +19,11 @@ import {
   type TaskGraphNode
 } from '@mico/protocol'
 import { estimatePreparedContextTokens } from '../../../context/budget/estimator'
-import type { AgentCallContext } from '../../../ports/subagent-orchestrator'
-import type { SubagentWorkerHistorySnapshot } from '../../../ports/subagent-run-store'
-import { ToolValidationError } from '../../../tools/core/contract'
-import { resolveChildApprovalMode, ToolInterceptorBlockedError } from '../../../tools/core/registry'
-import {
-  buildPremiseVerdictInstructions,
-  extractRequiredMemoryPremises,
-  formatStructuredPremises
-} from '../policies/premise-guard'
+import type { SubagentWorkerHistorySnapshot } from '../../../ports/subagent-store'
+import { ToolValidationError } from '../../../tools/contract/contract'
+import { resolveChildApprovalMode } from '../../../tools/registry/registry'
 import {
   DEFAULT_MAX_OUTPUT_TOKENS,
-  type OrchestrationBeforeDelegateContext,
   type SharedOrchestrationTreeState,
   type SubagentBudgetConfig,
   type SubagentCoordinatorOptions
@@ -39,6 +32,8 @@ import { createBatchContextPlanner, type PreparedContext } from './fork-context'
 import { planWorkspaces, validateOwnedPaths, type WorkspaceRequest } from './workspace-plan'
 
 const ORCHESTRATION_TOOL_NAMES = ['SpawnAgent', 'SendAgent', 'WaitAgents', 'StopAgent'] as const
+const JSON_OUTPUT_REQUIREMENT =
+  'Return your final response strictly as valid JSON (no markdown fences or surrounding prose).'
 
 function mergeProfiles(
   customProfiles?: readonly SubagentProfile[],
@@ -357,52 +352,6 @@ class LaunchPlanner {
     }
   }
 
-  private async runBeforeDelegateHook(
-    input: Omit<OrchestrationBeforeDelegateContext, 'role' | 'rootEvidence'>
-  ): Promise<{ readonly task: string; readonly ownedPaths?: readonly string[] }> {
-    const hook = this.#options.onBeforeDelegate
-    if (!hook) return { task: input.task, ownedPaths: input.ownedPaths }
-
-    const rootEvidence = this.#options.getRootEvidence?.() ?? this.#options.rootEvidence
-    let decision
-    try {
-      decision = await hook({
-        ...input,
-        role: input.profile.id,
-        rootEvidence
-      })
-    } catch (error) {
-      if (input.signal.aborted) throw error
-      throw new ToolInterceptorBlockedError(
-        error instanceof Error
-          ? `Delegation blocked by onBeforeDelegate hook: ${error.message}`
-          : 'Delegation blocked by onBeforeDelegate hook.'
-      )
-    }
-    input.signal.throwIfAborted()
-
-    if (decision?.action === 'block') {
-      throw new ToolInterceptorBlockedError(
-        decision.reason || 'Delegation blocked by onBeforeDelegate hook.'
-      )
-    }
-    let nextTask = input.task
-    let nextOwnedPaths = input.ownedPaths
-    if (decision?.action === 'modify') {
-      if (decision.task !== undefined && decision.task.trim()) {
-        nextTask = decision.task.trim()
-      }
-      if (decision.ownedPaths !== undefined) {
-        const checked = validateOwnedPaths(decision.ownedPaths, input.profile.id)
-        if (!checked.ok) {
-          throw new ToolInterceptorBlockedError(checked.message)
-        }
-        nextOwnedPaths = checked.paths
-      }
-    }
-    return { task: nextTask, ownedPaths: nextOwnedPaths }
-  }
-
   private resolveProvider(profile: SubagentProfile, fallbackModel?: string) {
     const resolved = this.#options.resolveProvider?.(profile)
     return {
@@ -412,11 +361,10 @@ class LaunchPlanner {
     }
   }
 
-  async prepareResume(
+  prepareResume(
     existingRun: SubagentRunRecord,
     historySnapshot: SubagentWorkerHistorySnapshot,
-    message: string,
-    context?: AgentCallContext
+    message: string
   ) {
     const {
       profile,
@@ -425,7 +373,7 @@ class LaunchPlanner {
       isWritable,
       explicitWorktree: useWorktree,
       mergeMode,
-      ownedPaths: scope
+      ownedPaths
     } = this.resolveLaunchScope(
       {
         role: existingRun.role,
@@ -452,21 +400,7 @@ class LaunchPlanner {
       existingRun.sandboxMode
     )
 
-    const { task: effectivePrompt, ownedPaths } = await this.runBeforeDelegateHook({
-      runId: existingRun.runId,
-      profile,
-      parentToolCallId: context?.parentToolCallId,
-      task: message,
-      isResume: true,
-      delegationDepth: existingRun.delegationDepth,
-      allowedTools,
-      approvalMode: effectiveApprovalMode,
-      sandboxMode: effectiveSandboxMode,
-      isWritable,
-      ownedPaths: scope,
-      verifyCommand: historySnapshot.verifyCommand,
-      signal: context?.signal ?? this.#treeState.sessionAbortController.signal
-    })
+    const effectivePrompt = message
     // Managed ceilings come from the current host. A stored smaller value would defeat an
     // increase made to finish an interrupted assignment. SDK callers retain their own limits.
     const priorLimits = this.#options.managedDelegation ? undefined : existingRun.budget
@@ -529,14 +463,12 @@ class LaunchPlanner {
     }
   }
 
-  async stageLaunchSpec(
+  stageLaunchSpec(
     index: number,
     spec: SpawnAgentSpec,
     taskNode: TaskGraphNode | undefined,
-    maxOutputTokensOverride: number | undefined,
-    parentToolCallId: string | undefined,
-    parentSignal: AbortSignal | undefined
-  ): Promise<StagedLaunchSpec> {
+    maxOutputTokensOverride: number | undefined
+  ): StagedLaunchSpec {
     const resolvedSpec: SpawnAgentSpec = taskNode
       ? {
           ...spec,
@@ -549,50 +481,26 @@ class LaunchPlanner {
 
     const {
       profile,
-      childDepth,
       allowedTools,
       childCanDelegate,
       isWritable,
       explicitWorktree,
       mergeMode,
-      ownedPaths: scope
+      ownedPaths
     } = this.resolveLaunchScope(resolvedSpec, taskNode)
 
     const effectiveApprovalMode = attenuateApprovalMode(
       attenuateApprovalMode(this.#parentApprovalMode, profile.approvalMode),
       resolvedSpec.approvalMode
     )
-    const previewSandboxMode = this.resolveWorkerSandboxMode(
-      isWritable,
-      explicitWorktree,
-      profile,
-      resolvedSpec.sandboxMode
-    )
-
     const runId = this.#options.createRunId?.(profile.id) ?? `run_${profile.id}_${randomUUID()}`
-
-    const { task: effectiveTask, ownedPaths } = await this.runBeforeDelegateHook({
-      runId,
-      profile,
-      parentToolCallId,
-      task: resolvedSpec.task.trim(),
-      isResume: false,
-      delegationDepth: childDepth,
-      allowedTools,
-      approvalMode: effectiveApprovalMode,
-      sandboxMode: previewSandboxMode,
-      isWritable,
-      ownedPaths: scope,
-      verifyCommand: resolvedSpec.verifyCommand,
-      signal: parentSignal ?? this.#treeState.sessionAbortController.signal
-    })
 
     return {
       index,
       runId,
       profile,
       spec: resolvedSpec,
-      effectiveTaskText: effectiveTask,
+      effectiveTaskText: resolvedSpec.task.trim(),
       allowedTools,
       childCanDelegate,
       isWritable,
@@ -616,7 +524,6 @@ class LaunchPlanner {
     const controls = this.#options.parentOrchestrationTools
     const parentSupportsMailbox = Boolean(
       this.#currentDepth === 0 &&
-        !this.#options.onAfterDelegate &&
         controls?.includes('SendAgent') &&
         (controls.includes('WaitAgents') || controls.includes('SpawnAgent'))
     )
@@ -635,17 +542,9 @@ class LaunchPlanner {
         item.taskNodeAcceptanceCheck && item.spec.taskNodeId
           ? `\n\nAcceptance check for task node "${item.spec.taskNodeId}": ${item.taskNodeAcceptanceCheck}`
           : ''
-      const promptText =
-        item.spec.premises && item.spec.premises.length > 0
-          ? `${formatStructuredPremises(item.spec.premises)}\n\n${item.effectiveTaskText}${acceptanceNote}`
-          : `${item.effectiveTaskText}${acceptanceNote}`
+      const promptText = `${item.effectiveTaskText}${acceptanceNote}`
 
       const outputFormat: SubagentOutputFormat = item.spec.outputFormat ?? 'markdown'
-      const requiredMemoryPremises = extractRequiredMemoryPremises(
-        item.effectiveTaskText,
-        item.spec.premises
-      )
-      const requirePremiseVerdicts = requiredMemoryPremises.length > 0
 
       const provider = this.resolveProvider(item.profile, this.#options.parentModelKey)
       const attachesMessageParent =
@@ -682,7 +581,7 @@ class LaunchPlanner {
         inheritedWorkspaceObservations &&
           item.allowedTools.some((name) => LOCAL_OBSERVATIONS.has(name)) &&
           'Earlier tool results belong to the parent. For workspace inspection or verification, start with your own authorized tool call on the assigned target even if the answer appears above. If blocked, report the gap. For summary-only tasks, attribute inherited findings.',
-        buildPremiseVerdictInstructions(requirePremiseVerdicts, outputFormat)
+        outputFormat === 'json' && JSON_OUTPUT_REQUIREMENT
       ]
         .filter(Boolean)
         .join('\n')

@@ -13,27 +13,23 @@ import {
 import * as z from 'zod'
 import type { TurnObservations } from '../../../context/observations/projection-state'
 import {
-  extractBashNetworkDirection,
-  isVerificationInput,
-  isZeroLocalReadBashCommand
-} from '../../../governance/shell'
+  createInitialScopedTaintState,
+  observeTaintAfterTool
+} from '../../../governance/information-flow/taint-policy'
+import { analyzeShellCommand, isVerificationInput } from '../../../governance/shell'
 import type { McpTool } from '../../../ports/mcp'
 import type { ToolInterceptors } from '../../../ports/tool-contract'
 import { createCodeModeBinding } from '../../../tools/code-mode/binding'
 import { createRunCodeTool } from '../../../tools/code-mode/run-code-tool'
-import { type RegisteredAgentTool, registerTool } from '../../../tools/core/contract'
 import { createReadToolResult } from '../../../tools/context/read-tool-result'
+import { type RegisteredAgentTool, registerTool } from '../../../tools/contract/contract'
 import {
   composeRegistryInterceptors,
   resolveChildApprovalMode,
   type ToolRegistry
-} from '../../../tools/core/registry'
+} from '../../../tools/registry/registry'
+import { createMcpAnnotationPredicate } from '../../../tools/mcp/annotation-gate'
 import { spillOversizedTextToCas } from '../policies/budget-guard'
-import type {
-  ChildRegistryBuildRequest,
-  SubagentChildRunCodeBuildContext,
-  SubagentChildRunCodeToolFactory
-} from '../types'
 
 const CHILD_READ_HISTORY_BYTES = 8_192
 const CHILD_EXTRA_TOOL_HISTORY_BYTES = 8_192
@@ -42,6 +38,7 @@ const McpCallArgsSchema = z.object({
   serverId: z.string().min(1),
   tool: z.string().min(1)
 })
+const UNSIGNALLED_ABORT_SIGNAL = new AbortController().signal
 
 interface ChildDispatchOptions {
   readonly runId: string
@@ -49,7 +46,6 @@ interface ChildDispatchOptions {
   readonly parentToolCallId?: string
   readonly delegationDepth: number
   readonly parentRegistry: ToolRegistry
-  readonly createChildRegistry?: (request: ChildRegistryBuildRequest) => ToolRegistry
   readonly allowedTools: readonly string[]
   readonly approvalMode: ApprovalMode
   readonly sandboxMode: SandboxMode
@@ -64,8 +60,6 @@ interface ChildDispatchOptions {
   readonly parentObservations?: TurnObservations
   /** Host turn that owns persisted artifacts, distinct from the worker's runId. */
   readonly observationRunId?: string
-  /** Optional custom child-scoped `RunCode` factory override (defaults to local Code Mode binding). */
-  readonly createChildRunCodeTool?: SubagentChildRunCodeToolFactory
   readonly mcpToolCatalog?: readonly McpTool[]
   readonly resolveMcpToolAnnotations?: (
     serverId: string,
@@ -89,26 +83,6 @@ interface ChildDispatcherHandle {
   readonly hasUnverifiedEdits: boolean
 }
 
-function buildDefaultChildRunCodeTool(ctx: SubagentChildRunCodeBuildContext): RegisteredAgentTool {
-  const binding = createCodeModeBinding(ctx.innerRegistry, {
-    mcpTools: ctx.allowedTools.includes('CallMcpTool') ? ctx.mcpToolCatalog : undefined,
-    mcpGate: ctx.mcpGatePredicate,
-    dontAsk: ctx.dontAsk
-  })
-  return registerTool(
-    createRunCodeTool({
-      ...binding.toolOptions,
-      sandboxPosture: ctx.innerRegistry.sandboxPosture,
-      getInitialTaint: ctx.getWorkerTaint,
-      onTaintObserved: ctx.observeWorkerTaint,
-      onSpillObservation: (fullOutput) => {
-        const spilled = ctx.onSpillObservation(fullOutput)
-        return spilled?.handle ? { handle: spilled.handle } : undefined
-      }
-    })
-  )
-}
-
 function lookupMcpAnnotations(
   serverId: string,
   toolName: string,
@@ -126,30 +100,6 @@ function lookupMcpAnnotations(
   return undefined
 }
 
-function checkMcpGate(
-  call: ToolCall,
-  mcpGate: SubagentMcpGate | undefined,
-  options: Pick<ChildDispatchOptions, 'mcpToolCatalog' | 'resolveMcpToolAnnotations'>
-): string | null {
-  if (!mcpGate || (!mcpGate.readOnlyOnly && !mcpGate.excludeDestructive)) return null
-  if (call.toolName !== 'CallMcpTool') return null
-  const parsed = McpCallArgsSchema.safeParse(call.input)
-  if (!parsed.success) {
-    return 'Subagent MCP gate blocked CallMcpTool: missing serverId or tool.'
-  }
-  const annotations = lookupMcpAnnotations(parsed.data.serverId, parsed.data.tool, options)
-  if (!annotations) {
-    return `Subagent MCP gate blocked CallMcpTool "${parsed.data.tool}": tool annotations are unavailable (fail-closed under mcpGate).`
-  }
-  if (mcpGate.readOnlyOnly && !annotations.readOnlyHint) {
-    return `Subagent MCP gate blocked CallMcpTool "${parsed.data.tool}": profile requires readOnlyHint=true.`
-  }
-  if (mcpGate.excludeDestructive && annotations.destructiveHint) {
-    return `Subagent MCP gate blocked CallMcpTool "${parsed.data.tool}": profile excludes destructive MCP tools.`
-  }
-  return null
-}
-
 function applyMcpSearchGate(call: ToolCall, mcpGate: SubagentMcpGate | undefined): ToolCall {
   if (!mcpGate || call.toolName !== 'SearchMcpTools') return call
   const nextInput: JsonObject = { ...call.input }
@@ -164,40 +114,33 @@ function observeExecutionTaint(
   options: Pick<ChildDispatchOptions, 'mcpToolCatalog' | 'resolveMcpToolAnnotations'>,
   observeTaint: (summary: IfcTaintFlags) => void
 ): void {
-  if (execution.result.isError) return
-  if (
-    call.toolName === 'Read' ||
-    call.toolName === 'Grep' ||
-    call.toolName === 'SearchMemory' ||
-    call.toolName === 'ReadToolResult'
-  ) {
-    observeTaint({ privateDataRead: true, untrustedExternalIngested: false })
-    return
-  }
+  // RunCode reports its inner tool taint directly via onTaintObserved.
+  if (execution.result.isError || call.toolName === 'RunCode') return
+
+  let isOpenWorldMcp: boolean | undefined
   if (call.toolName === 'CallMcpTool') {
     const parsed = McpCallArgsSchema.safeParse(call.input)
     const annotations = parsed.success
       ? lookupMcpAnnotations(parsed.data.serverId, parsed.data.tool, options)
       : undefined
-    if (annotations?.openWorldHint === false) {
-      observeTaint({ privateDataRead: true, untrustedExternalIngested: false })
-    } else {
-      observeTaint({ privateDataRead: false, untrustedExternalIngested: true })
-    }
-    return
+    isOpenWorldMcp = annotations?.openWorldHint !== false
   }
-  if (call.toolName === 'Bash') {
-    const parsed = BashCommandInputSchema.safeParse(call.input)
-    if (parsed.success) {
-      const direction = extractBashNetworkDirection(parsed.data.command)
-      const ingestedExternal = direction === 'inbound' || direction === 'both'
-      const readLocal = !isZeroLocalReadBashCommand(parsed.data.command)
-      if (readLocal || ingestedExternal) {
-        observeTaint({ privateDataRead: readLocal, untrustedExternalIngested: ingestedExternal })
-      }
-    } else {
-      observeTaint({ privateDataRead: true, untrustedExternalIngested: false })
-    }
+
+  const bash =
+    call.toolName === 'Bash' ? BashCommandInputSchema.safeParse(call.input).data : undefined
+  const analyzed = bash && analyzeShellCommand(bash.command)
+
+  const next = observeTaintAfterTool({
+    taint: createInitialScopedTaintState(),
+    toolName: call.toolName,
+    isOpenWorldMcp,
+    bashNetworkDirection: analyzed?.networkDirection,
+    isLocalReadBash: call.toolName === 'Bash' && !analyzed?.isZeroLocalRead
+  })
+  const privateDataRead = next.sensitivityTier !== 'none'
+  const untrustedExternalIngested = next.untrustedExternalIngested
+  if (privateDataRead || untrustedExternalIngested) {
+    observeTaint({ privateDataRead, untrustedExternalIngested })
   }
 }
 
@@ -271,10 +214,7 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
   const hasExplicitRunCodeOverride =
     options.toolOverrides?.some((tool) => tool.definition.name === 'RunCode') === true
   const shouldBindWorkerRunCode =
-    !hasExplicitRunCodeOverride &&
-    options.createChildRegistry === undefined &&
-    options.allowedTools.includes('RunCode')
-  const childRunCodeFactory = options.createChildRunCodeTool ?? buildDefaultChildRunCodeTool
+    !hasExplicitRunCodeOverride && options.allowedTools.includes('RunCode')
   const effectiveAllowedTools = [...options.allowedTools]
   const allowedSet = new Set(effectiveAllowedTools)
   const isWritable = hasMutatingSubagentTool(effectiveAllowedTools)
@@ -292,37 +232,33 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
   )
 
   const mcpGate = options.profile.mcpGate
-  const mcpGatePredicate =
+  const mcpPredicate =
     mcpGate && (mcpGate.readOnlyOnly || mcpGate.excludeDestructive)
-      ? (serverId: string, toolName: string): boolean => {
-          const annotations = lookupMcpAnnotations(serverId, toolName, options)
-          if (!annotations) return false
-          if (mcpGate.readOnlyOnly && !annotations.readOnlyHint) return false
-          if (mcpGate.excludeDestructive && annotations.destructiveHint) return false
-          return true
-        }
+      ? createMcpAnnotationPredicate(mcpGate, (serverId, toolName) =>
+          lookupMcpAnnotations(serverId, toolName, options)
+        )
       : undefined
+  const mcpCwd = options.cwd ?? options.parentRegistry.cwd
+  const mcpGatePredicate = mcpPredicate
+    ? (serverId: string, toolName: string): boolean => {
+        const decision = mcpPredicate({
+          toolCallId: '',
+          toolName: 'CallMcpTool',
+          input: { serverId, tool: toolName },
+          cwd: mcpCwd,
+          signal: UNSIGNALLED_ABORT_SIGNAL
+        })
+        return !(
+          decision !== undefined &&
+          !(decision instanceof Promise) &&
+          decision.action === 'block'
+        )
+      }
+    : undefined
 
-  const mcpInterceptor: ToolInterceptors | undefined =
-    mcpGate && (mcpGate.readOnlyOnly || mcpGate.excludeDestructive)
-      ? {
-          beforeToolCall: async (context) => {
-            const blockReason = checkMcpGate(
-              {
-                toolCallId: context.toolCallId,
-                toolName: context.toolName,
-                input: context.input
-              },
-              mcpGate,
-              options
-            )
-            if (blockReason !== null) {
-              return { action: 'block', reason: blockReason }
-            }
-            return { action: 'allow' }
-          }
-        }
-      : undefined
+  const mcpInterceptor: ToolInterceptors | undefined = mcpPredicate
+    ? { beforeToolCall: mcpPredicate }
+    : undefined
 
   const composedChildInterceptors = composeRegistryInterceptors(
     options.extraInterceptors,
@@ -334,39 +270,25 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
   // First build an attenuated base registry so RunCode calls run inside the
   // exact child cwd, approval rules, grants, and interceptors.
   const baseToolOverrides = options.toolOverrides ? [...options.toolOverrides] : []
-  const baseRegistry = options.createChildRegistry
-    ? options.createChildRegistry({
-        runId: options.runId,
-        role: options.profile.id,
-        parentToolCallId: options.parentToolCallId,
-        allowedTools: effectiveAllowedTools,
-        approvalMode: effectiveApprovalMode,
-        sandboxMode: effectiveSandboxMode,
-        profile: options.profile,
-        delegationDepth: options.delegationDepth,
-        cwd: options.cwd,
-        interceptors: composedChildInterceptors
-      })
-    : options.parentRegistry.createAttenuatedChild(effectiveAllowedTools, {
-        cwd: options.cwd,
-        approvalMode: effectiveApprovalMode,
-        sandboxMode: effectiveSandboxMode,
-        mcpGate: mcpGatePredicate,
-        subagentRunId: options.runId,
-        role: options.profile.id,
-        parentToolCallId: options.parentToolCallId,
-        interceptors: composedChildInterceptors,
-        toolOverrides: baseToolOverrides.length > 0 ? baseToolOverrides : undefined,
-        dontAsk: options.dontAsk,
-        disableAutoClassifier: options.disableAutoClassifier
-      })
-  // A factory can decline to bind RunCode. Never inherit the parent's runner as its fallback.
+  const baseRegistry = options.parentRegistry.createAttenuatedChild(effectiveAllowedTools, {
+    cwd: options.cwd,
+    approvalMode: effectiveApprovalMode,
+    sandboxMode: effectiveSandboxMode,
+    mcpGate: mcpGatePredicate,
+    subagentRunId: options.runId,
+    role: options.profile.id,
+    parentToolCallId: options.parentToolCallId,
+    interceptors: composedChildInterceptors,
+    toolOverrides: baseToolOverrides.length > 0 ? baseToolOverrides : undefined,
+    dontAsk: options.dontAsk,
+    disableAutoClassifier: options.disableAutoClassifier
+  })
   const inheritedToolNames = shouldBindWorkerRunCode
     ? effectiveAllowedTools.filter((name) => name !== 'RunCode')
     : effectiveAllowedTools
   // Keep checks local to this assignment. A sibling's successful build cannot clear our edits.
   let hasUnverifiedEdits = false
-  // Recheck queued calls after each write barrier and inside RunCode, even with a host registry.
+  // Recheck queued calls after each write barrier and inside RunCode.
   const initialRegistry = baseRegistry.createBoundRegistry([], {
     activeToolNames: inheritedToolNames,
     approvalMode: effectiveApprovalMode,
@@ -399,34 +321,35 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
     const childInnerRegistry = initialRegistry.withActiveTools(inheritedToolNames, [
       ...workerBoundByName.values()
     ])
-    const childSpillHook = (fullOutput: string) => {
-      const handle = options.workerObservations.storeExternal(fullOutput, {
-        toolName: 'RunCode',
-        runId: options.observationRunId,
-        kind: 'code_mode_output'
-      })
-      options.parentObservations?.storeExternal(fullOutput, {
-        toolName: 'RunCode',
-        runId: options.observationRunId,
-        kind: 'code_mode_output'
-      })
-      return { handle }
-    }
-    const runCodeTool = childRunCodeFactory({
-      innerRegistry: childInnerRegistry,
-      allowedTools: effectiveAllowedTools,
-      mcpToolCatalog: options.mcpToolCatalog,
-      mcpGatePredicate,
-      dontAsk: options.dontAsk,
-      getWorkerTaint: options.getWorkerTaint,
-      observeWorkerTaint: options.observeWorkerTaint,
-      onSpillObservation: childSpillHook
+    const binding = createCodeModeBinding(childInnerRegistry, {
+      mcpTools: allowedSet.has('CallMcpTool') ? options.mcpToolCatalog : undefined,
+      mcpGate: mcpGatePredicate,
+      dontAsk: options.dontAsk
     })
-    if (runCodeTool?.definition.name === 'RunCode') {
-      workerBoundByName.set('RunCode', runCodeTool)
-    } else {
-      allowedSet.delete('RunCode')
-    }
+    workerBoundByName.set(
+      'RunCode',
+      registerTool(
+        createRunCodeTool({
+          ...binding.toolOptions,
+          sandboxPosture: childInnerRegistry.sandboxPosture,
+          getInitialTaint: options.getWorkerTaint,
+          onTaintObserved: options.observeWorkerTaint,
+          onSpillObservation: (fullOutput) => {
+            const handle = options.workerObservations.storeExternal(fullOutput, {
+              toolName: 'RunCode',
+              runId: options.observationRunId,
+              kind: 'code_mode_output'
+            })
+            options.parentObservations?.storeExternal(fullOutput, {
+              toolName: 'RunCode',
+              runId: options.observationRunId,
+              kind: 'code_mode_output'
+            })
+            return { handle }
+          }
+        })
+      )
+    )
   }
   if (options.nestedDelegationTools) {
     for (const tool of options.nestedDelegationTools) {
@@ -522,11 +445,6 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
           )
           continue
         }
-        const mcpBlock = checkMcpGate(rawCall, mcpGate, options)
-        if (mcpBlock !== null) {
-          preDenied.set(i, makeDeniedExecution(rawCall, mcpBlock, 'blocked'))
-          continue
-        }
         if (admittedCount >= remainingAllowance) {
           preDenied.set(
             i,
@@ -586,7 +504,7 @@ function createParallelChildDispatcher(options: ChildDispatchOptions): ChildDisp
 export {
   CHILD_EXTRA_TOOL_HISTORY_BYTES,
   CHILD_READ_HISTORY_BYTES,
-  createParallelChildDispatcher,
+  type ChildDispatcherHandle,
   type ChildDispatchOptions,
-  type ChildDispatcherHandle
+  createParallelChildDispatcher
 }

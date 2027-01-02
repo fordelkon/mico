@@ -10,17 +10,8 @@ import {
   writeFile
 } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import {
-  buildVerdictReceipt,
-  type VerdictReceiptCheck,
-  verifyVerdictReceipt
-} from '../../../governance/verification/receipt'
 import { WorkspaceSnapshotStore } from '../../../workspace/snapshot'
-import {
-  computeWorkspaceTreeHash,
-  DEFAULT_IO_CONCURRENCY,
-  mapConcurrent
-} from '../worktree-pool/hash'
+import { DEFAULT_IO_CONCURRENCY, mapConcurrent } from '../worktree-pool/hash'
 import {
   createDefaultVerifyCommandRunner,
   hashSinglePath,
@@ -43,26 +34,6 @@ type TargetedPreImageEntry =
 interface TargetedRollbackHandle {
   readonly restore: () => Promise<void>
   readonly dispose: () => Promise<void>
-}
-
-const registeredSnapshotStores = new Map<string, WorkspaceSnapshotStore>()
-
-function normalizeSnapshotStoreKey(mainCwd: string): string {
-  const resolved = resolve(mainCwd)
-  return process.platform === 'darwin' || process.platform === 'win32'
-    ? resolved.toLowerCase()
-    : resolved
-}
-
-function registerWorkspaceSnapshotStore(mainCwd: string, store: WorkspaceSnapshotStore): void {
-  registeredSnapshotStores.set(normalizeSnapshotStoreKey(mainCwd), store)
-}
-
-function unregisterWorkspaceSnapshotStore(mainCwd: string, store: WorkspaceSnapshotStore): void {
-  const key = normalizeSnapshotStoreKey(mainCwd)
-  if (registeredSnapshotStores.get(key) === store) {
-    registeredSnapshotStores.delete(key)
-  }
 }
 
 async function collectMissingParentDirs(mainCwd: string, relPath: string): Promise<string[]> {
@@ -174,19 +145,17 @@ async function captureTargetedRollback(
 }
 
 /**
- * Five-stage atomic patch transaction merging isolated worktree changes into `mainCwd`:
- * 1. Extract & Security Gate (diff extraction, workspace escape, protected paths, file leases, optional added-line anti-cheat).
+ * Atomic patch transaction merging isolated worktree changes into `mainCwd`:
+ * 1. Extract & Security Gate (diff extraction, workspace escape, protected paths, file leases, added-line anti-cheat).
  * 2. Base Currency Check (PlanFence verifying touched files in `mainCwd` still match `baseFileHashes`).
- * 3. Backup Snapshot (`WorkspaceSnapshotStore` shadow-git backup of `mainCwd`).
- * 4. Staged Apply & Deterministic Verification (apply mutations + run `verifyCommand` requiring exit 0 & non-empty output).
- * 5. Commit or Atomic Rollback (restore `mainCwd` byte-for-byte on failure while preserving `worktreePath`; seal `PatchVerdictReceipt` on success).
+ * 3. Backup Snapshot (`O(|touchedFiles|)` pre-image or `WorkspaceSnapshotStore` shadow-git backup of `mainCwd`).
+ * 4. Staged Apply, Deterministic Verification (`verifyCommand` requiring exit 0 & non-empty output), and Commit or Atomic Rollback.
  */
 async function executePatchTransaction(
   input: ExecutePatchTransactionInput
 ): Promise<PatchTransactionResult> {
   const mainCwd = resolve(input.mainCwd)
   const worktreePath = resolve(input.worktreePath)
-  const now = input.now ?? (() => Date.now())
   const verifyTimeoutMs = Math.max(
     1_000,
     Math.floor(input.verifyTimeoutMs ?? DEFAULT_VERIFY_TIMEOUT_MS)
@@ -206,8 +175,8 @@ async function executePatchTransaction(
   }
   const { added, modified, deleted, touchedFiles } = stage1
 
-  // Stages 2-5 execute under a FIFO per-canonical-mainCwd merge lock matching WorktreeMergeGate.tla
-  // so concurrent workers never interleave PlanFence checks, shadow-git backups, apply, or rollback.
+  // Stages 2-4 execute under a FIFO per-canonical-mainCwd merge lock matching WorktreeMergeGate.tla
+  // so concurrent workers never interleave PlanFence checks, backups, apply, or rollback.
   return withWorkspaceMergeLock(mainCwd, async () => {
     // Stage 2: Base Currency Check (PlanFence).
     const currencyChecks = await mapConcurrent(
@@ -243,10 +212,7 @@ async function executePatchTransaction(
       if (targeted !== null) {
         rollbackHandle = targeted
       } else {
-        const sharedStore =
-          input.gitExecutable === undefined
-            ? registeredSnapshotStores.get(normalizeSnapshotStoreKey(mainCwd))
-            : undefined
+        const sharedStore = input.gitExecutable === undefined ? input.snapshotStore : undefined
         const ownsStore = sharedStore === undefined
         const snapshotStore =
           sharedStore ??
@@ -278,7 +244,7 @@ async function executePatchTransaction(
       }
     }
 
-    // Stage 4 & Stage 5: Staged Apply, Deterministic Verification, and Commit or Atomic Rollback.
+    // Stage 4: Staged Apply, Deterministic Verification, and Commit or Atomic Rollback.
     const rollback = async (
       stage: PatchTransactionFailureStage,
       reason: string,
@@ -339,13 +305,6 @@ async function executePatchTransaction(
       }
 
       // Stage 4b: Optional Deterministic Verification.
-      const requiredChecks =
-        input.requiredChecks !== undefined
-          ? [...input.requiredChecks]
-          : input.verifyCommand !== undefined
-            ? ['verify']
-            : []
-      const observedChecks: VerdictReceiptCheck[] = []
       let verifyResult: PatchVerifyCommandResult | undefined
 
       if (input.verifyCommand !== undefined) {
@@ -389,40 +348,6 @@ async function executePatchTransaction(
             verifyResult
           )
         }
-
-        const checkNames = requiredChecks.length > 0 ? requiredChecks : ['verify']
-        for (const checkName of checkNames) {
-          observedChecks.push({
-            name: checkName,
-            status: 'pass',
-            command: trimmedCommand,
-            exitCode: 0,
-            detail: combinedOutput.slice(0, 240)
-          })
-        }
-      }
-
-      // Stage 5: Seal VerdictReceipt and verify invariants before commit.
-      const testedTreeSha = await computeWorkspaceTreeHash(mainCwd)
-      const receipt = buildVerdictReceipt({
-        scenarioId: input.scenarioId ?? 'patch-transaction',
-        verdict: 'PASS',
-        claimedTreeSha: testedTreeSha,
-        testedTreeSha,
-        requiredChecks,
-        observedChecks,
-        tamperedFiles: [],
-        strayFiles: [],
-        issuedAt: new Date(now()).toISOString()
-      })
-
-      const verification = verifyVerdictReceipt(receipt, requiredChecks)
-      if (!verification.valid) {
-        return await rollback(
-          'receipt_invalid',
-          `Sealed verdict receipt failed validation: ${verification.reasons.join(' ')}`,
-          verifyResult
-        )
       }
 
       try {
@@ -438,8 +363,7 @@ async function executePatchTransaction(
         appliedFiles: touchedFiles,
         addedFiles: added,
         modifiedFiles: modified,
-        deletedFiles: deleted,
-        receipt
+        deletedFiles: deleted
       }
       return verifyResult === undefined ? committed : { ...committed, verifyResult }
     } finally {
@@ -448,4 +372,4 @@ async function executePatchTransaction(
   })
 }
 
-export { executePatchTransaction, registerWorkspaceSnapshotStore, unregisterWorkspaceSnapshotStore }
+export { executePatchTransaction }

@@ -20,44 +20,57 @@ import {
 } from '@mico/protocol'
 import { SendAgentInputSchema } from '@mico/protocol/schemas'
 import { TurnObservations } from '../../context/observations/projection-state'
-import type { SubagentEventSink } from '../../ports/subagent-events'
+import { redactSecrets } from '../../governance/security/secret-redactor'
 import type {
   AgentCallContext,
   AgentOrchestrationPort,
   DiscardWorktreeResult,
   InspectWorktreeDiffRequest,
+  ListSubagentRunsFilter,
   MergeWorktreeRequest,
   MergeWorktreeResult,
   SpawnAgentRequest,
   StopAgentRequest,
+  SubagentEventSink,
+  SubagentRunStorePort,
   SubagentSendResult,
   SubagentSpawnEntryResult,
   SubagentSpawnResult,
   SubagentStopResult,
   SubagentWaitResult,
   SubagentWorktreeDiffResult
-} from '../../ports/subagent-orchestrator'
-import type { ListSubagentRunsFilter, SubagentRunStorePort } from '../../ports/subagent-run-store'
-import { snapshotWorkerHistory } from './state/worker-history'
-import { emitEventSafe, publishActivity } from './state/worker-events'
+} from '../../ports/subagent-store'
 import type { ToolOperation } from '../../ports/tool-contract'
-import { redactSecrets } from '../../governance/security/secret-redactor'
-import { type RegisteredAgentTool, ToolValidationError } from '../../tools/core/contract'
-import { createWorkerTree, drainWorkerTree, trackLaunches } from './state/worker-tree'
+import { type RegisteredAgentTool, ToolValidationError } from '../../tools/contract/contract'
 import { inspectWorktreeDiff } from '../isolation/worktree-pool'
 import { AgentCoordination, ensureCurrent } from './communication/worker-communication'
-import { SubagentBudgetGuard, SubagentTurnBudget } from './policies/budget-guard'
-import { createWorkerSettlement } from './execution/worker-settlement'
+import type { WorkerMessage } from './communication/worker-mailbox'
 import { executeWorker, type WorkerRun } from './execution/worker-executor'
+import { createWorkerSettlement } from './execution/worker-settlement'
 import {
   createForkStaggerPlan,
   defaultAbortableDelay,
-  immediateForkSlot,
-  type ForkStaggerSlot
+  type ForkStaggerSlot,
+  immediateForkSlot
 } from './planning/fork-stagger'
+import {
+  LaunchPlanner,
+  ORCHESTRATION_TOOL_NAMES,
+  type PreparedLaunchSpec
+} from './planning/launch-planner'
+import { hasOtherActiveLeaseOverlap, validateOwnedPaths } from './planning/workspace-plan'
+import { SubagentBudgetGuard, SubagentTurnBudget } from './policies/budget-guard'
 import { InMemorySubagentRunStore } from './state/in-memory-run-store'
 import { TaskGraphSync } from './state/task-graph-sync'
-import { validateSubagentPremises } from './policies/premise-guard'
+import {
+  createWorkerTree,
+  drainWorkerTree,
+  emitEventSafe,
+  publishActivity,
+  snapshotWorkerHistory,
+  trackLaunches
+} from './state/worker-state'
+import { discardRetainedWorktree, mergeRetainedWorktree } from './state/worktree-review'
 import { createSubagentTools } from './tools'
 import {
   DEFAULT_MAX_DELEGATION_DEPTH,
@@ -70,15 +83,6 @@ import {
   type SubagentCoordinatorOptions,
   type SubagentRunOutcome
 } from './types'
-import type { WorkerMessage } from './communication/worker-mailbox'
-import { discardRetainedWorktree, mergeRetainedWorktree } from './state/worktree-review'
-
-import {
-  LaunchPlanner,
-  ORCHESTRATION_TOOL_NAMES,
-  type PreparedLaunchSpec
-} from './planning/launch-planner'
-import { hasOtherActiveLeaseOverlap, validateOwnedPaths } from './planning/workspace-plan'
 
 const WAIT_ANY_COALESCE_MS = 50
 const DEFAULT_DECISION_TIMEOUT_MS = 120_000
@@ -124,7 +128,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     this.#textGeneration = options.textGeneration ?? new TextGeneration()
     this.#now = options.now ?? (() => Date.now())
     this.#coordination = new AgentCoordination(
-      options.coordination === true && !options.onAfterDelegate && this.#currentDepth === 0,
+      options.coordination === true && this.#currentDepth === 0,
       this.#runStore,
       (event) => emitEventSafe(this.#eventSink, { type: 'event', event }),
       this.#now
@@ -332,15 +336,11 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       )
     }
 
-    // Validate Premise-Guard up front across all specs before allocating resources.
+    // Validate non-empty tasks up front across all specs before allocating resources.
     for (let i = 0; i < specs.length; i += 1) {
       const spec = specs[i]
       if (!spec.task.trim()) {
         throw new ToolValidationError(`Agent specification ${i + 1} requires a non-empty task.`)
-      }
-      const premiseRejection = validateSubagentPremises([spec.task], spec.premises)
-      if (premiseRejection !== null) {
-        throw new ToolValidationError(premiseRejection)
       }
     }
 
@@ -357,24 +357,12 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       context?.receiveMessages === true &&
       !background &&
       (managed || input.background === undefined)
-    const promoteAfterMs = this.#options.foregroundOnly
-      ? undefined
-      : (input.foregroundPromoteAfterMs ?? this.#options.foregroundPromoteAfterMs)
 
     this.#turnBudget.assertAvailable(specs.length, this.#treeState.semaphore)
-    // Stage every spec concurrently (preserving deterministic run ID allocation order),
-    // then resolve batch-level isolation/conflict auto-upgrade and build final launch prompts.
-    const staged = await Promise.all(
-      specs.map((spec, i) =>
-        this.#planner.stageLaunchSpec(
-          i,
-          spec,
-          taskNodesByIndex?.get(i),
-          input.maxOutputTokens,
-          context?.parentToolCallId,
-          context?.signal
-        )
-      )
+    // Stage every spec deterministically, then resolve batch-level isolation/conflict
+    // auto-upgrade and build final launch prompts.
+    const staged = specs.map((spec, i) =>
+      this.#planner.stageLaunchSpec(i, spec, taskNodesByIndex?.get(i), input.maxOutputTokens)
     )
     const prepared = this.#planner.finalizePreparedSpecs(staged, { background })
 
@@ -425,7 +413,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
             background,
             promoteOnMessage,
             detached: background && input.detached === true,
-            promoteAfterMs,
             parentToolCallId: context?.parentToolCallId,
             parentSignal: context?.signal
           })
@@ -585,12 +572,7 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       )
     }
 
-    const premiseRejection = validateSubagentPremises([message])
-    if (premiseRejection !== null) {
-      throw new ToolValidationError(premiseRejection)
-    }
-
-    const plan = await this.#planner.prepareResume(existingRun, historySnapshot, message, context)
+    const plan = this.#planner.prepareResume(existingRun, historySnapshot, message)
     const { ownedPaths, mergeMode } = plan
     const useWorktree = plan.isolationMode === 'worktree'
 
@@ -983,12 +965,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     return this.#currentDepth === 0 ? runs : runs.filter((run) => this.ownsRun(run))
   }
 
-  promoteToBackground(runId: string): boolean {
-    const live = this.getOwnedLiveHandle(runId.trim())
-    if (!live) return false
-    return live.promoteToBackground()
-  }
-
   promoteForegroundWorkers(): number {
     if (this.#options.foregroundOnly) return 0
     let promoted = 0
@@ -1057,14 +1033,10 @@ class SubagentCoordinator implements AgentOrchestrationPort {
 
   async mergeWorktree(runId: string, request?: MergeWorktreeRequest): Promise<MergeWorktreeResult> {
     const context = this.worktreeReview(await this.#runStore.getRun(runId.trim()), runId)
-    const check = this.#options.authorizeTier1Manifests
     const result = await mergeRetainedWorktree({
       ...context,
       request,
-      patchTransaction: this.#options.patchTransaction,
-      authorization: check
-        ? { check, signal: this.#treeState.sessionAbortController.signal }
-        : undefined
+      patchTransaction: this.#options.patchTransaction
     })
     this.bumpSettlementRevision()
     await this.#taskGraph.outcome(result.run)
@@ -1095,7 +1067,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       readonly background: boolean
       readonly promoteOnMessage: boolean
       readonly detached: boolean
-      readonly promoteAfterMs?: number
       readonly parentToolCallId?: string
       readonly parentSignal?: AbortSignal
     }
@@ -1166,7 +1137,6 @@ class SubagentCoordinator implements AgentOrchestrationPort {
       ...item,
       ...launchOptions,
       task: item.effectiveTaskText,
-      premises: item.spec.premises,
       delegationDepth: this.#currentDepth + 1,
       resumed: false,
       existingRecord: initialRecord,
@@ -1297,15 +1267,13 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     const workerObservations = existingObservations ?? new TurnObservations()
     this.#treeState.workerObservationsByRunId.set(params.runId, workerObservations)
 
-    // Only the assigning parent can collect live hints. A review hook must see the
-    // entire report before any worker text reaches the parent.
+    // Only the assigning parent can collect live hints.
     const controls = this.#options.parentOrchestrationTools
     // A foreground fork reuses the exact cached parent declarations. Adding a
     // worker-only tool would invalidate that prefix. Background forks opt in.
     const updates =
       (params.background || (params.promoteOnMessage && params.effectiveContextMode !== 'fork')) &&
       params.delegationDepth === 1 &&
-      !this.#options.onAfterDelegate &&
       params.profile.allowedTools.includes('MessageParent') &&
       controls?.includes('SendAgent') &&
       (controls.includes('WaitAgents') || controls.includes('SpawnAgent'))
@@ -1619,41 +1587,26 @@ class SubagentCoordinator implements AgentOrchestrationPort {
     this.#treeState.liveHandles.set(params.runId, handle)
 
     const awaitForegroundOrPromotion = async (): Promise<SubagentSpawnEntryResult> => {
-      const promoteTimerController = new AbortController()
-      if (!isBackground && params.promoteAfterMs !== undefined && params.promoteAfterMs > 0) {
-        void this.#delay(params.promoteAfterMs, promoteTimerController.signal)
-          .then(() => {
-            handle.promoteToBackground()
-          })
-          .catch(() => {})
-      }
-
-      try {
-        const raced = await Promise.race([
-          promise.then((outcome) => ({ kind: 'settled' as const, outcome })),
-          promotionDeferred.promise.then(() => ({ kind: 'promoted' as const }))
-        ])
-        if (raced.kind === 'promoted') {
-          const rec = handle.getRecord()
-          return {
-            runId: rec.runId,
-            role: rec.role,
-            taskNodeId: rec.taskNodeId,
-            state: rec.state,
-            status: 'running_in_background',
-            promotedToBackground: promoted,
-            delegationDepth: rec.delegationDepth,
-            effectiveContextMode: rec.effectiveContextMode,
-            forkFallbackReason: rec.forkFallbackReason,
-            worktree: rec.worktree
-          }
-        }
-        return this.outcomeToSpawnEntry(raced.outcome)
-      } finally {
-        if (!promoteTimerController.signal.aborted) {
-          promoteTimerController.abort(new Error('Foreground wait settled'))
+      const raced = await Promise.race([
+        promise.then((outcome) => ({ kind: 'settled' as const, outcome })),
+        promotionDeferred.promise.then(() => ({ kind: 'promoted' as const }))
+      ])
+      if (raced.kind === 'promoted') {
+        const rec = handle.getRecord()
+        return {
+          runId: rec.runId,
+          role: rec.role,
+          taskNodeId: rec.taskNodeId,
+          state: rec.state,
+          status: 'running_in_background',
+          promotedToBackground: promoted,
+          delegationDepth: rec.delegationDepth,
+          effectiveContextMode: rec.effectiveContextMode,
+          forkFallbackReason: rec.forkFallbackReason,
+          worktree: rec.worktree
         }
       }
+      return this.outcomeToSpawnEntry(raced.outcome)
     }
 
     return { handle, awaitForegroundOrPromotion }

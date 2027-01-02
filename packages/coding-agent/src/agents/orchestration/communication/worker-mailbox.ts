@@ -1,5 +1,5 @@
-import type { SubagentWaitResult } from '../../../ports/subagent-orchestrator'
-import { ToolValidationError } from '../../../tools/core/contract'
+import type { SubagentWaitResult } from '../../../ports/subagent-store'
+import { ToolValidationError } from '../../../tools/contract/contract'
 
 type WorkerMessage = NonNullable<SubagentWaitResult['messages']>[number]
 

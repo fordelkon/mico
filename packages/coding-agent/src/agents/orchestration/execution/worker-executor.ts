@@ -7,17 +7,15 @@ import type {
   SubagentIsolationMode,
   SubagentMergeMode,
   SubagentOutputFormat,
-  SubagentPremise,
   SubagentProfile,
   SubagentRunRecord,
   SubagentWorktreeInfo
 } from '@mico/protocol'
-import type { SubagentWorkerHistorySnapshot } from '../../../ports/subagent-run-store'
-import { composeRegistryInterceptors, type ToolRegistry } from '../../../tools/core/registry'
+import type { SubagentWorkerHistorySnapshot } from '../../../ports/subagent-store'
+import { composeRegistryInterceptors, type ToolRegistry } from '../../../tools/registry/registry'
 import { createFileLeaseInterceptor, type FileLeaseRegistry } from '../../isolation/file-leases'
 import { createBulkheadGuardInterceptor } from '../../isolation/worktree-pool'
 import type { ForkStaggerSlot } from '../planning/fork-stagger'
-import { extractRequiredMemoryPremises } from '../policies/premise-guard'
 import type { SubagentBudgetConfig, SubagentCoordinatorOptions, SubagentRunOutcome } from '../types'
 import { type ChildDispatchOptions, createParallelChildDispatcher } from './child-dispatch'
 import { runUnifiedSubagent, type SubagentRunnerInput } from './runner'
@@ -28,7 +26,6 @@ interface WorkerRun {
   readonly profile: SubagentProfile
   readonly task: string
   readonly promptText: string
-  readonly premises?: readonly SubagentPremise[]
   readonly delegationDepth: number
   readonly resumed: boolean
   readonly resumeMessage?: string
@@ -63,7 +60,6 @@ interface WorkerRun {
   readonly background: boolean
   readonly promoteOnMessage?: boolean
   readonly detached: boolean
-  readonly promoteAfterMs?: number
   readonly parentToolCallId?: string
   readonly parentSignal?: AbortSignal
 }
@@ -126,16 +122,11 @@ async function executeWorker(
     const parentRegistry = worktreeInfo
       ? options.parentRegistry.withAdditionalDeniedReadPaths(deniedReadPaths)
       : options.parentRegistry
-    const createRegistry = options.createChildRegistry
     const childDispatcher = createParallelChildDispatcher({
       ...identity,
       ...execution.dispatch,
       parentToolCallId: params.parentToolCallId,
       parentRegistry,
-      createChildRegistry:
-        worktreeInfo && createRegistry
-          ? (request) => createRegistry(request).withAdditionalDeniedReadPaths(deniedReadPaths)
-          : createRegistry,
       allowedTools,
       approvalMode: params.effectiveApprovalMode,
       sandboxMode: params.effectiveSandboxMode,
@@ -145,7 +136,6 @@ async function executeWorker(
       nestedDelegationTools: execution.buildNestedTools(cwd, parentRegistry),
       dontAsk: options.dontAsk,
       parentObservations: options.parentObservations,
-      createChildRunCodeTool: options.createChildRunCodeTool,
       mcpToolCatalog: options.mcpToolCatalog,
       resolveMcpToolAnnotations: options.resolveMcpToolAnnotations,
       pauseBudgetClock: () => budgetGuard.pauseClock(),
@@ -159,8 +149,6 @@ async function executeWorker(
       sessionId: options.sessionId,
       resumed: params.resumed,
       outputFormat: params.outputFormat,
-      outputValidator: options.outputValidator,
-      requiredMemoryPremises: extractRequiredMemoryPremises(params.task, params.premises),
       effectiveContextMode: params.effectiveContextMode,
       forkFallbackReason: params.forkFallbackReason,
       forkPrefix: params.forkPrefix,
@@ -178,7 +166,6 @@ async function executeWorker(
       thinkingEffort: params.workerThinkingEffort,
       sharedPrefixKey: `${options.sessionId}:subagent:${profile.id}`,
       childDispatcher,
-      holdOutputForReview: Boolean(options.onAfterDelegate),
       maxAttempts: options.maxAttempts,
       retryDelayMs: options.retryDelayMs,
       worktreeInfo,
@@ -213,7 +200,6 @@ async function executeWorker(
         ]
       },
       patchOptions: options.patchTransaction,
-      authorizeTier1Manifests: options.authorizeTier1Manifests,
       runStore: runtime.runStore,
       eventSink: runtime.eventSink,
       signal: runtime.signal,

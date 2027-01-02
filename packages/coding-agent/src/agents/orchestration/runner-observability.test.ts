@@ -1,8 +1,5 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { defineAgentTool, emitToolOutputDelta, registerTool } from '../../tools/core/contract'
-import { createReadTool } from '../../tools/filesystem/read-tool'
-import { createWriteTool } from '../../tools/filesystem/write-tool'
 import {
   type ChatProvider,
   type JsonObject,
@@ -18,9 +15,12 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { defineAgentTool, emitToolOutputDelta, registerTool } from '../../tools/contract/contract'
+import { ToolRegistry } from '../../tools/registry/registry'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { WorktreePool } from '../isolation/worktree-pool'
 import { SubagentCoordinator } from './coordinator'
-import { ToolRegistry } from '../../tools/core/registry'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -212,7 +212,7 @@ describe('Subagent runner observability, tool deltas, and lifecycle progress eve
     ])
   })
 
-  it('user runs a reviewed worker when a tool fails and text streams, then errorLine and writing progress emit', async () => {
+  it('user runs a worker when a tool fails and text streams, then errorLine and text deltas emit', async () => {
     const cwd = await createTemporaryWorkspace('mico-obs-review-')
     const events: SubagentStreamEvent[] = []
     let turn = 0
@@ -225,8 +225,8 @@ describe('Subagent runner observability, tool deltas, and lifecycle progress eve
         )
       }
       return streamParts(
-        textChunk('secret draft part 1 '),
-        textChunk('secret draft part 2'),
+        textChunk('report part 1 '),
+        textChunk('report part 2'),
         finishPart('stop')
       )
     })
@@ -236,29 +236,17 @@ describe('Subagent runner observability, tool deltas, and lifecycle progress eve
       sessionId: 'sess-obs-review',
       provider,
       parentRegistry: registry,
-      eventSink: { emit: (event) => events.push(event) },
-      onAfterDelegate: async () => ({ action: 'redact', summary: 'Reviewed summary' })
+      eventSink: { emit: (event) => events.push(event) }
     })
 
     const { runs } = await coordinator.spawn({ role: 'explorer', task: 'Inspect missing file.' })
     expect(runs[0].state).toBe('completed')
 
-    // No raw draft text deltas leaked, and exactly one 'writing' progress event emitted for step 2.
-    expect(events.filter((e) => e.type === 'output_delta' && e.stream === 'text')).toHaveLength(0)
-    expect(JSON.stringify(events)).not.toContain('secret draft')
-    const writingEvents = events.filter(
-      (e) =>
-        e.type === 'event' && e.event.kind === 'progress' && e.event.payload?.phase === 'writing'
-    )
-    expect(writingEvents).toHaveLength(1)
-    expect(writingEvents[0]).toMatchObject({
-      type: 'event',
-      event: {
-        kind: 'progress',
-        message: 'Drafting report',
-        payload: { phase: 'writing', step: 2 }
-      }
-    })
+    expect(
+      events
+        .filter((e) => e.type === 'output_delta' && e.stream === 'text')
+        .map((e) => (e.type === 'output_delta' ? e.delta : ''))
+    ).toEqual(['report part 1 ', 'report part 2'])
 
     // Tool end event carries errorLine on failure.
     const toolEnd = events.find(

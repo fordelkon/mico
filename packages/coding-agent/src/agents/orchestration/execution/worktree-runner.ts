@@ -9,16 +9,13 @@ import type {
   SubagentRunState,
   SubagentWorktreeInfo
 } from '@mico/protocol'
-import { defaultShellAnalyzer } from '../../../governance/shell'
-import type { SubagentEventSink } from '../../../ports/subagent-events'
-import { emitEventSafe, publishActivity } from '../state/worker-events'
-import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
-import type { ToolInterceptors } from '../../../ports/tool-contract'
 import { redactSecrets } from '../../../governance/security/secret-redactor'
+import { defaultShellAnalyzer } from '../../../governance/shell'
+import type { SubagentEventSink, SubagentRunStorePort } from '../../../ports/subagent-store'
+import type { ToolInterceptors } from '../../../ports/tool-contract'
+import { type RegisteredAgentTool, registerTool } from '../../../tools/contract/contract'
+import { composeRegistryInterceptors } from '../../../tools/registry/registry'
 import { createBashTool } from '../../../tools/shell/bash-tool'
-import { type RegisteredAgentTool, registerTool } from '../../../tools/core/contract'
-import { composeRegistryInterceptors } from '../../../tools/core/registry'
-import { getPathProtectionTier } from '../../../workspace/fs/path-policy'
 import { createFileLeaseInterceptor, FileLeaseRegistry } from '../../isolation/file-leases'
 import { runExtractAndSecurityGate } from '../../isolation/patch-transaction'
 import {
@@ -29,12 +26,8 @@ import {
   type WorktreePool,
   type WorktreeWorkerBashOperationsOptions
 } from '../../isolation/worktree-pool'
-import type {
-  SubagentPatchOptions,
-  SubagentRunOutcome,
-  Tier1AuthorizationContext,
-  Tier1AuthorizationDecision
-} from '../types'
+import { emitEventSafe, publishActivity } from '../state/worker-state'
+import type { SubagentPatchOptions, SubagentRunOutcome } from '../types'
 
 interface RunWritableSubagentInput {
   readonly runId: string
@@ -50,9 +43,6 @@ interface RunWritableSubagentInput {
   readonly fileLeases: FileLeaseRegistry
   readonly worktreeBash?: WorktreeWorkerBashOperationsOptions
   readonly patchOptions?: SubagentPatchOptions
-  readonly authorizeTier1Manifests?: (
-    context: Tier1AuthorizationContext
-  ) => Promise<Tier1AuthorizationDecision> | Tier1AuthorizationDecision
   readonly runStore: SubagentRunStorePort
   readonly eventSink?: SubagentEventSink
   readonly signal: AbortSignal
@@ -71,8 +61,7 @@ interface RunWritableSubagentInput {
  * Isolated writable subagent execution wrapper:
  * 1. Acquires exclusive `FileLeaseRegistry` leases + `WorktreePool` sandbox + `worktreeBash`.
  * 2. Runs the unified `SubagentRunner` strictly inside the isolated worktree.
- * 3. Runs Tier-1 manifest exit authorization check when modified files touch Tier-1 paths.
- * 4. Auto-merges completed work when requested. Retains manual and recoverable interrupted
+ * 3. Auto-merges completed work when requested. Retains manual and recoverable interrupted
  *    changes with their leases for explicit review, resumption or discard.
  */
 async function runWritableSubagent(input: RunWritableSubagentInput): Promise<SubagentRunOutcome> {
@@ -236,6 +225,7 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
         interrupted && diff.files.length > 0 && !input.signal.aborted
           ? await runExtractAndSecurityGate(worktreeLease.mainCwd, worktreeLease.worktreePath, {
               baseFileHashes: worktreeLease.baseFileHashes,
+              gitWorktreeMeta: worktreeLease.gitWorktreeMeta,
               ownedPaths
             })
           : undefined
@@ -248,34 +238,6 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
               ? [runnerOutcome.error, gate.rejection.reason].filter(Boolean).join(' ')
               : runnerOutcome.error
         })
-      }
-    }
-
-    if (input.authorizeTier1Manifests) {
-      const tier1Paths = diff.files
-        .map((entry) => entry.path)
-        .filter((path) => getPathProtectionTier(path) === 1)
-      if (tier1Paths.length > 0) {
-        const decision = await input.authorizeTier1Manifests({
-          runId,
-          role: profile.id,
-          tier1Paths,
-          ownedPaths: ownedPaths ?? [],
-          signal: input.signal
-        })
-        if (!decision.allowed) {
-          const reason =
-            decision.reason ?? `Tier-1 manifest authorization denied for: ${tier1Paths.join(', ')}.`
-          return await input.settleOutcome({
-            ...runnerOutcome,
-            state: 'failed',
-            summary: reason,
-            error: reason,
-            worktree: { ...worktree, state: 'discarded' },
-            patchCommitted: false,
-            patchRolledBack: false
-          })
-        }
       }
     }
 
@@ -319,7 +281,6 @@ async function runWritableSubagent(input: RunWritableSubagentInput): Promise<Sub
       ...input.patchOptions,
       ownedPaths,
       verifyCommand: input.verifyCommand,
-      scenarioId: `subagent:${profile.id}:${runId}`,
       cleanupOnCommit: false,
       // Review and save before releasing the merge lock and rollback snapshot.
       persistMerge: async (appliedFiles) => {

@@ -1,13 +1,13 @@
 import { access, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
 import { FileLeaseRegistry } from '../file-leases/registry'
+import { executePatchTransaction } from '../patch-transaction/transaction'
 import { inspectWorktreeDiff } from './diff'
 import { computeWorkspaceTreeHash } from './hash'
-import { executePatchTransaction } from '../patch-transaction/transaction'
 import { WorktreePool } from './pool'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 
 afterEach(removeTemporaryPaths)
 

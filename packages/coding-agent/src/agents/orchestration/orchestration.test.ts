@@ -19,27 +19,27 @@ import {
 } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { createBashTool } from '../../tools/shell/bash-tool'
-import { defineAgentTool, registerTool } from '../../tools/core/contract'
-import { createEditTool } from '../../tools/filesystem/edit-tool'
-import { createReadTool } from '../../tools/filesystem/read-tool'
-import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
-import { createWriteTool } from '../../tools/filesystem/write-tool'
 import { TurnObservations } from '../../context/observations/projection-state'
-import { createReadToolResult } from '../../tools/context/read-tool-result'
 import { defaultShellAnalyzer } from '../../governance/shell'
-import { ToolRegistry, type ToolRegistryOptions } from '../../tools/core/registry'
-import { FileLeaseRegistry } from '../isolation/file-leases/registry'
-import { computeWorkspaceTreeHash } from '../isolation/worktree-pool/hash'
-import { InMemorySubagentRunStore } from './state/in-memory-run-store'
-import { createSubagentTools } from './tools'
-import { createInMemoryTaskGraphStore } from '../../tools/tasks/task-graph-tool'
-import { WorktreePool } from '../isolation/worktree-pool/pool'
-import { SubagentCoordinator } from './coordinator'
 import { createSessionRuntimeState } from '../../runtime/session/runtime'
 import { ensureSubagentTreeState } from '../../runtime/session/subagent-state'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { createReadToolResult } from '../../tools/context/read-tool-result'
+import { defineAgentTool, registerTool } from '../../tools/contract/contract'
+import { ToolRegistry, type ToolRegistryOptions } from '../../tools/registry/registry'
+import { createEditTool } from '../../tools/filesystem/edit-tool'
+import { createReadTool } from '../../tools/filesystem/read-tool'
+import { createGlobTool, createGrepTool } from '../../tools/filesystem/search-tool'
+import { createWriteTool } from '../../tools/filesystem/write-tool'
+import { createBashTool } from '../../tools/shell/bash-tool'
+import { createInMemoryTaskGraphStore } from '../../tools/tasks/task-graph-tool'
+import { FileLeaseRegistry } from '../isolation/file-leases/registry'
+import { computeWorkspaceTreeHash } from '../isolation/worktree-pool/hash'
+import { WorktreePool } from '../isolation/worktree-pool/pool'
+import { SubagentCoordinator } from './coordinator'
+import { InMemorySubagentRunStore } from './state/in-memory-run-store'
+import { createSubagentTools } from './tools'
 
 afterEach(() => {
   vi.useRealTimers()
@@ -316,39 +316,35 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     })
   })
 
-  it('user limits a batch when workers request broader access, then review sees the tighter scope for each worker', async () => {
+  it('user limits a batch when workers request broader access, then each worker receives the tighter scope', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-batch-scope-')
     const poolRootDir = await createTemporaryWorkspace('mico-batch-pool-')
     const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
-    const reviewed: string[] = []
     const coordinator = new SubagentCoordinator({
       sessionId: 'batch-scope',
       parentRegistry: registry,
       provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
-      worktreePool: new WorktreePool({ mainCwd, poolRootDir }),
-      onBeforeDelegate: ({ task, approvalMode, sandboxMode }) => {
-        reviewed.push(`${task} ${approvalMode} ${sandboxMode}`)
-        if (task === 'Last') return { action: 'block', reason: 'Review complete' }
-      }
+      worktreePool: new WorktreePool({ mainCwd, poolRootDir })
     })
-    await expect(
-      coordinator.spawn({
-        sandboxMode: 'read-only',
-        approvalMode: 'dont-ask',
-        agents: [
-          {
-            role: 'coder',
-            task: 'First',
-            ownedPaths: ['a.ts'],
-            sandboxMode: 'workspace-write',
-            approvalMode: 'auto'
-          },
-          { task: 'Second' },
-          { task: 'Last', approvalMode: 'plan' }
-        ]
-      })
-    ).rejects.toThrow('Review complete')
-    expect(reviewed).toEqual([
+    const { runs } = await coordinator.spawn({
+      sandboxMode: 'read-only',
+      approvalMode: 'dont-ask',
+      agents: [
+        {
+          role: 'coder',
+          task: 'First',
+          ownedPaths: ['a.ts'],
+          sandboxMode: 'workspace-write',
+          approvalMode: 'auto'
+        },
+        { task: 'Second' },
+        { task: 'Last', approvalMode: 'plan' }
+      ]
+    })
+    const records = await Promise.all(
+      runs.map((run) => Promise.resolve(coordinator.runStore.getRun(run.runId)))
+    )
+    expect(records.map((rec) => `${rec?.task} ${rec?.approvalMode} ${rec?.sandboxMode}`)).toEqual([
       'First dont-ask read-only',
       'Second dont-ask read-only',
       'Last plan read-only'
@@ -383,23 +379,23 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
 
   it('user exceeds the turn quota when batching and resuming, then only admitted workers run', async () => {
     const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-turn-quota-'))
-    const reviewed: string[] = []
+    let providerCalls = 0
     const forkContext = vi.fn<() => undefined>(() => undefined)
     const coordinator = new SubagentCoordinator({
       sessionId: 'turn-quota',
-      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
+      provider: makeProvider(async () => {
+        providerCalls += 1
+        return streamParts(textChunk('Done'), finishPart())
+      }),
       parentRegistry: registry,
       getForkContext: forkContext,
-      onBeforeDelegate: ({ task }) => {
-        reviewed.push(task)
-      },
       turnLimits: { maxTasks: 2, maxSteps: 2, timeoutMs: 5_000 }
     })
     const task = { task: 'Inspect', contextMode: 'fork', maxSteps: 20, timeoutMs: 300_000 } as const
     await expect(coordinator.spawn({ agents: [task, task, task] })).rejects.toThrow(
       /worker limit.*at most 2/
     )
-    expect(reviewed).toEqual([])
+    expect(providerCalls).toBe(0)
     expect(forkContext).not.toHaveBeenCalled()
     expect(coordinator.activeWorkerCount).toBe(0)
     const [{ runId }] = (await coordinator.spawn(task)).runs
@@ -411,37 +407,9 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect((await coordinator.runStore.getRun(runId))?.budget.timeoutMs).toBe(5_000)
     await expect(coordinator.send({ runId, message: 'Continue' })).rejects.toThrow(/worker limit/)
     await expect(coordinator.spawn(task)).rejects.toThrow(/worker limit/)
-    expect(reviewed).toEqual(['Inspect', 'Check again'])
+    expect(providerCalls).toBe(2)
     expect(forkContext).toHaveBeenCalledOnce()
     expect(coordinator.activeWorkerCount).toBe(0)
-  })
-
-  it('user starts another worker when batch review is pending, then the whole batch rechecks remaining capacity', async () => {
-    const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-batch-race-'))
-    const reviewing = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
-    const coordinator = new SubagentCoordinator({
-      sessionId: 'batch-race',
-      provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
-      parentRegistry: registry,
-      turnLimits: { maxTasks: 2 },
-      onBeforeDelegate: async ({ task }) => {
-        if (task === 'Second') {
-          reviewing.resolve()
-          await release.promise
-        }
-      }
-    })
-    const pending = coordinator.spawn({ agents: [{ task: 'First' }, { task: 'Second' }] })
-    await reviewing.promise
-    try {
-      await coordinator.spawn({ task: 'Other' })
-    } finally {
-      release.resolve()
-    }
-    await expect(pending).rejects.toThrow(/worker limit.*at most 1/)
-    await coordinator.spawn({ task: 'Last' })
-    expect((await coordinator.list()).map((run) => run.task).sort()).toEqual(['Last', 'Other'])
   })
 
   it('user retries a batch when two run IDs collide, then both slots and task allowances remain available', async () => {
@@ -518,39 +486,6 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(coordinator.activeWorkerCount).toBe(0)
     expect(await coordinator.list()).toEqual([])
   })
-
-  it.each(['spawn', 'resume'])(
-    'user closes a session when a %s awaits review, then no new work is admitted',
-    async (operation) => {
-      const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-review-'))
-      const reviewing = Promise.withResolvers<void>()
-      const release = Promise.withResolvers<void>()
-      const coordinator = new SubagentCoordinator({
-        sessionId: 'review',
-        parentRegistry: registry,
-        provider: makeProvider(async () => streamParts(textChunk('Done'), finishPart())),
-        onBeforeDelegate: async ({ task }) => {
-          if (task === 'Continue') {
-            reviewing.resolve()
-            await release.promise
-          }
-        }
-      })
-      const [{ runId }] = (await coordinator.spawn({ task: 'Initial' })).runs
-      const context = { signal: new AbortController().signal }
-      const pending =
-        operation === 'spawn'
-          ? coordinator.spawn({ task: 'Continue', background: true }, context)
-          : coordinator.send({ runId, message: 'Continue', wait: false }, context)
-      await reviewing.promise
-      await coordinator.drain()
-      release.resolve()
-
-      await expect(pending).rejects.toThrow(/draining/)
-      expect(coordinator.activeWorkerCount).toBe(0)
-      expect(await coordinator.list()).toMatchObject([{ runId, state: 'completed' }])
-    }
-  )
 
   it('user closes a session when an earlier turn is saving a worker, then shutdown waits for its slot', async () => {
     const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-reserved-'))
@@ -678,24 +613,24 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
   })
 
   it('user requests background work when restricted to foreground, then promotion cannot detach it', async () => {
-    vi.useFakeTimers()
     const { registry } = buildParentRegistry(await createTemporaryWorkspace('mico-foreground-'))
+    const started = Promise.withResolvers<void>()
     const gate = Promise.withResolvers<void>()
     const coordinator = new SubagentCoordinator({
       sessionId: 'foreground',
       parentRegistry: registry,
       foregroundOnly: true,
-      foregroundPromoteAfterMs: 10,
       createRunId: () => 'fg-run',
       provider: makeProvider(async () => {
+        started.resolve()
         await gate.promise
         return streamParts(textChunk('Done'), finishPart())
       })
     })
     const pending = coordinator.spawn({ task: 'Inspect', background: true })
-    await vi.advanceTimersByTimeAsync(20)
+    await started.promise
     expect(coordinator.activeWorkerCount).toBe(1)
-    expect(coordinator.promoteToBackground('fg-run')).toBe(false)
+    expect(coordinator.promoteForegroundWorkers()).toBe(0)
     gate.resolve()
     expect((await pending).runs[0]).toMatchObject({ status: 'settled', summary: 'Done' })
     const resumed = await coordinator.send({ runId: 'fg-run', message: 'Again', wait: false })
@@ -1043,7 +978,6 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const { registry } = buildParentRegistry(cwd)
     const gate1 = Promise.withResolvers<void>()
     const gate2 = Promise.withResolvers<void>()
-    const reviewed: string[] = []
     let idx = 0
 
     const provider = makeProvider(async () => {
@@ -1059,9 +993,6 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       provider,
       parentRegistry: registry,
       maxActiveWorkers: 2,
-      onBeforeDelegate: ({ task }) => {
-        reviewed.push(task)
-      },
       turnLimits: { maxTasks: 3 }
     })
 
@@ -1075,7 +1006,10 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     await expect(
       coordinator.spawn({ role: 'explorer', task: 'Worker 3', background: true })
     ).rejects.toThrow(/Global active subagent limit reached.*0 workers can start/)
-    expect(reviewed).toEqual(['Worker 1', 'Worker 2'])
+    expect((await coordinator.list()).map((run) => run.task).sort()).toEqual([
+      'Worker 1',
+      'Worker 2'
+    ])
 
     gate1.resolve()
     await coordinator.wait({ runIds: [run1.runs[0].runId] })
@@ -1142,8 +1076,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     expect(res.runs[0].state).toBe('completed')
   })
 
-  it('user promotes a foreground worker when promote timeout elapses, then parent gets running_in_background while worker finishes', async () => {
-    vi.useFakeTimers()
+  it('user promotes a foreground worker when parent steering arrives, then parent gets running_in_background while worker finishes', async () => {
     const cwd = await createTemporaryWorkspace('mico-orch-promote-')
     const { registry } = buildParentRegistry(cwd)
     const workerStarted = Promise.withResolvers<void>()
@@ -1158,8 +1091,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     const coordinator = new SubagentCoordinator({
       sessionId: 'sess-promote',
       provider,
-      parentRegistry: registry,
-      foregroundPromoteAfterMs: 1_000
+      parentRegistry: registry
     })
 
     const parentTurnAbort = new AbortController()
@@ -1169,7 +1101,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     )
 
     await workerStarted.promise
-    await vi.advanceTimersByTimeAsync(1_000)
+    coordinator.setParentSteeringPending(true)
     const spawnRes = await spawnPromise
 
     expect(spawnRes.runs[0].status).toBe('running_in_background')
@@ -1537,7 +1469,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     }
   )
 
-  it.each(['empty', 'unleased', 'denied manifest'])(
+  it.each(['empty', 'unleased'])(
     'user interrupts a worker when the patch is %s, then no worktree or file leases are retained',
     async (scenario) => {
       const mainCwd = await createTemporaryWorkspace('mico-no-retention-')
@@ -1546,21 +1478,15 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       const fileLeases = new FileLeaseRegistry()
       const pool = new WorktreePool({ mainCwd, poolRootDir, fileLeases })
       const before = await computeWorkspaceTreeHash(mainCwd)
-      const authorize = vi.fn<() => { allowed: false; reason: string }>(() => ({
-        allowed: false,
-        reason: 'Manifest denied'
-      }))
       const coordinator = new SubagentCoordinator({
         sessionId: 'no-retention',
         parentRegistry: registry,
         worktreePool: pool,
         fileLeases,
-        authorizeTier1Manifests: authorize,
         provider: makeProvider(async (request) => {
           if (request.toolChoice === 'none') return streamParts(textChunk('Partial'), finishPart())
           if (scenario !== 'empty') {
-            const file = scenario === 'unleased' ? 'unleased.txt' : 'Cargo.toml'
-            await writeFile(join(pool.listActive()[0].worktreePath, file), 'draft')
+            await writeFile(join(pool.listActive()[0].worktreePath, 'unleased.txt'), 'draft')
           }
           return streamParts(
             toolCallChunk('glob', 'Glob', { pattern: '*' }),
@@ -1579,8 +1505,7 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
           })
         ).runs
         expect(run.worktree?.state).toBe('discarded')
-        expect(run.state).toBe(scenario === 'denied manifest' ? 'failed' : 'partial_budget')
-        expect(authorize).toHaveBeenCalledTimes(scenario === 'denied manifest' ? 1 : 0)
+        expect(run.state).toBe('partial_budget')
         expect(pool.listActive()).toEqual([])
         expect(fileLeases.listActiveRunIds()).toEqual([])
         expect(await computeWorkspaceTreeHash(mainCwd)).toBe(before)
@@ -1878,13 +1803,55 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
     ['ask', 'workspace-write', { sandboxMode: 'read-only' }],
     ['auto', 'read-only', { approvalMode: 'ask' }]
   ] as const)(
-    'user tightens access when reviewing a resume under %s and %s, then this and later assignments retain both limits',
+    'user tightens access when resuming under %s and %s, then this and later assignments retain both limits',
     async (parentApprovalMode, parentSandboxMode, concurrentLimit) => {
       const mainCwd = await createTemporaryWorkspace('mico-resume-policy-')
       const poolRootDir = await createTemporaryWorkspace('mico-resume-policy-pool-')
       const worktreePool = new WorktreePool({ mainCwd, poolRootDir })
       const { registry } = buildParentRegistry(mainCwd, true, { approvalMode: 'auto' })
-      const runStore = new InMemorySubagentRunStore()
+      const loading = Promise.withResolvers<void>()
+      const release = Promise.withResolvers<void>()
+      let pauseNextLoad = false
+      const innerStore = new InMemorySubagentRunStore()
+      const runStore = {
+        createRun: (
+          run: Parameters<InMemorySubagentRunStore['createRun']>[0],
+          history?: Parameters<InMemorySubagentRunStore['createRun']>[1]
+        ) => innerStore.createRun(run, history),
+        getRun: (runId: string) => innerStore.getRun(runId),
+        listRuns: (filter?: Parameters<InMemorySubagentRunStore['listRuns']>[0]) =>
+          innerStore.listRuns(filter),
+        updateRunProgress: (
+          runId: string,
+          update: Parameters<InMemorySubagentRunStore['updateRunProgress']>[1]
+        ) => innerStore.updateRunProgress(runId, update),
+        settleRun: (
+          runId: string,
+          settlement: Parameters<InMemorySubagentRunStore['settleRun']>[1]
+        ) => innerStore.settleRun(runId, settlement),
+        updateWorktreeState: (
+          runId: string,
+          update: Parameters<InMemorySubagentRunStore['updateWorktreeState']>[1]
+        ) => innerStore.updateWorktreeState(runId, update),
+        appendEvent: (event: Parameters<InMemorySubagentRunStore['appendEvent']>[0]) =>
+          innerStore.appendEvent(event),
+        listEvents: (runId: string, opts?: Parameters<InMemorySubagentRunStore['listEvents']>[1]) =>
+          innerStore.listEvents(runId, opts),
+        enqueueSteering: (entry: Parameters<InMemorySubagentRunStore['enqueueSteering']>[0]) =>
+          innerStore.enqueueSteering(entry),
+        consumePendingSteering: (runId: string, ids?: readonly string[]) =>
+          innerStore.consumePendingSteering(runId, ids),
+        recoverInterrupted: (reason?: string, now?: number) =>
+          innerStore.recoverInterrupted(reason, now),
+        async loadWorkerHistory(runId: string) {
+          if (pauseNextLoad) {
+            pauseNextLoad = false
+            loading.resolve()
+            await release.promise
+          }
+          return innerStore.loadWorkerHistory(runId)
+        }
+      }
       const settings = {
         sessionId: 'resume-policy',
         parentRegistry: registry,
@@ -1894,26 +1861,10 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
       }
       const original = new SubagentCoordinator(settings)
       const events: SubagentStreamEvent[] = []
-      const reviewing = Promise.withResolvers<void>()
-      const release = Promise.withResolvers<void>()
-      const dispatched: string[] = []
       const restricted = new SubagentCoordinator({
         ...settings,
         parentApprovalMode,
         parentSandboxMode,
-        onBeforeDelegate: () => {
-          reviewing.resolve()
-          return release.promise
-        },
-        createChildRegistry: ({ allowedTools, approvalMode, sandboxMode, cwd, interceptors }) => {
-          dispatched.push(`${approvalMode} ${sandboxMode}`)
-          return registry.createAttenuatedChild(allowedTools, {
-            approvalMode,
-            sandboxMode,
-            cwd,
-            interceptors
-          })
-        },
         eventSink: { emit: (event) => events.push(event) }
       })
       try {
@@ -1922,12 +1873,12 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
         ).runs
         const prior = { sandboxMode: 'workspace-write', approvalMode: 'auto' } as const
         expect(runStore.getRun(runId)).toMatchObject(prior)
+        pauseNextLoad = true
         const pending = restricted.send({ runId, message: 'Inspect again', wait: true })
-        await reviewing.promise
+        await loading.promise
         runStore.updateRunProgress(runId, { ...concurrentLimit, updatedAt: Date.now() })
         release.resolve()
         await pending
-        expect(dispatched).toEqual(['ask read-only'])
         const limits = { sandboxMode: 'read-only', approvalMode: 'ask' }
         expect(events).toContainEqual({
           type: 'run_snapshot',
@@ -1936,15 +1887,17 @@ describe('SubagentCoordinator fork stagger, depth/cap, parallel reads, backgroun
         expect(runStore.getRun(runId)).toMatchObject(limits)
         // A late progress report from the earlier assignment cannot restore its broader access.
         runStore.updateRunProgress(runId, { ...prior, updatedAt: Date.now() })
-        const reviewed: string[] = []
+        const reopenedEvents: SubagentStreamEvent[] = []
         const reopened = new SubagentCoordinator({
           ...settings,
-          onBeforeDelegate: ({ approvalMode, sandboxMode }) => {
-            reviewed.push(`${approvalMode} ${sandboxMode}`)
-          }
+          eventSink: { emit: (event) => reopenedEvents.push(event) }
         })
         await reopened.send({ runId, message: 'Finish', wait: true })
-        expect(reviewed).toEqual(['ask read-only'])
+        expect(reopenedEvents).toContainEqual({
+          type: 'run_snapshot',
+          run: expect.objectContaining({ runId, state: 'running', ...limits })
+        })
+        expect(runStore.getRun(runId)).toMatchObject(limits)
       } finally {
         await worktreePool.cleanupAll()
       }

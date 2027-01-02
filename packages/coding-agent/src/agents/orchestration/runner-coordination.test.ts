@@ -5,19 +5,19 @@ import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-pro
 import { DEFAULT_SUBAGENT_PROFILES, type SubagentStreamEvent } from '@mico/protocol'
 import { afterEach, expect, it } from 'vitest'
 import { estimateInputTokens } from '../../context/budget/estimator'
-import { registerTool } from '../../tools/core/contract'
+import { TurnObservations } from '../../context/observations/projection-state'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { registerTool } from '../../tools/contract/contract'
+import { ToolRegistry } from '../../tools/registry/registry'
 import { createReadTool } from '../../tools/filesystem/read-tool'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
-import { TurnObservations } from '../../context/observations/projection-state'
-import { ToolRegistry } from '../../tools/core/registry'
+import { WorktreePool } from '../isolation/worktree-pool/pool'
+import { SubagentCoordinator } from './coordinator'
+import { createParallelChildDispatcher } from './execution/child-dispatch'
+import { runUnifiedSubagent } from './execution/runner'
 import { SubagentBudgetGuard } from './policies/budget-guard'
 import { InMemorySubagentRunStore } from './state/in-memory-run-store'
-import { runUnifiedSubagent } from './execution/runner'
 import { emptySubagentUsage } from './types'
-import { WorktreePool } from '../isolation/worktree-pool/pool'
-import { createParallelChildDispatcher } from './execution/child-dispatch'
-import { SubagentCoordinator } from './coordinator'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 afterEach(removeTemporaryPaths)
 
@@ -98,11 +98,9 @@ it('user shares findings when a fork is near capacity, then only included eviden
     forkPrefix,
     forkPrefixTokens: estimateInputTokens(forkPrefix),
     outputFormat: 'markdown',
-    requiredMemoryPremises: [],
     thinkingEffort: 'none',
     cacheRetention: 'short',
     sharedPrefixKey: 'prefix',
-    holdOutputForReview: false,
     onSteeringClosed: () => {},
     steeringQueue: [correction],
     coordination: {
@@ -304,11 +302,9 @@ it.each(['late steering', 'StopAgent wrap_up', 'active time limit'] as const)(
       forkPrefix: [],
       forkPrefixTokens: 0,
       outputFormat: 'json',
-      requiredMemoryPremises: [],
       thinkingEffort: 'none',
       cacheRetention: 'short',
       sharedPrefixKey: 'prefix',
-      holdOutputForReview: false,
       onSteeringClosed: () => {
         steeringClosedCalls += 1
       },
@@ -330,109 +326,3 @@ it.each(['late steering', 'StopAgent wrap_up', 'active time limit'] as const)(
     ).toBe(false)
   }
 )
-
-it('user repairs missing premise verdicts when late steering arrives on step 2, then steering closes early and worker completes', async () => {
-  const cwd = await createTemporaryWorkspace('mico-runner-premise-repair-guard-')
-  const runStore = new InMemorySubagentRunStore()
-  const profile = DEFAULT_SUBAGENT_PROFILES.explorer
-  const worker = {
-    runId: 'premise-repair-guard',
-    sessionId: 'session',
-    delegationDepth: 1
-  }
-  const budget = { maxSteps: 2, maxToolCalls: 2, maxInputTokens: 4_096, timeoutMs: 0 }
-  const timeoutController = new AbortController()
-  const budgetGuard = new SubagentBudgetGuard({
-    config: budget,
-    onTimeout: () => timeoutController.abort()
-  })
-  const modes = { approvalMode: 'ask', sandboxMode: 'read-only' } as const
-  runStore.createRun({
-    ...worker,
-    ...modes,
-    role: profile.id,
-    task: 'Verify [memory: project/auth] claim.',
-    state: 'running',
-    contextMode: 'isolated',
-    isolationMode: 'shared-readonly',
-    budget: budgetGuard.snapshot(),
-    usage: emptySubagentUsage(),
-    createdAt: 1,
-    updatedAt: 1
-  })
-  const workerObservations = new TurnObservations()
-  const childDispatcher = createParallelChildDispatcher({
-    ...worker,
-    ...modes,
-    profile,
-    parentRegistry: new ToolRegistry(cwd, [registerTool(createReadTool())]),
-    allowedTools: ['Read'],
-    workerObservations,
-    getWorkerTaint: () => ({ privateDataRead: false, untrustedExternalIngested: false }),
-    observeWorkerTaint: () => {}
-  })
-  const events: SubagentStreamEvent[] = []
-  const steeringQueue: Array<{ id: string; message: string; createdAt: number }> = []
-  let steeringClosedCalls = 0
-  let steeringClosedBeforeStep2 = false
-  const provider = createFauxChatProvider({
-    responses: [
-      fauxResponse('Verified auth behavior.'),
-      () => {
-        steeringClosedBeforeStep2 = steeringClosedCalls > 0
-        steeringQueue.push({ id: 'late-steer', message: 'Check more files.', createdAt: 2 })
-        return fauxResponse('Premise Verdicts:\n- [memory: project/auth]: confirmed')
-      }
-    ]
-  })
-
-  const result = await runUnifiedSubagent({
-    ...worker,
-    provider,
-    profile,
-    budget,
-    budgetGuard,
-    runStore,
-    eventSink: {
-      emit(event) {
-        events.push(event)
-      }
-    },
-    childDispatcher,
-    workerObservations,
-    timeoutController,
-    signal: new AbortController().signal,
-    resumed: false,
-    effectiveContextMode: 'isolated',
-    initialMessages: [
-      { role: 'user', parts: [{ type: 'text', text: 'Verify [memory: project/auth] claim.' }] }
-    ],
-    forkPrefix: [],
-    forkPrefixTokens: 0,
-    outputFormat: 'markdown',
-    requiredMemoryPremises: [{ key: 'project/auth', label: '[memory: project/auth]' }],
-    thinkingEffort: 'none',
-    cacheRetention: 'short',
-    sharedPrefixKey: 'prefix',
-    holdOutputForReview: false,
-    onSteeringClosed: () => {
-      steeringClosedCalls += 1
-    },
-    steeringQueue
-  })
-
-  expect(steeringClosedBeforeStep2).toBe(true)
-  expect(result.state).toBe('completed')
-  expect(result.summary).toContain('Verified auth behavior.')
-  expect(result.summary).toContain('[memory: project/auth]: confirmed')
-  expect(result.wrapUpTriggered).toBe(false)
-  expect(provider.getState().requests).toHaveLength(2)
-  expect(provider.getState().requests[1]?.toolChoice).toBe('none')
-  expect(
-    events.some(
-      (event) =>
-        (event.type === 'event' && event.event.state === 'wrapping_up') ||
-        (event.type === 'run_snapshot' && event.run.state === 'wrapping_up')
-    )
-  ).toBe(false)
-})

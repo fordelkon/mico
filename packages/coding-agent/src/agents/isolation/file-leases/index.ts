@@ -11,9 +11,9 @@ export {
 } from './patterns'
 export {
   createFileLeaseInterceptor,
-  FileLeaseConflictError,
-  FileLeaseRegistry,
   type FileLeaseAcquireResult,
   type FileLeaseConflict,
-  type FileLeaseInterceptorOptions
+  FileLeaseConflictError,
+  type FileLeaseInterceptorOptions,
+  FileLeaseRegistry
 } from './registry'

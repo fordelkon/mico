@@ -13,10 +13,10 @@ import {
 } from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import {
-  isContainedWithinPath,
   isSensitiveCredentialPath,
   isTier0ProtectedRelativePath
-} from '../../../workspace/fs/path-policy'
+} from '../../../governance/path-policy'
+import { isContainedWithinPath } from '../../../workspace/paths'
 import { buildHardenedGitEnv, CHECKPOINT_IGNORED_DIRS, runGit } from '../../../workspace/snapshot'
 
 const DEFAULT_IO_CONCURRENCY = 16
@@ -31,10 +31,9 @@ interface CachedFileHashEntry {
   readonly digest: string
 }
 
-interface RegisteredGitWorktreeMeta {
+interface GitWorktreeMeta {
   readonly gitExecutable: string
   readonly worktreeRoot: string
-  readonly worktreePath: string
   readonly subpath: string
   readonly overlayPaths: ReadonlySet<string>
 }
@@ -47,7 +46,6 @@ interface ExtractedWorktreeChanges {
 }
 
 const fileHashCache = new Map<string, CachedFileHashEntry>()
-const registeredGitWorktrees = new Map<string, RegisteredGitWorktreeMeta>()
 
 async function mapConcurrent<T, R>(
   items: readonly T[],
@@ -75,14 +73,6 @@ async function mapConcurrent<T, R>(
   }
   await Promise.all(lanes)
   return results
-}
-
-function registerGitWorktreeMetadata(worktreePath: string, meta: RegisteredGitWorktreeMeta): void {
-  registeredGitWorktrees.set(resolve(worktreePath), meta)
-}
-
-function unregisterGitWorktreeMetadata(worktreePath: string): void {
-  registeredGitWorktrees.delete(resolve(worktreePath))
 }
 
 function sanitizeSegment(raw: string): string {
@@ -271,29 +261,30 @@ function diffFullHashMaps(
 
 /**
  * Extracts `added`, `modified`, `deleted`, and `touchedFiles` relative to `baseFileHashes`.
- * For registered `git-worktree` checkouts, inspects only Git's stat-cached dirty/untracked/ignored
- * paths unioned with acquisition `overlayPaths`, hashing `O(|touched|)` files instead of walking
- * the entire repository. Falls back transparently to parallel stat-cached full tree hashing.
+ * When `gitMeta` is supplied for a `git-worktree` checkout, inspects only Git's stat-cached
+ * dirty/untracked/ignored paths unioned with acquisition `overlayPaths`, hashing `O(|touched|)`
+ * files instead of walking the entire repository. Falls back transparently to parallel
+ * stat-cached full tree hashing.
  */
 async function extractWorktreeChanges(
   worktreePath: string,
-  baseFileHashes: ReadonlyMap<string, string>
+  baseFileHashes: ReadonlyMap<string, string>,
+  gitMeta?: GitWorktreeMeta
 ): Promise<ExtractedWorktreeChanges> {
   const resolvedWorktreePath = resolve(worktreePath)
-  const meta = registeredGitWorktrees.get(resolvedWorktreePath)
-  if (meta !== undefined) {
+  if (gitMeta !== undefined) {
     try {
       const porcelain = await runGit(
-        meta.gitExecutable,
+        gitMeta.gitExecutable,
         ['status', '--porcelain=v1', '-z', '-uall', '--ignored=matching'],
         {
-          cwd: meta.worktreeRoot,
+          cwd: gitMeta.worktreeRoot,
           env: buildHardenedGitEnv()
         }
       )
 
       const candidatePaths = new Set<string>()
-      for (const overlayPath of meta.overlayPaths) {
+      for (const overlayPath of gitMeta.overlayPaths) {
         if (!hasIgnoredSegment(overlayPath)) {
           candidatePaths.add(overlayPath)
         }
@@ -315,18 +306,18 @@ async function extractWorktreeChanges(
           const oldRawPath = tokens[index]
           index += 1
           if (oldRawPath) {
-            const oldRel = toSubpathRelative(oldRawPath, meta.subpath)
+            const oldRel = toSubpathRelative(oldRawPath, gitMeta.subpath)
             if (oldRel && !hasIgnoredSegment(oldRel)) candidatePaths.add(oldRel)
           }
-          const newRel = toSubpathRelative(rawPath, meta.subpath)
+          const newRel = toSubpathRelative(rawPath, gitMeta.subpath)
           if (newRel && !hasIgnoredSegment(newRel)) candidatePaths.add(newRel)
           continue
         }
 
         const isTrailingDir = rawPath.endsWith('/')
-        const relPath = toSubpathRelative(rawPath, meta.subpath)
+        const relPath = toSubpathRelative(rawPath, gitMeta.subpath)
         if (!relPath) {
-          if (isTrailingDir && meta.subpath.startsWith(`${rawPath.replace(/\/+$/, '')}/`)) {
+          if (isTrailingDir && gitMeta.subpath.startsWith(`${rawPath.replace(/\/+$/, '')}/`)) {
             // Subpath itself lies inside an ignored ancestor directory; fall back to full walk.
             const fullHashes = await computeWorkspaceFileHashes(resolvedWorktreePath)
             return diffFullHashMaps(fullHashes, baseFileHashes)
@@ -474,14 +465,12 @@ export {
   DEFAULT_IO_CONCURRENCY,
   type ExtractedWorktreeChanges,
   extractWorktreeChanges,
+  type GitWorktreeMeta,
   hashEntry,
   hasIgnoredSegment,
   isWorktreeSnapshotExcludedPath,
   mapConcurrent,
-  type RegisteredGitWorktreeMeta,
-  registerGitWorktreeMetadata,
   sanitizeSegment,
   toSubpathRelative,
-  unregisterGitWorktreeMetadata,
   walkWorkspaceFiles
 }

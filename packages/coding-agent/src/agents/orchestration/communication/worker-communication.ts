@@ -1,8 +1,4 @@
 import { randomUUID } from 'node:crypto'
-import type { AgentCallContext } from '../../../ports/subagent-orchestrator'
-import type { SubagentRunStorePort } from '../../../ports/subagent-run-store'
-import { redactSecrets } from '../../../governance/security/secret-redactor'
-import { defineAgentTool, registerTool, ToolValidationError } from '../../../tools/core/contract'
 import {
   type IfcTaintFlags,
   type JsonObject,
@@ -13,6 +9,13 @@ import {
   type SubagentRunRecord
 } from '@mico/protocol'
 import * as z from 'zod'
+import { redactSecrets } from '../../../governance/security/secret-redactor'
+import type { AgentCallContext, SubagentRunStorePort } from '../../../ports/subagent-store'
+import {
+  defineAgentTool,
+  registerTool,
+  ToolValidationError
+} from '../../../tools/contract/contract'
 import {
   type LiveSubagentHandle,
   MAX_PEER_FINDINGS,

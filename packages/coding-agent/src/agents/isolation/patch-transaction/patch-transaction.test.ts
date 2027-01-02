@@ -1,7 +1,6 @@
 import { access, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { verifyVerdictReceipt } from '../../../governance/verification/receipt'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 import { computeWorkspaceTreeHash, WorktreePool } from '../worktree-pool'
 import { executePatchTransaction, type PatchTransactionResult } from './index'
@@ -57,7 +56,7 @@ describe('Five-stage atomic patch transaction', () => {
     expect((await readFile(largeFile)).equals(bytes)).toBe(true)
   })
 
-  it('user merges worktree edits when verification passes, then changes commit with a verified receipt', async () => {
+  it('user merges worktree edits when verification passes, then changes commit cleanly', async () => {
     const mainCwd = await createTemporaryWorkspace('mico-ps-ptx-ok-main-')
     const poolRootDir = await createTemporaryWorkspace('mico-ps-ptx-ok-pool-')
     await mkdir(join(mainCwd, 'src'), { recursive: true })
@@ -86,10 +85,7 @@ describe('Five-stage atomic patch transaction', () => {
         baseFileHashes: lease.baseFileHashes,
         ownedPaths: ['src/**'],
         verifyCommand: 'node -e "console.log(\'verify-ok\')"',
-        verifySandboxMode: 'none',
-        requiredChecks: ['unit-tests'],
-        scenarioId: 'merge-test-1',
-        now: () => 1_700_000_000_000
+        verifySandboxMode: 'none'
       })
 
       expect(result.committed).toBe(true)
@@ -102,9 +98,8 @@ describe('Five-stage atomic patch transaction', () => {
       if (!result.committed) {
         throw new Error(`Expected commit, got ${result.reason}`)
       }
-      const verified = verifyVerdictReceipt(result.receipt, ['unit-tests'])
-      expect(verified.valid).toBe(true)
-      expect(result.receipt.claimedTreeSha).toBe(await computeWorkspaceTreeHash(mainCwd))
+      expect(result.verifyResult?.exitCode).toBe(0)
+      expect(result.verifyResult?.stdout).toContain('verify-ok')
     } finally {
       await pool.cleanupAll()
     }

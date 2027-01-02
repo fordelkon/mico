@@ -1,24 +1,3 @@
-import type {
-  AgentOrchestrationPort,
-  SubagentSendResult,
-  SubagentSpawnEntryResult,
-  SubagentSpawnResult,
-  SubagentStopResult,
-  SubagentWaitResult
-} from '../../ports/subagent-orchestrator'
-import {
-  defineAgentTool,
-  emitToolOutputDelta,
-  type RegisteredAgentTool,
-  registerTool,
-  toProviderInputSchema
-} from '../../tools/core/contract'
-import {
-  prepareSendArguments,
-  prepareSpawnArguments,
-  prepareStopArguments,
-  prepareWaitArguments
-} from '../../tools/core/subagent-arguments'
 import type { JsonObject } from '@mico/ai-providers'
 import {
   buildSpawnAgentDeclarationSchema,
@@ -31,6 +10,27 @@ import {
   WaitAgentsInputSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
+import type {
+  AgentOrchestrationPort,
+  SubagentSendResult,
+  SubagentSpawnEntryResult,
+  SubagentSpawnResult,
+  SubagentStopResult,
+  SubagentWaitResult
+} from '../../ports/subagent-store'
+import {
+  defineAgentTool,
+  emitToolOutputDelta,
+  type RegisteredAgentTool,
+  registerTool,
+  toProviderInputSchema
+} from '../../tools/contract/contract'
+import {
+  prepareSendArguments,
+  prepareSpawnArguments,
+  prepareStopArguments,
+  prepareWaitArguments
+} from './subagent-arguments'
 
 const StopAgentToolInputSchema = StopAgentInputSchema.extend({
   mode: z
@@ -43,7 +43,6 @@ const StopAgentToolInputSchema = StopAgentInputSchema.extend({
 
 type SubagentToolDeclarationOptions = {
   readonly writableWorkers?: boolean
-  readonly includePremises?: boolean
   readonly coordination?: boolean
 }
 
@@ -366,7 +365,6 @@ function createSubagentTools(
   options: SubagentToolDeclarationOptions = {}
 ): RegisteredAgentTool[] {
   const writableWorkers = options.writableWorkers ?? !foregroundOnly
-  const includePremises = options.includePremises ?? false
   const coordination = options.coordination !== false
   const spawn = registerTool(
     createSpawnAgentTool(
@@ -385,7 +383,6 @@ function createSubagentTools(
         foregroundOnly,
         managedDelegation,
         writableWorkers,
-        includePremises,
         coordination
       })
     )

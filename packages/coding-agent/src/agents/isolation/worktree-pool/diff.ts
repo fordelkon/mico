@@ -1,12 +1,16 @@
 import { lstat, readFile, readlink } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { SubagentWorktreeDiffStat } from '@mico/protocol'
+import {
+  diffLineArrays,
+  formatUnifiedHunk,
+  type LineDiffOp,
+  type SubagentWorktreeDiffStat
+} from '@mico/protocol'
 import { normalizeWorkspaceRelativePath } from '../file-leases/patterns'
 import { DEFAULT_IO_CONCURRENCY, extractWorktreeChanges, mapConcurrent } from './hash'
 import type { WorktreeLease } from './types'
 
 const DEFAULT_MAX_DIFF_BYTES = 256 * 1024
-const MAX_LCS_MATRIX_CELLS = 400_000
 const CONTEXT_LINES = 3
 
 type WorktreeDiffFileStatus = 'added' | 'modified' | 'deleted'
@@ -28,11 +32,6 @@ interface WorktreeDiffResult {
 interface InspectWorktreeDiffOptions {
   readonly filePath?: string
   readonly maxDiffBytes?: number
-}
-
-type DiffOp = {
-  readonly kind: 'equal' | 'insert' | 'delete'
-  readonly line: string
 }
 
 type LoadedFileContent =
@@ -66,165 +65,89 @@ async function readFileForDiff(fullPath: string): Promise<LoadedFileContent> {
   }
 }
 
-function computeLineOps(before: readonly string[], after: readonly string[]): DiffOp[] {
-  // Trim common prefix and suffix to keep matrix dimensions tight.
-  let prefix = 0
-  while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) {
-    prefix += 1
-  }
-  let suffix = 0
-  while (
-    suffix < before.length - prefix &&
-    suffix < after.length - prefix &&
-    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
-  ) {
-    suffix += 1
-  }
-
-  const ops: DiffOp[] = []
-  for (let i = 0; i < prefix; i += 1) {
-    ops.push({ kind: 'equal', line: before[i] })
-  }
-
-  const midBefore = before.slice(prefix, before.length - suffix)
-  const midAfter = after.slice(prefix, after.length - suffix)
-
-  if (midBefore.length === 0) {
-    for (const line of midAfter) ops.push({ kind: 'insert', line })
-  } else if (midAfter.length === 0) {
-    for (const line of midBefore) ops.push({ kind: 'delete', line })
-  } else if (midBefore.length * midAfter.length <= MAX_LCS_MATRIX_CELLS) {
-    const rows = midBefore.length + 1
-    const cols = midAfter.length + 1
-    const dp = new Uint32Array(rows * cols)
-    for (let i = midBefore.length - 1; i >= 0; i -= 1) {
-      const rowOffset = i * cols
-      const nextRowOffset = (i + 1) * cols
-      for (let j = midAfter.length - 1; j >= 0; j -= 1) {
-        if (midBefore[i] === midAfter[j]) {
-          dp[rowOffset + j] = dp[nextRowOffset + j + 1] + 1
-        } else {
-          const down = dp[nextRowOffset + j]
-          const right = dp[rowOffset + j + 1]
-          dp[rowOffset + j] = down >= right ? down : right
-        }
-      }
-    }
-    let i = 0
-    let j = 0
-    while (i < midBefore.length && j < midAfter.length) {
-      if (midBefore[i] === midAfter[j]) {
-        ops.push({ kind: 'equal', line: midBefore[i] })
-        i += 1
-        j += 1
-      } else if (dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)]) {
-        ops.push({ kind: 'delete', line: midBefore[i] })
-        i += 1
-      } else {
-        ops.push({ kind: 'insert', line: midAfter[j] })
-        j += 1
-      }
-    }
-    while (i < midBefore.length) {
-      ops.push({ kind: 'delete', line: midBefore[i] })
-      i += 1
-    }
-    while (j < midAfter.length) {
-      ops.push({ kind: 'insert', line: midAfter[j] })
-      j += 1
-    }
-  } else {
-    // Bounded fallback for very large edits so diffing stays O(n) in time and memory.
-    for (const line of midBefore) ops.push({ kind: 'delete', line })
-    for (const line of midAfter) ops.push({ kind: 'insert', line })
-  }
-
-  for (let i = before.length - suffix; i < before.length; i += 1) {
-    ops.push({ kind: 'equal', line: before[i] })
-  }
-  return ops
-}
-
-interface FormattedUnifiedHunks {
+interface FormattedUnifiedDiff {
   readonly patch: string
   readonly insertions: number
   readonly deletions: number
 }
 
-function formatUnifiedHunks(
+function formatUnifiedFileDiff(
   relPath: string,
   status: WorktreeDiffFileStatus,
-  ops: readonly DiffOp[]
-): FormattedUnifiedHunks {
-  let insertions = 0
-  let deletions = 0
-  const changedIndices: number[] = []
-  for (let i = 0; i < ops.length; i += 1) {
-    if (ops[i].kind === 'insert') {
-      insertions += 1
-      changedIndices.push(i)
-    } else if (ops[i].kind === 'delete') {
-      deletions += 1
-      changedIndices.push(i)
-    }
-  }
-
+  beforeLines: readonly string[],
+  afterLines: readonly string[]
+): FormattedUnifiedDiff {
   const oldHeader = status === 'added' ? '/dev/null' : `a/${relPath}`
   const newHeader = status === 'deleted' ? '/dev/null' : `b/${relPath}`
-  const lines: string[] = [
+  const headerLines = [
     `diff --git a/${relPath} b/${relPath}`,
     `--- ${oldHeader}`,
     `+++ ${newHeader}`
   ]
 
-  if (changedIndices.length === 0) {
-    return { patch: lines.join('\n'), insertions: 0, deletions: 0 }
+  const { prefixCount, suffixCount, ops: middleOps } = diffLineArrays(beforeLines, afterLines)
+  if (middleOps.length === 0) {
+    return { patch: headerLines.join('\n'), insertions: 0, deletions: 0 }
   }
 
-  // Group changed indices into hunks with surrounding context lines.
-  const ranges: Array<{ start: number; end: number }> = []
-  for (const idx of changedIndices) {
-    const start = Math.max(0, idx - CONTEXT_LINES)
-    const end = Math.min(ops.length - 1, idx + CONTEXT_LINES)
-    const prev = ranges.at(-1)
-    if (prev && start <= prev.end + 1) {
-      prev.end = Math.max(prev.end, end)
+  const leadingStart = Math.max(0, prefixCount - CONTEXT_LINES)
+  const trailingCount = Math.min(suffixCount, CONTEXT_LINES)
+  const ops: LineDiffOp[] = []
+  for (let index = leadingStart; index < prefixCount; index += 1) {
+    ops.push({
+      kind: 'equal',
+      line: beforeLines[index],
+      oldLine: index + 1,
+      newLine: index + 1
+    })
+  }
+  ops.push(...middleOps)
+  const suffixOldStart = beforeLines.length - suffixCount
+  const suffixNewStart = afterLines.length - suffixCount
+  for (let offset = 0; offset < trailingCount; offset += 1) {
+    ops.push({
+      kind: 'equal',
+      line: beforeLines[suffixOldStart + offset],
+      oldLine: suffixOldStart + offset + 1,
+      newLine: suffixNewStart + offset + 1
+    })
+  }
+
+  let insertions = 0
+  let deletions = 0
+  const changedIndices: number[] = []
+  for (let index = 0; index < ops.length; index += 1) {
+    if (ops[index].kind === 'add') {
+      insertions += 1
+      changedIndices.push(index)
+    } else if (ops[index].kind === 'remove') {
+      deletions += 1
+      changedIndices.push(index)
+    }
+  }
+
+  const hunks: string[] = []
+  let hunkStart = -1
+  let hunkEnd = -1
+  for (const changedIndex of changedIndices) {
+    const nextStart = Math.max(0, changedIndex - CONTEXT_LINES)
+    const nextEnd = Math.min(ops.length - 1, changedIndex + CONTEXT_LINES)
+    if (hunkStart === -1) {
+      hunkStart = nextStart
+      hunkEnd = nextEnd
+    } else if (nextStart <= hunkEnd + 1) {
+      hunkEnd = nextEnd
     } else {
-      ranges.push({ start, end })
+      hunks.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1), 'standard'))
+      hunkStart = nextStart
+      hunkEnd = nextEnd
     }
   }
-
-  for (const range of ranges) {
-    let oldStart = 1
-    let newStart = 1
-    for (let i = 0; i < range.start; i += 1) {
-      if (ops[i].kind !== 'insert') oldStart += 1
-      if (ops[i].kind !== 'delete') newStart += 1
-    }
-    let oldCount = 0
-    let newCount = 0
-    const hunkLines: string[] = []
-    for (let i = range.start; i <= range.end; i += 1) {
-      const op = ops[i]
-      if (op.kind === 'equal') {
-        oldCount += 1
-        newCount += 1
-        hunkLines.push(` ${op.line}`)
-      } else if (op.kind === 'delete') {
-        oldCount += 1
-        hunkLines.push(`-${op.line}`)
-      } else {
-        newCount += 1
-        hunkLines.push(`+${op.line}`)
-      }
-    }
-    const headerOldStart = oldCount === 0 ? Math.max(0, oldStart - 1) : oldStart
-    const headerNewStart = newCount === 0 ? Math.max(0, newStart - 1) : newStart
-    lines.push(`@@ -${headerOldStart},${oldCount} +${headerNewStart},${newCount} @@`)
-    lines.push(...hunkLines)
+  if (hunkStart !== -1) {
+    hunks.push(formatUnifiedHunk(ops.slice(hunkStart, hunkEnd + 1), 'standard'))
   }
 
-  return { patch: lines.join('\n'), insertions, deletions }
+  return { patch: [...headerLines, ...hunks].join('\n'), insertions, deletions }
 }
 
 function matchesFilter(relPath: string, filterPath: string | undefined): boolean {
@@ -244,7 +167,11 @@ async function inspectWorktreeDiff(
   const filterPath =
     options.filePath !== undefined ? normalizeWorkspaceRelativePath(options.filePath) : undefined
 
-  const extracted = await extractWorktreeChanges(lease.worktreePath, lease.baseFileHashes)
+  const extracted = await extractWorktreeChanges(
+    lease.worktreePath,
+    lease.baseFileHashes,
+    lease.gitWorktreeMeta
+  )
   const changed: Array<{ readonly path: string; readonly status: WorktreeDiffFileStatus }> = []
 
   for (const relPath of extracted.added) {
@@ -300,8 +227,7 @@ async function inspectWorktreeDiff(
 
     const beforeLines = beforeContent.kind === 'text' ? beforeContent.lines : []
     const afterLines = afterContent.kind === 'text' ? afterContent.lines : []
-    const ops = computeLineOps(beforeLines, afterLines)
-    const formatted = formatUnifiedHunks(entry.path, entry.status, ops)
+    const formatted = formatUnifiedFileDiff(entry.path, entry.status, beforeLines, afterLines)
 
     files.push({
       path: entry.path,
@@ -341,8 +267,8 @@ async function inspectWorktreeDiff(
 
 export {
   DEFAULT_MAX_DIFF_BYTES,
-  inspectWorktreeDiff,
   type InspectWorktreeDiffOptions,
+  inspectWorktreeDiff,
   type WorktreeDiffFileEntry,
   type WorktreeDiffFileStatus,
   type WorktreeDiffResult

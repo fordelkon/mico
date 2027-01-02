@@ -2,19 +2,21 @@ import type { AgentStep } from '@mico/agent-core'
 import type { ProviderUsage } from '@mico/ai-providers'
 import { createPausableBudgetTimer, type PausableBudgetTimer } from '@mico/code-mode'
 import {
-  sliceUtf16Safe,
   SUBAGENT_PREVIEW_CHARS,
   SUBAGENT_SPILL_BYTES,
   type SubagentBudgetSnapshot,
-  type SubagentRunState
+  type SubagentRunState,
+  sliceUtf16Safe
 } from '@mico/protocol'
-import { formatObservationHandleRef } from '../../../context/observations/handle-codec'
+import {
+  formatObservationHandleRef,
+  OBSERVATION_HANDLE_HEX_RE
+} from '../../../context/observations/handle-codec'
 import type { TurnObservations } from '../../../context/observations/projection-state'
-import { ToolValidationError } from '../../../tools/core/contract'
+import { ToolValidationError } from '../../../tools/contract/contract'
 import {
   type ActiveWorkerSemaphore,
   DEFAULT_SOFT_WARNING_RATIO,
-  HANDLE_PATTERN,
   type SubagentBudgetConfig,
   type SubagentCoordinatorOptions
 } from '../types'
@@ -32,7 +34,6 @@ interface SpilledTextResult {
 interface SpillToCasOptions {
   readonly observations?: TurnObservations
   readonly secondaryObservations?: TurnObservations
-  readonly customSpill?: (content: string, byteLength: number) => string | undefined
   readonly toolName: string
   readonly toolCallId?: string
   readonly runId?: string
@@ -128,10 +129,6 @@ class SubagentTurnBudget {
   }
 }
 
-function truncateUtf16Safe(text: string, maxChars: number): string {
-  return sliceUtf16Safe(text, maxChars)
-}
-
 /**
  * Layer 1 CAS Spillover: moves oversized child tool outputs or worker reports (> 8 KiB)
  * out of inline context into the observation CAS store and returns a UTF-16-safe preview
@@ -144,19 +141,13 @@ function spillOversizedTextToCas(content: string, options: SpillToCasOptions): S
   }
 
   let handle: string | undefined
-  if (options.customSpill) {
-    const candidate = options.customSpill(content, byteLength)
-    if (candidate !== undefined && HANDLE_PATTERN.test(candidate)) {
-      handle = candidate
-    }
-  }
   const meta = {
     toolName: options.toolName,
     kind: options.kind,
     toolCallId: options.toolCallId,
     runId: options.runId
   }
-  if (handle === undefined && options.observations) {
+  if (options.observations) {
     handle = options.observations.storeExternal(content, meta)
   }
   if (options.secondaryObservations) {
@@ -166,9 +157,9 @@ function spillOversizedTextToCas(content: string, options: SpillToCasOptions): S
     }
   }
 
-  const preview = truncateUtf16Safe(content, SUBAGENT_PREVIEW_CHARS).trimEnd()
+  const preview = sliceUtf16Safe(content, SUBAGENT_PREVIEW_CHARS).trimEnd()
   const label = options.label ?? 'output'
-  if (handle !== undefined && HANDLE_PATTERN.test(handle)) {
+  if (handle !== undefined && OBSERVATION_HANDLE_HEX_RE.test(handle)) {
     return {
       text: `${preview}\n\n[Full ${label} (${byteLength} bytes) spilled to CAS; call ${formatObservationHandleRef(handle)} to inspect.]`,
       artifactHandle: handle,
@@ -483,12 +474,11 @@ class SubagentBudgetGuard {
 }
 
 export {
+  type SpilledTextResult,
+  type SpillToCasOptions,
   SubagentBudgetGuard,
+  type SubagentBudgetGuardOptions,
   SubagentTurnBudget,
   spillOversizedTextToCas,
-  truncateUtf16Safe,
-  type SpillToCasOptions,
-  type SpilledTextResult,
-  type SubagentBudgetGuardOptions,
   type WrapUpTriggerReason
 }

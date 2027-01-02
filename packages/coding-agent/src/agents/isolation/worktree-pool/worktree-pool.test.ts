@@ -9,10 +9,10 @@ import {
   writeFile
 } from 'node:fs/promises'
 import { join } from 'node:path'
-import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
 import { afterEach, describe, expect, it } from 'vitest'
-import { FileLeaseRegistry } from '../file-leases'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
+import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
+import { FileLeaseRegistry } from '../file-leases'
 import {
   assertWritableWorkerSandboxSupported,
   computeWorkspaceTreeHash,

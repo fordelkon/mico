@@ -257,12 +257,12 @@ function immediateForkSlot(index: number): ForkStaggerSlot {
 }
 
 export {
-  immediateForkSlot,
   computeForkPrefixDigest,
   createForkStaggerPlan,
   defaultAbortableDelay,
   type ForkPrefixDigestOptions,
   type ForkStaggerEntryInput,
   type ForkStaggerPlanOptions,
-  type ForkStaggerSlot
+  type ForkStaggerSlot,
+  immediateForkSlot
 }
