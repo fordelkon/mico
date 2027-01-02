@@ -95,6 +95,35 @@ function toolDomainGuard(folder) {
   }
 }
 
+const aiDomains = ['session', 'models', 'workspace', 'memory', 'mcp']
+
+function aiBarrelGuard(domain) {
+  return {
+    source: new RegExp(`^src/main/ai/${domain}/`),
+    target: new RegExp(`^src/main/ai/${domain}(?:/index(?:\\.[cm]?[jt]sx?)?)?$`),
+    reason: `src/main/ai/${domain} modules must not import their domain barrel index`,
+    remediation: `Import sibling modules directly inside src/main/ai/${domain}/ to keep the domain acyclic.`
+  }
+}
+
+const sessionDomainFolders = [
+  'journal',
+  'governance',
+  'planning',
+  'subagents',
+  'code-mode',
+  'observability'
+]
+
+function sessionDomainGuard(folder) {
+  return {
+    source: new RegExp(`^src/main/ai/session/${folder}/`),
+    target: new RegExp(`^src/main/ai/session/(?!(?:${folder}|persistence)(?:/|$))`),
+    reason: `src/main/ai/session/${folder} (S1) must stay independent of sibling domains, lifecycle, goals, store, and host`,
+    remediation: `Depend only on sibling ${folder}/ modules or ../persistence/ inside src/main/ai/session/${folder}/.`
+  }
+}
+
 const aiProviderSubstrateFolders = ['faux', 'replay', 'streaming', 'transport']
 
 function aiProviderSubstrateGuard(folder) {
@@ -768,6 +797,307 @@ const internalPackageGuards = [
     remediation:
       'Use @mico/coding-agent/knowledge, @mico/coding-agent/sandbox, or @mico/protocol directly. Compose the runtime in src/main/ai/session/.'
   },
+  // Strict internal directional layers across src/main/ai/{session,models,workspace,memory,mcp}
+  ...aiDomains.map(aiBarrelGuard),
+  {
+    source: /^src\/main\/ai\/session\//,
+    target: /^src\/main\/ai\/session\/__tests__(?:\/|$)/,
+    reason: 'src/main/ai/session production modules must not import test fixtures from __tests__/',
+    remediation: 'Keep test helpers scoped to *.test.ts files.'
+  },
+  // src/main/ai/session/ (S5 index -> S4 host -> S3 store -> S2 lifecycle/goals -> S1 domains -> S0 persistence)
+  {
+    source: /^src\/main\/ai\/session\/persistence\//,
+    target: /^src\/main\/ai\/session\/(?!persistence(?:\/|$))/,
+    reason: 'src/main/ai/session/persistence (S0) must stay a pure leaf inside session/',
+    remediation:
+      'Keep MVCC event-log, integrity, transcript codecs, and primitives independent of upper session domains.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/persistence\/primitives(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/session\//,
+    reason: 'src/main/ai/session/persistence/primitives must stay a pure leaf',
+    remediation: 'Keep shared SQLite/SHA-256/Zod primitives independent of sibling session modules.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/persistence\/event-log-types(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^src\/main\/ai\/session\/persistence\/(?:event-log|event-log-writers|event-log-transcript)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'src/main/ai/session/persistence/event-log-types must stay independent of event-log writers, transcript readers, and EventLog',
+    remediation: 'Keep shared event-log and checkpoint row/event schemas below event-log.ts.'
+  },
+  ...sessionDomainFolders.map(sessionDomainGuard),
+  {
+    source: /^src\/main\/ai\/session\/observability\/(?:auxiliary-usage|usage)(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^src\/main\/ai\/session\/observability\/(?:diagnostics(?:\.[cm]?[jt]s)?$|projections(?:\/|$))/,
+    reason:
+      'src/main/ai/session/observability/{auxiliary-usage,usage} must stay below diagnostics and projections',
+    remediation:
+      'Keep auxiliary-usage queries and cross-session usage reports independent of diagnostics and projections.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/observability\/diagnostics(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/session\/observability\/projections(?:\/|$)/,
+    reason: 'src/main/ai/session/observability/diagnostics must stay independent of projections/',
+    remediation: 'Consume diagnostics from projections/queries.ts without reverse edges.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/observability\/projections\/manifest(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^src\/main\/ai\/session\/observability\/(?:(?:diagnostics|auxiliary-usage|usage)(?:\.[cm]?[jt]s)?$|projections\/(?:writer|queries|index)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/ai/session/observability/projections/manifest must stay a pure leaf inside observability/',
+    remediation:
+      'Keep projection manifest serialization and ProjectionToolsCache independent of writers, queries, and diagnostics.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/observability\/projections\/writer(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^src\/main\/ai\/session\/observability\/(?:(?:diagnostics|auxiliary-usage|usage)(?:\.[cm]?[jt]s)?$|projections\/(?:queries|index)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/ai/session/observability/projections/writer must stay independent of queries and diagnostics',
+    remediation: 'Depend only on ./manifest and ../../persistence/ inside projections/writer.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/goals\//,
+    target: /^src\/main\/ai\/session\/(?!(?:goals|persistence)(?:\/|$))/,
+    reason:
+      'src/main/ai/session/goals (S2) must stay independent of lifecycle, store, host, and peer S1 domains',
+    remediation:
+      'Depend only on sibling goals/ modules or ../persistence/; inject runtime callbacks through ResearchGoalRuntime.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/lifecycle\//,
+    target:
+      /^src\/main\/ai\/session\/(?:(?:goals|store|host)(?:\/|$)|observability\/projections\/(?:queries|index)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/ai/session/lifecycle (S2) must stay independent of goals, store, host, and projection queries',
+    remediation:
+      'Inject goal predicates from store/sqlite-session-store.ts and import projection writers directly from ../observability/projections/{manifest,writer}.'
+  },
+  {
+    source: /^src\/main\/ai\/session\/store\//,
+    target: /^src\/main\/ai\/session\/host(?:\/|$)/,
+    reason: 'src/main/ai/session/store (S3) must stay independent of host/',
+    remediation: 'Compose SqliteSessionStore from host/session-host.ts.'
+  },
+  // src/main/ai/models/ (M3 index -> M2 models -> M1 provider-library/configuration -> M0 leaves)
+  {
+    source:
+      /^src\/main\/ai\/models\/(?:network|provider-cache|provider-library-codec|configuration)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/models\//,
+    reason:
+      'src/main/ai/models/{network,provider-cache,provider-library-codec,configuration} must stay pure leaves inside models/',
+    remediation:
+      'Keep network timeouts, LRU cache, row codecs, and secret/digest configuration independent of sibling models/ files.'
+  },
+  {
+    source:
+      /^src\/main\/ai\/models\/(?:network|provider-cache|provider-library-codec|configuration|provider-library)(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^(?:packages\/coding-agent\/src\/(?!knowledge(?:\.[cm]?[jt]s)?$|sandbox(?:\.[cm]?[jt]s)?$)|packages\/code-mode\/)/,
+    reason:
+      'Non-facade src/main/ai/models/ modules must stay independent of the assembled coding-agent runtime',
+    remediation:
+      'Use @mico/coding-agent/knowledge or @mico/protocol in models/ leaf modules; keep ModelSelectionError in models/models.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/models\/provider-library(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/models\/(?!provider-library-codec(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/ai/models/provider-library (M1) must depend only on ./provider-library-codec inside models/',
+    remediation:
+      'Keep SQLite provider library queries below models.ts, configuration.ts, cache, and network.'
+  },
+  {
+    source: /^src\/main\/ai\/models\/models(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/models\/provider-library-codec(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/ai/models/models must access row codecs through ./provider-library',
+    remediation: 'Expose query/mapping helpers from provider-library.ts instead of bypassing it.'
+  },
+  // src/main/ai/workspace/ (W2 workspaces -> W1 skills/inspector -> W0 paths)
+  {
+    source: /^src\/main\/ai\/workspace\/paths\//,
+    target: /^src\/main\/ai\/workspace\/(?!paths(?:\/|$))/,
+    reason: 'src/main/ai/workspace/paths (W0) must stay a pure containment leaf',
+    remediation:
+      'Keep workspace path containment independent of skills/, inspector/, and workspaces.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/skills\//,
+    target: /^src\/main\/ai\/workspace\/(?!(?:skills|paths)(?:\/|$))/,
+    reason: 'src/main/ai/workspace/skills (W1) must stay independent of inspector/ and workspaces',
+    remediation: 'Depend only on sibling skills/ modules or ../paths inside workspace/skills/.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/skills\/fs(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/workspace\/skills\/(?:importer|manager)(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/ai/workspace/skills/fs must stay below importer and manager',
+    remediation: 'Keep skill filesystem helpers independent of importer.ts and manager.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/skills\/importer(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/workspace\/skills\/manager(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/ai/workspace/skills/importer must stay below manager',
+    remediation: 'Depend only on ./fs and ../paths inside workspace/skills/importer.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/inspector\//,
+    target: /^src\/main\/ai\/workspace\/(?!(?:inspector|paths)(?:\/|$))/,
+    reason: 'src/main/ai/workspace/inspector (W1) must stay independent of skills/ and workspaces',
+    remediation:
+      'Depend only on sibling inspector/ modules or ../paths inside workspace/inspector/.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/inspector\//,
+    target: /^src\/main\/ai\/workspace\/inspector(?:\/index(?:\.[cm]?[jt]s)?)?$/,
+    reason: 'src/main/ai/workspace/inspector modules must not import inspector/index',
+    remediation: 'Import sibling inspector modules directly (e.g., ./file-tree, ./git-runner).'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/inspector\/git-errors(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/workspace\//,
+    reason: 'src/main/ai/workspace/inspector/git-errors must stay a pure leaf',
+    remediation: 'Keep sanitized Git error helpers independent of sibling workspace modules.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/inspector\/git-runner(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/workspace\/(?!inspector\/git-errors(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/ai/workspace/inspector/git-runner must depend only on ./git-errors',
+    remediation:
+      'Keep bounded Git execution independent of file-tree, changes-tracker, and git-diff.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/inspector\/file-tree(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/workspace\/(?!paths(?:\/|$))/,
+    reason: 'src/main/ai/workspace/inspector/file-tree must depend only on ../paths',
+    remediation: 'Keep file tree traversal and previews independent of Git inspector modules.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/inspector\/changes-tracker(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/workspace\/(?!inspector\/git-runner(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/ai/workspace/inspector/changes-tracker must depend only on ./git-runner',
+    remediation: 'Keep Git status tracking independent of file-tree and git-diff.'
+  },
+  {
+    source: /^src\/main\/ai\/workspace\/inspector\/git-diff(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/workspace\/inspector\/changes-tracker(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/ai/workspace/inspector/git-diff must stay independent of changes-tracker',
+    remediation: 'Depend only on ./file-tree, ./git-runner, and ../paths inside git-diff.ts.'
+  },
+  // src/main/ai/memory/ (M3 memories -> M2 ipc -> M1.5 recall -> M1 store -> M0 contracts)
+  {
+    source: /^src\/main\/ai\/memory\/contracts\//,
+    target: /^src\/main\/ai\/memory\/(?!contracts(?:\/|$))/,
+    reason: 'src/main/ai/memory/contracts (M0) must stay a pure leaf inside memory/',
+    remediation: 'Keep memory schema constants and types independent of store/, recall/, and ipc/.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/store\//,
+    target: /^src\/main\/ai\/memory\/(?!(?:store|contracts)(?:\/|$))/,
+    reason:
+      'src/main/ai/memory/store (M1) must stay synchronous SQLite independent of recall/, ipc/, and memories',
+    remediation: 'Depend only on sibling store/ modules or ../contracts/ inside memory/store/.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/store\/fts(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/memory\//,
+    reason: 'src/main/ai/memory/store/fts must stay a pure leaf inside memory/',
+    remediation: 'Keep FTS5 query builders independent of sibling memory modules.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/store\/rows(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/memory\/(?!contracts(?:\/|$))/,
+    reason: 'src/main/ai/memory/store/rows must depend only on ../contracts/ inside memory/',
+    remediation: 'Keep SQLite row codecs independent of fts, repository, and mutations.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/store\/repository(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/memory\/store\/mutations(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/ai/memory/store/repository must stay below store/mutations',
+    remediation: 'Keep sync query primitives in repository.ts independent of mutations.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/recall\//,
+    target: /^src\/main\/ai\/memory\/(?!(?:recall|store|contracts)(?:\/|$))/,
+    reason: 'src/main/ai/memory/recall must stay independent of ipc/ and memories',
+    remediation:
+      'Depend only on sibling recall/, ../store/, and ../contracts/ inside memory/recall/.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/recall\/pack(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/memory\/recall\/context-snapshot(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/ai/memory/recall/pack must stay below recall/context-snapshot',
+    remediation: 'Keep shared recall packing independent of turn context-snapshot orchestration.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/ipc\//,
+    target:
+      /^src\/main\/ai\/memory\/(?!(?:ipc|store|contracts)(?:\/|$)|recall\/pack(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/ai/memory/ipc (M2) must stay independent of context-snapshot and memories',
+    remediation:
+      'Depend only on sibling ipc/, ../recall/pack, ../store/, and ../contracts/ inside memory/ipc/.'
+  },
+  {
+    source: /^src\/main\/ai\/memory\/ipc\/mappers(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/memory\/(?!contracts(?:\/|$))/,
+    reason: 'src/main/ai/memory/ipc/mappers must stay a pure view-mapper leaf over ../contracts/',
+    remediation: 'Keep IPC view mapping independent of manage-dispatcher, recall/, and store/.'
+  },
+  // src/main/ai/mcp/ (T4 index -> T3 servers -> T2b revalidation -> T2a pool -> T1 catalog/connection -> T0 leaves; isolated marketplace/)
+  {
+    source: /^src\/main\/ai\/mcp\/(?:errors|tool-input|parameter-headers)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/mcp\//,
+    reason:
+      'src/main/ai/mcp/{errors,tool-input,parameter-headers} (T0) must stay pure leaves inside mcp/',
+    remediation:
+      'Keep MCP error taxonomy, JSON schema validation, and parameter header encoding independent of sibling mcp/ files.'
+  },
+  {
+    source: /^src\/main\/ai\/mcp\/marketplace\//,
+    target: /^src\/main\/ai\/mcp\/(?!marketplace(?:\/|$))/,
+    reason:
+      'src/main/ai/mcp/marketplace must stay isolated from core MCP transport, pool, and servers',
+    remediation:
+      'Depend only on sibling marketplace/ modules and shared schemas inside mcp/marketplace/.'
+  },
+  {
+    source: /^src\/main\/ai\/mcp\/marketplace\/(?:runtimes|sanitize)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/mcp\//,
+    reason: 'src/main/ai/mcp/marketplace/{runtimes,sanitize} must stay pure leaves inside mcp/',
+    remediation:
+      'Keep runtime probes and registry sanitization independent of marketplace/service.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/mcp\/catalog(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/mcp\/(?!(?:errors|tool-input)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/ai/mcp/catalog (T1) must stay independent of connection, pool, revalidation, servers, and marketplace',
+    remediation: 'Depend only on ./errors and ./tool-input inside mcp/catalog.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/mcp\/connection(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/mcp\/(?!(?:errors|parameter-headers)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/ai/mcp/connection (T1) must stay independent of catalog, pool, revalidation, servers, and marketplace',
+    remediation: 'Depend only on ./errors and ./parameter-headers inside mcp/connection.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/mcp\/pool(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^src\/main\/ai\/mcp\/(?:(?:revalidation|servers)(?:\.[cm]?[jt]s)?$|marketplace(?:\/|$))/,
+    reason:
+      'src/main/ai/mcp/pool (T2a) must stay independent of revalidation, servers, and marketplace',
+    remediation: 'Depend only on ./catalog, ./connection, and ./errors inside mcp/pool.ts.'
+  },
+  {
+    source: /^src\/main\/ai\/mcp\/revalidation(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ai\/mcp\/(?:servers(?:\.[cm]?[jt]s)?$|marketplace(?:\/|$))/,
+    reason: 'src/main/ai/mcp/revalidation (T2b) must stay independent of servers and marketplace',
+    remediation: 'Keep revalidation and schema digest computation beneath servers.ts.'
+  },
   {
     source: /^src\/main\/desktop\//,
     target: /^src\/main\/ipc\/(?!event-emitter(?:\.[cm]?[jt]s)?$)/,
@@ -963,6 +1293,8 @@ const processImports = {
         '{{source}} must not import "zod". Fix: Keep preload and renderer bundles Zod-free; use pure types/defaults from @mico/protocol and validate at the main-process IPC boundary.',
       mainDataElectron:
         'src/main/data must not import "{{specifier}}". Fix: Keep src/main/data/ pure Node by injecting paths/callbacks (e.g., getUserDataPath) from src/main/main.ts.',
+      mainAiElectron:
+        'src/main/ai must not import "{{specifier}}". Fix: Keep src/main/ai/ pure Node by injecting Electron-derived paths or callbacks (e.g., getUserDataPath) from src/main/main.ts.',
       directWindowApi:
         'Renderer modules outside src/renderer/api/ must not access window.api directly. Fix: Route desktop IPC calls through @renderer/api (desktopApi, getDesktopApi, isMacPlatform, useIpcEvent) or @renderer/stores.',
       directAppQuit:
@@ -980,6 +1312,7 @@ const processImports = {
       sourceModule === chat ||
       /^src\/renderer\/services\/ai-transport\/[^/]+\.test\.[jt]s$/.test(path)
     const isMainData = path.startsWith('src/main/data/')
+    const isMainAi = path.startsWith('src/main/ai/')
     const allowsDirectWindowApi =
       source !== 'renderer' || isTest || path.startsWith('src/renderer/api/')
     const allowsDirectAppQuit =
@@ -1023,6 +1356,10 @@ const processImports = {
       const electron = /^(?:electron(?:\/|$)|@electron-toolkit\/)/.test(specifier)
       if (isMainData && electron) {
         context.report({ node, messageId: 'mainDataElectron', data: { specifier } })
+        return
+      }
+      if (isMainAi && !isTest && electron) {
+        context.report({ node, messageId: 'mainAiElectron', data: { specifier } })
         return
       }
       const isUiSdk = sdk || /^react(?:-dom)?(?:\/|$)/.test(specifier)

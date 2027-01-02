@@ -90,8 +90,12 @@ describe('Process imports', () => {
     ['src/renderer/example.js', "import '@mico/ai-providers'"],
     [
       'src/main/example.js',
-      "import './ai/session/sqlite-session-store'",
-      ['./ai/session/sqlite-session-store', '@main/ai/session', 'src/main/ai/session/index.ts']
+      "import './ai/session/store/sqlite-session-store'",
+      [
+        './ai/session/store/sqlite-session-store',
+        '@main/ai/session',
+        'src/main/ai/session/index.ts'
+      ]
     ],
     [
       'src/main/ai/models/example.js',
@@ -109,7 +113,10 @@ describe('Process imports', () => {
       "import '@mico/coding-agent'",
       ['@mico/coding-agent', '@mico/coding-agent/knowledge', 'src/main/ai/session/']
     ],
-    ['src/main/ai/memory/repository.ts', "import type { MemoryRecord } from '@mico/coding-agent'"],
+    [
+      'src/main/ai/memory/store/repository.ts',
+      "import type { MemoryRecord } from '@mico/coding-agent'"
+    ],
     ['src/main/ai/mcp/connection.ts', "export { redactSecrets } from '@mico/coding-agent'"],
     ['src/main/desktop/system-settings.ts', "import('@mico/coding-agent')"],
     ['src/main/ipc/handlers/agents.ts', "require('@mico/coding-agent')"],
@@ -120,7 +127,7 @@ describe('Process imports', () => {
       "import '../models/index/../resolver'",
       ['../models/index/../resolver', '@main/ai/models', 'src/main/ai/models/index.ts']
     ],
-    ['src/main/example.js', "import '@renderer/../main/ai/session/sqlite-session-store'"],
+    ['src/main/example.js', "import '@renderer/../main/ai/session/store/sqlite-session-store'"],
     ['packages/agent-core/src/example.js', "import '@main/ai/session'"],
     ['packages/agent-core/src/example.js', "import '../../../src/main/data/sessions/database'"],
     ['packages/agent-core/src/example.js', "import '@shared/data/types'"],
@@ -1150,6 +1157,237 @@ describe('Process imports', () => {
       "import { app } from 'electron'",
       ['src/main/data', 'pure Node']
     ],
+    [
+      'src/main/ai/workspace/workspaces.ts',
+      "import { app } from 'electron'",
+      ['src/main/ai', 'pure Node', 'getUserDataPath']
+    ],
+    [
+      'src/main/ai/session/host/session-host.ts',
+      "import '../index'",
+      ['src/main/ai/session', 'domain barrel index']
+    ],
+    [
+      'src/main/ai/models/models.ts',
+      "import './index'",
+      ['src/main/ai/models', 'domain barrel index']
+    ],
+    [
+      'src/main/ai/workspace/workspaces.ts',
+      "import './index'",
+      ['src/main/ai/workspace', 'domain barrel index']
+    ],
+    [
+      'src/main/ai/memory/memories.ts',
+      "import './index'",
+      ['src/main/ai/memory', 'domain barrel index']
+    ],
+    ['src/main/ai/mcp/servers.ts', "import './index'", ['src/main/ai/mcp', 'domain barrel index']],
+    [
+      'src/main/ai/session/host/session-host.ts',
+      "import '../__tests__/test-helpers'",
+      ['production modules must not import test fixtures']
+    ],
+    [
+      'src/main/ai/session/persistence/event-log.ts',
+      "import '../journal/checkpoints'",
+      ['session/persistence (S0)', 'pure leaf']
+    ],
+    [
+      'src/main/ai/session/persistence/primitives.ts',
+      "import './event-log'",
+      ['persistence/primitives', 'pure leaf']
+    ],
+    [
+      'src/main/ai/session/persistence/event-log-types.ts',
+      "import './event-log'",
+      ['persistence/event-log-types', 'independent of event-log']
+    ],
+    [
+      'src/main/ai/session/journal/tool-recovery.ts',
+      "import '../store/sqlite-session-store'",
+      ['session/journal (S1)', 'sibling domains']
+    ],
+    [
+      'src/main/ai/session/governance/approvals.ts',
+      "import '../subagents/store'",
+      ['session/governance (S1)', 'sibling domains']
+    ],
+    [
+      'src/main/ai/session/planning/task-graph.ts',
+      "import '../lifecycle/branches'",
+      ['session/planning (S1)', 'sibling domains']
+    ],
+    [
+      'src/main/ai/session/subagents/store.ts',
+      "import '../governance/approvals'",
+      ['session/subagents (S1)', 'sibling domains']
+    ],
+    [
+      'src/main/ai/session/code-mode/store.ts',
+      "import '../lifecycle/session-crud'",
+      ['session/code-mode (S1)', 'sibling domains']
+    ],
+    [
+      'src/main/ai/session/observability/diagnostics.ts',
+      "import './projections/queries'",
+      ['observability/diagnostics', 'independent of projections/']
+    ],
+    [
+      'src/main/ai/session/observability/auxiliary-usage.ts',
+      "import './diagnostics'",
+      ['observability/{auxiliary-usage,usage}', 'below diagnostics']
+    ],
+    [
+      'src/main/ai/session/observability/projections/manifest.ts',
+      "import './writer'",
+      ['projections/manifest', 'pure leaf']
+    ],
+    [
+      'src/main/ai/session/observability/projections/writer.ts',
+      "import '../diagnostics'",
+      ['projections/writer', 'independent of queries and diagnostics']
+    ],
+    [
+      'src/main/ai/session/goals/research-goal.ts',
+      "import '../store/sqlite-session-store'",
+      ['session/goals (S2)', 'ResearchGoalRuntime']
+    ],
+    [
+      'src/main/ai/session/lifecycle/runs.ts',
+      "import '../goals/types'",
+      ['session/lifecycle (S2)', 'goals, store, host']
+    ],
+    [
+      'src/main/ai/session/lifecycle/turn-coordinator.ts',
+      "import '../observability/projections/queries'",
+      ['session/lifecycle (S2)', 'projection queries']
+    ],
+    [
+      'src/main/ai/session/store/sqlite-session-store.ts',
+      "import '../host/session-host'",
+      ['session/store (S3)', 'independent of host/']
+    ],
+    [
+      'src/main/ai/models/network.ts',
+      "import './models'",
+      ['models/{network,provider-cache,provider-library-codec,configuration}', 'pure leaves']
+    ],
+    [
+      'src/main/ai/models/configuration.ts',
+      "import '@mico/coding-agent'",
+      ['Non-facade src/main/ai/models/', '@mico/coding-agent/knowledge']
+    ],
+    [
+      'src/main/ai/models/provider-library.ts',
+      "import './configuration'",
+      ['models/provider-library (M1)', 'provider-library-codec']
+    ],
+    [
+      'src/main/ai/models/models.ts',
+      "import './provider-library-codec'",
+      ['models/models', './provider-library']
+    ],
+    [
+      'src/main/ai/workspace/paths/index.ts',
+      "import '../inspector/file-tree'",
+      ['workspace/paths (W0)', 'pure containment leaf']
+    ],
+    [
+      'src/main/ai/workspace/skills/fs.ts',
+      "import '../inspector/file-tree'",
+      ['workspace/skills (W1)', 'independent of inspector/']
+    ],
+    [
+      'src/main/ai/workspace/skills/fs.ts',
+      "import './manager'",
+      ['workspace/skills/fs', 'below importer and manager']
+    ],
+    [
+      'src/main/ai/workspace/inspector/file-tree.ts',
+      "import '../skills/fs'",
+      ['workspace/inspector (W1)', 'independent of skills/']
+    ],
+    [
+      'src/main/ai/workspace/inspector/git-diff.ts',
+      "import './index'",
+      ['workspace/inspector modules must not import inspector/index']
+    ],
+    [
+      'src/main/ai/workspace/inspector/git-runner.ts',
+      "import './file-tree'",
+      ['inspector/git-runner', './git-errors']
+    ],
+    [
+      'src/main/ai/memory/contracts/schema.ts',
+      "import '../store/rows'",
+      ['memory/contracts (M0)', 'pure leaf']
+    ],
+    [
+      'src/main/ai/memory/store/repository.ts',
+      "import '../ipc/mappers'",
+      ['memory/store (M1)', 'synchronous SQLite']
+    ],
+    [
+      'src/main/ai/memory/store/repository.ts',
+      "import './mutations'",
+      ['store/repository', 'below store/mutations']
+    ],
+    [
+      'src/main/ai/memory/recall/context-snapshot.ts',
+      "import '../ipc/mappers'",
+      ['memory/recall', 'independent of ipc/']
+    ],
+    [
+      'src/main/ai/memory/recall/pack.ts',
+      "import './context-snapshot'",
+      ['recall/pack', 'below recall/context-snapshot']
+    ],
+    [
+      'src/main/ai/memory/ipc/manage-dispatcher.ts',
+      "import '../recall/context-snapshot'",
+      ['memory/ipc (M2)', 'independent of context-snapshot']
+    ],
+    [
+      'src/main/ai/memory/ipc/mappers.ts',
+      "import '../store/repository'",
+      ['memory/ipc/mappers', 'pure view-mapper leaf']
+    ],
+    [
+      'src/main/ai/mcp/errors.ts',
+      "import './connection'",
+      ['mcp/{errors,tool-input,parameter-headers} (T0)', 'pure leaves']
+    ],
+    [
+      'src/main/ai/mcp/marketplace/service.ts',
+      "import '../connection'",
+      ['mcp/marketplace', 'isolated from core MCP']
+    ],
+    [
+      'src/main/ai/mcp/marketplace/sanitize.ts',
+      "import './service'",
+      ['marketplace/{runtimes,sanitize}', 'pure leaves']
+    ],
+    [
+      'src/main/ai/mcp/catalog.ts',
+      "import './connection'",
+      ['mcp/catalog (T1)', './errors and ./tool-input']
+    ],
+    [
+      'src/main/ai/mcp/connection.ts',
+      "import './catalog'",
+      ['mcp/connection (T1)', './errors and ./parameter-headers']
+    ],
+    [
+      'src/main/ai/mcp/pool.ts',
+      "import './revalidation'",
+      ['mcp/pool (T2a)', 'independent of revalidation']
+    ],
+    [
+      'src/main/ai/mcp/revalidation.ts',
+      "import './servers'",
+      ['mcp/revalidation (T2b)', 'independent of servers']
+    ],
     ['src/main/desktop/main-window.ts', "import '../ipc/register'", ['event-emitter']],
     [
       'src/renderer/stores/workspace-store.ts',
@@ -1193,13 +1431,34 @@ describe('Process imports', () => {
     ['src/main/example.js', "import '@main/ai/models/index'"],
     ['src/main/ai/session/example.js', "import '../workspace'"],
     ['src/main/ai/session/example.js', "export * from '../models/index.js'"],
-    ['src/main/ai/session/example.js', "import './sqlite-session-store'"],
     ['src/main/ai/workspace/example.js', "import '@mico/coding-agent/knowledge'"],
     [
       'src/main/ai/memory/example.test.ts',
       "import { createWorkspaceTools } from '@mico/coding-agent'"
     ],
-    ['src/main/ai/models/example.ts', "import { ModelSelectionError } from '@mico/coding-agent'"],
+    ['src/main/ai/session/host/session-host.ts', "import '../store/sqlite-session-store'"],
+    ['src/main/ai/session/store/sqlite-session-store.ts', "import '../lifecycle/runs'"],
+    [
+      'src/main/ai/session/lifecycle/turn-coordinator.ts',
+      "import '../observability/projections/writer'"
+    ],
+    ['src/main/ai/session/observability/projections/queries.ts', "import '../diagnostics'"],
+    ['src/main/ai/session/goals/recovery.ts', "import '../persistence/integrity'"],
+    ['src/main/ai/models/models.ts', "import { ModelSelectionError } from '@mico/coding-agent'"],
+    [
+      'src/main/ai/models/configuration.ts',
+      "import { redactSecrets } from '@mico/coding-agent/knowledge'"
+    ],
+    ['src/main/ai/models/provider-library.ts', "import './provider-library-codec'"],
+    ['src/main/ai/workspace/skills/manager.ts', "import '../paths'"],
+    ['src/main/ai/workspace/inspector/git-diff.ts', "import '../paths'"],
+    ['src/main/ai/memory/store/mutations.ts', "import './repository'"],
+    ['src/main/ai/memory/ipc/manage-dispatcher.ts', "import '../recall/pack'"],
+    ['src/main/ai/memory/recall/context-snapshot.ts', "import './pack'"],
+    ['src/main/ai/mcp/catalog.ts', "import './errors'"],
+    ['src/main/ai/mcp/connection.ts', "import './errors'"],
+    ['src/main/ai/mcp/revalidation.ts', "import './pool'"],
+    ['src/main/ai/mcp/marketplace/service.ts', "import './runtimes'"],
     ['src/main/desktop/system-settings.ts', "import '@mico/coding-agent/sandbox'"],
     ['src/main/ipc/handlers/agents.ts', "import '@mico/coding-agent/sandbox'"],
     ['src/main/ai/session/example.js', "import '../memory'"],
