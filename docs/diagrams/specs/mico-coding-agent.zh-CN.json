@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
+      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
     }
   },
   "layout": {
@@ -26,14 +26,14 @@
       "col": 0,
       "sources": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 489,
-          "end_line": 498
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 312,
+          "end_line": 322
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 592,
-          "end_line": 625
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 368,
+          "end_line": 429
         }
       ],
       "drilldowns": [
@@ -110,14 +110,14 @@
       "col": 0,
       "sources": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 385,
-          "end_line": 400
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 267,
+          "end_line": 276
         },
         {
-          "path": "src/main/ai/session/sqlite-session-store.ts",
-          "line": 522,
-          "end_line": 535
+          "path": "src/main/ai/session/store/sqlite-session-store.ts",
+          "line": 564,
+          "end_line": 578
         }
       ],
       "drilldowns": [
@@ -187,9 +187,9 @@
       "col": 0,
       "sources": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 615,
-          "end_line": 625
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 433,
+          "end_line": 443
         }
       ]
     },
@@ -271,9 +271,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 489,
-          "end_line": 498
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 312,
+          "end_line": 322
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
@@ -332,9 +332,9 @@
           "end_line": 453
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 385,
-          "end_line": 400
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 267,
+          "end_line": 276
         }
       ]
     },
@@ -363,14 +363,14 @@
       "label": "持有",
       "citations": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 489,
-          "end_line": 498
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 312,
+          "end_line": 322
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 385,
-          "end_line": 400
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 267,
+          "end_line": 276
         }
       ]
     },
@@ -405,9 +405,9 @@
           "end_line": 434
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 615,
-          "end_line": 625
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 433,
+          "end_line": 443
         }
       ]
     },

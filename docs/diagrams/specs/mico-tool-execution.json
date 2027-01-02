@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
+      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
     },
     "views": [
       {
@@ -91,9 +91,9 @@
           "end_line": 72
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 395,
-          "end_line": 403
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 400,
+          "end_line": 408
         }
       ],
       "icon": "filter"
@@ -140,9 +140,9 @@
           "end_line": 119
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 412,
-          "end_line": 432
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 417,
+          "end_line": 437
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -284,9 +284,9 @@
           "end_line": 109
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 404,
-          "end_line": 411
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 409,
+          "end_line": 416
         }
       ]
     },
@@ -327,7 +327,7 @@
       "explanation": "Only the requesting window can respond. The policy rechecks the file target after approval. If the user edits the input, the registry reruns the hook and validates the new operation.",
       "sources": [
         {
-          "path": "src/main/ai/session/approvals.ts",
+          "path": "src/main/ai/session/governance/approvals.ts",
           "line": 344,
           "end_line": 354
         },
@@ -360,9 +360,9 @@
       "explanation": "On restart the Electron host marks started calls without a settlement as unknown_pending_reconcile. Replay distinguishes these calls from ones that never started. Inspect the workspace or external system to establish what changed.",
       "sources": [
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 448,
-          "end_line": 470
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 457,
+          "end_line": 478
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -393,9 +393,9 @@
       "explanation": "An unknown outcome blocks retry of the affected turn. The runtime skips mid-turn compaction, and the desktop store rejects a mid-turn checkpoint while the session has unsettled calls.",
       "sources": [
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 523,
-          "end_line": 551
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 519,
+          "end_line": 555
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/mid-turn.ts",
@@ -403,9 +403,9 @@
           "end_line": 72
         },
         {
-          "path": "src/main/ai/session/stores/compaction-repo.ts",
-          "line": 204,
-          "end_line": 211
+          "path": "src/main/ai/session/lifecycle/compaction.ts",
+          "line": 194,
+          "end_line": 200
         }
       ],
       "icon": "stop"
@@ -577,7 +577,7 @@
           "end_line": 441
         },
         {
-          "path": "src/main/ai/session/approvals.ts",
+          "path": "src/main/ai/session/governance/approvals.ts",
           "line": 344,
           "end_line": 354
         }
@@ -592,7 +592,7 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "src/main/ai/session/approvals.ts",
+          "path": "src/main/ai/session/governance/approvals.ts",
           "line": 344,
           "end_line": 354
         },
@@ -616,9 +616,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 404,
-          "end_line": 411
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 409,
+          "end_line": 416
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -714,9 +714,9 @@
           "end_line": 67
         },
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 448,
-          "end_line": 466
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 457,
+          "end_line": 475
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -739,14 +739,14 @@
           "end_line": 534
         },
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 523,
-          "end_line": 537
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 519,
+          "end_line": 535
         },
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 546,
-          "end_line": 552
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 542,
+          "end_line": 555
         }
       ]
     }

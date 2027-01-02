@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
     }
   },
   "layout": {
@@ -186,14 +186,14 @@
       "col": 2,
       "sources": [
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 489,
-          "end_line": 498
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 312,
+          "end_line": 322
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 592,
-          "end_line": 625
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 368,
+          "end_line": 429
         }
       ],
       "drilldowns": [
@@ -293,9 +293,9 @@
           "end_line": 46
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 489,
-          "end_line": 498
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 312,
+          "end_line": 322
         }
       ]
     },
@@ -401,9 +401,9 @@
           "end_line": 94
         },
         {
-          "path": "src/main/ai/session/session-host.ts",
-          "line": 489,
-          "end_line": 498
+          "path": "src/main/ai/session/host/session-host.ts",
+          "line": 312,
+          "end_line": 322
         }
       ]
     }

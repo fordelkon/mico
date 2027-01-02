@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
+      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
     },
     "views": [
       {
@@ -91,9 +91,9 @@
           "end_line": 72
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 395,
-          "end_line": 403
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 400,
+          "end_line": 408
         }
       ],
       "icon": "filter"
@@ -140,9 +140,9 @@
           "end_line": 119
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 412,
-          "end_line": 432
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 417,
+          "end_line": 437
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -284,9 +284,9 @@
           "end_line": 109
         },
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 404,
-          "end_line": 411
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 409,
+          "end_line": 416
         }
       ]
     },
@@ -327,7 +327,7 @@
       "explanation": "只有发起请求的窗口可以答复。批准后，策略会重新核对文件目标。如果用户修改参数，注册表会再次运行钩子并校验新操作。",
       "sources": [
         {
-          "path": "src/main/ai/session/approvals.ts",
+          "path": "src/main/ai/session/governance/approvals.ts",
           "line": 344,
           "end_line": 354
         },
@@ -360,9 +360,9 @@
       "explanation": "重启时，Electron 宿主把已启动且没有结算记录的调用标记为 unknown_pending_reconcile。重放时会区分这些调用和从未启动的调用。请检查工作区或外部系统，确认实际发生的变更。",
       "sources": [
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 448,
-          "end_line": 470
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 457,
+          "end_line": 478
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -393,9 +393,9 @@
       "explanation": "结果未知时，相关回合无法重试。会话中仍有未结算调用时，运行时跳过回合内压缩，桌面存储也会拒绝提交回合内检查点。",
       "sources": [
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 523,
-          "end_line": 551
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 519,
+          "end_line": 555
         },
         {
           "path": "packages/coding-agent/src/runtime/compaction/mid-turn.ts",
@@ -403,9 +403,9 @@
           "end_line": 72
         },
         {
-          "path": "src/main/ai/session/stores/compaction-repo.ts",
-          "line": 204,
-          "end_line": 211
+          "path": "src/main/ai/session/lifecycle/compaction.ts",
+          "line": 194,
+          "end_line": 200
         }
       ],
       "icon": "stop"
@@ -577,7 +577,7 @@
           "end_line": 441
         },
         {
-          "path": "src/main/ai/session/approvals.ts",
+          "path": "src/main/ai/session/governance/approvals.ts",
           "line": 344,
           "end_line": 354
         }
@@ -592,7 +592,7 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "src/main/ai/session/approvals.ts",
+          "path": "src/main/ai/session/governance/approvals.ts",
           "line": 344,
           "end_line": 354
         },
@@ -616,9 +616,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ai/session/stores/turn-handle.ts",
-          "line": 404,
-          "end_line": 411
+          "path": "src/main/ai/session/lifecycle/turn-coordinator.ts",
+          "line": 409,
+          "end_line": 416
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -714,9 +714,9 @@
           "end_line": 67
         },
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 448,
-          "end_line": 466
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 457,
+          "end_line": 475
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",
@@ -739,14 +739,14 @@
           "end_line": 534
         },
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 523,
-          "end_line": 537
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 519,
+          "end_line": 535
         },
         {
-          "path": "src/main/ai/session/runs.ts",
-          "line": 546,
-          "end_line": 552
+          "path": "src/main/ai/session/lifecycle/runs.ts",
+          "line": 542,
+          "end_line": 555
         }
       ]
     }
