@@ -2485,7 +2485,7 @@ function loadSubagentWorktreeDiff(
 async function mergeSubagentWorktree(
   sessionId: string,
   runId: string,
-  options?: { readonly verifyCommand?: string; readonly requiredChecks?: string[] }
+  options?: { readonly verifyCommand?: string }
 ): Promise<AgentsMergeWorktreeResponse> {
   const mergeApi = getDesktopApi()?.agents?.mergeWorktree
   if (!mergeApi) {
@@ -2493,7 +2493,6 @@ async function mergeSubagentWorktree(
   }
   const request: AgentsMergeWorktreeRequest = { sessionId, runId }
   if (options?.verifyCommand !== undefined) request.verifyCommand = options.verifyCommand
-  if (options?.requiredChecks !== undefined) request.requiredChecks = options.requiredChecks
   const response = await mergeApi(request)
   upsertRunRecord(sessionId, response.run)
   return response

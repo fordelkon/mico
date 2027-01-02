@@ -113,8 +113,7 @@ const AgentsWorktreeDiffResponseSchema = z.strictObject({
 const AgentsMergeWorktreeRequestSchema = z.strictObject({
   sessionId: SessionIdSchema,
   runId: SubagentRunIdSchema,
-  verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional(),
-  requiredChecks: z.array(z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS)).max(16).optional()
+  verifyCommand: z.string().trim().min(1).max(MAX_VERIFY_COMMAND_CHARS).optional()
 })
 
 const AgentsMergeWorktreeResponseSchema = z.strictObject({

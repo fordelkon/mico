@@ -351,14 +351,12 @@ describe('Agents IPC schemas', () => {
       AgentsMergeWorktreeRequestSchema.parse({
         sessionId: 'session-1',
         runId: 'srun-1',
-        verifyCommand: 'pnpm vitest run src/view.test.ts',
-        requiredChecks: ['pnpm typecheck:node']
+        verifyCommand: 'pnpm vitest run src/view.test.ts'
       })
     ).toEqual({
       sessionId: 'session-1',
       runId: 'srun-1',
-      verifyCommand: 'pnpm vitest run src/view.test.ts',
-      requiredChecks: ['pnpm typecheck:node']
+      verifyCommand: 'pnpm vitest run src/view.test.ts'
     })
 
     const mergeResponse = {
