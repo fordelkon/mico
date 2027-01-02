@@ -1,4 +1,10 @@
-export * from './classifier'
+export { createAutoPermissionClassifier } from './classifier/classifier'
+export type {
+  AutoClassifierPolicyRules,
+  AutoClassifierSandboxContext,
+  AutoPermissionClassifier,
+  ClassifierToolHistoryEntry
+} from './classifier/types'
 export type { CachedClassifierVerdict, ClassifierVerdictCache } from './classifier/gate'
 export {
   authorizeTool,
@@ -15,6 +21,8 @@ export { createReadOnlyGrantView } from './grants/attenuation'
 export { suggestSessionRule } from './grants/suggestions'
 export {
   type AuthorizationDecisionKind,
+  type PermissionClassifier,
+  type ResolvedPermissionWatermark,
   type ToolApprovalDecision,
   type ToolApprovalOutcome,
   type ToolApprovalRequest,

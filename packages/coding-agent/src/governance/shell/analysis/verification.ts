@@ -1,12 +1,13 @@
-import type { BashCommandIntentResult } from '../../../ports/tool-contract'
 import {
   NON_VERIFY_LEADING_CMDS,
   NOOP_VERIFY_FLAGS,
   VERIFY_SUITE_CMD_PATTERN
-} from '../../../workspace/verification-patterns'
+} from '@mico/protocol'
+import type { BashCommandIntentResult } from '../../../ports/tool-contract'
 import {
   SAFE_VERIFY_PIPE_FILTERS,
   SHORT_CODE_LOAD_RUNNERS,
+  skipCliGlobalFlags,
   UNIVERSAL_CODE_LOAD_LONG_FLAGS,
   VERIFY_SCRIPT_RE
 } from '../command-catalog'
@@ -244,32 +245,8 @@ function isWorkspaceVerifySimpleCommand(cmd: ShellSimpleCommand): boolean {
   const head = rawHead.toLowerCase()
 
   if (head === 'pnpm') {
-    let i = 0
-    while (i < args.length) {
-      const v = args[i].value
-      if (v === '--filter' || v === '-F' || v === '--dir' || v === '-C') {
-        if (i + 1 >= args.length) return false
-        i += 2
-        continue
-      }
-      if (v.startsWith('--filter=') || v.startsWith('--dir=')) {
-        i += 1
-        continue
-      }
-      if (
-        v === '--workspace-root' ||
-        v === '-w' ||
-        v === '-r' ||
-        v === '--recursive' ||
-        v === '-s' ||
-        v === '--silent' ||
-        v === '--if-present'
-      ) {
-        i += 1
-        continue
-      }
-      break
-    }
+    const i = skipCliGlobalFlags('pnpm', args, { strict: true })
+    if (i < 0) return false
     const sub = args[i]?.value.toLowerCase()
     if (!sub) return false
     if (sub === 'exec') {
@@ -290,50 +267,8 @@ function isWorkspaceVerifySimpleCommand(cmd: ShellSimpleCommand): boolean {
   }
 
   if (head === 'npm' || head === 'yarn' || head === 'bun') {
-    let i = 0
-    while (i < args.length) {
-      const v = args[i].value
-      if (head === 'npm') {
-        if (v === '-w' || v === '--workspace' || v === '--prefix' || v === '-C') {
-          if (i + 1 >= args.length) return false
-          i += 2
-          continue
-        }
-        if (
-          v.startsWith('--workspace=') ||
-          v.startsWith('--prefix=') ||
-          v === '--workspaces' ||
-          v === '-ws' ||
-          v === '--if-present' ||
-          v === '--silent' ||
-          v === '-s'
-        ) {
-          i += 1
-          continue
-        }
-      } else if (head === 'yarn') {
-        if (v === '--cwd' || v === 'workspace') {
-          if (i + 1 >= args.length) return false
-          i += 2
-          continue
-        }
-        if (v === '--silent' || v === '-s') {
-          i += 1
-          continue
-        }
-      } else if (head === 'bun') {
-        if (v === '--cwd' || v === '--filter') {
-          if (i + 1 >= args.length) return false
-          i += 2
-          continue
-        }
-        if (v.startsWith('--filter=')) {
-          i += 1
-          continue
-        }
-      }
-      break
-    }
+    const i = skipCliGlobalFlags(head, args, { strict: true })
+    if (i < 0) return false
     const first = args[i]?.value.toLowerCase()
     if (!first) return false
     const scriptIndex = first === 'run' ? i + 1 : i
@@ -637,6 +572,5 @@ export {
   classifyVerification,
   detectMaskedExitCodeFromProgram,
   detectVerificationSuiteFromProgram,
-  isAnalyzedVerificationSimpleCommand,
-  isVerificationCandidateSimpleCommand
+  isAnalyzedVerificationSimpleCommand
 }

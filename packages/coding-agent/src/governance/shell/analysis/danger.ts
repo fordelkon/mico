@@ -8,7 +8,12 @@ import {
   NETWORK_FETCH_PROGRAMS,
   normalizeProgramName
 } from '../command-catalog'
-import { parseGitCommand, parseShellProgram, unwrapSimpleCommand } from '../syntax/parser'
+import {
+  parseGitCommand,
+  parseGitConfigArgs,
+  parseShellProgram,
+  unwrapSimpleCommand
+} from '../syntax/parser'
 import { isSafeEnvAssignment } from './safe-constructs'
 import {
   MAX_RECURSION_DEPTH,
@@ -215,35 +220,6 @@ const GIT_TRANSPORT_RCE_SUBCOMMANDS = new Set<string>([
   'archive'
 ])
 
-const GIT_CONFIG_QUERY_FLAGS = new Set<string>([
-  '--get',
-  '--get-all',
-  '--get-regexp',
-  '--get-urlmatch',
-  '--get-color',
-  '--get-colorbool',
-  '--list',
-  '-l'
-])
-
-const GIT_CONFIG_MUTATION_FLAGS = new Set<string>([
-  '--add',
-  '--replace-all',
-  '--unset',
-  '--unset-all'
-])
-
-const GIT_CONFIG_VALUE_FLAGS = new Set<string>([
-  '-f',
-  '--file',
-  '--blob',
-  '--type',
-  '--default',
-  '--value',
-  '--comment',
-  '--url'
-])
-
 function checkHijackingGit(parsed: ParsedGitCommand): BashCommandIntentResult | undefined {
   const { subcommand, subArgs } = parsed
   if (!subcommand) return undefined
@@ -271,64 +247,17 @@ function checkHijackingGit(parsed: ParsedGitCommand): BashCommandIntentResult | 
   }
 
   if (subcommand === 'config') {
-    let hasQueryFlag = false
-    let hasShowOriginFlag = false
-    let hasMutationFlag = false
-    let hasReadVerb = false
-    let hasMutationVerb = false
-    let sawSubVerb = false
-    let endOfOptions = false
-    const positionals: string[] = []
-
-    for (let i = 0; i < subArgs.length; i += 1) {
-      const v = subArgs[i].value
-      if (!endOfOptions && v === '--') {
-        endOfOptions = true
-        continue
-      }
-      if (!endOfOptions && v.startsWith('-')) {
-        if (GIT_CONFIG_QUERY_FLAGS.has(v)) {
-          hasQueryFlag = true
-          continue
-        }
-        if (v === '--show-origin' || v === '--show-scope') {
-          hasShowOriginFlag = true
-          continue
-        }
-        if (GIT_CONFIG_MUTATION_FLAGS.has(v)) {
-          hasMutationFlag = true
-          continue
-        }
-        if (GIT_CONFIG_VALUE_FLAGS.has(v)) {
-          i += 1
-          continue
-        }
-        continue
-      }
-      // Git 2.46+ subcommand verbs (`git config set|unset|get|list ...`) precede key/value.
-      if (!endOfOptions && !sawSubVerb && positionals.length === 0) {
-        if (v === 'set' || v === 'unset') {
-          hasMutationVerb = true
-          sawSubVerb = true
-          continue
-        }
-        if (v === 'get' || v === 'list') {
-          hasReadVerb = true
-          sawSubVerb = true
-          continue
-        }
-      }
-      positionals.push(v)
-    }
-
+    const cfg = parseGitConfigArgs(subArgs)
+    const hasMutationVerb = cfg.subVerb === 'set' || cfg.subVerb === 'unset'
+    const hasReadVerb = cfg.subVerb === 'get' || cfg.subVerb === 'list'
     const isReadOnlyQuery =
-      !hasMutationFlag &&
+      !cfg.hasMutationFlag &&
       !hasMutationVerb &&
-      (hasQueryFlag || hasReadVerb || (hasShowOriginFlag && positionals.length <= 1))
+      (cfg.hasQueryFlag || hasReadVerb || (cfg.hasShowOriginOrScope && cfg.positionals.length <= 1))
 
-    if (!isReadOnlyQuery && positionals.length > 0) {
-      const key = positionals[0]
-      const val = positionals[1] ?? ''
+    if (!isReadOnlyQuery && cfg.positionals.length > 0) {
+      const key = cfg.positionals[0]
+      const val = cfg.positionals[1] ?? ''
       const badKey = isDangerousGitConfigEntry(`${key}=${val}`)
       if (badKey) {
         return buildDangerResult(

@@ -4,7 +4,6 @@ import {
   BIDIRECTIONAL_NET_PROGRAMS,
   CLOUD_NETWORK_CLI_PROGRAMS,
   CURL_OUTBOUND_LONG_FLAGS,
-  DOCKER_GLOBAL_VALUE_FLAGS,
   extractInlineScriptArg,
   GH_OUTBOUND_ACTIONS,
   INLINE_ANY_NETWORK_RE,
@@ -15,6 +14,7 @@ import {
   PYTHON_NET_MODULES,
   SCP_RSYNC_VALUE_FLAGS,
   SCRIPT_INTERPRETER_PROGRAMS,
+  skipCliGlobalFlags,
   VERIFY_SCRIPT_RE,
   WGET_OUTBOUND_LONG_FLAGS
 } from '../command-catalog'
@@ -167,35 +167,7 @@ function extractPackageManagerSubcommand(
   prog: string,
   args: readonly ShellWord[]
 ): PackageManagerSubcommand {
-  let cursor = 0
-  while (cursor < args.length) {
-    const v = args[cursor].value
-    if (v === '--') {
-      cursor += 1
-      break
-    }
-    if (prog === 'pnpm' && (v === '--filter' || v === '-F' || v === '--dir' || v === '-C')) {
-      cursor += 2
-      continue
-    }
-    if (prog === 'npm' && (v === '-w' || v === '--workspace' || v === '--prefix' || v === '-C')) {
-      cursor += 2
-      continue
-    }
-    if ((prog === 'yarn' || prog === 'bun') && (v === '--cwd' || v === '--filter')) {
-      cursor += 2
-      continue
-    }
-    if (prog === 'cargo' && (v === '-C' || v === '--manifest-path')) {
-      cursor += 2
-      continue
-    }
-    if (v.startsWith('-')) {
-      cursor += 1
-      continue
-    }
-    break
-  }
+  const cursor = skipCliGlobalFlags(prog, args)
   const sub = args[cursor]?.value.toLowerCase()
   const next = args[cursor + 1]?.value.toLowerCase()
   return { sub, next }
@@ -388,23 +360,7 @@ function collectNetworkDirection(
           state.outbound = true
         }
       } else if (prog === 'docker' || prog === 'podman' || prog === 'nerdctl') {
-        let cursor = 0
-        while (cursor < args.length) {
-          const v = args[cursor].value
-          if (v === '--') {
-            cursor += 1
-            break
-          }
-          if (DOCKER_GLOBAL_VALUE_FLAGS.has(v)) {
-            cursor += 2
-            continue
-          }
-          if (v.startsWith('-')) {
-            cursor += 1
-            continue
-          }
-          break
-        }
+        const cursor = skipCliGlobalFlags(prog, args)
         const sub = args[cursor]?.value.toLowerCase()
         const subArgs = args.slice(cursor + 1).map((a) => a.value.toLowerCase())
         if (sub === 'push' || sub === 'login') {

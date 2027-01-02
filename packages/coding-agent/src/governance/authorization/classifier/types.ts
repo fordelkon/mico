@@ -9,11 +9,11 @@ import type { SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
 import * as z from 'zod'
 
 import type { ToolOperation } from '../../../ports/tool-contract'
-import type { WorkspacePath } from '../../../workspace/fs/path-policy'
+import type { WorkspacePath } from '../../path-policy'
 import type {
-  ClassifyPermissionFn,
   PermissionClassificationRequest,
   PermissionClassificationVerdict,
+  PermissionClassifier,
   ToolPermissionOptions
 } from '../types'
 import type {
@@ -131,8 +131,7 @@ type AutoPermissionClassifierOptions = {
   readonly onUsage?: (usage: ProviderUsage, stage: 'stage1' | 'stage2') => void
 }
 
-type AutoPermissionClassifier = {
-  readonly classifyPermission: ClassifyPermissionFn
+type AutoPermissionClassifier = PermissionClassifier & {
   readonly breaker: AutoClassifierCircuitBreaker
   readonly dispose: () => void
 }

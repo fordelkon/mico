@@ -1,6 +1,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { relative, resolve } from 'node:path'
-import { formatWorkspaceDisplayPath } from '../../workspace/fs/tracked-path'
+import { formatWorkspaceDisplayPath } from '../../workspace/paths'
 import { MAX_ANTI_CHEAT_FILE_BYTES } from './anti-cheat'
 import { analyzeDiffFromBaseline, countActualFileLines } from './line-diff'
 

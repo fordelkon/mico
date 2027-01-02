@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ToolOperation } from '../../ports/tool-contract'
 import { createBashTool } from '../../tools/shell/bash-tool'
-import { defineAgentTool, registerTool } from '../../tools/core/contract'
+import { defineAgentTool, registerTool } from '../../tools/contract/contract'
 import { createWriteTool } from '../../tools/filesystem/write-tool'
 import type { BashOperations } from '../../tools/operations/types'
 import { authorizeTool, rememberDenials } from './evaluator'
@@ -21,8 +21,8 @@ import {
   type ToolApprovalRequest,
   ToolClassifierBlockedError
 } from './types'
-import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../ports/approval-grants'
-import type { SandboxPosture } from '../sandbox/sandbox-posture'
+import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../../ports/session-store'
+import type { SandboxPosture } from '../sandbox-posture'
 import { getShellAnalysisCacheStats, resetShellAnalysisCache } from '../shell/analyzed-command'
 import { analyzeShellCommand, defaultShellAnalyzer, isVerificationInput } from '../shell'
 import {
@@ -31,7 +31,7 @@ import {
   observeTaintAfterToolCall
 } from '../../runtime/guards/taint-trifecta'
 import { createSessionRuntimeState } from '../../runtime/session/runtime'
-import { ToolRegistry } from '../../tools/core/registry'
+import { ToolRegistry } from '../../tools/registry/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 const writeCall = {
@@ -79,7 +79,7 @@ describe('tool permissions', () => {
       toolCallId: 'write-2',
       input: { content: writeCall.input.content, file_path: writeCall.input.file_path }
     }
-    const denied = await turn.executeBatch([writeCall, retry], signal)
+    const denied = await turn.executeBatch({ calls: [writeCall, retry], signal })
     expect(denied.map((item) => item.result.isError)).toEqual([true, true])
     await expect(access(join(cwd, 'created.txt'))).rejects.toThrow('ENOENT')
     expect(decisions).toHaveBeenCalledTimes(1)
@@ -926,9 +926,11 @@ describe('tool permissions', () => {
       {
         requestApproval,
         onAuthorizationDecision: (record) => auditLog.push(record),
-        classifyPermission: async (request): Promise<PermissionClassificationVerdict> => {
-          seenRequests.push(request)
-          return { decision: 'allow', rationale: 'Safe new source file in workspace' }
+        classifyPermission: {
+          classify: async (request): Promise<PermissionClassificationVerdict> => {
+            seenRequests.push(request)
+            return { decision: 'allow', rationale: 'Safe new source file in workspace' }
+          }
         }
       }
     )
@@ -964,10 +966,12 @@ describe('tool permissions', () => {
         {
           requestApproval,
           onAuthorizationDecision: (record) => swapAudit.push(record),
-          classifyPermission: async () => {
-            await unlink(join(cwd, 'alias.txt'))
-            await symlink(join(cwd, '.git', 'config'), join(cwd, 'alias.txt'))
-            return { decision: 'allow', rationale: 'Allowed before swap' }
+          classifyPermission: {
+            classify: async () => {
+              await unlink(join(cwd, 'alias.txt'))
+              await symlink(join(cwd, '.git', 'config'), join(cwd, 'alias.txt'))
+              return { decision: 'allow', rationale: 'Allowed before swap' }
+            }
           }
         }
       )
@@ -1009,7 +1013,7 @@ describe('tool permissions', () => {
         { kind: 'command', intent: 'standard' },
         {
           requestApproval: wrappedApproval,
-          classifyPermission,
+          classifyPermission: { classify: classifyPermission },
           onAuthorizationDecision: (record) => auditLog.push(record)
         }
       )
@@ -1024,7 +1028,7 @@ describe('tool permissions', () => {
         { kind: 'command', intent: 'standard' },
         {
           requestApproval: wrappedApproval,
-          classifyPermission,
+          classifyPermission: { classify: classifyPermission },
           onAuthorizationDecision: (record) => auditLog.push(record)
         }
       )
@@ -1044,7 +1048,7 @@ describe('tool permissions', () => {
         { kind: 'command', intent: 'standard' },
         {
           requestApproval: rememberDenials(requestApproval),
-          classifyPermission
+          classifyPermission: { classify: classifyPermission }
         }
       )
     ).rejects.toThrow('Disallowed production deployment command')
@@ -1055,7 +1059,7 @@ describe('tool permissions', () => {
       (request: PermissionClassificationRequest) => Promise<PermissionClassificationVerdict>
     >(async () => ({ decision: 'deny', reason: 'Blocked by registry classifier' }))
     const registry = new ToolRegistry(cwd, [registerTool(createWriteTool())], {
-      classifyPermission: registryClassify
+      classifyPermission: { classify: registryClassify }
     })
     expect(await registry.preflight(writeCall, signal)).toMatchObject({
       status: 'block',
@@ -1098,11 +1102,13 @@ describe('tool permissions', () => {
         { kind: 'file-write', path: 'package.json', allowMissing: true },
         {
           approvalMode: 'auto',
-          classifyPermission: async () => ({
-            decision: 'escalate',
-            reason: 'Check the destination.',
-            rationale
-          }),
+          classifyPermission: {
+            classify: async () => ({
+              decision: 'escalate',
+              reason: 'Check the destination.',
+              rationale
+            })
+          },
           requestApproval: async (request) => {
             requests.push(request)
             return true
@@ -1126,9 +1132,11 @@ describe('tool permissions', () => {
     const onAuthorizationDecision = vi.fn<(record: AuthorizationAuditRecord) => void>()
     const registry = createWorkspaceTools(cwd, {
       classifyPermissionTimeoutMs: 60,
-      classifyPermission: async (request) => {
-        started.resolve(request.signal)
-        return new Promise(() => {})
+      classifyPermission: {
+        classify: async (request) => {
+          started.resolve(request.signal)
+          return new Promise(() => {})
+        }
       },
       onAuthorizationDecision,
       requestApproval
@@ -1152,7 +1160,10 @@ describe('tool permissions', () => {
       .mockResolvedValueOnce({ decision: 'deny', reason: '   ' })
       .mockResolvedValueOnce({ decision: 'allow' })
     const onAuthorizationDecision = vi.fn<(record: AuthorizationAuditRecord) => void>()
-    const registry = createWorkspaceTools(cwd, { classifyPermission, onAuthorizationDecision })
+    const registry = createWorkspaceTools(cwd, {
+      classifyPermission: { classify: classifyPermission },
+      onAuthorizationDecision
+    })
     expect((await registry.preflight(writeCall, signal)).status).toBe('needs_approval')
     expect((await registry.preflight(writeCall, signal)).status).toBe('allow')
     expect(onAuthorizationDecision).not.toHaveBeenCalled()
@@ -1167,7 +1178,9 @@ describe('tool permissions', () => {
       ...createBashTool(),
       operation: () => ({ kind: 'command', intent: 'standard' }) as const
     })
-    const registry = new ToolRegistry(cwd, [tool], { classifyPermission })
+    const registry = new ToolRegistry(cwd, [tool], {
+      classifyPermission: { classify: classifyPermission }
+    })
     const call = { toolCallId: 'nested', toolName: 'Bash', input: { command: 'git reset --hard' } }
     expect((await registry.preflight(call, new AbortController().signal)).status).toBe(
       'needs_approval'
@@ -1195,10 +1208,12 @@ describe('tool permissions', () => {
         { kind: 'file-write', path: 'created.txt', allowMissing: true },
         {
           requestApproval,
-          classifyPermission: async () => ({
-            decision: 'escalate',
-            reason: 'Needs operator confirmation'
-          })
+          classifyPermission: {
+            classify: async () => ({
+              decision: 'escalate',
+              reason: 'Needs operator confirmation'
+            })
+          }
         }
       )
     ).rejects.toThrow('Permission denied')
@@ -1213,8 +1228,10 @@ describe('tool permissions', () => {
         { kind: 'file-write', path: 'created.txt', allowMissing: true },
         {
           requestApproval,
-          classifyPermission: async () => {
-            throw new Error('Classifier backend unavailable')
+          classifyPermission: {
+            classify: async () => {
+              throw new Error('Classifier backend unavailable')
+            }
           }
         }
       )
@@ -1229,7 +1246,7 @@ describe('tool permissions', () => {
         { kind: 'file-write', path: 'created.txt', allowMissing: true },
         {
           requestApproval,
-          classifyPermission: async () => null
+          classifyPermission: { classify: async () => null }
         }
       )
     ).rejects.toThrow('Permission denied')
@@ -1242,7 +1259,7 @@ describe('tool permissions', () => {
         { kind: 'file-write', path: 'created.txt', allowMissing: true },
         {
           requestApproval,
-          classifyPermission: async () => ({ decision: 'deny', reason: '   ' })
+          classifyPermission: { classify: async () => ({ decision: 'deny', reason: '   ' }) }
         }
       )
     ).rejects.toThrow('Permission denied')
@@ -1260,9 +1277,11 @@ describe('tool permissions', () => {
           {
             requestApproval,
             classifyPermissionTimeoutMs: 500,
-            classifyPermission: async () => {
-              started.resolve()
-              return new Promise(() => {})
+            classifyPermission: {
+              classify: async () => {
+                started.resolve()
+                return new Promise(() => {})
+              }
             }
           }
         )
@@ -1294,7 +1313,7 @@ describe('tool permissions', () => {
         cwd,
         signal,
         { kind: 'file-write', path: 'created.txt', allowMissing: true },
-        { classifyPermission, requestApproval },
+        { classifyPermission: { classify: classifyPermission }, requestApproval },
         'Lethal Trifecta guard'
       )
     ).rejects.toThrow('Permission denied')
@@ -1310,7 +1329,7 @@ describe('tool permissions', () => {
         cwd,
         signal,
         { kind: 'file-write', path: '.zshrc', allowMissing: true },
-        { classifyPermission, requestApproval }
+        { classifyPermission: { classify: classifyPermission }, requestApproval }
       )
     ).rejects.toThrow('Permission denied')
 
@@ -1321,7 +1340,11 @@ describe('tool permissions', () => {
         cwd,
         signal,
         { kind: 'command', intent: 'dangerous', riskNotice: 'Destructive.' },
-        { blockDangerousCommands: false, classifyPermission, requestApproval }
+        {
+          blockDangerousCommands: false,
+          classifyPermission: { classify: classifyPermission },
+          requestApproval
+        }
       )
     ).rejects.toThrow('Permission denied')
 
@@ -1332,7 +1355,11 @@ describe('tool permissions', () => {
         cwd,
         signal,
         { kind: 'file-read', path: '.env' },
-        { protectSensitiveReads: true, classifyPermission, requestApproval }
+        {
+          protectSensitiveReads: true,
+          classifyPermission: { classify: classifyPermission },
+          requestApproval
+        }
       )
     ).rejects.toThrow('Permission denied')
 
@@ -1352,7 +1379,7 @@ describe('tool permissions', () => {
       const options = {
         approvalMode,
         sandboxPosture: { ...kernelPosture, mode: 'read-only' as const },
-        classifyPermission,
+        classifyPermission: { classify: classifyPermission },
         requestApproval: async (request: ToolApprovalRequest) => {
           requests.push(request)
           return false
@@ -1419,7 +1446,7 @@ describe('tool permissions', () => {
       const options = {
         approvalMode,
         sandboxPosture: { ...kernelPosture, engine: 'none' as const },
-        classifyPermission,
+        classifyPermission: { classify: classifyPermission },
         requestApproval
       }
       const standard = { kind: 'command', intent: 'standard' } as const
@@ -1469,7 +1496,7 @@ describe('tool permissions', () => {
           cwd,
           new AbortController().signal,
           { kind: 'file-write', path: 'created.txt', allowMissing: true },
-          { approvalMode, classifyPermission, requestApproval }
+          { approvalMode, classifyPermission: { classify: classifyPermission }, requestApproval }
         )
       ).rejects.toThrow(/Permission denied|Approval mode is dont-ask/)
       expect(classifyPermission).not.toHaveBeenCalled()
@@ -1502,7 +1529,11 @@ describe('tool permissions', () => {
     }))
     const worker = { kind: 'delegate-writable', role: 'coder', ownedPaths: ['src/app.ts'] } as const
     for (const approvalMode of ['auto', 'turbo'] as const) {
-      const options = { approvalMode, sandboxPosture: kernelPosture, classifyPermission }
+      const options = {
+        approvalMode,
+        sandboxPosture: kernelPosture,
+        classifyPermission: { classify: classifyPermission }
+      }
       await authorizeTool(
         { toolCallId: 'b-fast', toolName: 'Bash', input: { command: 'node scripts/build.mjs' } },
         cwd,
@@ -1561,7 +1592,7 @@ describe('tool permissions', () => {
       {
         approvalMode: 'auto',
         sandboxPosture: kernelPosture,
-        classifyPermission,
+        classifyPermission: { classify: classifyPermission },
         requestApproval
       }
     )
@@ -1577,7 +1608,7 @@ describe('tool permissions', () => {
       {
         approvalMode: 'auto',
         sandboxPosture: kernelPosture,
-        classifyPermission,
+        classifyPermission: { classify: classifyPermission },
         requestApproval
       }
     )
@@ -1601,7 +1632,7 @@ describe('tool permissions', () => {
           {
             approvalMode: 'auto',
             sandboxPosture: kernelPosture,
-            classifyPermission,
+            classifyPermission: { classify: classifyPermission },
             requestApproval
           }
         )
@@ -1992,7 +2023,7 @@ describe('tool permissions', () => {
     expect(registry.isConcurrencySafe(call)).toBe(false)
     const preflightResult = await registry.preflight(call, signal)
     expect(preflightResult.status).toBe('allow')
-    const [executed] = await registry.executeBatch([call], signal)
+    const [executed] = await registry.executeBatch({ calls: [call], signal })
     expect(executed?.result.isError).toBe(false)
     expect(isVerificationInput(call.input)).toBe(true)
 

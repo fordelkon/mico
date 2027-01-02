@@ -1,7 +1,5 @@
 import { basename, extname } from 'node:path'
-import { unsafeKnowledgeReason } from '@mico/protocol'
-
-const CREDENTIAL_REASON_FRAGMENT = 'credential or secret material'
+import { hasStructuredSecretMaterial } from '../security/secret-redactor'
 
 export const JS_TS_EXTENSIONS = new Set([
   '.ts',
@@ -453,7 +451,5 @@ export function scanRustLine(line: string, startInBlockComment: boolean): Scanne
 }
 
 export function hasHardcodedSecretOnLine(rawLine: string): boolean {
-  const cleaned = rawLine.replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/gu, '')
-  const reason = unsafeKnowledgeReason([cleaned])
-  return reason !== undefined && reason.includes(CREDENTIAL_REASON_FRAGMENT)
+  return hasStructuredSecretMaterial(rawLine)
 }

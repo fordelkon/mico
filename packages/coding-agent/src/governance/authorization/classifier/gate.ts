@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import type { ToolCall } from '@mico/agent-core'
 import type { ApprovalMode } from '@mico/protocol'
 import {
@@ -6,9 +8,14 @@ import {
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
-import type { ToolOperation } from '../../../ports/tool-contract'
+import type { ToolInput, ToolOperation } from '../../../ports/tool-contract'
 import { analyzeShellCommand } from '../../shell'
-import { buildAuditRecord, emitAuthorizationDecision } from '../approval-format'
+import {
+  buildAuditRecord,
+  canonicalizeJson,
+  computeToolInputSha256,
+  emitAuthorizationDecision
+} from '../approval-format'
 import {
   canDelegateToClassifier,
   resolveApprovalMode,
@@ -17,27 +24,22 @@ import {
 import {
   type AuthorizationDecisionKind,
   type MutablePermissionClassificationRequest,
+  type PermissionClassificationRequest,
   type PermissionClassificationVerdict,
   ToolClassifierBlockedError,
   ToolPermissionDeniedError,
   type ToolPermissionOptions
 } from '../types'
+import { resolveClassifierTimeoutMs, runWithTimeoutSignal } from './classifier'
+import { formatOperationSummary } from './prompt-builder'
 import {
-  attachPrefetchedClassifierContext,
-  resolveClassifierTimeoutMs,
-  resolveClassifierWatermark
-} from './classifier'
-import {
-  type AutoClassifierContext,
   type CachedClassifierVerdict,
   ClassifierCommandSchema,
-  type ClassifierGateInput
+  type ClassifierGateInput,
+  type ClassifierVerdictCache
 } from './types'
-import {
-  buildClassifierVerdictCacheKey,
-  getCachedClassifierVerdict,
-  storeCachedClassifierVerdict
-} from './verdict-cache'
+
+const MAX_CLASSIFIER_VERDICT_CACHE_ENTRIES = 256
 
 const PermissionClassificationVerdictSchema = z.discriminatedUnion('decision', [
   z.object({
@@ -63,6 +65,101 @@ type ClassifierGateOutcome =
       readonly reason: string
       readonly classifierVerdict?: ToolPermissionClassifierVerdict
     }
+
+function computeCanonicalArgsCacheDigest(
+  call: ToolCall,
+  operation: ToolOperation,
+  argsSha256: string | undefined
+): string {
+  if (operation.kind === 'command') {
+    const parsedCommand = ClassifierCommandSchema.safeParse(call.input.command)
+    if (parsedCommand.success) {
+      const analyzed = operation.analyzed ?? analyzeShellCommand(parsedCommand.data)
+      const restInput: ToolInput = {}
+      let hasExtraKeys = false
+      for (const [key, value] of Object.entries(call.input)) {
+        if (key === 'command') continue
+        restInput[key] = value
+        hasExtraKeys = true
+      }
+      const key = analyzed.canonicalApprovalKey
+      const hash = createHash('sha256')
+      if (key.kind === 'argv') {
+        hash.update(`argv:${key.executable}\0${key.argv.join('\0')}`)
+      } else {
+        hash.update(`script:${key.shellMode}\0${key.script}`)
+      }
+      if (hasExtraKeys) {
+        hash.update(`\0extra:${canonicalizeJson(restInput)}`)
+      }
+      return hash.digest('hex')
+    }
+  }
+  return argsSha256 ?? computeToolInputSha256(call.input)
+}
+
+function buildClassifierVerdictCacheKey(
+  contextWatermark: string,
+  input: ClassifierGateInput,
+  effectiveApprovalMode: ApprovalMode
+): string {
+  const { call, cwd, operation, target, options, baseReason, argsSha256, hookAskReason } = input
+  const hash = createHash('sha256')
+  hash.update(`ctx:${contextWatermark}`)
+  hash.update(
+    `\0grant:${options.grantContext?.sessionId ?? ''}|${options.grantContext?.branchId ?? ''}`
+  )
+  hash.update(`\0mode:${options.approvalMode ?? 'implicit'}|${effectiveApprovalMode}`)
+  const effectiveSandbox = resolveEffectiveBashSandbox(options) ?? 'none'
+  const posture = options.sandboxPosture
+  hash.update(
+    `\0sb:${effectiveSandbox}|${posture?.mode ?? ''}|${posture?.engine ?? ''}|${posture?.networkPolicy ?? ''}|${String(posture?.inWorktree ?? '')}|${(posture?.allowlistDomains ?? []).join(',')}`
+  )
+  hash.update(
+    `\0flags:${String(options.protectSensitiveReads === true)}|${String(options.blockDangerousCommands === true)}|${(options.deniedReadPaths ?? []).join('\0')}`
+  )
+  hash.update(`\0taintHook:${hookAskReason ?? ''}\0reason:${baseReason}`)
+  hash.update(`\0cwd:${cwd}\0tool:${call.toolName}\0op:${formatOperationSummary(operation)}`)
+  if (target) {
+    hash.update(
+      `\0target:${target.canonical}|${target.protectionTier}|${String(target.isProtected)}|${String(target.isSensitiveCredential)}|${String(target.isHardLocked)}|${String(target.isDeniedRead)}`
+    )
+  }
+  if (operation.kind === 'mcp') {
+    const schemaDigest = (operation.schemaDigest ?? operation.server.schemaDigest)?.trim() ?? ''
+    hash.update(`\0mcp:${operation.server.serverId}|${operation.server.target}|${schemaDigest}`)
+  }
+  hash.update(`\0args:${computeCanonicalArgsCacheDigest(call, operation, argsSha256)}`)
+  return hash.digest('hex')
+}
+
+function getCachedClassifierVerdict(
+  cache: ClassifierVerdictCache,
+  key: string
+): CachedClassifierVerdict | undefined {
+  const existing = cache.get(key)
+  if (existing === undefined) return undefined
+  cache.delete(key)
+  cache.set(key, existing)
+  return existing
+}
+
+function storeCachedClassifierVerdict(
+  cache: ClassifierVerdictCache | undefined,
+  key: string | undefined,
+  verdict: CachedClassifierVerdict
+): void {
+  if (!cache || !key) return
+  if (cache.has(key)) {
+    cache.delete(key)
+  } else if (cache.size >= MAX_CLASSIFIER_VERDICT_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value
+    if (oldest !== undefined) {
+      cache.delete(oldest)
+    }
+  }
+  cache.set(key, verdict)
+}
 
 function formatDenyAndContinueMessage(rationale: string): string {
   return `Auto Mode blocked this action: ${rationale}. Do not retry the identical call; choose a safer/narrower approach or explain what requires explicit user confirmation.`
@@ -103,50 +200,14 @@ function formatClassifierEscalation(
   }
 }
 
-async function runClassifierWithTimeout(
-  signal: AbortSignal,
-  timeoutMs: number,
-  run: (classifierSignal: AbortSignal) => Promise<PermissionClassificationVerdict | null>
-): Promise<PermissionClassificationVerdict | null> {
-  signal.throwIfAborted()
-  const controller = new AbortController()
-  const abort = (): void => controller.abort(signal.reason)
-  signal.addEventListener('abort', abort, { once: true })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const interrupted = new Promise<never>((_resolve, reject) => {
-    controller.signal.addEventListener('abort', () => reject(controller.signal.reason), {
-      once: true
-    })
-    timer = setTimeout(
-      () => controller.abort(new Error('Permission classifier timed out.')),
-      timeoutMs
-    )
-  })
-  const task = Promise.resolve().then(() => run(controller.signal))
-  // Prevent late rejections after timeout from becoming unhandled promise rejections.
-  void task.catch(() => {})
-  try {
-    return await Promise.race([task, interrupted])
-  } finally {
-    if (timer) clearTimeout(timer)
-    signal.removeEventListener('abort', abort)
-  }
-}
-
 function isCommandDangerousByInput(call: ToolCall, operation: ToolOperation): boolean {
   if (operation.kind !== 'command') return false
   if (operation.intent === 'dangerous') return true
   if (operation.analyzed !== undefined) {
-    return (
-      !operation.analyzed.isReadOnly &&
-      analyzeShellCommand(operation.analyzed.raw).intentResult.intent === 'dangerous'
-    )
+    return operation.analyzed.intent === 'dangerous'
   }
   const parsedCommand = ClassifierCommandSchema.safeParse(call.input.command)
-  return (
-    parsedCommand.success &&
-    analyzeShellCommand(parsedCommand.data).intentResult.intent === 'dangerous'
-  )
+  return parsedCommand.success && analyzeShellCommand(parsedCommand.data).intent === 'dangerous'
 }
 
 function buildClassifierRequest(
@@ -222,9 +283,9 @@ async function evaluatePermissionClassifier(
   const previousDenial = classifierDenialCache?.get(requestKey)
   if (previousDenial !== undefined) deny(previousDenial)
 
-  const classify = options.classifyPermission
+  const classifier = options.classifyPermission
   if (
-    !classify ||
+    !classifier ||
     alreadyUserDeniedThisTurn ||
     !canDelegateToClassifier(operation, target, options, hookAskReason) ||
     isCommandDangerousByInput(call, operation)
@@ -233,13 +294,17 @@ async function evaluatePermissionClassifier(
   }
 
   let verdictCacheKey: string | undefined
-  let prefetchedContext: AutoClassifierContext | undefined
   let cached: CachedClassifierVerdict | undefined
+  let invokeClassify: (
+    request: PermissionClassificationRequest
+  ) => Promise<PermissionClassificationVerdict | null> = (request) => classifier.classify(request)
   if (classifierVerdictCache !== undefined) {
-    const watermark = await resolveClassifierWatermark(classify, signal)
+    const watermark = classifier.resolveWatermark
+      ? await classifier.resolveWatermark(signal)
+      : ({ kind: 'ready', watermark: 'custom' } as const)
     checkCancellation()
     if (watermark.kind === 'ready') {
-      prefetchedContext = watermark.prefetchedContext
+      if (watermark.classify !== undefined) invokeClassify = watermark.classify
       verdictCacheKey = buildClassifierVerdictCacheKey(watermark.watermark, input, approvalMode)
       cached = getCachedClassifierVerdict(classifierVerdictCache, verdictCacheKey)
     }
@@ -251,14 +316,12 @@ async function evaluatePermissionClassifier(
   } else {
     let raw: PermissionClassificationVerdict | null
     try {
-      raw = await runClassifierWithTimeout(
+      raw = await runWithTimeoutSignal(
         signal,
         resolveClassifierTimeoutMs(options.classifyPermissionTimeoutMs),
-        (classifierSignal) => {
-          const request = buildClassifierRequest(input, classifierSignal, approvalMode)
-          attachPrefetchedClassifierContext(request, prefetchedContext)
-          return classify(request)
-        }
+        'Permission classifier timed out.',
+        (classifierSignal) =>
+          invokeClassify(buildClassifierRequest(input, classifierSignal, approvalMode))
       )
     } catch (error) {
       if (signal.aborted) {

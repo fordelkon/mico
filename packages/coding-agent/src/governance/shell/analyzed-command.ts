@@ -1,5 +1,3 @@
-import { basename } from 'node:path'
-
 import type {
   BashCommandIntentResult,
   BashNetworkDirection,
@@ -62,12 +60,6 @@ const EMPTY_PROGRAM: ShellProgram = {
 }
 
 const EMPTY_INTENT_RESULT: BashCommandIntentResult = { intent: 'read_only' }
-
-function normalizeRootProgram(token: string): string {
-  return basename(token)
-    .replace(/\.exe$/i, '')
-    .toLowerCase()
-}
 
 /**
  * Formats an argv token into a shell-safe literal without unintended expansion.
@@ -145,7 +137,7 @@ function extractGitHeredocTokens(
   if (
     head.hasExpansion ||
     head.substitutions.length > 0 ||
-    normalizeRootProgram(head.value) !== 'git'
+    normalizeProgramName(head.value).toLowerCase() !== 'git'
   ) {
     return null
   }
@@ -234,6 +226,7 @@ function buildEmptyAnalysis(raw: string): AnalyzedShellCommand {
   return {
     raw,
     trimmed: '',
+    intent: EMPTY_INTENT_RESULT.intent,
     program: EMPTY_PROGRAM,
     intentResult: EMPTY_INTENT_RESULT,
     isReadOnly: false,
@@ -321,6 +314,7 @@ function analyzeShellCommandInternal(command: string, wrapperDepth: number): Ana
   const analyzed: AnalyzedShellCommand = {
     raw: command,
     trimmed,
+    intent: intentResult.intent,
     program,
     intentResult,
     isReadOnly,
@@ -408,7 +402,6 @@ export {
   isZeroLocalReadBashCommand,
   MAX_ANALYZED_SHELL_CACHE_ENTRIES,
   MAX_CACHEABLE_COMMAND_CHARS,
-  normalizeRootProgram,
   resetShellAnalysisCache,
   type AnalyzedShellCommand,
   type CanonicalApprovalCommandKey,

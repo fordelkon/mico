@@ -1,20 +1,35 @@
 import { type ApprovalMode, usesAutomaticReview } from '@mico/protocol'
 
 import type { ActiveBashSandbox, ToolOperation } from '../../ports/tool-contract'
-import { isTier0ProtectedRelativePath, type WorkspacePath } from '../../workspace/fs/path-policy'
-import { isKernelContainedForWorkspaceBash, type SandboxPosture } from '../sandbox/sandbox-posture'
+import { isTier0ProtectedRelativePath, type WorkspacePath } from '../path-policy'
+import { isKernelContainedForWorkspaceBash, type SandboxPosture } from '../sandbox-posture'
 
-import type { ToolPermissionOptions } from './types'
-
-type PermissionPolicyOptions = Pick<
-  ToolPermissionOptions,
-  | 'approvalMode'
-  | 'sandboxPosture'
-  | 'autoAllowSafeCommands'
-  | 'protectSensitiveReads'
-  | 'activeSandbox'
-  | 'deniedReadPaths'
->
+type PermissionPolicyOptions = {
+  /** Controls how unresolved tool requests are reviewed. Defaults to `ask`. */
+  approvalMode?: ApprovalMode
+  /** Active kernel sandbox posture used for containment-first fast paths and taint gating. */
+  sandboxPosture?: SandboxPosture
+  /**
+   * Allows read-only commands and contained workspace checks without prompting.
+   * Dangerous commands always require explicit approval (or block).
+   */
+  autoAllowSafeCommands?: boolean
+  /**
+   * When true, `file-read` calls targeting sensitive credential files (`.env`, `.env.*`,
+   * `.npmrc`, `.yarnrc*`, `.netrc`, `.pypirc`) require explicit approval.
+   */
+  protectSensitiveReads?: boolean
+  /**
+   * Active OS sandbox enforcing shell execution.
+   * Used to produce accurate command approval reasons.
+   */
+  activeSandbox?: ActiveBashSandbox
+  /**
+   * Files or directories denied for reading (`Read`, `Grep`, `Glob`). Matching paths are
+   * hard-blocked before requesting approval.
+   */
+  deniedReadPaths?: readonly string[]
+}
 
 function resolveApprovalMode(options: PermissionPolicyOptions): ApprovalMode {
   return options.approvalMode ?? 'ask'

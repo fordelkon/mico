@@ -1,8 +1,4 @@
-import {
-  DOCKER_GLOBAL_VALUE_FLAGS,
-  isDangerousEnvName,
-  normalizeProgramName
-} from '../command-catalog'
+import { isDangerousEnvName, normalizeProgramName, skipCliGlobalFlags } from '../command-catalog'
 import { parseGitCommand, parseShellProgram, unwrapSimpleCommand } from '../syntax/parser'
 import {
   MAX_RECURSION_DEPTH,
@@ -37,47 +33,6 @@ const SAFE_ENV_VAR_NAMES = new Set<string>([
 /** Non-executing pager values allowed when assigning PAGER or GIT_PAGER. */
 const SAFE_PAGER_VALUES = new Set<string>(['', 'cat', 'true'])
 
-const EXPLICITLY_DANGEROUS_ENV_VARS = new Set<string>([
-  'NODE_OPTIONS',
-  'PYTHONPATH',
-  'PYTHONSTARTUP',
-  'RUSTFLAGS',
-  'CARGO_ENCODED_RUSTFLAGS',
-  'GOFLAGS',
-  'GIT_SSH_COMMAND',
-  'GIT_SSH',
-  'GIT_EXTERNAL_DIFF',
-  'GIT_ASKPASS',
-  'SSH_ASKPASS',
-  'GIT_EXEC_PATH',
-  'GIT_CONFIG_PARAMETERS',
-  'GIT_CONFIG_COUNT',
-  'BASH_ENV',
-  'ENV',
-  'PROMPT_COMMAND',
-  'PERL5OPT',
-  'RUBYOPT',
-  'ELECTRON_RUN_AS_NODE',
-  'MANPAGER',
-  'LESSOPEN',
-  'LESSCLOSE',
-  'IFS',
-  'PATH',
-  'CDPATH',
-  'SHELLOPTS',
-  'BASHOPTS',
-  'ZDOTDIR',
-  'FPATH',
-  'EDITOR',
-  'VISUAL',
-  'GIT_EDITOR',
-  'CC',
-  'CXX',
-  'RUSTC',
-  'RUSTC_WRAPPER',
-  'MAKE'
-])
-
 const ALWAYS_DESTRUCTIVE_PROGRAMS = new Set<string>([
   'rm',
   'rmdir',
@@ -102,26 +57,6 @@ const DOCKER_DESTRUCTIVE_PARENTS = new Set<string>([
   'network',
   'builder',
   'buildx'
-])
-
-const KUBECTL_GLOBAL_VALUE_FLAGS = new Set<string>([
-  '-n',
-  '--namespace',
-  '--context',
-  '--kubeconfig',
-  '--cluster',
-  '--user',
-  '-s',
-  '--server',
-  '--token',
-  '--as',
-  '--as-group',
-  '--certificate-authority',
-  '--client-certificate',
-  '--client-key',
-  '--cache-dir',
-  '-v',
-  '--v'
 ])
 
 const KUBECTL_DESTRUCTIVE_SUBCOMMANDS = new Set<string>(['delete', 'apply', 'patch'])
@@ -157,12 +92,6 @@ function isHarmlessRedirection(redir: ShellRedirection): boolean {
   return false
 }
 
-function isDangerousEnvAssignmentName(name: string): boolean {
-  if (name.startsWith('LD_') || name.startsWith('DYLD_')) return true
-  if (EXPLICITLY_DANGEROUS_ENV_VARS.has(name)) return true
-  return isDangerousEnvName(name)
-}
-
 /**
  * Permits ONLY literal (no expansion, no substitution) assignments to an explicit allowlist of
  * benign display/test/runtime env vars while rejecting dynamic-linker and execution-hijacking vars.
@@ -174,7 +103,11 @@ function isSafeEnvAssignment(assignment: ShellAssignment): boolean {
   if (assignment.name === 'PAGER' || assignment.name === 'GIT_PAGER') {
     return SAFE_PAGER_VALUES.has(assignment.value)
   }
-  if (isDangerousEnvAssignmentName(assignment.name)) {
+  if (
+    assignment.name.startsWith('LD_') ||
+    assignment.name.startsWith('DYLD_') ||
+    isDangerousEnvName(assignment.name)
+  ) {
     return false
   }
   return SAFE_ENV_VAR_NAMES.has(assignment.name)
@@ -196,182 +129,6 @@ function isStaticCommand(cmd: ShellSimpleCommand): boolean {
   return (
     cmd.words.length > 0 && !cmd.words[0].hasQuotes && hasSafeModifiers(cmd) && hasLiteralWords(cmd)
   )
-}
-
-function hasPrivilegeEscalationPrefix(words: readonly ShellWord[]): boolean {
-  let cursor = 0
-  while (cursor < words.length) {
-    const program = normalizeProgramName(words[cursor].value)
-    if (program === 'sudo' || program === 'su') return true
-
-    if (program === 'env') {
-      let i = cursor + 1
-      while (i < words.length) {
-        const arg = words[i].value
-        if (arg === '--') {
-          i += 1
-          break
-        }
-        if (
-          arg === '-u' ||
-          arg === '--unset' ||
-          arg === '-C' ||
-          arg === '--chdir' ||
-          arg === '-S' ||
-          arg === '--split-string'
-        ) {
-          i += 2
-          continue
-        }
-        if (arg.startsWith('-') || arg.includes('=')) {
-          i += 1
-          continue
-        }
-        break
-      }
-      cursor = i
-      continue
-    }
-
-    if (program === 'command') {
-      let i = cursor + 1
-      let isQueryOnly = false
-      while (i < words.length) {
-        const arg = words[i].value
-        if (arg === '--') {
-          i += 1
-          break
-        }
-        if (arg === '-v' || arg === '-V') {
-          isQueryOnly = true
-          break
-        }
-        if (arg === '-p') {
-          i += 1
-          continue
-        }
-        break
-      }
-      if (isQueryOnly) return false
-      cursor = i
-      continue
-    }
-
-    if (program === 'nohup' || program === 'time' || program === 'builtin' || program === 'exec') {
-      let i = cursor + 1
-      while (i < words.length) {
-        const arg = words[i].value
-        if (arg === '--') {
-          i += 1
-          break
-        }
-        if (program === 'exec' && arg === '-a') {
-          i += 2
-          continue
-        }
-        if (arg.startsWith('-')) {
-          i += 1
-          continue
-        }
-        break
-      }
-      cursor = i
-      continue
-    }
-
-    if (program === 'nice') {
-      let i = cursor + 1
-      while (i < words.length) {
-        const arg = words[i].value
-        if (arg === '--') {
-          i += 1
-          break
-        }
-        if (arg === '-n' || arg === '--adjustment') {
-          i += 2
-          continue
-        }
-        if (arg.startsWith('-')) {
-          i += 1
-          continue
-        }
-        break
-      }
-      cursor = i
-      continue
-    }
-
-    if (program === 'timeout') {
-      let i = cursor + 1
-      while (i < words.length) {
-        const arg = words[i].value
-        if (arg === '--') {
-          i += 1
-          break
-        }
-        if (arg === '-s' || arg === '--signal' || arg === '-k' || arg === '--kill-after') {
-          i += 2
-          continue
-        }
-        if (arg.startsWith('-')) {
-          i += 1
-          continue
-        }
-        i += 1
-        break
-      }
-      cursor = i
-      continue
-    }
-
-    if (program === 'stdbuf') {
-      let i = cursor + 1
-      while (i < words.length) {
-        const arg = words[i].value
-        if (arg === '--') {
-          i += 1
-          break
-        }
-        if (arg === '-i' || arg === '-o' || arg === '-e') {
-          i += 2
-          continue
-        }
-        if (arg.startsWith('-')) {
-          i += 1
-          continue
-        }
-        break
-      }
-      cursor = i
-      continue
-    }
-
-    if (program === 'xargs') {
-      let i = cursor + 1
-      const xargsValueFlags = new Set(['-I', '-L', '-n', '-P', '-s', '-d', '-E', '-a', '-J'])
-      while (i < words.length) {
-        const arg = words[i].value
-        if (arg === '--') {
-          i += 1
-          break
-        }
-        if (xargsValueFlags.has(arg)) {
-          i += 2
-          continue
-        }
-        if (arg.startsWith('-')) {
-          i += 1
-          continue
-        }
-        break
-      }
-      cursor = i
-      continue
-    }
-
-    break
-  }
-  return false
 }
 
 function isDestructiveGitCommand(args: readonly ShellWord[]): boolean {
@@ -420,25 +177,8 @@ function isDestructiveGitCommand(args: readonly ShellWord[]): boolean {
   return false
 }
 
-function isDestructiveDockerCommand(args: readonly ShellWord[]): boolean {
-  let cursor = 0
-  while (cursor < args.length) {
-    const v = args[cursor].value
-    if (v === '--') {
-      cursor += 1
-      break
-    }
-    if (DOCKER_GLOBAL_VALUE_FLAGS.has(v)) {
-      cursor += 2
-      continue
-    }
-    if (v.startsWith('-')) {
-      cursor += 1
-      continue
-    }
-    break
-  }
-
+function isDestructiveDockerCommand(program: string, args: readonly ShellWord[]): boolean {
+  const cursor = skipCliGlobalFlags(program, args)
   const sub = args[cursor]?.value.toLowerCase()
   if (!sub) return false
   if (sub === 'rm' || sub === 'rmi' || sub === 'prune' || sub === 'push') return true
@@ -464,67 +204,13 @@ function isDestructiveDockerCommand(args: readonly ShellWord[]): boolean {
 }
 
 function isDestructiveKubectlCommand(args: readonly ShellWord[]): boolean {
-  let cursor = 0
-  while (cursor < args.length) {
-    const v = args[cursor].value
-    if (v === '--') {
-      cursor += 1
-      break
-    }
-    if (KUBECTL_GLOBAL_VALUE_FLAGS.has(v)) {
-      cursor += 2
-      continue
-    }
-    if (v.startsWith('-')) {
-      cursor += 1
-      continue
-    }
-    break
-  }
+  const cursor = skipCliGlobalFlags('kubectl', args)
   const sub = args[cursor]?.value.toLowerCase()
   return sub !== undefined && KUBECTL_DESTRUCTIVE_SUBCOMMANDS.has(sub)
 }
 
 function isDestructivePublishCommand(program: string, args: readonly ShellWord[]): boolean {
-  let cursor = 0
-  while (cursor < args.length) {
-    const v = args[cursor].value
-    if (v === '--') {
-      cursor += 1
-      break
-    }
-    if (program === 'pnpm' && (v === '--filter' || v === '-F' || v === '--dir' || v === '-C')) {
-      cursor += 2
-      continue
-    }
-    if (
-      program === 'npm' &&
-      (v === '-w' || v === '--workspace' || v === '--prefix' || v === '-C')
-    ) {
-      cursor += 2
-      continue
-    }
-    if ((program === 'yarn' || program === 'bun') && (v === '--cwd' || v === '--filter')) {
-      cursor += 2
-      continue
-    }
-    if (program === 'cargo') {
-      if (v.startsWith('+')) {
-        cursor += 1
-        continue
-      }
-      if (v === '-C' || v === '--manifest-path') {
-        cursor += 2
-        continue
-      }
-    }
-    if (v.startsWith('-')) {
-      cursor += 1
-      continue
-    }
-    break
-  }
-
+  const cursor = skipCliGlobalFlags(program, args)
   const sub = args[cursor]?.value.toLowerCase()
   if (sub === 'publish' || sub === 'unpublish') return true
   if (program === 'yarn' && sub === 'npm') {
@@ -537,20 +223,8 @@ function isDestructivePublishCommand(program: string, args: readonly ShellWord[]
   return false
 }
 
-function isDestructiveTerraformCommand(args: readonly ShellWord[]): boolean {
-  let cursor = 0
-  while (cursor < args.length) {
-    const v = args[cursor].value
-    if (v === '-chdir') {
-      cursor += 2
-      continue
-    }
-    if (v.startsWith('-')) {
-      cursor += 1
-      continue
-    }
-    break
-  }
+function isDestructiveTerraformCommand(program: string, args: readonly ShellWord[]): boolean {
+  const cursor = skipCliGlobalFlags(program, args)
   const sub = args[cursor]?.value.toLowerCase()
   return sub === 'destroy' || sub === 'apply'
 }
@@ -589,9 +263,8 @@ function isDestructiveBashProgram(program: ShellProgram, depth = 0): boolean {
 
   for (const pipeline of program.pipelines) {
     for (const cmd of pipeline.commands) {
-      if (hasPrivilegeEscalationPrefix(cmd.words)) return true
-
       const unwrapped = unwrapSimpleCommand(cmd)
+      if (unwrapped.viaPrivilegeEscalation) return true
       const prog = unwrapped.program
       const args = unwrapped.args
 
@@ -601,7 +274,7 @@ function isDestructiveBashProgram(program: ShellProgram, depth = 0): boolean {
       if (prog === 'git' && isDestructiveGitCommand(args)) return true
       if (
         (prog === 'docker' || prog === 'podman' || prog === 'nerdctl') &&
-        isDestructiveDockerCommand(args)
+        isDestructiveDockerCommand(prog, args)
       ) {
         return true
       }
@@ -616,7 +289,7 @@ function isDestructiveBashProgram(program: ShellProgram, depth = 0): boolean {
       ) {
         return true
       }
-      if ((prog === 'terraform' || prog === 'tofu') && isDestructiveTerraformCommand(args)) {
+      if ((prog === 'terraform' || prog === 'tofu') && isDestructiveTerraformCommand(prog, args)) {
         return true
       }
       if (prog === 'gh' && isDestructiveGhCommand(args)) return true

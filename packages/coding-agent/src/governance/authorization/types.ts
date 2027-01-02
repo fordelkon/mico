@@ -7,20 +7,21 @@ import type {
   ToolPermissionData
 } from '@mico/protocol'
 
-import type { ApprovalGrantStorePort } from '../ports/approval-grants'
 import type {
+  ApprovalGrantStorePort,
   SessionAuthorizationAuditRecord,
   SessionAuthorizationDecisionKind
-} from '../ports/authorization-audit'
+} from '../../ports/session-store'
 import {
   type ActiveBashSandbox,
   type ToolInput,
   type ToolOperation,
   ToolPermissionDeniedError
 } from '../../ports/tool-contract'
-import type { PathProtectionTier } from '../../workspace/fs/path-policy'
-import type { SandboxPosture } from '../sandbox/sandbox-posture'
+import type { PathProtectionTier } from '../path-policy'
+import type { SandboxPosture } from '../sandbox-posture'
 import type { SessionApprovalRules } from './grants/session-rules'
+import type { PermissionPolicyOptions } from './permission-policy'
 
 class ToolClassifierBlockedError extends Error {
   readonly errorKind: ToolErrorKind = 'blocked'
@@ -112,15 +113,27 @@ type PermissionClassificationVerdict =
   | { readonly decision: 'deny'; readonly reason: string; readonly rationale?: string }
   | { readonly decision: 'escalate'; readonly reason?: string; readonly rationale?: string }
 
-type ClassifyPermissionFn = (
-  request: PermissionClassificationRequest
-) => Promise<PermissionClassificationVerdict | null>
+type ResolvedPermissionWatermark =
+  | {
+      readonly kind: 'ready'
+      readonly watermark: string
+      /** Classifies using any context already fetched while computing this watermark. */
+      readonly classify?: (
+        request: PermissionClassificationRequest
+      ) => Promise<PermissionClassificationVerdict | null>
+    }
+  | {
+      readonly kind: 'bypass_cache'
+    }
 
-type ToolPermissionOptions = {
-  /** Controls how unresolved tool requests are reviewed. Defaults to `ask`. */
-  approvalMode?: ApprovalMode
-  /** Active kernel sandbox posture used for containment-first fast paths and taint gating. */
-  sandboxPosture?: SandboxPosture
+interface PermissionClassifier {
+  classify(
+    request: PermissionClassificationRequest
+  ): Promise<PermissionClassificationVerdict | null>
+  resolveWatermark?(signal: AbortSignal): Promise<ResolvedPermissionWatermark>
+}
+
+type ToolPermissionOptions = PermissionPolicyOptions & {
   requestApproval?: (
     request: ToolApprovalRequest,
     signal: AbortSignal
@@ -131,34 +144,14 @@ type ToolPermissionOptions = {
    * to the Hardline Floor invariants. Errors, timeouts, and malformed verdicts escalate
    * fail-closed to `requestApproval()`.
    */
-  classifyPermission?: ClassifyPermissionFn
+  classifyPermission?: PermissionClassifier
   /** Optional deadline in ms for `classifyPermission` (defaults to 15_000 ms). */
   classifyPermissionTimeoutMs?: number
-  /**
-   * Allows read-only commands and contained workspace checks without prompting.
-   * Dangerous commands always require explicit approval (or block).
-   */
-  autoAllowSafeCommands?: boolean
   /**
    * When true, commands classified as `dangerous` are hard-blocked before requesting
    * approval, even when an auto-approving host callback is configured.
    */
   blockDangerousCommands?: boolean
-  /**
-   * When true, `file-read` calls targeting sensitive credential files (`.env`, `.env.*`,
-   * `.npmrc`, `.yarnrc*`, `.netrc`, `.pypirc`) require explicit approval.
-   */
-  protectSensitiveReads?: boolean
-  /**
-   * Active OS sandbox enforcing shell execution.
-   * Used to produce accurate command approval reasons.
-   */
-  activeSandbox?: ActiveBashSandbox
-  /**
-   * Files or directories denied for reading (`Read`, `Grep`, `Glob`). Matching paths are
-   * hard-blocked before requesting approval.
-   */
-  deniedReadPaths?: readonly string[]
   /** Optional session-scoped approval rules (`bash_prefix`, `file_dir`, `mcp_tool`). */
   sessionRules?: SessionApprovalRules
   /** Workers retain local rules only, even when a headless host handles grants itself. */
@@ -180,10 +173,11 @@ type ToolPermissionOptions = {
 export {
   type AuthorizationAuditRecord,
   type AuthorizationDecisionKind,
-  type ClassifyPermissionFn,
   type MutablePermissionClassificationRequest,
   type PermissionClassificationRequest,
   type PermissionClassificationVerdict,
+  type PermissionClassifier,
+  type ResolvedPermissionWatermark,
   type ToolApprovalDecision,
   type ToolApprovalOutcome,
   type ToolApprovalRequest,

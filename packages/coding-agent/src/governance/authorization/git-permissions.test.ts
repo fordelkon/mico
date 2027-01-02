@@ -20,8 +20,8 @@ import type {
   ToolApprovalOutcome,
   ToolApprovalRequest
 } from './types'
-import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../ports/approval-grants'
-import type { SandboxPosture } from '../sandbox/sandbox-posture'
+import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../../ports/session-store'
+import type { SandboxPosture } from '../sandbox-posture'
 import { analyzeShellCommand, defaultShellAnalyzer } from '../shell'
 import { isMxcAvailable } from '../../tools/operations/sandbox/mxc'
 import { isSeatbeltAvailable } from '../../tools/operations/sandbox/seatbelt'
@@ -561,9 +561,11 @@ describe('Git permissions, execution grants, and sandbox enforcement', () => {
       sandboxPosture: WORKSPACE_SEATBELT_POSTURE,
       activeSandbox: 'seatbelt',
       operations: { bash: operations },
-      classifyPermission: async (request): Promise<PermissionClassificationVerdict> => {
-        classifiedRequests.push(request)
-        return { decision: 'allow', rationale: 'Explicitly requested commit.' }
+      classifyPermission: {
+        classify: async (request): Promise<PermissionClassificationVerdict> => {
+          classifiedRequests.push(request)
+          return { decision: 'allow', rationale: 'Explicitly requested commit.' }
+        }
       },
       requestApproval: async (request) => {
         humanPrompts.push(request)

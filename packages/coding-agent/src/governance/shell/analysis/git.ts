@@ -3,8 +3,7 @@ import type {
   BashGitAccessSummary,
   GitWriteScope
 } from '../../../ports/tool-contract'
-import { isDangerousGitConfigEntry } from '../command-catalog'
-import { tokenizeShellCommand } from '../syntax/lexer'
+import { readBacktickSubstitution, readBalancedParens, tokenizeShellCommand } from '../syntax/lexer'
 import { parseGitCommand, unwrapSimpleCommand } from '../syntax/parser'
 import { isReadOnlyPipeline, isSafeReadOnlyGitSubcommand } from './read'
 import { isHarmlessRedirection, isSafeEnvAssignment } from './safe-constructs'
@@ -32,21 +31,6 @@ const HIGH_RISK_DANGER_RULES = new Set<string>([
 ])
 
 const HEREDOC_CAT_MESSAGE_SUBCOMMANDS = new Set<string>(['commit', 'tag', 'merge', 'notes'])
-
-const SAFE_GIT_GLOBAL_BOOL_FLAGS = new Set<string>([
-  '-p',
-  '--paginate',
-  '-P',
-  '--no-pager',
-  '--no-replace-objects',
-  '--no-lazy-fetch',
-  '--no-optional-locks',
-  '--no-advice',
-  '--literal-pathspecs',
-  '--glob-pathspecs',
-  '--noglob-pathspecs',
-  '--icase-pathspecs'
-])
 
 const GIT_ALWAYS_CONFIG_SUBCOMMANDS = new Set<string>(['init', 'clone', 'sparse-checkout'])
 
@@ -127,13 +111,6 @@ type HeredocPreprocessResult = {
   ok: boolean
   normalized: string
   heredocSentinel: string
-}
-
-type ParsedGitGlobalArgs = {
-  subcommandWord?: ShellWord
-  subArgs: ShellWord[]
-  hasPathOverride: boolean
-  hasUnsafeGlobalFlag: boolean
 }
 
 type GitAnalysisState = {
@@ -223,57 +200,6 @@ function matchSafeLiteralHeredocCatAt(
   return undefined
 }
 
-function scanBalancedCommandSubstitution(source: string, openParenIndex: number): number {
-  let depth = 1
-  let index = openParenIndex + 1
-  let quote: "'" | '"' | null = null
-
-  while (index < source.length && depth > 0) {
-    const ch = source[index]
-    if (quote === "'") {
-      if (ch === "'") quote = null
-      index += 1
-      continue
-    }
-    if (quote === '"') {
-      if (ch === '\\' && index + 1 < source.length) {
-        index += 2
-        continue
-      }
-      if (ch === '"') quote = null
-      index += 1
-      continue
-    }
-    if (ch === '\\' && index + 1 < source.length) {
-      index += 2
-      continue
-    }
-    if (ch === "'" || ch === '"') {
-      quote = ch
-      index += 1
-      continue
-    }
-    if (ch === '(') depth += 1
-    else if (ch === ')') depth -= 1
-    index += 1
-  }
-  return index
-}
-
-function scanBacktickVerbatim(source: string, openIndex: number): number {
-  let index = openIndex + 1
-  while (index < source.length) {
-    const ch = source[index]
-    if (ch === '\\' && index + 1 < source.length) {
-      index += 2
-      continue
-    }
-    if (ch === '`') return index + 1
-    index += 1
-  }
-  return index
-}
-
 /**
  * Preprocesses safe literal single-quoted heredocs before shell parsing:
  * 1. Collapses validated `$(cat <<'TAG'\n<body>\nTAG\n)` bodies to empty-body
@@ -346,13 +272,13 @@ function preprocessSafeLiteralHeredocs(source: string): HeredocPreprocessResult 
             index = matched.nextIndex
             continue
           }
-          const end = scanBalancedCommandSubstitution(source, index + 1)
+          const end = readBalancedParens(source, index + 1).nextIndex
           out += source.slice(index, end)
           index = end
           continue
         }
         if (inner === '`') {
-          const end = scanBacktickVerbatim(source, index)
+          const end = readBacktickSubstitution(source, index).nextIndex
           out += source.slice(index, end)
           index = end
           continue
@@ -371,7 +297,7 @@ function preprocessSafeLiteralHeredocs(source: string): HeredocPreprocessResult 
         index = matched.nextIndex
         continue
       }
-      const end = scanBalancedCommandSubstitution(source, index + 1)
+      const end = readBalancedParens(source, index + 1).nextIndex
       out += source.slice(index, end)
       index = end
       continue
@@ -379,7 +305,7 @@ function preprocessSafeLiteralHeredocs(source: string): HeredocPreprocessResult 
 
     // Top-level backtick substitution.
     if (ch === '`') {
-      const end = scanBacktickVerbatim(source, index)
+      const end = readBacktickSubstitution(source, index).nextIndex
       out += source.slice(index, end)
       index = end
       continue
@@ -484,133 +410,6 @@ function isValidatedLiteralHeredocRedir(redir: ShellRedirection, sentinel: strin
     redir.target.substitutions.length === 0 &&
     redir.target.value === sentinel
   )
-}
-
-function isBenignGitInlineConfig(rawEntry: string): boolean {
-  if (isDangerousGitConfigEntry(rawEntry) !== undefined) return false
-  const eqIndex = rawEntry.indexOf('=')
-  const key = (eqIndex >= 0 ? rawEntry.slice(0, eqIndex) : rawEntry).trim().toLowerCase()
-  if (!key) return false
-  if (key === 'include.path' || /^includeif\..+\.path$/.test(key)) return false
-  return true
-}
-
-function parseGitGlobalArgs(args: readonly ShellWord[]): ParsedGitGlobalArgs {
-  let hasPathOverride = false
-  let hasUnsafeGlobalFlag = false
-  let cursor = 0
-
-  while (cursor < args.length) {
-    const word = args[cursor]
-    const v = word.value
-    if (v === '--') {
-      cursor += 1
-      break
-    }
-    if (!v.startsWith('-')) break
-
-    if (word.hasExpansion || word.substitutions.length > 0) {
-      hasUnsafeGlobalFlag = true
-      cursor += 1
-      continue
-    }
-
-    if (v === '-C') {
-      if (cursor + 1 >= args.length) {
-        hasPathOverride = true
-        cursor += 1
-        continue
-      }
-      const dirWord = args[cursor + 1]
-      if (
-        dirWord.hasExpansion ||
-        dirWord.substitutions.length > 0 ||
-        (dirWord.value !== '.' && dirWord.value !== './')
-      ) {
-        hasPathOverride = true
-      }
-      cursor += 2
-      continue
-    }
-    if (v.startsWith('-C') && v.length > 2) {
-      const dir = v.slice(2)
-      if (dir !== '.' && dir !== './') {
-        hasPathOverride = true
-      }
-      cursor += 1
-      continue
-    }
-
-    if (v === '-c') {
-      if (cursor + 1 >= args.length) {
-        hasUnsafeGlobalFlag = true
-        cursor += 1
-        continue
-      }
-      const entryWord = args[cursor + 1]
-      if (
-        entryWord.hasExpansion ||
-        entryWord.substitutions.length > 0 ||
-        !isBenignGitInlineConfig(entryWord.value)
-      ) {
-        hasUnsafeGlobalFlag = true
-      }
-      cursor += 2
-      continue
-    }
-    if (v.startsWith('-c') && v.length > 2) {
-      if (!isBenignGitInlineConfig(v.slice(2))) {
-        hasUnsafeGlobalFlag = true
-      }
-      cursor += 1
-      continue
-    }
-
-    if (v === '--git-dir' || v === '--work-tree' || v === '--namespace' || v === '--super-prefix') {
-      hasPathOverride = true
-      cursor += cursor + 1 < args.length ? 2 : 1
-      continue
-    }
-    if (
-      v.startsWith('--git-dir=') ||
-      v.startsWith('--work-tree=') ||
-      v.startsWith('--namespace=') ||
-      v.startsWith('--super-prefix=') ||
-      v === '--exec-path' ||
-      v.startsWith('--exec-path=') ||
-      v === '--bare'
-    ) {
-      hasPathOverride = true
-      cursor += 1
-      continue
-    }
-
-    if (v === '--config-env' || v === '--list-cmds') {
-      hasUnsafeGlobalFlag = true
-      cursor += cursor + 1 < args.length ? 2 : 1
-      continue
-    }
-    if (v.startsWith('--config-env=') || v.startsWith('--list-cmds=')) {
-      hasUnsafeGlobalFlag = true
-      cursor += 1
-      continue
-    }
-
-    if (SAFE_GIT_GLOBAL_BOOL_FLAGS.has(v)) {
-      cursor += 1
-      continue
-    }
-
-    hasUnsafeGlobalFlag = true
-    cursor += 1
-  }
-
-  return {
-    subcommandWord: args[cursor],
-    subArgs: cursor < args.length ? args.slice(cursor + 1) : [],
-    hasPathOverride,
-    hasUnsafeGlobalFlag
-  }
 }
 
 function replaceSafeHeredocCatsInWord(word: ShellWord, placeholder: string): string | null {
@@ -894,7 +693,7 @@ function collectFallbackGitMetadata(cmd: ShellSimpleCommand, state: GitAnalysisS
   const unwrapped = unwrapSimpleCommand(cmd)
   if (unwrapped.program !== 'git') return
 
-  const globalInfo = parseGitGlobalArgs(unwrapped.args)
+  const globalInfo = parseGitCommand(unwrapped.args)
   if (globalInfo.hasPathOverride) state.hasPathOverride = true
 
   const sub = globalInfo.subcommandWord?.value.toLowerCase()
@@ -962,7 +761,7 @@ function analyzeGitProgram(
     const firstCmd = pipeline.commands[0]
     if (isPlainGitHead(firstCmd)) {
       sawGitCommand = true
-      const globalInfo = parseGitGlobalArgs(firstCmd.words.slice(1))
+      const globalInfo = parseGitCommand(firstCmd.words.slice(1))
       if (globalInfo.hasPathOverride) {
         state.hasPathOverride = true
       }

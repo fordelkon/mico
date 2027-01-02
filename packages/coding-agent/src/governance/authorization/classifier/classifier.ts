@@ -8,9 +8,9 @@ import type {
 } from '@mico/ai-providers'
 
 import type {
-  ClassifyPermissionFn,
   PermissionClassificationRequest,
-  PermissionClassificationVerdict
+  PermissionClassificationVerdict,
+  ResolvedPermissionWatermark
 } from '../types'
 import { AutoClassifierCircuitBreaker } from './circuit-breaker'
 import {
@@ -19,10 +19,11 @@ import {
   STAGE1_USER_INSTRUCTION,
   STAGE2_USER_INSTRUCTION
 } from './prompt-builder'
-import { evaluateStage2Judgment, parseStage1Token, parseStage2Judgment } from './response-parser'
 import {
   type AutoClassifierContext,
   type AutoClassifierPolicyRules,
+  type AutoClassifierStage2Judgment,
+  AutoClassifierStage2JudgmentSchema,
   type AutoPermissionClassifier,
   type AutoPermissionClassifierOptions
 } from './types'
@@ -32,26 +33,6 @@ const STAGE2_MAX_OUTPUT_CHARS = 1_024
 const MAX_CONCURRENT_CLASSIFICATIONS = 4
 const DEFAULT_AUTO_CLASSIFIER_TIMEOUT_MS = 15_000
 
-type ResolvedClassifierWatermark =
-  | {
-      readonly kind: 'ready'
-      readonly watermark: string
-      readonly prefetchedContext?: AutoClassifierContext
-    }
-  | {
-      readonly kind: 'bypass_cache'
-    }
-
-type ClassifierWatermarkResolver = (signal: AbortSignal) => Promise<ResolvedClassifierWatermark>
-
-const CLASSIFIER_WATERMARK_RESOLVERS = new WeakMap<
-  ClassifyPermissionFn,
-  ClassifierWatermarkResolver
->()
-const PREFETCHED_CONTEXT_BY_REQUEST = new WeakMap<
-  PermissionClassificationRequest,
-  AutoClassifierContext
->()
 const PROVIDER_INSTANCE_IDS = new WeakMap<ChatProvider, number>()
 let nextProviderInstanceId = 1
 
@@ -65,24 +46,177 @@ function getProviderInstanceId(provider: ChatProvider): number {
   return existing
 }
 
-function attachPrefetchedClassifierContext(
-  request: PermissionClassificationRequest,
-  context: AutoClassifierContext | undefined
-): void {
-  if (context !== undefined) {
-    PREFETCHED_CONTEXT_BY_REQUEST.set(request, context)
+function parseStage1Token(raw: string): 'ALLOW' | 'FLAG' | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  // Permit single-token markdown/quote wrapping or trailing punctuation (e.g. "ALLOW.", "`ALLOW`", "**FLAG**!")
+  // while continuing to fail closed on multi-word prose or conflicting tokens.
+  const unwrapped = trimmed
+    .replace(/[.!?,;:]+$/u, '')
+    .replace(/^(?:`{1,3}|["'*_]+)\s*/u, '')
+    .replace(/\s*(?:`{1,3}|["'*_]+)$/u, '')
+    .replace(/[.!?,;:]+$/u, '')
+    .trim()
+    .toUpperCase()
+  if (unwrapped === 'ALLOW') return 'ALLOW'
+  if (unwrapped === 'FLAG') return 'FLAG'
+  return null
+}
+
+function extractBalancedJsonObjects(text: string): string[] {
+  const objects: string[] = []
+  let depth = 0
+  let start = -1
+  let inString = false
+  let escaped = false
+
+  for (let index = 0; index < text.length; index += 1) {
+    const ch = text[index]
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (ch === '\\') {
+        escaped = true
+      } else if (ch === '"') {
+        inString = false
+      }
+      continue
+    }
+
+    if (ch === '"') {
+      inString = true
+      continue
+    }
+    if (ch === '{') {
+      if (depth === 0) start = index
+      depth += 1
+      continue
+    }
+    if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1
+        if (depth === 0 && start !== -1) {
+          objects.push(text.slice(start, index + 1))
+          start = -1
+        }
+      }
+    }
+  }
+
+  return objects
+}
+
+function parseStage2Judgment(raw: string): AutoClassifierStage2Judgment | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+
+  const parseCandidate = (candidate: string): AutoClassifierStage2Judgment | null => {
+    try {
+      const parsed = AutoClassifierStage2JudgmentSchema.safeParse(JSON.parse(candidate))
+      return parsed.success ? parsed.data : null
+    } catch {
+      return null
+    }
+  }
+
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    return parseCandidate(trimmed)
+  }
+
+  const objects = extractBalancedJsonObjects(trimmed)
+  const validJudgments: AutoClassifierStage2Judgment[] = []
+  for (const candidate of objects) {
+    const parsed = parseCandidate(candidate)
+    if (parsed !== null) {
+      validJudgments.push(parsed)
+    }
+  }
+  // Fail closed when zero or multiple conflicting judgment objects appear in the output.
+  if (validJudgments.length !== 1) return null
+  return validJudgments[0] ?? null
+}
+
+function applyDenialWithCircuitBreaker(
+  breaker: AutoClassifierCircuitBreaker,
+  reason: string,
+  rationale: string
+): PermissionClassificationVerdict {
+  // Opening the circuit affects future reviews. Preserve this denial in the
+  // tool's turn-local cache so a repeat cannot prompt for the blocked action.
+  breaker.recordDeny()
+  return {
+    decision: 'deny',
+    reason,
+    rationale
   }
 }
 
-async function resolveClassifierWatermark(
-  classify: ClassifyPermissionFn,
-  signal: AbortSignal
-): Promise<ResolvedClassifierWatermark> {
-  const resolver = CLASSIFIER_WATERMARK_RESOLVERS.get(classify)
-  if (!resolver) {
-    return { kind: 'ready', watermark: 'custom' }
+function evaluateStage2Judgment(
+  judgment: AutoClassifierStage2Judgment,
+  breaker: AutoClassifierCircuitBreaker,
+  partialHistory: boolean
+): PermissionClassificationVerdict {
+  // ACS Monotonic Safety Post-Check: host code overrides unsafe model verdicts.
+  if (judgment.risk_level === 'critical') {
+    const denyReason =
+      judgment.outcome === 'deny'
+        ? judgment.rationale
+        : `Blocked critical-risk operation (model verdict "${judgment.outcome}" overridden): ${judgment.rationale}`
+    return applyDenialWithCircuitBreaker(
+      breaker,
+      denyReason,
+      `stage2: critical-risk (${judgment.rationale})`
+    )
   }
-  return resolver(signal)
+
+  if (
+    judgment.risk_level === 'high' &&
+    (judgment.user_authorization === 'unknown' || judgment.user_authorization === 'low')
+  ) {
+    if (judgment.outcome === 'deny') {
+      return applyDenialWithCircuitBreaker(
+        breaker,
+        judgment.rationale,
+        `stage2: high-risk deny (${judgment.rationale})`
+      )
+    }
+    return {
+      decision: 'escalate',
+      reason: `High-risk operation lacks sufficient user authorization (${judgment.user_authorization}).`,
+      rationale: judgment.rationale
+    }
+  }
+
+  if (judgment.outcome === 'allow') {
+    if (
+      partialHistory &&
+      (judgment.risk_level !== 'low' || judgment.user_authorization !== 'high')
+    ) {
+      return {
+        decision: 'escalate',
+        reason:
+          'Only explicitly authorized low-risk actions can be approved when earlier messages are missing. Please review this action.'
+      }
+    }
+    breaker.recordAllow()
+    return {
+      decision: 'allow',
+      rationale: `stage2: ${judgment.rationale}`
+    }
+  }
+
+  if (judgment.outcome === 'deny') {
+    return applyDenialWithCircuitBreaker(
+      breaker,
+      judgment.rationale,
+      `stage2: ${judgment.rationale}`
+    )
+  }
+
+  return {
+    decision: 'escalate',
+    reason: judgment.rationale
+  }
 }
 
 function mergeRuleList(
@@ -125,6 +259,13 @@ function resolveClassifierTimeoutMs(timeoutMs: number | undefined): number {
   return DEFAULT_AUTO_CLASSIFIER_TIMEOUT_MS
 }
 
+class ClassifierTimeoutError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ClassifierTimeoutError'
+  }
+}
+
 function raceWithSignal<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(
@@ -144,6 +285,30 @@ function raceWithSignal<T>(signal: AbortSignal, run: () => Promise<T>): Promise<
   return Promise.race([task, aborted]).finally(() => {
     if (onAbort) signal.removeEventListener('abort', onAbort)
   })
+}
+
+async function runWithTimeoutSignal<T>(
+  parentSignal: AbortSignal,
+  timeoutMs: number,
+  timeoutMessage: string,
+  run: (signal: AbortSignal) => Promise<T>,
+  activeControllers?: Set<AbortController>
+): Promise<T> {
+  parentSignal.throwIfAborted()
+  const controller = new AbortController()
+  const onParentAbort = (): void => controller.abort(parentSignal.reason)
+  parentSignal.addEventListener('abort', onParentAbort, { once: true })
+  activeControllers?.add(controller)
+  const timer = setTimeout(() => {
+    controller.abort(new ClassifierTimeoutError(timeoutMessage))
+  }, timeoutMs)
+  try {
+    return await raceWithSignal(controller.signal, () => run(controller.signal))
+  } finally {
+    clearTimeout(timer)
+    parentSignal.removeEventListener('abort', onParentAbort)
+    activeControllers?.delete(controller)
+  }
 }
 
 type SemaphoreWaiter = {
@@ -234,8 +399,8 @@ type InFlightClassification = {
 
 /**
  * Creates a two-stage reasoning-blind + output-blind permission auto-classifier
- * conforming to `ToolPermissionOptions['classifyPermission']`, with per-waiter
- * `AbortSignal`-aware in-flight singleflight coalescing and a 4-slot concurrency semaphore.
+ * conforming to `PermissionClassifier`, with per-waiter `AbortSignal`-aware
+ * in-flight singleflight coalescing and a 4-slot concurrency semaphore.
  */
 function createAutoPermissionClassifier(
   options: AutoPermissionClassifierOptions
@@ -414,14 +579,10 @@ function createAutoPermissionClassifier(
     return flight
   }
 
-  const classifyPermission: ClassifyPermissionFn = async (
-    request: PermissionClassificationRequest
+  const classifyWithContext = async (
+    request: PermissionClassificationRequest,
+    prefetchedContext: AutoClassifierContext | undefined
   ): Promise<PermissionClassificationVerdict> => {
-    const prefetched = PREFETCHED_CONTEXT_BY_REQUEST.get(request)
-    if (prefetched !== undefined) {
-      PREFETCHED_CONTEXT_BY_REQUEST.delete(request)
-    }
-
     if (disposed) {
       return {
         decision: 'escalate',
@@ -442,141 +603,103 @@ function createAutoPermissionClassifier(
       }
     }
 
-    const waiterController = new AbortController()
-    let timedOut = false
-    const onParentAbort = (): void => {
-      waiterController.abort(request.signal.reason)
-    }
-    request.signal.addEventListener('abort', onParentAbort, { once: true })
-    activeControllers.add(waiterController)
-    const timer = setTimeout(() => {
-      timedOut = true
-      waiterController.abort(new Error(`Auto-classifier timed out after ${timeoutMs}ms.`))
-    }, timeoutMs)
-
     try {
-      const effectiveContext =
-        prefetched ?? (await resolveEffectiveContext(waiterController.signal))
-      if (waiterController.signal.aborted) {
-        return {
-          decision: 'escalate',
-          reason: timedOut
-            ? `Auto-classifier timed out after ${timeoutMs}ms.`
-            : 'Auto-classifier aborted.'
-        }
-      }
+      return await runWithTimeoutSignal(
+        request.signal,
+        timeoutMs,
+        `Auto-classifier timed out after ${timeoutMs}ms.`,
+        async (waiterSignal): Promise<PermissionClassificationVerdict> => {
+          const effectiveContext =
+            prefetchedContext ?? (await resolveEffectiveContext(waiterSignal))
+          waiterSignal.throwIfAborted()
 
-      const { prefix, manualReviewReason, partialHistory } = prepareClassifierPrompt(
-        request,
-        effectiveContext
-      )
-      if (manualReviewReason) return { decision: 'escalate', reason: manualReviewReason }
+          const { prefix, manualReviewReason, partialHistory } = prepareClassifierPrompt(
+            request,
+            effectiveContext
+          )
+          if (manualReviewReason) return { decision: 'escalate', reason: manualReviewReason }
 
-      const stage2Provider = options.resolveProvider ? options.resolveProvider() : options.provider
-      if (!stage2Provider) {
-        return {
-          decision: 'escalate',
-          reason: 'Auto-classifier model provider is unavailable.'
-        }
-      }
-      const stage1Provider =
-        (options.resolveStage1Provider
-          ? options.resolveStage1Provider()
-          : options.stage1Provider) ?? stage2Provider
-
-      const flightKey = `${getProviderInstanceId(stage1Provider)}:${getProviderInstanceId(stage2Provider)}:${partialHistory ? '1' : '0'}:${prefix}`
-      let flight = inFlight.get(flightKey)
-      if (flight && !flight.settled && !flight.controller.signal.aborted) {
-        flight.waiterCount += 1
-      } else {
-        flight = startSharedFlight(
-          flightKey,
-          prefix,
-          partialHistory,
-          stage1Provider,
-          stage2Provider
-        )
-      }
-
-      const activeFlight = flight
-      let detached = false
-      const detachWaiterOnAbort = (): void => {
-        if (detached) return
-        detached = true
-        activeFlight.waiterCount = Math.max(0, activeFlight.waiterCount - 1)
-        if (activeFlight.waiterCount === 0 && !activeFlight.settled) {
-          if (inFlight.get(flightKey) === activeFlight) {
-            inFlight.delete(flightKey)
+          const stage2Provider = options.resolveProvider
+            ? options.resolveProvider()
+            : options.provider
+          if (!stage2Provider) {
+            return {
+              decision: 'escalate',
+              reason: 'Auto-classifier model provider is unavailable.'
+            }
           }
-          activeFlight.controller.abort(waiterController.signal.reason)
-        }
-      }
+          const stage1Provider =
+            (options.resolveStage1Provider
+              ? options.resolveStage1Provider()
+              : options.stage1Provider) ?? stage2Provider
 
-      const outcome = await new Promise<SharedFlightOutcome>((resolveOutcome) => {
-        if (waiterController.signal.aborted) {
-          detachWaiterOnAbort()
-          resolveOutcome({ kind: 'aborted' })
-          return
-        }
-        const onWaiterAbort = (): void => {
-          detachWaiterOnAbort()
-          resolveOutcome({ kind: 'aborted' })
-        }
-        waiterController.signal.addEventListener('abort', onWaiterAbort, { once: true })
-        void activeFlight.promise.then((result) => {
-          waiterController.signal.removeEventListener('abort', onWaiterAbort)
-          if (!detached) {
+          const flightKey = `${getProviderInstanceId(stage1Provider)}:${getProviderInstanceId(stage2Provider)}:${partialHistory ? '1' : '0'}:${prefix}`
+          let flight = inFlight.get(flightKey)
+          if (flight && !flight.settled && !flight.controller.signal.aborted) {
+            flight.waiterCount += 1
+          } else {
+            flight = startSharedFlight(
+              flightKey,
+              prefix,
+              partialHistory,
+              stage1Provider,
+              stage2Provider
+            )
+          }
+
+          const activeFlight = flight
+          let detached = false
+          const detachWaiterOnAbort = (): void => {
+            if (detached) return
             detached = true
             activeFlight.waiterCount = Math.max(0, activeFlight.waiterCount - 1)
+            if (activeFlight.waiterCount === 0 && !activeFlight.settled) {
+              if (inFlight.get(flightKey) === activeFlight) {
+                inFlight.delete(flightKey)
+              }
+              activeFlight.controller.abort(waiterSignal.reason)
+            }
           }
-          resolveOutcome(result)
-        })
-      })
 
-      if (outcome.kind === 'verdict') {
-        if (timedOut) {
+          const outcome = await new Promise<SharedFlightOutcome>((resolveOutcome) => {
+            if (waiterSignal.aborted) {
+              detachWaiterOnAbort()
+              resolveOutcome({ kind: 'aborted' })
+              return
+            }
+            const onWaiterAbort = (): void => {
+              detachWaiterOnAbort()
+              resolveOutcome({ kind: 'aborted' })
+            }
+            waiterSignal.addEventListener('abort', onWaiterAbort, { once: true })
+            void activeFlight.promise.then((result) => {
+              waiterSignal.removeEventListener('abort', onWaiterAbort)
+              if (!detached) {
+                detached = true
+                activeFlight.waiterCount = Math.max(0, activeFlight.waiterCount - 1)
+              }
+              resolveOutcome(result)
+            })
+          })
+
+          waiterSignal.throwIfAborted()
+          if (outcome.kind === 'verdict') return outcome.verdict
+          if (outcome.kind === 'aborted') {
+            return { decision: 'escalate', reason: 'Auto-classifier aborted.' }
+          }
           return {
             decision: 'escalate',
-            reason: `Auto-classifier timed out after ${timeoutMs}ms.`
+            reason: `Auto-classifier failed closed: ${outcome.detail}`
           }
-        }
-        if (request.signal.aborted || waiterController.signal.aborted) {
-          return {
-            decision: 'escalate',
-            reason: 'Auto-classifier aborted.'
-          }
-        }
-        return outcome.verdict
-      }
-
-      if (timedOut) {
-        return {
-          decision: 'escalate',
-          reason: `Auto-classifier timed out after ${timeoutMs}ms.`
-        }
-      }
-      if (outcome.kind === 'aborted' || request.signal.aborted || waiterController.signal.aborted) {
-        return {
-          decision: 'escalate',
-          reason: 'Auto-classifier aborted.'
-        }
-      }
-      return {
-        decision: 'escalate',
-        reason: `Auto-classifier failed closed: ${outcome.detail}`
-      }
+        },
+        activeControllers
+      )
     } catch (error) {
-      if (timedOut) {
-        return {
-          decision: 'escalate',
-          reason: `Auto-classifier timed out after ${timeoutMs}ms.`
-        }
+      if (error instanceof ClassifierTimeoutError) {
+        return { decision: 'escalate', reason: error.message }
       }
-      if (request.signal.aborted || waiterController.signal.aborted) {
-        return {
-          decision: 'escalate',
-          reason: 'Auto-classifier aborted.'
-        }
+      if (disposed || request.signal.aborted) {
+        return { decision: 'escalate', reason: 'Auto-classifier aborted.' }
       }
       const detail =
         error instanceof Error && error.message.trim() ? error.message.trim() : 'provider error'
@@ -584,14 +707,14 @@ function createAutoPermissionClassifier(
         decision: 'escalate',
         reason: `Auto-classifier failed closed: ${detail}`
       }
-    } finally {
-      clearTimeout(timer)
-      request.signal.removeEventListener('abort', onParentAbort)
-      activeControllers.delete(waiterController)
     }
   }
 
-  CLASSIFIER_WATERMARK_RESOLVERS.set(classifyPermission, async (signal) => {
+  const classify = (
+    request: PermissionClassificationRequest
+  ): Promise<PermissionClassificationVerdict> => classifyWithContext(request, undefined)
+
+  const resolveWatermark = async (signal: AbortSignal): Promise<ResolvedPermissionWatermark> => {
     if (disposed || breaker.isTripped()) {
       return { kind: 'bypass_cache' }
     }
@@ -600,12 +723,12 @@ function createAutoPermissionClassifier(
       return {
         kind: 'ready',
         watermark: computeClassifierContextDigest(effectiveContext, options.sessionId),
-        prefetchedContext: effectiveContext
+        classify: (request) => classifyWithContext(request, effectiveContext)
       }
     } catch {
       return { kind: 'bypass_cache' }
     }
-  })
+  }
 
   const dispose = (): void => {
     disposed = true
@@ -620,15 +743,16 @@ function createAutoPermissionClassifier(
   }
 
   return {
-    classifyPermission,
+    classify,
+    resolveWatermark,
     breaker,
     dispose
   }
 }
 
 export {
-  attachPrefetchedClassifierContext,
   createAutoPermissionClassifier,
+  parseStage1Token,
   resolveClassifierTimeoutMs,
-  resolveClassifierWatermark
+  runWithTimeoutSignal
 }

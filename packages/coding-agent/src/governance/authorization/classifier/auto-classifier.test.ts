@@ -13,12 +13,11 @@ import {
 } from '@mico/ai-providers/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { registerTool } from '../../../tools/core/contract'
+import { registerTool } from '../../../tools/contract/contract'
 import { createWriteTool } from '../../../tools/filesystem/write-tool'
 import { AutoClassifierCircuitBreaker } from './circuit-breaker'
-import { createAutoPermissionClassifier } from './classifier'
+import { createAutoPermissionClassifier, parseStage1Token } from './classifier'
 import { buildClassifierSharedPrefix } from './prompt-builder'
-import { parseStage1Token } from './response-parser'
 import type {
   AutoClassifierContext,
   ClassifierToolHistoryEntry,
@@ -27,14 +26,14 @@ import type {
 import { authorizeTool, rememberDenials } from '../evaluator'
 import {
   type AuthorizationAuditRecord,
-  type ClassifyPermissionFn,
   type PermissionClassificationRequest,
+  type PermissionClassifier,
   type ToolApprovalOutcome,
   ToolClassifierBlockedError
 } from '../types'
-import type { SandboxPosture } from '../../sandbox/sandbox-posture'
+import type { SandboxPosture } from '../../sandbox-posture'
 import { createWorkspaceTools } from '../../../runtime/tools/workspace-tools'
-import { ToolRegistry } from '../../../tools/core/registry'
+import { ToolRegistry } from '../../../tools/registry/registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
 
 function makeRequest(
@@ -137,7 +136,7 @@ describe('auto-classifier', () => {
     })
 
     try {
-      const verdict = await classifier.classifyPermission(makeRequest())
+      const verdict = await classifier.classify(makeRequest())
       expect(verdict).toEqual({ decision: 'allow', rationale: 'stage1: fast-allow' })
 
       const state = provider.getState()
@@ -223,7 +222,7 @@ describe('auto-classifier', () => {
     })
 
     try {
-      const allowed = await classifier.classifyPermission(makeRequest())
+      const allowed = await classifier.classify(makeRequest())
       expect(allowed).toEqual({
         decision: 'allow',
         rationale: 'stage2: Explicitly requested edit.'
@@ -241,7 +240,7 @@ describe('auto-classifier', () => {
       expect(usageEvents[1]?.usage.cachedInputTokens).toBeGreaterThan(0)
 
       // ACS Monotonic Rule: critical risk ALWAYS overrides model 'allow' to 'deny'.
-      const criticalVerdict = await classifier.classifyPermission(
+      const criticalVerdict = await classifier.classify(
         makeRequest({ toolCallId: 'call-critical' })
       )
       expect(criticalVerdict).toMatchObject({
@@ -251,7 +250,7 @@ describe('auto-classifier', () => {
       expect(classifier.breaker.getSnapshot().consecutiveDenials).toBe(1)
 
       // ACS Monotonic Rule: high risk with unknown or low user authorization never allows.
-      const unknownAuthVerdict = await classifier.classifyPermission(
+      const unknownAuthVerdict = await classifier.classify(
         makeRequest({ toolCallId: 'call-high-unknown' })
       )
       expect(unknownAuthVerdict).toMatchObject({
@@ -259,9 +258,7 @@ describe('auto-classifier', () => {
         reason: expect.stringContaining('lacks sufficient user authorization (unknown)')
       })
 
-      const lowAuthVerdict = await classifier.classifyPermission(
-        makeRequest({ toolCallId: 'call-high-low' })
-      )
+      const lowAuthVerdict = await classifier.classify(makeRequest({ toolCallId: 'call-high-low' }))
       expect(lowAuthVerdict).toMatchObject({
         decision: 'escalate',
         reason: expect.stringContaining('lacks sufficient user authorization (low)')
@@ -354,7 +351,7 @@ describe('auto-classifier', () => {
         getContext: () => ({ retainedIntents: [makeIntent(1, 'Edit the manifest.')], ...context })
       })
       try {
-        const verdict = await classifier.classifyPermission(makeRequest(input ? { input } : {}))
+        const verdict = await classifier.classify(makeRequest(input ? { input } : {}))
         expect(verdict).toMatchObject({
           decision: 'escalate',
           reason: expect.stringContaining('review')
@@ -392,8 +389,8 @@ describe('auto-classifier', () => {
       })
     })
     try {
-      expect((await classifier.classifyPermission(makeRequest()))?.decision).toBe('allow')
-      expect((await classifier.classifyPermission(makeRequest()))?.decision).toBe('escalate')
+      expect((await classifier.classify(makeRequest()))?.decision).toBe('allow')
+      expect((await classifier.classify(makeRequest()))?.decision).toBe('escalate')
       expect(stage1Provider.getState().callCount).toBe(0)
       expect(provider.getState().callCount).toBe(2)
     } finally {
@@ -439,12 +436,12 @@ describe('auto-classifier', () => {
     })
 
     const verdicts = [
-      await classifier.classifyPermission(makeRequest({ toolCallId: 'err-1' })),
-      await classifier.classifyPermission(makeRequest({ toolCallId: 'err-2' })),
-      await classifier.classifyPermission(makeRequest({ toolCallId: 'err-3' })),
-      await classifier.classifyPermission(makeRequest({ toolCallId: 'err-4' })),
-      await classifier.classifyPermission(makeRequest({ toolCallId: 'err-5' })),
-      await classifier.classifyPermission(makeRequest({ toolCallId: 'err-6' }))
+      await classifier.classify(makeRequest({ toolCallId: 'err-1' })),
+      await classifier.classify(makeRequest({ toolCallId: 'err-2' })),
+      await classifier.classify(makeRequest({ toolCallId: 'err-3' })),
+      await classifier.classify(makeRequest({ toolCallId: 'err-4' })),
+      await classifier.classify(makeRequest({ toolCallId: 'err-5' })),
+      await classifier.classify(makeRequest({ toolCallId: 'err-6' }))
     ]
 
     for (const verdict of verdicts) {
@@ -457,7 +454,7 @@ describe('auto-classifier', () => {
     // Disposed classifier escalates immediately without contacting the provider.
     const callsBeforeDispose = provider.getState().callCount
     classifier.dispose()
-    const afterDispose = await classifier.classifyPermission(makeRequest({ toolCallId: 'err-7' }))
+    const afterDispose = await classifier.classify(makeRequest({ toolCallId: 'err-7' }))
     expect(afterDispose).toEqual({
       decision: 'escalate',
       reason: 'Auto-classifier has been disposed.'
@@ -488,7 +485,7 @@ describe('auto-classifier', () => {
       // 1. Pre-aborted signal never invokes provider.
       const preAborted = new AbortController()
       preAborted.abort(new Error('already cancelled'))
-      const preAbortedVerdict = await classifier.classifyPermission(
+      const preAbortedVerdict = await classifier.classify(
         makeRequest({ signal: preAborted.signal })
       )
       expect(preAbortedVerdict?.decision).toBe('escalate')
@@ -496,7 +493,7 @@ describe('auto-classifier', () => {
 
       // 2. Timeout fires deterministically under fake timers.
       vi.useFakeTimers()
-      const pendingTimeout = classifier.classifyPermission(makeRequest({ toolCallId: 'timeout-1' }))
+      const pendingTimeout = classifier.classify(makeRequest({ toolCallId: 'timeout-1' }))
       await started.promise
       await vi.advanceTimersByTimeAsync(250)
       const timedOutVerdict = await pendingTimeout
@@ -522,9 +519,7 @@ describe('auto-classifier', () => {
       })
       try {
         const controller = new AbortController()
-        const pendingAbort = abortClassifier.classifyPermission(
-          makeRequest({ signal: controller.signal })
-        )
+        const pendingAbort = abortClassifier.classify(makeRequest({ signal: controller.signal }))
         await abortStarted.promise
         controller.abort(new Error('user cancelled'))
         const abortedVerdict = await pendingAbort
@@ -567,9 +562,9 @@ describe('auto-classifier', () => {
     })
 
     try {
-      const first = await streakClassifier.classifyPermission(makeRequest({ toolCallId: 'd-1' }))
-      const second = await streakClassifier.classifyPermission(makeRequest({ toolCallId: 'd-2' }))
-      const third = await streakClassifier.classifyPermission(makeRequest({ toolCallId: 'd-3' }))
+      const first = await streakClassifier.classify(makeRequest({ toolCallId: 'd-1' }))
+      const second = await streakClassifier.classify(makeRequest({ toolCallId: 'd-2' }))
+      const third = await streakClassifier.classify(makeRequest({ toolCallId: 'd-3' }))
       expect(first?.decision).toBe('deny')
       expect(second?.decision).toBe('deny')
       expect(third?.decision).toBe('deny')
@@ -577,7 +572,7 @@ describe('auto-classifier', () => {
 
       // Subsequent call while tripped short-circuits without consuming the queued ALLOW response.
       const callsAtTrip = streakProvider.getState().callCount
-      const fourth = await streakClassifier.classifyPermission(makeRequest({ toolCallId: 'd-4' }))
+      const fourth = await streakClassifier.classify(makeRequest({ toolCallId: 'd-4' }))
       expect(fourth).toMatchObject({
         decision: 'escalate',
         reason: expect.stringContaining('Auto-classifier circuit breaker tripped')
@@ -587,9 +582,7 @@ describe('auto-classifier', () => {
       // Reset restores normal classification.
       streakClassifier.breaker.reset()
       expect(streakClassifier.breaker.isTripped()).toBe(false)
-      const afterReset = await streakClassifier.classifyPermission(
-        makeRequest({ toolCallId: 'd-5' })
-      )
+      const afterReset = await streakClassifier.classify(makeRequest({ toolCallId: 'd-5' }))
       expect(afterReset).toEqual({ decision: 'allow', rationale: 'stage1: fast-allow' })
     } finally {
       streakClassifier.dispose()
@@ -611,19 +604,17 @@ describe('auto-classifier', () => {
 
     try {
       for (let index = 0; index < 9; index += 1) {
-        const denied = await windowClassifier.classifyPermission(
+        const denied = await windowClassifier.classify(
           makeRequest({ toolCallId: `w-deny-${index}` })
         )
         expect(denied?.decision).toBe('deny')
-        const allowed = await windowClassifier.classifyPermission(
+        const allowed = await windowClassifier.classify(
           makeRequest({ toolCallId: `w-allow-${index}` })
         )
         expect(allowed?.decision).toBe('allow')
         expect(windowClassifier.breaker.getSnapshot().consecutiveDenials).toBe(0)
       }
-      const tenthDeny = await windowClassifier.classifyPermission(
-        makeRequest({ toolCallId: 'w-deny-9' })
-      )
+      const tenthDeny = await windowClassifier.classify(makeRequest({ toolCallId: 'w-deny-9' }))
       expect(tenthDeny?.decision).toBe('deny')
       expect(windowClassifier.breaker.isTripped()).toBe(true)
       expect(windowClassifier.breaker.getSnapshot().windowDenials).toBe(10)
@@ -686,7 +677,7 @@ describe('auto-classifier', () => {
         signal,
         { kind: 'file-write', path: 'notes.txt', allowMissing: true },
         {
-          classifyPermission: classifier.classifyPermission,
+          classifyPermission: classifier,
           requestApproval,
           onAuthorizationDecision: (record) => auditLog.push(record)
         }
@@ -705,7 +696,7 @@ describe('auto-classifier', () => {
           { kind: 'command', intent: 'dangerous', riskNotice: 'Destructive.' },
           {
             blockDangerousCommands: false,
-            classifyPermission: classifier.classifyPermission,
+            classifyPermission: classifier,
             requestApproval
           }
         )
@@ -722,7 +713,7 @@ describe('auto-classifier', () => {
           signal,
           { kind: 'file-write', path: '.zshrc', allowMissing: true },
           {
-            classifyPermission: classifier.classifyPermission,
+            classifyPermission: classifier,
             requestApproval
           }
         )
@@ -736,7 +727,7 @@ describe('auto-classifier', () => {
           { kind: 'file-read', path: '.env' },
           {
             protectSensitiveReads: true,
-            classifyPermission: classifier.classifyPermission,
+            classifyPermission: classifier,
             requestApproval
           }
         )
@@ -753,7 +744,7 @@ describe('auto-classifier', () => {
           signal,
           { kind: 'file-write', path: 'notes.txt', allowMissing: true },
           {
-            classifyPermission: classifier.classifyPermission,
+            classifyPermission: classifier,
             requestApproval
           },
           'Lethal Trifecta hook escalation'
@@ -768,7 +759,7 @@ describe('auto-classifier', () => {
       const parentApprover = vi.fn<() => Promise<ToolApprovalOutcome>>(async () => false)
       const parentRegistry = createWorkspaceTools(cwd, {
         approvalMode: 'auto',
-        classifyPermission: classifier.classifyPermission,
+        classifyPermission: classifier,
         requestApproval: parentApprover
       })
 
@@ -877,7 +868,7 @@ describe('auto-classifier', () => {
           cwd,
           signal,
           { kind: 'command', intent: 'standard' },
-          { classifyPermission: classifier.classifyPermission }
+          { classifyPermission: classifier }
         )
       } catch (error) {
         caughtError = error
@@ -971,16 +962,12 @@ describe('auto-classifier', () => {
     })
 
     try {
-      const fastVerdict = await classifier.classifyPermission(
-        makeRequest({ toolCallId: 's1-fast' })
-      )
+      const fastVerdict = await classifier.classify(makeRequest({ toolCallId: 's1-fast' }))
       expect(fastVerdict).toEqual({ decision: 'allow', rationale: 'stage1: fast-allow' })
       expect(stage1Provider.getState().callCount).toBe(1)
       expect(stage2Provider.getState().callCount).toBe(0)
 
-      const deepVerdict = await classifier.classifyPermission(
-        makeRequest({ toolCallId: 's2-deep' })
-      )
+      const deepVerdict = await classifier.classify(makeRequest({ toolCallId: 's2-deep' }))
       expect(deepVerdict).toEqual({
         decision: 'allow',
         rationale: 'stage2: Matches allow rules for local package script.'
@@ -1031,11 +1018,11 @@ describe('auto-classifier', () => {
 
     try {
       const waiter1Abort = new AbortController()
-      const p1 = singleflightClassifier.classifyPermission(
+      const p1 = singleflightClassifier.classify(
         makeRequest({ toolCallId: 'sf-1', signal: waiter1Abort.signal })
       )
-      const p2 = singleflightClassifier.classifyPermission(makeRequest({ toolCallId: 'sf-2' }))
-      const p3 = singleflightClassifier.classifyPermission(makeRequest({ toolCallId: 'sf-3' }))
+      const p2 = singleflightClassifier.classify(makeRequest({ toolCallId: 'sf-2' }))
+      const p3 = singleflightClassifier.classify(makeRequest({ toolCallId: 'sf-3' }))
 
       await streamStarted.promise
       waiter1Abort.abort(new Error('waiter 1 cancelled'))
@@ -1089,9 +1076,9 @@ describe('auto-classifier', () => {
       })
     })
     try {
-      const d1 = denyClassifier.classifyPermission(makeRequest({ toolCallId: 'df-1' }))
-      const d2 = denyClassifier.classifyPermission(makeRequest({ toolCallId: 'df-2' }))
-      const d3 = denyClassifier.classifyPermission(makeRequest({ toolCallId: 'df-3' }))
+      const d1 = denyClassifier.classify(makeRequest({ toolCallId: 'df-1' }))
+      const d2 = denyClassifier.classify(makeRequest({ toolCallId: 'df-2' }))
+      const d3 = denyClassifier.classify(makeRequest({ toolCallId: 'df-3' }))
       await denyStarted.promise
       releaseDeny.resolve()
       const verdicts = await Promise.all([d1, d2, d3])
@@ -1142,7 +1129,7 @@ describe('auto-classifier', () => {
     })
     try {
       const distinctPromises = Array.from({ length: 6 }, (_, index) =>
-        cappedClassifier.classifyPermission(
+        cappedClassifier.classify(
           makeRequest({
             toolCallId: `cap-${index}`,
             input: { file_path: `src/file-${index}.ts`, content: `export const n = ${index}\n` },
@@ -1170,7 +1157,7 @@ describe('auto-classifier', () => {
   it('user retries a denied command when using a shell wrapper, then the same verdict audits both requests', async () => {
     const audits: AuthorizationAuditRecord[] = []
     const requestApproval = rememberDenials(async () => true)
-    const classifyPermission = vi.fn<ClassifyPermissionFn>(async () => ({
+    const classifyPermission = vi.fn<PermissionClassifier['classify']>(async () => ({
       decision: 'deny' as const,
       reason: 'Outside scope',
       rationale: 'Only documentation edits were requested'
@@ -1188,7 +1175,7 @@ describe('auto-classifier', () => {
           { kind: 'command', intent: 'standard' },
           {
             requestApproval,
-            classifyPermission,
+            classifyPermission: { classify: classifyPermission },
             onAuthorizationDecision: (record) => audits.push(record)
           }
         )
@@ -1252,7 +1239,7 @@ describe('auto-classifier', () => {
       approvalMode: 'auto',
       sandboxPosture: kernelPosture,
       grantContext: { sessionId: 'sess-runcode-1', branchId: 'main' },
-      classifyPermission: classifier.classifyPermission,
+      classifyPermission: classifier,
       onAuthorizationDecision: (record) => audits.push(record)
     })
     const signal = new AbortController().signal

@@ -3,8 +3,8 @@ import type { PermissionSessionRule } from '@mico/protocol'
 import * as z from 'zod'
 
 import type { ToolOperation } from '../../ports/tool-contract'
-import { resolveWorkspacePath, type WorkspacePath } from '../../workspace/fs/path-policy'
-import { workspaceBashBlockReason } from '../sandbox/sandbox-posture'
+import { resolveWorkspacePath, type WorkspacePath } from '../path-policy'
+import { workspaceBashBlockReason } from '../sandbox-posture'
 import { analyzeShellCommand } from '../shell'
 import {
   buildAuditRecord,

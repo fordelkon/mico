@@ -2,11 +2,16 @@ import type { ToolCall } from '@mico/agent-core'
 import type { PermissionSessionRule } from '@mico/protocol'
 
 import type { ToolOperation } from '../../../ports/tool-contract'
-import { resolveWorkspacePath, type WorkspacePath } from '../../../workspace/fs/path-policy'
+import { resolveWorkspacePath, type WorkspacePath } from '../../path-policy'
+import { isContainedWithinPath } from '../../../workspace/paths'
 import { analyzeShellCommand, formatBashGrantToken } from '../../shell'
 import { createGrantConstraints, type ReadOnlyGrantViewOptions } from './attenuation'
-import { isWithinDirectory, resolveCanonicalDirectory } from './directory'
-import { isAllowedSessionPrefix, parseMcpToolKey, resolveGrantCandidate } from './matcher'
+import {
+  isAllowedSessionPrefix,
+  parseMcpToolKey,
+  resolveCanonicalDirectory,
+  resolveGrantCandidate
+} from './matcher'
 
 type StoredBashPrefixRule = { value: string; tokens: readonly string[] }
 type StoredFileDirRule = { value: string; canonicalDir: string }
@@ -136,7 +141,7 @@ class SessionApprovalRules {
     }
     const matched = this.#fileDirByCwd
       .get(canonicalCwd)
-      ?.find((rule) => isWithinDirectory(rule.canonicalDir, candidate.target.canonical))
+      ?.find((rule) => isContainedWithinPath(rule.canonicalDir, candidate.target.canonical))
     return matched && { scope, value: matched.value }
   }
 

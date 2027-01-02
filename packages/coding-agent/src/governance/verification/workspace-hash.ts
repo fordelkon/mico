@@ -2,18 +2,17 @@ import { createHash } from 'node:crypto'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { extname, join, resolve } from 'node:path'
 import {
-  DEFAULT_IGNORED_WORKSPACE_DIRS,
   isSensitiveCredentialPath,
   isTier0ProtectedRelativePath,
   TIER0_PROTECTED_DIRECTORY_NAMES
-} from '../../workspace/fs/path-policy'
-import { formatWorkspaceDisplayPath } from '../../workspace/fs/tracked-path'
+} from '../path-policy'
+import { DEFAULT_IGNORED_WORKSPACE_DIRS, formatWorkspaceDisplayPath } from '../../workspace/paths'
 import { MAX_ANTI_CHEAT_FILE_BYTES } from './anti-cheat'
 import { updateTreeHashFile, updateTreeHashSentinel } from './receipt'
 
 const MAX_OSCILLATION_FILES = 32
 const MAX_OSCILLATION_FILE_BYTES = 256 * 1024
-export const MAX_WORKSPACE_SNAPSHOT_FILES = 500
+const MAX_WORKSPACE_SNAPSHOT_FILES = 500
 const MAX_CONCURRENT_STATS = 32
 const MAX_WORKSPACE_SNAPSHOT_FILE_BYTES = 256 * 1024
 const RACY_MTIME_WINDOW_MS = 2_000
@@ -64,7 +63,7 @@ interface WorkspacePathGuardResult {
   readonly isSensitiveCredential: boolean
 }
 
-export function isTier0OrSensitiveTarget(
+function isTier0OrSensitiveTarget(
   displayPath: string,
   resolvedTarget: WorkspacePathGuardResult
 ): boolean {
@@ -91,7 +90,7 @@ export interface WorkspaceSnapshotState {
   capturedAtMs: number
 }
 
-export interface WorkspaceTextFileCandidate {
+interface WorkspaceTextFileCandidate {
   readonly displayPath: string
   readonly fullPath: string
 }
@@ -158,17 +157,6 @@ function isLikelyBinaryBuffer(buffer: Buffer): boolean {
   return false
 }
 
-export async function computeFileSha256(fullPath: string): Promise<string | null> {
-  try {
-    const info = await stat(fullPath)
-    if (!info.isFile()) return null
-    const bytes = await readFile(fullPath)
-    return createHash('sha256').update(bytes).digest('hex')
-  } catch {
-    return null
-  }
-}
-
 async function readBoundedTextFile(fullPath: string): Promise<string | null> {
   try {
     const info = await stat(fullPath)
@@ -179,7 +167,7 @@ async function readBoundedTextFile(fullPath: string): Promise<string | null> {
   }
 }
 
-export async function collectWorkspaceTextFiles(
+async function collectWorkspaceTextFiles(
   absCwd: string,
   currentDir: string,
   out: WorkspaceTextFileCandidate[],

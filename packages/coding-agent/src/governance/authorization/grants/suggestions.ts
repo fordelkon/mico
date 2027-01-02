@@ -8,8 +8,8 @@ import {
   isProtectedWorkspaceFileName,
   isSensitiveCredentialPath,
   type WorkspacePath
-} from '../../../workspace/fs/path-policy'
-import { formatBashGrantToken, normalizeRootProgram } from '../../shell'
+} from '../../path-policy'
+import { formatBashGrantToken, normalizeProgramName } from '../../shell'
 import { getMcpSchemaDigest, isAllowedSessionPrefix, resolveGrantCandidate } from './matcher'
 
 const SUBCOMMAND_CLI_ROOTS = new Set([
@@ -34,7 +34,7 @@ const SUBCOMMAND_CLI_ROOTS = new Set([
 ])
 
 function suggestBashPrefixRule(tokens: readonly string[]): SuggestedSessionRule | undefined {
-  const root = normalizeRootProgram(tokens[0])
+  const root = normalizeProgramName(tokens[0]).toLowerCase()
   let prefixTokens: readonly string[]
   if (SUBCOMMAND_CLI_ROOTS.has(root)) {
     if (tokens.length < 2 || tokens[1].startsWith('-')) return undefined

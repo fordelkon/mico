@@ -54,14 +54,30 @@ type UnwrappedCommand = {
   args: ShellWord[]
   assignments: ShellAssignment[]
   viaXargs: boolean
+  viaPrivilegeEscalation: boolean
   nestedCommands: string[]
 }
 
 type ParsedGitCommand = {
   configEntries: string[]
+  subcommandWord?: ShellWord
   subcommand?: string
   subArgs: ShellWord[]
   hasGlobalDirOrConfigOverride: boolean
+  hasPathOverride: boolean
+  hasUnsafeGlobalFlag: boolean
+}
+
+type ParsedGitConfigArgs = {
+  readonly hasQueryFlag: boolean
+  readonly hasSafeReadQueryFlag: boolean
+  readonly hasListFlag: boolean
+  readonly hasGetFlag: boolean
+  readonly hasShowOriginOrScope: boolean
+  readonly hasMutationFlag: boolean
+  readonly hasUnsafeReadFlag: boolean
+  readonly subVerb?: 'set' | 'unset' | 'get' | 'list'
+  readonly positionals: readonly string[]
 }
 
 const MAX_RECURSION_DEPTH = 6
@@ -71,6 +87,7 @@ export {
   ENV_ASSIGNMENT_RE,
   MAX_RECURSION_DEPTH,
   type ParsedGitCommand,
+  type ParsedGitConfigArgs,
   type ShellAssignment,
   type ShellListOperator,
   type ShellPipeline,

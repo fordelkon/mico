@@ -441,4 +441,10 @@ function tokenizeShellCommand(source: string): TokenizeShellResult {
   return { tokens, incomplete }
 }
 
-export { tokenizeShellCommand, type TokenizeShellResult }
+export {
+  readBacktickSubstitution,
+  readBalancedParens,
+  tokenizeShellCommand,
+  type BalancedGroupResult,
+  type TokenizeShellResult
+}

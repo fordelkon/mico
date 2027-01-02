@@ -167,17 +167,6 @@ const SENSITIVE_READ_SEGMENTS = new Set(['.ssh', '.aws', '.gnupg', '.kube'])
 const SENSITIVE_SYSTEM_PATHS_RE =
   /^\/(?:private\/)?etc\/(?:passwd|shadow|master\.passwd|sudoers)(?:$|\/)|^\/proc(?:$|\/)/i
 
-const GIT_GLOBAL_VALUE_FLAGS = new Set([
-  '-C',
-  '-c',
-  '--git-dir',
-  '--work-tree',
-  '--namespace',
-  '--super-prefix',
-  '--config-env',
-  '--list-cmds'
-])
-
 const SEARCH_VALUE_FLAGS = new Set([
   '-e',
   '--regexp',
@@ -369,6 +358,21 @@ const SCP_RSYNC_VALUE_FLAGS = new Set([
   '--bwlimit'
 ])
 
+const SAFE_GIT_GLOBAL_BOOL_FLAGS = new Set<string>([
+  '-p',
+  '--paginate',
+  '-P',
+  '--no-pager',
+  '--no-replace-objects',
+  '--no-lazy-fetch',
+  '--no-optional-locks',
+  '--no-advice',
+  '--literal-pathspecs',
+  '--glob-pathspecs',
+  '--noglob-pathspecs',
+  '--icase-pathspecs'
+])
+
 const DOCKER_GLOBAL_VALUE_FLAGS = new Set([
   '-H',
   '--host',
@@ -380,6 +384,148 @@ const DOCKER_GLOBAL_VALUE_FLAGS = new Set([
   '--tlscert',
   '--tlskey'
 ])
+
+const KUBECTL_GLOBAL_VALUE_FLAGS = new Set<string>([
+  '-n',
+  '--namespace',
+  '--context',
+  '--kubeconfig',
+  '--cluster',
+  '--user',
+  '-s',
+  '--server',
+  '--token',
+  '--as',
+  '--as-group',
+  '--certificate-authority',
+  '--client-certificate',
+  '--client-key',
+  '--cache-dir',
+  '-v',
+  '--v'
+])
+
+type CliGlobalFlagSpec = {
+  readonly valueFlags: ReadonlySet<string>
+  readonly strictValueFlags?: ReadonlySet<string>
+  readonly valueFlagPrefixes?: readonly string[]
+  readonly knownBoolFlags?: ReadonlySet<string>
+  readonly allowPlusToolchain?: boolean
+}
+
+const CLI_GLOBAL_FLAG_SPECS = new Map<string, CliGlobalFlagSpec>([
+  [
+    'pnpm',
+    {
+      valueFlags: new Set(['--filter', '-F', '--dir', '-C']),
+      valueFlagPrefixes: ['--filter=', '--dir='],
+      knownBoolFlags: new Set([
+        '--workspace-root',
+        '-w',
+        '-r',
+        '--recursive',
+        '-s',
+        '--silent',
+        '--if-present'
+      ])
+    }
+  ],
+  [
+    'npm',
+    {
+      valueFlags: new Set(['-w', '--workspace', '--prefix', '-C']),
+      valueFlagPrefixes: ['--workspace=', '--prefix='],
+      knownBoolFlags: new Set(['--workspaces', '-ws', '--if-present', '--silent', '-s'])
+    }
+  ],
+  [
+    'yarn',
+    {
+      valueFlags: new Set(['--cwd', '--filter', 'workspace']),
+      strictValueFlags: new Set(['--cwd', 'workspace']),
+      knownBoolFlags: new Set(['--silent', '-s'])
+    }
+  ],
+  [
+    'bun',
+    {
+      valueFlags: new Set(['--cwd', '--filter']),
+      valueFlagPrefixes: ['--filter=']
+    }
+  ],
+  [
+    'cargo',
+    {
+      valueFlags: new Set(['-C', '--manifest-path']),
+      allowPlusToolchain: true
+    }
+  ],
+  ['docker', { valueFlags: DOCKER_GLOBAL_VALUE_FLAGS }],
+  ['podman', { valueFlags: DOCKER_GLOBAL_VALUE_FLAGS }],
+  ['nerdctl', { valueFlags: DOCKER_GLOBAL_VALUE_FLAGS }],
+  ['kubectl', { valueFlags: KUBECTL_GLOBAL_VALUE_FLAGS }],
+  ['terraform', { valueFlags: new Set(['-chdir']) }],
+  ['tofu', { valueFlags: new Set(['-chdir']) }]
+])
+
+/**
+ * Skips leading global flags before a CLI subcommand (`pnpm`, `npm`, `yarn`, `bun`, `cargo`,
+ * `docker`/`podman`/`nerdctl`, `kubectl`, `terraform`/`tofu`, etc.).
+ * - Non-strict mode (default, for security/network/destructive detection): skips `--`,
+ *   known value flags, and unknown `-*` flags so unknown flags cannot evade classification.
+ * - Strict mode (for auto-approved verification allowlists): skips only explicitly
+ *   allowlisted global flags and returns `-1` if a value flag is missing its argument.
+ */
+function skipCliGlobalFlags(
+  program: string,
+  args: readonly ShellWord[],
+  options?: { readonly strict?: boolean }
+): number {
+  const spec = CLI_GLOBAL_FLAG_SPECS.get(program)
+  const strict = options?.strict === true
+  let cursor = 0
+
+  while (cursor < args.length) {
+    const v = args[cursor].value
+    if (strict) {
+      const valueFlags = spec?.strictValueFlags ?? spec?.valueFlags
+      if (valueFlags?.has(v)) {
+        if (cursor + 1 >= args.length) return -1
+        cursor += 2
+        continue
+      }
+      if (spec?.valueFlagPrefixes?.some((prefix) => v.startsWith(prefix))) {
+        cursor += 1
+        continue
+      }
+      if (spec?.knownBoolFlags?.has(v)) {
+        cursor += 1
+        continue
+      }
+      break
+    }
+
+    if (v === '--') {
+      cursor += 1
+      break
+    }
+    if (spec?.allowPlusToolchain && v.startsWith('+')) {
+      cursor += 1
+      continue
+    }
+    if (spec?.valueFlags.has(v)) {
+      cursor += 2
+      continue
+    }
+    if (v.startsWith('-')) {
+      cursor += 1
+      continue
+    }
+    break
+  }
+
+  return cursor
+}
 
 const PYTHON_NET_MODULES = new Set([
   'http.client',
@@ -436,10 +582,19 @@ function isDangerousGitConfigEntry(rawEntry: string): string | undefined {
   return undefined
 }
 
+function isBenignGitInlineConfig(rawEntry: string): boolean {
+  if (isDangerousGitConfigEntry(rawEntry) !== undefined) return false
+  const eqIndex = rawEntry.indexOf('=')
+  const key = (eqIndex >= 0 ? rawEntry.slice(0, eqIndex) : rawEntry).trim().toLowerCase()
+  if (!key) return false
+  if (key === 'include.path' || /^includeif\..+\.path$/.test(key)) return false
+  return true
+}
+
 function normalizeProgramName(raw: string): string {
   const slashIndex = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'))
   const base = slashIndex >= 0 ? raw.slice(slashIndex + 1) : raw
-  return base.endsWith('.exe') ? base.slice(0, -4) : base
+  return base.replace(/\.exe$/i, '')
 }
 
 function extractInlineScriptArg(
@@ -504,16 +659,15 @@ export {
   BIDIRECTIONAL_NET_PROGRAMS,
   CLOUD_NETWORK_CLI_PROGRAMS,
   CURL_OUTBOUND_LONG_FLAGS,
-  DOCKER_GLOBAL_VALUE_FLAGS,
   extractInlineScriptArg,
   GH_OUTBOUND_ACTIONS,
-  GIT_GLOBAL_VALUE_FLAGS,
   hasInlineNetworkAndExec,
   INLINE_ANY_NETWORK_RE,
   INLINE_NETWORK_FETCH_RE,
   INLINE_OUTBOUND_NET_RE,
   INPUT_REDIR_OPS,
   INTERPRETER_PROGRAMS,
+  isBenignGitInlineConfig,
   isDangerousEnvName,
   isDangerousGitConfigEntry,
   isDecoderCommand,
@@ -521,6 +675,7 @@ export {
   normalizeProgramName,
   OPAQUE_SHELL_SCRIPT_PROGRAMS,
   PYTHON_NET_MODULES,
+  SAFE_GIT_GLOBAL_BOOL_FLAGS,
   SAFE_VERIFY_PIPE_FILTERS,
   SCP_RSYNC_VALUE_FLAGS,
   SCRIPT_INTERPRETER_PROGRAMS,
@@ -530,6 +685,7 @@ export {
   SENSITIVE_SYSTEM_PATHS_RE,
   SHELL_C_INTERPRETERS,
   SHORT_CODE_LOAD_RUNNERS,
+  skipCliGlobalFlags,
   UNIVERSAL_CODE_LOAD_LONG_FLAGS,
   UNQUOTED_GLOB_OR_TILDE_RE,
   VERIFY_SCRIPT_RE,

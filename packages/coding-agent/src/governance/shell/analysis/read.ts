@@ -1,4 +1,4 @@
-import { SAFE_ENV_TEMPLATE_NAMES } from '../../../workspace/fs/path-policy'
+import { SAFE_ENV_TEMPLATE_NAMES } from '../../path-policy'
 import {
   BASH_GIT_READ_SUBCOMMANDS,
   BASH_LIST_SEGMENTS,
@@ -12,7 +12,7 @@ import {
   UNQUOTED_GLOB_OR_TILDE_RE,
   ZERO_LOCAL_READ_SEGMENTS
 } from '../command-catalog'
-import { parseGitCommand } from '../syntax/parser'
+import { parseGitCommand, parseGitConfigArgs } from '../syntax/parser'
 import { isStaticCommand } from './safe-constructs'
 import type { ParsedGitCommand, ShellPipeline, ShellProgram, ShellWord } from '../syntax/types'
 
@@ -73,35 +73,6 @@ const GIT_TAG_READ_FLAGS = new Set<string>([
   '--column',
   '--no-column'
 ])
-
-const GIT_CONFIG_QUERY_FLAGS = new Set<string>([
-  '--get',
-  '--get-all',
-  '--get-regexp',
-  '--list',
-  '-l'
-])
-
-const GIT_CONFIG_SAFE_MODIFIER_FLAGS = new Set<string>([
-  '--local',
-  '--global',
-  '--system',
-  '--worktree',
-  '--show-origin',
-  '--show-scope',
-  '--name-only',
-  '--null',
-  '-z',
-  '--bool',
-  '--int',
-  '--bool-or-int',
-  '--path',
-  '--no-includes',
-  '--includes',
-  '--fixed-value'
-])
-
-const GIT_CONFIG_SAFE_VALUE_FLAGS = new Set<string>(['--type', '--default'])
 
 function targetsSensitiveReadPath(token: string): boolean {
   if (!token) return false
@@ -477,43 +448,13 @@ function isSafeReadOnlyGitRemote(subArgs: readonly ShellWord[]): boolean {
 }
 
 function isSafeReadOnlyGitConfig(subArgs: readonly ShellWord[]): boolean {
-  let hasReadQueryFlag = false
-  let hasListOnlyFlag = false
-  let hasGetFlag = false
-  let positionalCount = 0
-  let endOfOptions = false
-
-  for (let i = 0; i < subArgs.length; i += 1) {
-    const v = subArgs[i].value
-    if (!endOfOptions && v === '--') {
-      endOfOptions = true
-      continue
-    }
-    if (!endOfOptions && v.startsWith('-')) {
-      if (GIT_CONFIG_QUERY_FLAGS.has(v)) {
-        hasReadQueryFlag = true
-        if (v === '--list' || v === '-l') hasListOnlyFlag = true
-        else hasGetFlag = true
-        continue
-      }
-      if (GIT_CONFIG_SAFE_MODIFIER_FLAGS.has(v)) continue
-      const eqIdx = v.indexOf('=')
-      if (eqIdx >= 0) {
-        const prefix = v.slice(0, eqIdx)
-        if (GIT_CONFIG_SAFE_VALUE_FLAGS.has(prefix)) continue
-        return false
-      }
-      if (GIT_CONFIG_SAFE_VALUE_FLAGS.has(v)) {
-        i += 1
-        continue
-      }
-      return false
-    }
-    positionalCount += 1
+  const cfg = parseGitConfigArgs(subArgs)
+  if (cfg.hasUnsafeReadFlag || !cfg.hasSafeReadQueryFlag || cfg.subVerb !== undefined) {
+    return false
   }
-
-  if (!hasReadQueryFlag) return false
-  if (hasListOnlyFlag && !hasGetFlag && positionalCount > 0) return false
+  if (cfg.hasListFlag && !cfg.hasGetFlag && cfg.positionals.length > 0) {
+    return false
+  }
   return true
 }
 

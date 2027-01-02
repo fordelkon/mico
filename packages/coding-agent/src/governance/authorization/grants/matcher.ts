@@ -1,12 +1,69 @@
+import { realpath } from 'node:fs/promises'
+import { resolve } from 'node:path'
+
 import type { ToolCall } from '@mico/agent-core'
 import * as z from 'zod'
 
 import type { ToolOperation } from '../../../ports/tool-contract'
-import type { WorkspacePath } from '../../../workspace/fs/path-policy'
-import { analyzeShellCommand, normalizeRootProgram, type AnalyzedShellCommand } from '../../shell'
+import type { WorkspacePath } from '../../path-policy'
+import { analyzeShellCommand, normalizeProgramName, type AnalyzedShellCommand } from '../../shell'
 import { isRestrictedCommand } from '../permission-policy'
 
 const NonEmptyStringSchema = z.string().min(1)
+const MAX_CANONICAL_DIR_CACHE_ENTRIES = 256
+const CANONICAL_DIR_CACHE_TTL_MS = 2_000
+
+type CanonicalDirCacheEntry = {
+  readonly value: string
+  readonly expiresAt: number
+}
+
+const canonicalDirCache = new Map<string, CanonicalDirCacheEntry>()
+const canonicalDirInFlight = new Map<string, Promise<string>>()
+
+function storeCanonicalDirectory(lexical: string, canonical: string): void {
+  if (canonicalDirCache.size >= MAX_CANONICAL_DIR_CACHE_ENTRIES) {
+    const oldest = canonicalDirCache.keys().next().value
+    if (oldest !== undefined) {
+      canonicalDirCache.delete(oldest)
+    }
+  }
+  canonicalDirCache.set(lexical, {
+    value: canonical,
+    expiresAt: performance.now() + CANONICAL_DIR_CACHE_TTL_MS
+  })
+}
+
+async function resolveCanonicalDirectory(cwd: string): Promise<string> {
+  const lexical = resolve(cwd)
+  const now = performance.now()
+  const cached = canonicalDirCache.get(lexical)
+  if (cached !== undefined) {
+    if (cached.expiresAt > now) {
+      canonicalDirCache.delete(lexical)
+      canonicalDirCache.set(lexical, cached)
+      return cached.value
+    }
+    canonicalDirCache.delete(lexical)
+  }
+
+  const existing = canonicalDirInFlight.get(lexical)
+  if (existing !== undefined) return existing
+
+  const pending = (async (): Promise<string> => {
+    try {
+      const resolved = await realpath(lexical)
+      storeCanonicalDirectory(lexical, resolved)
+      return resolved
+    } catch {
+      return lexical
+    } finally {
+      canonicalDirInFlight.delete(lexical)
+    }
+  })()
+  canonicalDirInFlight.set(lexical, pending)
+  return pending
+}
 
 const FORBIDDEN_BASH_PREFIX_ROOTS = new Set([
   'sh',
@@ -54,7 +111,11 @@ const FORBIDDEN_GIT_PREFIX_SUBCOMMANDS = new Set([
 
 function isForbiddenGitBashPrefix({ simpleTokens, gitAccess }: AnalyzedShellCommand): boolean {
   if (gitAccess.writeScope === 'config' || gitAccess.isRemote) return true
-  if (simpleTokens && simpleTokens.length >= 2 && normalizeRootProgram(simpleTokens[0]) === 'git') {
+  if (
+    simpleTokens &&
+    simpleTokens.length >= 2 &&
+    normalizeProgramName(simpleTokens[0]).toLowerCase() === 'git'
+  ) {
     if (FORBIDDEN_GIT_PREFIX_SUBCOMMANDS.has(simpleTokens[1].toLowerCase())) return true
   }
   return gitAccess.subcommands.some((sub) => FORBIDDEN_GIT_PREFIX_SUBCOMMANDS.has(sub))
@@ -136,7 +197,7 @@ function isAllowedSessionPrefix(
 ): boolean {
   return (
     tokens.length > 0 &&
-    !FORBIDDEN_BASH_PREFIX_ROOTS.has(normalizeRootProgram(tokens[0])) &&
+    !FORBIDDEN_BASH_PREFIX_ROOTS.has(normalizeProgramName(tokens[0]).toLowerCase()) &&
     isAllowedBashPrefix(analyzed)
   )
 }
@@ -148,5 +209,6 @@ export {
   isAllowedBashPrefix,
   isAllowedSessionPrefix,
   parseMcpToolKey,
+  resolveCanonicalDirectory,
   resolveGrantCandidate
 }

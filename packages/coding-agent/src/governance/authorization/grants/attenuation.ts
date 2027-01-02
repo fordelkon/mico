@@ -1,10 +1,10 @@
 import type { ToolCall } from '@mico/agent-core'
 import type { ApprovalGrantMatcherKind } from '@mico/protocol'
 
+import type { ApprovalGrantStorePort } from '../../../ports/session-store'
 import type { ToolOperation } from '../../../ports/tool-contract'
-import type { ApprovalGrantStorePort } from '../../ports/approval-grants'
-import { isWithinDirectory, resolveCanonicalDirectory } from './directory'
-import { extractMcpToolName, parseMcpToolKey } from './matcher'
+import { isContainedWithinPath } from '../../../workspace/paths'
+import { extractMcpToolName, parseMcpToolKey, resolveCanonicalDirectory } from './matcher'
 
 type ReadOnlyGrantViewOptions = {
   readonly allowedTools?: ReadonlySet<string> | readonly string[]
@@ -70,7 +70,9 @@ function createGrantConstraints(options: ReadOnlyGrantViewOptions) {
       if (!kind || !isMatcherKindAllowedByTools(kind, allowedTools)) return false
     }
     const root = canonicalCwd()
-    if (root && !isWithinDirectory(await root, await resolveCanonicalDirectory(cwd))) return false
+    if (root && !isContainedWithinPath(await root, await resolveCanonicalDirectory(cwd))) {
+      return false
+    }
     return (
       operation.kind !== 'mcp' ||
       !mcpGate ||
@@ -104,7 +106,7 @@ function createReadOnlyGrantView(
         const canonicalConstraint = await constraintPromise
         if (input.canonicalCwd) {
           const canonicalCandidate = await resolveCanonicalDirectory(input.canonicalCwd)
-          if (!isWithinDirectory(canonicalConstraint, canonicalCandidate)) {
+          if (!isContainedWithinPath(canonicalConstraint, canonicalCandidate)) {
             return null
           }
         } else {
@@ -133,8 +135,8 @@ function createReadOnlyGrantView(
           canonicalConstraint !== undefined &&
           grant.canonicalCwd !== undefined &&
           grant.canonicalCwd !== null &&
-          !isWithinDirectory(grant.canonicalCwd, canonicalConstraint) &&
-          !isWithinDirectory(canonicalConstraint, grant.canonicalCwd)
+          !isContainedWithinPath(grant.canonicalCwd, canonicalConstraint) &&
+          !isContainedWithinPath(canonicalConstraint, grant.canonicalCwd)
         ) {
           return false
         }

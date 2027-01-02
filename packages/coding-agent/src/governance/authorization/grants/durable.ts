@@ -3,14 +3,18 @@ import { isAbsolute, relative } from 'node:path'
 import type { ToolCall } from '@mico/agent-core'
 import type { ApprovalGrantRequest, PermissionSessionRule } from '@mico/protocol'
 
-import type { StoredApprovalGrant } from '../../ports/approval-grants'
+import type { StoredApprovalGrant } from '../../../ports/session-store'
 import type { ToolOperation } from '../../../ports/tool-contract'
-import type { WorkspacePath } from '../../../workspace/fs/path-policy'
+import type { WorkspacePath } from '../../path-policy'
 import { analyzeShellCommand } from '../../shell'
 import type { ToolPermissionOptions } from '../types'
 import { isReadOnlyGrantView } from './attenuation'
-import { resolveCanonicalDirectory } from './directory'
-import { getMcpSchemaDigest, isAllowedBashPrefix, resolveGrantCandidate } from './matcher'
+import {
+  getMcpSchemaDigest,
+  isAllowedBashPrefix,
+  resolveCanonicalDirectory,
+  resolveGrantCandidate
+} from './matcher'
 
 function toSessionRuleFromGrant(grant: StoredApprovalGrant): PermissionSessionRule | undefined {
   if (
