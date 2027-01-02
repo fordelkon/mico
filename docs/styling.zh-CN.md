@@ -43,6 +43,6 @@
 
 ## 验证改动
 
-检查桌面布局时，分别查看[启动时最大化的窗口](../src/main/desktop/main-window.ts)和小屏幕上的还原尺寸。[Agents 面板](../src/renderer/components/chat/workspace-dock/use-agents-tab.ts)按停靠区宽度在 600 像素处切换单面板与分栏视图。检查断点两侧的键盘选择、焦点返回和长输出。
+检查桌面布局时，分别查看[启动时最大化的窗口](../src/main/desktop/window/main-window.ts)和小屏幕上的还原尺寸。[Agents 面板](../src/renderer/components/chat/workspace-dock/use-agents-tab.ts)按停靠区宽度在 600 像素处切换单面板与分栏视图。检查断点两侧的键盘选择、焦点返回和长输出。
 
 执行[仓库验证](agent-guide.zh-CN.md#验证)。在运行中的应用内检查受影响的外观、预设、加载与错误状态、键盘焦点、指针状态、窗口缩放、流式输出、滚动和减少动效模式。涉及共享组件时，还需在独立 Storybook 中检查，防止应用样式覆盖掩盖默认值缺失。检查控制台错误。分别报告实际观察、验证缺口及静态检查结果。

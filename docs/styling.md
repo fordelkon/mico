@@ -50,6 +50,6 @@ Shared contracts live in [the UI theme](../packages/ui/src/styles/theme.css) and
 
 ## Verify the Changed Contract
 
-For desktop layout, inspect both the maximized [startup window](../src/main/desktop/main-window.ts) and its restored bounds on a small display. The [Agents tab](../src/renderer/components/chat/workspace-dock/use-agents-tab.ts) switches between a single pane and a split view at 600 px of dock width. Check keyboard selection, focus return and long output on both sides of that breakpoint.
+For desktop layout, inspect both the maximized [startup window](../src/main/desktop/window/main-window.ts) and its restored bounds on a small display. The [Agents tab](../src/renderer/components/chat/workspace-dock/use-agents-tab.ts) switches between a single pane and a split view at 600 px of dock width. Check keyboard selection, focus return and long output on both sides of that breakpoint.
 
 Apply [repository verification requirements](agent-guide.md#verification). Inspect UI behavior, layout, or styling changes in the running app across affected appearances and presets, interaction states (loading/error, keyboard focus, hover/active/disabled), window resizing, streaming, scrolling, and reduced motion. For shared `@mico/ui` changes, also inspect standalone Storybook rendering so renderer overrides do not mask missing defaults. Check runtime console errors and report observed cases and gaps; static checks or existing CSS never prove visual or interaction correctness.

@@ -31,7 +31,7 @@ The [system prompt](../../packages/coding-agent/src/context/prompt/system-prompt
 
 ## Input Budget and Calibration
 
-Budget calculation, approximate token estimation, provider-reported EMA calibration, and waterfall attribution are defined in [`context-budget.ts`](../../packages/protocol/src/context-budget.ts), [`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts), [`model-profile.ts`](../../packages/coding-agent/src/runtime/session/model-profile.ts), [`estimator.ts`](../../packages/coding-agent/src/context/budget/estimator.ts), [`calibration.ts`](../../packages/coding-agent/src/context/budget/calibration.ts), and [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts).
+Budget calculation, approximate token estimation, provider-reported EMA calibration, and waterfall attribution are defined in [`context/budget.ts`](../../packages/protocol/src/context/budget.ts), [`context/measurement.schema.ts`](../../packages/protocol/src/context/measurement.schema.ts), [`model-profile.ts`](../../packages/coding-agent/src/runtime/session/model-profile.ts), [`estimator.ts`](../../packages/coding-agent/src/context/budget/estimator.ts), [`calibration.ts`](../../packages/coding-agent/src/context/budget/calibration.ts), and [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts).
 
 ### Input Budget Formula
 
@@ -53,7 +53,7 @@ The estimator approximates text as `ceil(ASCII / 4 + non-ASCII)` using Unicode c
 
 ### Additive 8-Bucket Token Breakdown
 
-The eight fields in `ContextTokenBreakdownSchema` carry estimated counts only. Step projection details have a [separate contract](../../packages/protocol/src/types/context-projection.ts).
+The eight fields in `ContextTokenBreakdownSchema` carry estimated counts only. Step projection details have a [separate contract](../../packages/protocol/src/context/projection.ts).
 
 | Bucket | Attributed content |
 | --- | --- |
@@ -70,7 +70,7 @@ Both `applyCalibrationToMeasurement` (when scaling by `calibrationFactor`) and `
 
 ## Observations, Crushing, and Folding
 
-A tool result can have a retained copy, a shorter model-facing preview and a separate display representation. [`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) indexes `Read`, `Glob`, `Grep`, `Bash`, `RunCode` and `CallMcpTool` per [`INDEXABLE_OBSERVATIONS`](../../packages/protocol/src/tool-capabilities.ts), including error logs. With a [durable backing store](storage-and-durability.md#cas-blob-store-and-artifact-handles), [`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) can recover retained text after restart. Bytes discarded by an upstream cap or redaction are unavailable.
+A tool result can have a retained copy, a shorter model-facing preview and a separate display representation. [`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) indexes `Read`, `Glob`, `Grep`, `Bash`, `RunCode` and `CallMcpTool` per [`INDEXABLE_OBSERVATIONS`](../../packages/coding-agent/src/ports/tool-capabilities.ts), including error logs. With a [durable backing store](storage-and-durability.md#cas-blob-store-and-artifact-handles), [`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) can recover retained text after restart. Bytes discarded by an upstream cap or redaction are unavailable.
 
 [`prepareTurnInput`](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts) projects accepted history into a provider request across a 4-pass working-view pipeline without mutating durable session history (recording trace transform enums `'fold_context'`, `'superseded_snip'`, `'sawtooth_phase1'`, and `'sawtooth_phase2'`):
 
@@ -150,13 +150,13 @@ The [hybrid ranker](../../packages/coding-agent/src/knowledge/search/hybrid-bm25
 
 ## Bi-Temporal MVCC Memory
 
-[`@mico/protocol`](../../packages/protocol/src/types/memory.ts) defines memory types, limits and classification rules. [`@mico/protocol/schemas`](../../packages/protocol/src/schemas/memory.ts) validates inputs. `resolveMemoryPolicy` fills missing `knowledgeClass` and `enforcement` from `category`, then accounts for pinning and rejection when determining recall priority and group. Prompt projection, Settings preview and context diagnostics share `MemoryRecallSummarySchema`. Diagnostics use the same `resolveMemoryPolicy` and count only explicit `driftState` values. The [memory module](../../packages/coding-agent/src/knowledge/memory/) handles write governance, evidence verification, ranking, packing and prompt projection, while [step memory references](../../packages/coding-agent/src/runtime/step/memory-reference.ts) manage per-attempt freezing. Desktop adapters use [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) without loading the turn runtime.
+[`@mico/protocol`](../../packages/protocol/src/knowledge/memory.ts) defines memory types, limits and classification rules. [`@mico/protocol/schemas`](../../packages/protocol/src/knowledge/memory.schema.ts) validates inputs. `resolveMemoryPolicy` fills missing `knowledgeClass` and `enforcement` from `category`, then accounts for pinning and rejection when determining recall priority and group. Prompt projection, Settings preview and context diagnostics share `MemoryRecallSummarySchema`. Diagnostics use the same `resolveMemoryPolicy` and count only explicit `driftState` values. The [memory module](../../packages/coding-agent/src/knowledge/memory/) handles write governance, evidence verification, ranking, packing and prompt projection, while [step memory references](../../packages/coding-agent/src/runtime/step/memory-reference.ts) manage per-attempt freezing. Desktop adapters use [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) without loading the turn runtime.
 
 [`Memories`](../../src/main/ai/memory/memories.ts) owns the [SQLite store](../../src/main/data/memory/migrations.ts) and desktop Settings IPC ([`manage-dispatcher.ts`](../../src/main/ai/memory/ipc/manage-dispatcher.ts), [`ipc-mappers.ts`](../../src/main/ai/memory/ipc/mappers.ts)). [Version queries](../../src/main/ai/memory/store/repository.ts) distinguish when a fact holds from when the host recorded it. The [turn snapshot](../../src/main/ai/memory/recall/context-snapshot.ts) pins a commit sequence and includes its own subsequent writes. The latest local commit for each entry overrides the pinned version even after an intervening foreign write. A local deletion hides the pinned version. `asOf` reconstructs a historical view. Rolling back appends a revision.
 
 ### Write Governance, Anti-Poisoning, and Anti-Spoofing
 
-[`governance.ts`](../../packages/coding-agent/src/knowledge/memory/governance.ts) checks scope, user quotes, revisions and tombstones. `assertSafeMemoryWrite` checks raw and decoded text using [single-layer decoding](../../packages/coding-agent/src/governance/security/secret-safety-view.ts), [credential detection](../../packages/coding-agent/src/governance/security/secret-redactor.ts) and [shared knowledge rules](../../packages/protocol/src/knowledge-safety.ts). The host stamps provenance and taint. [`MemoryToolRememberInputSchema`](../../packages/protocol/src/schemas/memory.ts) accepts workspace evidence paths. Only the host supplies file hashes, provenance and taint.
+[`governance.ts`](../../packages/coding-agent/src/knowledge/memory/governance.ts) checks scope, user quotes, revisions and tombstones. `assertSafeMemoryWrite` checks raw and decoded text using [single-layer decoding](../../packages/coding-agent/src/governance/security/secret-safety-view.ts), [credential detection](../../packages/coding-agent/src/governance/security/secret-redactor.ts) and [shared knowledge rules](../../packages/protocol/src/knowledge/safety.ts). The host stamps provenance and taint. [`MemoryToolRememberInputSchema`](../../packages/protocol/src/knowledge/memory.schema.ts) accepts workspace evidence paths. Only the host supplies file hashes, provenance and taint.
 
 `untrusted_context` cannot save `hard_guardrail` or `pinned` memories. The [write transaction](../../src/main/ai/memory/store/mutations.ts) checks the effective values against the current database entry, including a pin inherited on update or recreation. Deletion preserves version history, records a tombstone and identifies related active keys for review.
 
@@ -204,7 +204,7 @@ Search can use the SQLite [FTS5 prefilter](../../src/main/ai/memory/store/fts.ts
 
 ## PlanFence Task Handoff
 
-The [task handoff](../../packages/coding-agent/src/tools/tasks/task-progress-tool.ts) binds saved progress to files, symbols, Git HEAD and memory revisions. See the [protocol schema](../../packages/protocol/src/schemas/task-progress.ts) for field limits. The [PlanFence gate](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) checks dependencies at two points.
+The [task handoff](../../packages/coding-agent/src/tools/tasks/task-progress-tool.ts) binds saved progress to files, symbols, Git HEAD and memory revisions. See the [protocol schema](../../packages/protocol/src/planning/task-progress.schema.ts) for field limits. The [PlanFence gate](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) checks dependencies at two points.
 
 1. On admission it checks file metadata and schedules deeper [file, symbol and memory checks](../../packages/coding-agent/src/tools/tasks/dependencies.ts). Pending next steps or blockers can produce a reminder when space permits. `ReadTaskProgress` exposes drift explicitly.
 2. Before `Edit`, `Write`, `ApplyEditPlan`, non-read-only MCP calls and shell commands outside read-only or verification paths, the [pre-action check](../../packages/coding-agent/src/runtime/guards/plan-fence.ts) can block work on stale dependencies. A new `RecordTaskProgress` refreshes the plan. Repeated drift after that refresh requires confirmation. Recorded self-edits with matching hashes are accounted for.

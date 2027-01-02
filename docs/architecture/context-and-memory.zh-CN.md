@@ -31,7 +31,7 @@
 
 ## 输入预算与校准
 
-预算计算、近似 token 估算、基于服务商上报用量的 EMA 校准与瀑布式分桶归因定义于 [`context-budget.ts`](../../packages/protocol/src/context-budget.ts)、[`context-measurement.ts`](../../packages/protocol/src/schemas/context-measurement.ts)、[`model-profile.ts`](../../packages/coding-agent/src/runtime/session/model-profile.ts)、[`estimator.ts`](../../packages/coding-agent/src/context/budget/estimator.ts)、[`calibration.ts`](../../packages/coding-agent/src/context/budget/calibration.ts) 与 [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts)。
+预算计算、近似 token 估算、基于服务商上报用量的 EMA 校准与瀑布式分桶归因定义于 [`context/budget.ts`](../../packages/protocol/src/context/budget.ts)、[`context/measurement.schema.ts`](../../packages/protocol/src/context/measurement.schema.ts)、[`model-profile.ts`](../../packages/coding-agent/src/runtime/session/model-profile.ts)、[`estimator.ts`](../../packages/coding-agent/src/context/budget/estimator.ts)、[`calibration.ts`](../../packages/coding-agent/src/context/budget/calibration.ts) 与 [`admission.ts`](../../packages/coding-agent/src/runtime/turn/admission.ts)。
 
 ### 输入预算公式
 
@@ -53,7 +53,7 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ### 可加 8 桶 Token 归因
 
-`ContextTokenBreakdownSchema` 的八项数据仅包含估算值。逐步投影详情使用[独立契约](../../packages/protocol/src/types/context-projection.ts)。
+`ContextTokenBreakdownSchema` 的八项数据仅包含估算值。逐步投影详情使用[独立契约](../../packages/protocol/src/context/projection.ts)。
 
 | 分桶 | 归因内容 |
 | --- | --- |
@@ -70,7 +70,7 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ## 观察生命周期、确定性压缩与上下文折叠
 
-同一个工具结果可以有留存副本、供模型使用的简短预览及独立展示形式。[`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) 依据 [`INDEXABLE_OBSERVATIONS`](../../packages/protocol/src/tool-capabilities.ts) 索引 `Read`、`Glob`、`Grep`、`Bash`、`RunCode` 与 `CallMcpTool`，包括错误日志。接入[持久化后端](storage-and-durability.zh-CN.md#cas-blob-存储与产物句柄)后，[`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) 可在重启后找回留存文本。上游已丢弃或脱敏的字节无法找回。
+同一个工具结果可以有留存副本、供模型使用的简短预览及独立展示形式。[`TurnObservations`](../../packages/coding-agent/src/context/observations/projection-state.ts) 依据 [`INDEXABLE_OBSERVATIONS`](../../packages/coding-agent/src/ports/tool-capabilities.ts) 索引 `Read`、`Glob`、`Grep`、`Bash`、`RunCode` 与 `CallMcpTool`，包括错误日志。接入[持久化后端](storage-and-durability.zh-CN.md#cas-blob-存储与产物句柄)后，[`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) 可在重启后找回留存文本。上游已丢弃或脱敏的字节无法找回。
 
 [`prepareTurnInput`](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts) 在不改写持久化会话历史的前提下，按 4 阶段工作视图流水线将已接纳历史投影为一次服务商请求（记录协议轨迹枚举 `'fold_context'`、`'superseded_snip'`、`'sawtooth_phase1'` 与 `'sawtooth_phase2'`）：
 
@@ -150,13 +150,13 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ## 双时态 MVCC 记忆
 
-[`@mico/protocol`](../../packages/protocol/src/types/memory.ts) 定义记忆类型、限制和分类规则，[`@mico/protocol/schemas`](../../packages/protocol/src/schemas/memory.ts) 校验输入。`resolveMemoryPolicy` 使用 `category` 补全缺失的 `knowledgeClass` 和 `enforcement`，并结合置顶与否定状态确定召回优先级和分组。提示词投影、设置页预览和上下文诊断共用 `MemoryRecallSummarySchema`。诊断也使用 `resolveMemoryPolicy`，仅统计显式给出的 `driftState`。[记忆模块](../../packages/coding-agent/src/knowledge/memory/)负责写入治理、证据校验、排序、预算分配与提示词投影，[步骤记忆引用](../../packages/coding-agent/src/runtime/step/memory-reference.ts)负责按尝试冻结引用。桌面适配器通过 [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 复用这些功能，无需加载回合运行时。
+[`@mico/protocol`](../../packages/protocol/src/knowledge/memory.ts) 定义记忆类型、限制和分类规则，[`@mico/protocol/schemas`](../../packages/protocol/src/knowledge/memory.schema.ts) 校验输入。`resolveMemoryPolicy` 使用 `category` 补全缺失的 `knowledgeClass` 和 `enforcement`，并结合置顶与否定状态确定召回优先级和分组。提示词投影、设置页预览和上下文诊断共用 `MemoryRecallSummarySchema`。诊断也使用 `resolveMemoryPolicy`，仅统计显式给出的 `driftState`。[记忆模块](../../packages/coding-agent/src/knowledge/memory/)负责写入治理、证据校验、排序、预算分配与提示词投影，[步骤记忆引用](../../packages/coding-agent/src/runtime/step/memory-reference.ts)负责按尝试冻结引用。桌面适配器通过 [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 复用这些功能，无需加载回合运行时。
 
 [`Memories`](../../src/main/ai/memory/memories.ts) 负责管理 [SQLite 存储](../../src/main/data/memory/migrations.ts)与桌面设置 IPC（[`manage-dispatcher.ts`](../../src/main/ai/memory/ipc/manage-dispatcher.ts)、[`ipc-mappers.ts`](../../src/main/ai/memory/ipc/mappers.ts)）。[版本查询](../../src/main/ai/memory/store/repository.ts)区分事实生效时间和宿主记录时间。[回合快照](../../src/main/ai/memory/recall/context-snapshot.ts)固定提交序号并包含本回合自己的后续写入。对同一条目，本回合最后一次写入覆盖快照，即使中间有其他写入者。删除也会隐藏快照中的旧版。`asOf` 重建历史视图，回滚则追加新版本。
 
 ### 写入治理、防投毒与防伪造
 
-[`governance.ts`](../../packages/coding-agent/src/knowledge/memory/governance.ts) 校验作用域、用户原文、版本和删除墓碑。`assertSafeMemoryWrite` 结合[单层解码](../../packages/coding-agent/src/governance/security/secret-safety-view.ts)、[凭证检测](../../packages/coding-agent/src/governance/security/secret-redactor.ts)与[共享知识规则](../../packages/protocol/src/knowledge-safety.ts)，检查原始和解码后的文本。宿主标记来源和污点，[`MemoryToolRememberInputSchema`](../../packages/protocol/src/schemas/memory.ts) 允许助手提供工作区证据路径。文件哈希、来源和污点均由宿主提供。
+[`governance.ts`](../../packages/coding-agent/src/knowledge/memory/governance.ts) 校验作用域、用户原文、版本和删除墓碑。`assertSafeMemoryWrite` 结合[单层解码](../../packages/coding-agent/src/governance/security/secret-safety-view.ts)、[凭证检测](../../packages/coding-agent/src/governance/security/secret-redactor.ts)与[共享知识规则](../../packages/protocol/src/knowledge/safety.ts)，检查原始和解码后的文本。宿主标记来源和污点，[`MemoryToolRememberInputSchema`](../../packages/protocol/src/knowledge/memory.schema.ts) 允许助手提供工作区证据路径。文件哈希、来源和污点均由宿主提供。
 
 `untrusted_context` 不能写入 `hard_guardrail` 或 `pinned` 记忆。[写入事务](../../src/main/ai/memory/store/mutations.ts)会按当前数据库中的条目复核最终生效的属性，涵盖更新或重建时继承的置顶状态。删除会保留历史、写入墓碑，并列出仍然有效的相关键供复核。
 
@@ -204,7 +204,7 @@ modelInputLimit = max(1, contextWindow - reserve)
 
 ## PlanFence 任务交接
 
-[任务交接](../../packages/coding-agent/src/tools/tasks/task-progress-tool.ts)把保存的进度绑定到文件、符号、Git HEAD 和记忆版本。字段限制见[协议模式](../../packages/protocol/src/schemas/task-progress.ts)。[PlanFence](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) 在两个时点检查依赖。
+[任务交接](../../packages/coding-agent/src/tools/tasks/task-progress-tool.ts)把保存的进度绑定到文件、符号、Git HEAD 和记忆版本。字段限制见[协议模式](../../packages/protocol/src/planning/task-progress.schema.ts)。[PlanFence](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) 在两个时点检查依赖。
 
 1. 准入时检查文件元数据，并异步深入[检查文件、符号和记忆](../../packages/coding-agent/src/tools/tasks/dependencies.ts)。存在待办或阻塞项且有剩余空间时可加入交接提醒。`ReadTaskProgress` 显式返回变化。
 2. 在 `Edit`、`Write`、`ApplyEditPlan`、非只读 MCP 调用以及只读和验证以外的 Shell 命令执行前，[操作前检查](../../packages/coding-agent/src/runtime/guards/plan-fence.ts)可阻止基于过期依赖的操作。再次通过 `RecordTaskProgress` 刷新计划后，若依赖再次变化，则需要确认。已记录且哈希匹配的自身修改会被计入判断。

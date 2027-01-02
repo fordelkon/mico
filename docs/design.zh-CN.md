@@ -8,9 +8,9 @@
 
 | 改动 | 入口 | 模块职责 |
 | --- | --- | --- |
-| 桌面启动与原生能力 | [主进程](../src/main/main.ts) | 组合[桌面服务](../src/main/desktop/)、[AI 领域模块](../src/main/ai/README.zh-CN.md)、存储、IPC 和退出流程。向[数据层](../src/main/data/)注入路径，使存储不依赖 Electron。 |
+| 桌面启动与原生能力 | [主进程](../src/main/main.ts) | 组合[桌面服务](../src/main/desktop/)、[AI 领域模块](../src/main/ai/README.zh-CN.md)、存储、[安全模块](../src/main/security/secret-vault.ts)、IPC 和退出流程。向[数据层](../src/main/data/)、安全模块与 AI 领域注入路径和原生回调，使其不依赖 Electron。 |
 | 桌面操作 | [清单](../src/shared/IpcChannel.ts)与[契约](../src/shared/ipc/contracts.ts) | 声明具名 API 及其校验规则。[主进程处理器](../src/main/ipc/handlers/)接收已验证的输入和发起调用的窗口。 |
-| 执行模式与子代理控制 | [协议结构](../packages/protocol/src/types/)、[桌面策略](../src/main/ai/session/host/agent-policy.ts)与[会话宿主](../src/main/ai/session/host/session-host.ts) | 共享纯默认值与传输类型。主进程解析生效的策略，检查运行归属并管理审批。 |
+| 执行模式与子代理控制 | [协议契约](../packages/protocol/src/)、[桌面策略](../src/main/ai/session/host/agent-policy.ts)与[会话宿主](../src/main/ai/session/host/session-host.ts) | 共享纯默认值与传输类型。主进程解析生效的策略，检查运行归属并管理审批。 |
 | 桥接 | [预加载](../src/preload/desktop-api.ts) | 通过 `window.api` 暴露具名方法，解包调用结果，复用事件订阅。保持 Electron 原始传输接口私有。 |
 | 渲染端行为 | [API](../src/renderer/api/index.ts)、[状态仓库](../src/renderer/stores/index.ts)、[聊天](../src/renderer/hooks/chat/index.ts) | 通过 `@renderer/api` 访问当前桥接对象。共享状态放在视图之外，纯辅助函数放在 `lib/`，产品组件放在渲染端。 |
 
@@ -37,8 +37,8 @@
 
 [`architecture/process-imports`](../scripts/lint/architecture.mjs) 及其[测试](../scripts/lint/architecture.test.mjs)覆盖字面量导入、再导出、动态导入和 `require`。新增入口时注意以下边界。
 
-- **协议。** 两个协议入口属于同一个包。根入口在生产代码中只能使用包内纯模块，Electron 之下的工作区包（`protocol`、`ai-providers`、`agent-core`、`code-mode`、`coding-agent`、`eval`）均禁止导入 `ai` 与 `@ai-sdk/*`。预加载和渲染端的生产代码禁止直接导入 `zod` 或 `@mico/protocol/schemas`。共享校验类型采用仅类型导入，运行时常量优先从纯模块导入。
-- **桌面端。** 只有主进程和预加载可使用 Electron。`src/main/data/` 与 `src/main/ai/` 保持独立（从 `src/main/main.ts` 注入路径和回调）。桌面服务可导入 IPC 事件发送器。其他 IPC 操作由组合入口注入回调或连接处理器。通过主入口、生命周期模块或托盘协调退出。非会话桌面适配器（`src/main/ai/{workspace,memory,mcp}`、`src/main/desktop`、`src/main/ipc/handlers`）禁止导入 `@mico/code-mode` 或根入口 `@mico/coding-agent` 运行时，仅可消费叶子子导出（`@mico/coding-agent/knowledge`、`@mico/coding-agent/sandbox`）或 `@mico/protocol`。
+- **协议。** 两个协议入口属于同一个包（`src/index.ts` 提供纯类型、常量与辅助函数，`src/schemas.ts` 仅导出就近放置的 `*.schema.ts` Zod 校验器，包内按领域优先五层无环 DAG 组织）。根入口在生产代码中只能使用包内纯模块，Electron 之下的工作区包（`protocol`、`ai-providers`、`agent-core`、`code-mode`、`coding-agent`、`eval`）均禁止导入 `ai` 与 `@ai-sdk/*`。预加载和渲染端的生产代码禁止直接导入 `zod` 或 `@mico/protocol/schemas`。纯类型与运行时常量统一从 `@mico/protocol` 导入，仅在校验边界导入 `@mico/protocol/schemas`。
+- **桌面端。** Electron 仅用于预加载、`src/main/main.ts`、`src/main/ipc/` 与 `src/main/desktop/window/`。`src/main/data/`（仅限纯 Node 与 `@mico/protocol`）、`src/main/security/`（无 Electron 依赖，叶子[契约](../src/main/security/contracts.ts)供 `src/main/ai/` 消费）、`src/main/ai/` 以及非窗口类的 `src/main/desktop/` 模块均不依赖 Electron，由 `src/main/main.ts` 注入路径和回调。`src/main/desktop/` 完全独立于 `src/main/ipc/` 和 `src/main/ai/`，IPC 推送和跨领域回调统一在组合入口接线。`src/main/ipc/` 内保持单向依赖（`register.ts` → `handlers/` → `transport/`）。通过主入口、[窗口关闭](../src/main/desktop/window/closing.ts)或[托盘](../src/main/desktop/window/tray.ts)协调退出。非会话桌面适配器（`src/main/ai/{workspace,memory,mcp}`、`src/main/desktop`、`src/main/ipc/handlers`）禁止导入 `@mico/code-mode` 或根入口 `@mico/coding-agent` 运行时，仅可消费叶子子导出（`@mico/coding-agent/knowledge`、`@mico/coding-agent/sandbox`）或 `@mico/protocol`。
 - **渲染端。** 生产代码中仅 `api/` 读取 `window.api`。`api/`、`stores/`、`lib/` 不依赖组件或 `App`。`lib/` 不依赖状态仓库、钩子、服务或 IPC。通过 `@renderer/hooks/chat` 访问聊天。除传输层测试外，只有该模块可使用 `@ai-sdk/react`。
 - **可移植性与包内分层。** 共享层、渲染端、UI、协议及核心与 Provider 运行时代码不使用 Node 内置模块。共享层不依赖 React。测试用模拟 Provider 从 `@mico/ai-providers/testing` 导入。评测代码单向依赖生产包。`@mico/code-mode` 独立于 `@mico/coding-agent` 和 `@mico/agent-core`。[编程代理的包内分层](../packages/coding-agent/README.zh-CN.md#内部有向分层架构)让共享契约与知识模块独立于执行层。[无头会话工厂](../packages/coding-agent/src/create-agent-session.ts)负责装配运行时。包内模块不能导入自身的包入口。
 

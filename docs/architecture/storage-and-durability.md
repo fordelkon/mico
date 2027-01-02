@@ -29,14 +29,14 @@ The desktop stores its own data under Electron's `userData` directory. [Startup]
 
 The journal uses two identifiers. A blob digest locates bytes in `blobs`. An artifact handle identifies retrievable text within a session. Keep the encodings distinct.
 
-- [`CasBlobStore`](../../src/main/data/cas-blobs.ts) hashes UTF-8 text with SHA-256. JSON passes through [canonical serialization](../../src/main/data/canonical-json.ts). Existing digests gain a reference. Values over 2 KiB use `Z_BEST_SPEED` gzip only when it saves space, and verified immutable payloads are cached in a 32 MiB in-memory LRU. [Journal reads](../../src/main/ai/session/persistence/integrity.ts) verify the decompressed payload against its digest.
+- [`CasBlobStore`](../../src/main/data/sessions/cas-blobs.ts) hashes UTF-8 text with SHA-256. JSON passes through [canonical serialization](../../src/main/data/canonical-json.ts). Existing digests gain a reference. Values over 2 KiB use `Z_BEST_SPEED` gzip only when it saves space, and verified immutable payloads are cached in a 32 MiB in-memory LRU. [Journal reads](../../src/main/ai/session/persistence/integrity.ts) verify the decompressed payload against its digest.
 - Delete and update triggers release references. Explicit retains and releases balance multiple uses and conflicting inserts. [Session deletion](../../src/main/ai/session/lifecycle/session-crud.ts) prunes unreferenced blobs. When adding a referring column, check its migration triggers and deletion path together.
-- [`ArtifactHandleStore`](../../src/main/data/artifact-handle-store.ts) uses the first 24 hex digits of SHA-256 over UTF-16LE text. It records a bounded preview and indexes [line-aligned chunks](../../src/main/data/artifact-chunker.ts) of about 4 KiB in FTS5. [`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) can page, slice lines, filter with a regex or search for keywords.
+- [`ArtifactHandleStore`](../../src/main/data/sessions/artifact-handle-store.ts) uses the first 24 hex digits of SHA-256 over UTF-16LE text. It records a bounded preview and indexes [line-aligned chunks](../../src/main/data/sessions/artifact-chunker.ts) of about 4 KiB in FTS5. [`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) can page, slice lines, filter with a regex or search for keywords.
 - Migration `0005_artifact_run_links` records every originating run for each deduplicated handle. Reads, previews, search, and pinning follow the [active branch and ancestor prefixes](../../src/main/data/sessions/branch-history.ts). The migration recovers origins from `tool_ledger.result_handle` and `artifact_handles.run_id`. Older artifacts with no known origin remain accessible on `main` only. New outputs written before settlement use the current run, or stay local to the current branch when no run is active.
 
-## MVCC Clock and Session Leases
+## MVCC Transactions and Session Leases
 
-[`MvccClock`](../../src/main/data/mvcc.ts) allocates increasing `mvcc_tx.tx_id` values across `sessions.db`. The lease manager uses these as epochs. An expired lease can be replaced by a higher epoch. Renewal checks the owner and epoch, and releases can be fenced so a stale holder cannot release its successor's lease.
+[`beginTx` and `currentTx`](../../src/main/data/sessions/mvcc.ts) allocate and read increasing `mvcc_tx.tx_id` watermarks across `sessions.db`. [`SessionLeaseManager`](../../src/main/data/sessions/mvcc.ts) uses these as epochs. An expired lease can be replaced by a higher epoch. Renewal checks the owner and epoch, and releases can be fenced so a stale holder cannot release its successor's lease.
 
 | Lease Kind | Default TTL | Owner / Acquisition Site | Fencing Behavior |
 | --- | --- | --- | --- |
@@ -116,8 +116,8 @@ Small desktop configuration and credential stores use [`JsonDocument<T>`](../../
 | --- | --- | --- | --- |
 | `mcp-servers.json` | [`McpServers`](../../src/main/ai/mcp/servers.ts) | **16 MiB** size cap (`16 * 1024 * 1024`) on load; `0o600` POSIX mode; fails closed on corrupt/oversized files without blocking workspace startup | Reviewed MCP server definitions, cached tool discovery catalogs, revisions, and negotiated protocol modes (synced into `catalog.db`). |
 | `workspace-projects.json` | [`Workspaces`](../../src/main/ai/workspace/workspaces.ts) | `0o600` POSIX mode (default); schema `version: 1` | Registered project roots, default project ID, and archived timestamps. |
-| `settings.json` | [`PreferencesStore`](../../src/main/desktop/preferences.ts) | `0o600` POSIX mode (default); Zod-validated | Desktop, skills, agent policy, and workspace preferences. |
-| `preferences.json` | [AppearancePreferences](../../src/main/desktop/appearance-preferences.ts) | `0600` | Appearance, presets and code themes. |
-| `network.json` | [SystemSettings](../../src/main/desktop/system-settings.ts) | `0600` | Provider timeout settings. |
+| `settings.json` | [`PreferencesStore`](../../src/main/desktop/settings/preferences.ts) | `0o600` POSIX mode (default); Zod-validated | Desktop, skills, agent policy, and workspace preferences. |
+| `preferences.json` | [AppearancePreferences](../../src/main/desktop/settings/appearance.ts) | `0600` | Appearance, presets and code themes. |
+| `network.json` | [SystemSettings](../../src/main/desktop/settings/system-settings.ts) | `0600` | Provider timeout settings. |
 | `secrets.json` | [SecretVault](../../src/main/security/secret-vault.ts) | `0600` | Electron `safeStorage` ciphertext. |
-| `tasks.json` | [TaskScheduler](../../src/main/desktop/task-scheduler.ts) | `0600` | Scheduled tasks and execution state. |
+| `tasks.json` | [TaskScheduler](../../src/main/desktop/tasks/scheduler.ts) | `0600` | Scheduled tasks and execution state. |

@@ -16,9 +16,9 @@
 
 *图中展示请求从准入、[授权](#5-授权与外部工具)、执行到结算的过程。[交互图](../diagrams/mico-runtime-workflow.zh-CN.html)提供各阶段的源码链接。*
 
-1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[桌面客户端](../../src/renderer/api/desktop-client.ts)和[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/host/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
+1. [输入框](../../src/renderer/components/chat/composer/draft/composer-drafts.ts)还原长粘贴的正文。[传输层](../../src/renderer/services/ai-transport/electron-chat-transport.ts)先订阅事件，再通过[桌面客户端](../../src/renderer/api/desktop-client.ts)和[预加载接口](../../src/preload/desktop-api.ts)提交当前消息和选项，并按请求 ID 筛选回复。[主进程 IPC](../../src/main/ipc/register.ts)核实调用方并[校验请求](../../src/main/ipc/transport/define-channel.ts)，再交给 [SessionHost](../../src/main/ai/session/host/session-host.ts) 从持久化存储重建历史。详见[桌面宿主架构](desktop-host.zh-CN.md)。
 2. [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 协调活动请求与摘要任务。[TurnExecutor](../../packages/coding-agent/src/runtime/turn/executor.ts) 管理回复生命周期，委托[回合准入](../../packages/coding-agent/src/runtime/turn/admission.ts)解析模型能力和思考等级、捕获工作区上下文并检查输入预算。同一会话同时只能有一条活动回复，其他会话可独立运行。
-3. [SQLite 会话存储](../../src/main/ai/session/store/sqlite-session-store.ts)在范式化的 `sessions.db`（[`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts)）中开启 MVCC 事务。[SessionRuns](../../src/main/ai/session/lifecycle/runs.ts) 在 `session_leases` 中获取带纪元防护的 `run` 租约（`run` / `compaction` / `delete` 租约纪元），为新回合固定最新检查点、记录执行配置，将消息正文存入去重的 [CAS Blob 存储](../../src/main/data/cas-blob-store.ts)（`blobs`，>= 2 KiB 自动 gzip 压缩），并在同一事务中消费匹配的追问队首。准备期间切换的默认模型对后续新回合生效；重试沿用原配置和原检查点。[Models](../../src/main/ai/models/models.ts) 允许修正 API 密钥，但原模型或端点变更会阻止重试。详见[存储与持久性](storage-and-durability.zh-CN.md)。
+3. [SQLite 会话存储](../../src/main/ai/session/store/sqlite-session-store.ts)在范式化的 `sessions.db`（[`0001_mvcc_session_store`](../../src/main/data/sessions/migrations.ts)）中开启 MVCC 事务。[SessionRuns](../../src/main/ai/session/lifecycle/runs.ts) 在 `session_leases` 中获取带纪元防护的 `run` 租约（`run` / `compaction` / `delete` 租约纪元），为新回合固定最新检查点、记录执行配置，将消息正文存入去重的 [CAS Blob 存储](../../src/main/data/sessions/cas-blobs.ts)（`blobs`，>= 2 KiB 自动 gzip 压缩），并在同一事务中消费匹配的追问队首。准备期间切换的默认模型对后续新回合生效；重试沿用原配置和原检查点。[Models](../../src/main/ai/models/models.ts) 允许修正 API 密钥，但原模型或端点变更会阻止重试。详见[存储与持久性](storage-and-durability.zh-CN.md)。
 4. [服务商工厂](../../packages/ai-providers/src/create-provider.ts)在适配器序列化前规整历史。[模型循环](../../packages/agent-core/src/loop/model-loop.ts)收集[助手响应流](../../packages/agent-core/src/loop/assistant-stream.ts)，将模型步骤写入 `model_steps`，再[派发可执行调用](../../packages/agent-core/src/loop/tool-batch.ts)。若模型同时请求读取 A 和 B 而 B 先完成，桌面端会立即记录并显示 B，下一步模型仍按 A、B 顺序接收结果；恢复时[工具重放](../../packages/coding-agent/src/session/tool-replay.ts)还原相同顺序。[标题生成](../../packages/coding-agent/src/runtime/session/title-generator.ts)使用独立请求，不影响正文回复。
 
 ## 2. 回复进行中如何改变方向
@@ -97,7 +97,7 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 ### 委派独立调查
 
-排查 CI 时，可以让 explorer 定位失败断言，同时让 verifier 核对证据。[角色配置](../../packages/protocol/src/types/subagent.ts)定义工具与预算。[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)限制委派深度与共用并发数。桌面策略默认最多两层、八个活跃子代理。子代理只能收窄继承的权限。分叉可以复用已结算的父级前缀，模型路由不同、前缀不可用或缓存已冷却时改用隔离上下文。
+排查 CI 时，可以让 explorer 定位失败断言，同时让 verifier 核对证据。[角色配置](../../packages/protocol/src/subagents/profiles.ts)定义工具与预算。[协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)限制委派深度与共用并发数。桌面策略默认最多两层、八个活跃子代理。子代理只能收窄继承的权限。分叉可以复用已结算的父级前缀，模型路由不同、前缀不可用或缓存已冷却时改用隔离上下文。
 
 - **共享线索。** 父代理可以让 verifier 在并行调查时接收 explorer 的发现。需要独立核对时，可让 verifier 保持隔离。[协作规则](tools-skills-mcp.zh-CN.md#子代理编排)决定谁能接收证据以及何时将其交给模型。
 - **调整方向。** 如果 Linux 问题已修复，可请父代理安排相关子代理专查 Windows。向子代理发送纠正意见不会解答它提出的问题。待审批的操作仍需单独允许或拒绝。
@@ -115,7 +115,7 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 桌面宿主在派发前记录工具意图。[批量调度器](../../packages/coding-agent/src/tools/registry/batch.ts)保存输入快照，并在 [beforeToolCall 钩子](../../packages/coding-agent/src/tools/registry/interceptors.ts)改写参数时重判并发资格；钩子异常或超时均失败关闭。[注册表](../../packages/coding-agent/src/tools/registry/registry.ts)将参数校验和权限检查交给 [`ToolCallPreparer`](../../packages/coding-agent/src/tools/registry/preparation.ts)。[执行回调](../../packages/coding-agent/src/tools/registry/settlement.ts)在副作用发生前记录启动事件，结果确定后记录结算事件。[ToolApprovals](../../src/main/ai/session/governance/approvals.ts) 仅接受发起窗口的决定（由 [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) 验证）；[渲染端队列](../../src/renderer/hooks/chat/pending-approvals.ts)独立于会话流跟踪待审批卡片。
 
-[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置 **Access**（Workspace、Read-only、Full）与 **Approval**（Request、Auto、Turbo、Plan）。[默认值](../../packages/protocol/src/types/agent-defaults.ts)为 `workspace-write` 和 `ask`。判断实际隔离情况时请核对沙箱后端与网络策略。定时只读回合使用协议中的额外模式 `dont-ask`，需要提示审批的调用会被拒绝。
+[输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置 **Access**（Workspace、Read-only、Full）与 **Approval**（Request、Auto、Turbo、Plan）。[默认值](../../packages/protocol/src/config/agent-defaults.ts)为 `workspace-write` 和 `ask`。判断实际隔离情况时请核对沙箱后端与网络策略。定时只读回合使用协议中的额外模式 `dont-ask`，需要提示审批的调用会被拒绝。
 
 | 操作 | 执行前应核查的内容 |
 | --- | --- |
@@ -157,7 +157,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 [上下文估算器](../../packages/coding-agent/src/context/budget/estimator.ts)估算消息与工具声明。服务商报告输入用量后，Mico 可据此校准会话估算。用 `/context` 查看最近一次测量。
 
-**回合开始前**，Mico 在[模型窗口](../../packages/protocol/src/context-budget.ts)中预留输出空间。未知窗口时桌面默认输入额度为 48,000 个估算 token。[准入阶段](../../packages/coding-agent/src/runtime/compaction/automatic.ts)可在记录新用户回合前对已完成前缀生成摘要并重新估算。
+**回合开始前**，Mico 在[模型窗口](../../packages/protocol/src/context/budget.ts)中预留输出空间。未知窗口时桌面默认输入额度为 48,000 个估算 token。[准入阶段](../../packages/coding-agent/src/runtime/compaction/automatic.ts)可在记录新用户回合前对已完成前缀生成摘要并重新估算。
 
 **回合执行期间**，[请求投影](../../packages/coding-agent/src/context/pipeline/prepare-turn-input.ts)缩短历史副本。[上下文管线](../../packages/coding-agent/src/context/pipeline/)限制单条观察结果的大小，精简重复或过时的读取，并可将已结算的写入参数替换为引用。[`FoldContext`](../../packages/coding-agent/src/tools/context/fold-context-tool.ts) 可摘要一段已完成的调查。日志保留原始执行事实。
 
@@ -214,7 +214,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 * [检索](../../packages/coding-agent/src/knowledge/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../packages/coding-agent/src/knowledge/memory/evidence/verify.ts)可以标记符号重命名及证据变更或缺失。执行前应对照工作区核实过期指导。
 * 记忆写入需要授权与[治理与安全检查](../../packages/coding-agent/src/knowledge/memory/governance.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
 
-[记忆契约](../../packages/protocol/src/types/memory.ts) · [校验规则](../../packages/protocol/src/schemas/memory.ts) · [尝试记忆引用](../../packages/coding-agent/src/runtime/step/memory-reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
+[记忆契约](../../packages/protocol/src/knowledge/memory.ts) · [校验规则](../../packages/protocol/src/knowledge/memory.schema.ts) · [尝试记忆引用](../../packages/coding-agent/src/runtime/step/memory-reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
 
 ## 9. 流式显示、重试与恢复
 
@@ -236,7 +236,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 要了解某项上下文为何被纳入或省略，打开[上下文投影检查器](../../src/renderer/components/chat/conversation/context-projection-inspector.tsx)。[投影记录器](../../packages/coding-agent/src/runtime/step/projection-snapshot.ts)按步骤记录项目指导、技能、MCP、交接与记忆的选择依据。排查时应区分预算不足和目录为空。
 
-运行 `/context` 可在会话内即时检查最近一次准入请求的估算详情（回复进行中亦可用）；该本地命令不创建回合也不请求模型。[上下文测量事件](../../packages/protocol/src/types/context-measurement.ts)报告校准后的输入估算、上限、`shortenedToolResults`、`archivedToolInputs`、`cacheHitRate`、根目录 `guidanceDiagnostics`（`AGENTS.md` > 32 KiB 膨胀告警）以及 **8 桶**可加总 Token 瀑布分布：
+运行 `/context` 可在会话内即时检查最近一次准入请求的估算详情（回复进行中亦可用）；该本地命令不创建回合也不请求模型。[上下文测量事件](../../packages/protocol/src/context/measurement.ts)报告校准后的输入估算、上限、`shortenedToolResults`、`archivedToolInputs`、`cacheHitRate`、根目录 `guidanceDiagnostics`（`AGENTS.md` > 32 KiB 膨胀告警）以及 **8 桶**可加总 Token 瀑布分布：
 
 1. `systemAndTools`（含各工具声明 token 统计）
 2. `workspaceGuidance`

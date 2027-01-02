@@ -12,7 +12,7 @@
 
 ### 有序启动
 
-[主进程](../../src/main/main.ts)先应用 `MICO_USER_DATA_DIR`，再获取单实例锁。第二个实例会通知持锁实例显示窗口。Electron 就绪后，`createMainServices` 以 `userData` 为根创建不可变的[路径注册表](../../src/main/desktop/paths.ts)，向存储模块注入路径，并在创建窗口前注册 [Provider 草稿保存回执监听器](../../src/main/desktop/provider-draft-flush.ts)。
+[主进程](../../src/main/main.ts)先应用 `MICO_USER_DATA_DIR`，再获取单实例锁。第二个实例会通知持锁实例显示窗口。Electron 就绪后，`createMainServices` 以 `userData` 为根创建不可变的[路径注册表](../../src/main/desktop/paths.ts)，向存储模块注入路径，并在创建窗口前注册 [Provider 草稿保存回执监听器](../../src/main/desktop/window/closing.ts)。
 
 [`runStartupPhases`](../../src/main/desktop/lifecycle.ts) 等待每个阶段完成后才进入下一阶段，阶段内的任务并行执行。
 
@@ -22,11 +22,11 @@
 
 [SessionHost](../../src/main/ai/session/host/session-host.ts) 为 [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 提供 SQLite 存储、审批、遥测和[回合策略](../../src/main/ai/session/host/agent-policy.ts)。启动时先恢复中断运行及活动目标，清理过期审批，再启动定时任务。主进程随后初始化窗口、托盘和终端管理器并[注册 IPC](../../src/main/ipc/register.ts)。启动失败时显示原生错误提示并退出。遇到未知迁移时，先备份数据再使用兼容版本。开发时可将 `MICO_USER_DATA_DIR` 指向空目录。
 
-[MainWindow](../../src/main/desktop/main-window.ts) 优先使用离指针最近的显示器，读取失败时回退到主显示器。还原窗口在工作区居中，大小不超过可用区域及 1,000 × 800。无法读取显示器信息时使用该默认尺寸。收到 `ready-to-show` 后，主进程先最大化再显示窗口。
+[MainWindow](../../src/main/desktop/window/main-window.ts) 优先使用离指针最近的显示器，读取失败时回退到主显示器。还原窗口在工作区居中，大小不超过可用区域及 1,000 × 800。无法读取显示器信息时使用该默认尺寸。收到 `ready-to-show` 后，主进程先最大化再显示窗口。
 
 ### 有序退出与窗口关闭
 
-启用 `closeToTray` 且托盘可保持窗口存活时，[关闭窗口](../../src/main/desktop/lifecycle.ts)只会隐藏它。其他情况下会先检查是否需要确认，再请求保存 Provider 草稿。即使 `confirmQuit` 已关闭，仍在运行的回复或摘要也会触发确认。
+启用 `closeToTray` 且托盘可保持窗口存活时，[关闭窗口](../../src/main/desktop/window/closing.ts)只会隐藏它。其他情况下会先检查是否需要确认，再请求保存 Provider 草稿。即使 `confirmQuit` 已关闭，仍在运行的回复或摘要也会触发确认。
 
 退出时，主进程等待启动结束，停止定时任务和终端，通知托盘进入退出状态，并调用 `agent.beginShutdown()` 停止新轮次准入和摘要。窗口请求保存草稿的同时，MCP 开始关闭。主进程等待代理排空及 MCP 关闭后，执行已注册的清理操作。
 
@@ -37,11 +37,11 @@
 ### 类型化 IPC 边界与发送方清理
 
 1. [`ipcManifest`](../../src/shared/IpcChannel.ts) 定义调用、推送和回执方法。[桌面契约](../../src/shared/ipc/contracts.ts)将通道映射到校验规则并推导出 `DesktopApi`。共用的传输类型位于 [`@mico/protocol`](../../packages/protocol/README.zh-CN.md)。
-2. [MainWindow](../../src/main/desktop/main-window.ts) 开启沙箱，阻止不受信的导航，拒绝创建新窗口。HTTP、HTTPS 和邮件链接可交给系统打开。[注册层](../../src/main/ipc/register.ts)仅接受来自主帧、URL 受信且能找到所属窗口的调用。开发模式配置渲染端地址后按同源判断。打包后必须精确匹配渲染端文件 URL。
-3. [`registerInvokeChannels`](../../src/main/ipc/define-channel.ts) 先核验发送方，再解析输入、调用[领域处理器](../../src/main/ipc/handlers/)并校验输出。传输结果为 `IpcResult<T>`。失败时返回 `UNTRUSTED_SENDER`、`INVALID_INPUT`、`INVALID_OUTPUT`、处理器的结构化错误或兜底的 `INTERNAL`。
+2. [MainWindow](../../src/main/desktop/window/main-window.ts) 开启沙箱，阻止不受信的导航，拒绝创建新窗口。HTTP、HTTPS 和邮件链接可交给系统打开。[注册层](../../src/main/ipc/register.ts)仅接受来自主帧、URL 受信且能找到所属窗口的调用。开发模式配置渲染端地址后按同源判断。打包后必须精确匹配渲染端文件 URL。
+3. [`registerInvokeChannels`](../../src/main/ipc/transport/define-channel.ts) 先核验发送方，再解析输入、调用[领域处理器](../../src/main/ipc/handlers/)并校验输出。传输结果为 `IpcResult<T>`。失败时返回 `UNTRUSTED_SENDER`、`INVALID_INPUT`、`INVALID_OUTPUT`、处理器的结构化错误或兜底的 `INTERNAL`。
 4. [预加载层](../../src/preload/desktop-api.ts)解包返回值或抛出 `IpcError`。[`@renderer/api`](../../src/renderer/api/index.ts) 读取当前桥接对象。桌面操作用 `desktopApi`，桥接可能不存在时用 `getDesktopApi()`，组件订阅用 `useIpcEvent`。同一普通推送通道复用一个 Electron 监听器，最后一个订阅取消后移除。草稿保存使用独立的请求与回执通道。
 
-[聊天处理器](../../src/main/ipc/handlers/chat.ts)在以当前发送方的身份启动轮次前请求订阅子代理事件。调用成功仅确认启动请求已处理。准入失败、进度和结算由 `Chat_TurnEvent` 报告。[主进程事件发送器](../../src/main/ipc/event-emitter.ts)等待 16 毫秒、达到 2,048 个字符或收到不同事件时发送缓冲的增量。`sendIpcEvent` 会跳过已销毁的发送方并丢弃校验失败的载荷。
+[聊天处理器](../../src/main/ipc/handlers/chat.ts)在以当前发送方的身份启动轮次前请求订阅子代理事件。调用成功仅确认启动请求已处理。准入失败、进度和结算由 `Chat_TurnEvent` 报告。[流合并器](../../src/main/ipc/transport/stream-coalescer.ts)等待 16 毫秒、达到 2,048 个字符或收到不同事件时发送缓冲的增量。[`sendIpcEvent`](../../src/main/ipc/transport/event-emitter.ts) 会跳过已销毁的发送方并丢弃校验失败的载荷。
 
 | 推送路径 | 合并规则 |
 | --- | --- |
@@ -49,7 +49,7 @@
 | [`agents.onEvent`](../../src/main/ipc/handlers/agents.ts) | 按会话、运行、工作线程、流、步骤与工具调用分桶合并连续子代理增量，并在刷新发送时执行机密脱敏。运行状态更新和时间线事件仅刷新对应运行的缓冲输出，不影响并发同级运行。 |
 | [`approvals.onGrantsChanged`](../../src/main/ipc/handlers/approvals.ts) | 授权变更逐条通知。查询授权列表可获取当前记录。 |
 
-[RendererSenderGate](../../src/main/ipc/renderer-sender-gate.ts) 监听崩溃、主帧跨文档导航与销毁。清理时中止该发送方的轮次，释放流缓冲和终端订阅，取消其手动压缩。[ToolApprovals](../../src/main/ai/session/governance/approvals.ts) 拒绝其他窗口代为回应。建模范围见 [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)。
+[RendererSenderGate](../../src/main/ipc/transport/renderer-sender-gate.ts) 监听崩溃、主帧跨文档导航与销毁。清理时中止该发送方的轮次，释放流缓冲和终端订阅，取消其手动压缩。[ToolApprovals](../../src/main/ai/session/governance/approvals.ts) 拒绝其他窗口代为回应。建模范围见 [ApprovalSenderLifecycle](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)。
 
 ## 模型与 Provider 库
 
@@ -58,7 +58,7 @@
 [ProviderDatabase](../../src/main/data/providers/database.ts) 使用统一 SQLite 引擎和[有序迁移](../../src/main/data/providers/migrations.ts)，初始化 Ollama 与唯一的选型记录。[库查询](../../src/main/ai/models/provider-library.ts)使用预编译 SQL，在事务内替换配置或同步发现结果。移除条目时清理失效选择。同步时保留手动添加的模型，新发现模型默认禁用。[行转换](../../src/main/ai/models/provider-library-codec.ts)负责配置、能力和定价。
 
 - [Models](../../src/main/ai/models/models.ts) 要求模型与 Provider 同时启用。仅未绑定的会话使用全局选择。后台模型单独解析。重试必须匹配原条目、Provider、模型 ID 和配置摘要。计算摘要时省略 API 密钥，遮蔽已识别的凭证请求头。[适配器缓存](../../src/main/ai/models/provider-cache.ts)以解析后的完整配置为键，更换凭证会创建新适配器。
-- [SecretVault](../../src/main/security/secret-vault.ts) 通过 Electron `safeStorage` 处理 `secrets.json` 中的具名密钥，并为 Provider 内联 API 密钥提供编解码。密钥管理接口返回元数据和提示。主进程建立连接时解析具名密钥与请求头，引用缺失会阻止使用。[更新密钥](../../src/main/ipc/handlers/desktop.ts)会使 Provider 和受影响的 MCP 缓存失效。
+- [SecretVault](../../src/main/security/secret-vault.ts) 基于主进程注入的 Electron `safeStorage` 回调实现无 Electron 依赖的[密钥契约](../../src/main/security/contracts.ts)，处理 `secrets.json` 中的具名密钥，并为 Provider 内联 API 密钥提供编解码。密钥管理接口返回元数据和提示。主进程建立连接时解析具名密钥与请求头，引用缺失会阻止使用。[更新密钥](../../src/main/ipc/handlers/desktop.ts)会使 Provider 和受影响的 MCP 缓存失效。
 - 模型测试和发现使用已解析的连接。流处理见 [Provider 协议](provider-protocols.zh-CN.md)。
 
 ### Provider 草稿保存与对账
@@ -94,7 +94,7 @@
 - **Model review** 为 Auto 和 Turbo 提供审核建议、快速模型、审批模型、超时与拒绝次数限制。模型可接收用户指令、近期决策和操作上下文，审核可能产生费用。需要强制询问或阻止时，使用 **Permissions by tool** 或 **Hooks**。恢复权限默认值保留已保存授权及 Hooks。
 - [OS command sandbox](../../src/renderer/components/settings/agents/permissions-sandbox-section.tsx) 控制隔离不可用时的处理方式及网络策略（Deny all、Allowlist only 或 Unrestricted）。`approvals.getContainmentStatus` 报告实际后端和降级原因。单凭选定的工作区模式无法证明内核隔离已生效。
 - [审批卡片](../../src/renderer/components/chat/conversation/tools/tool-permission-card.tsx)提供单次决策，若有建议还可按作用域授权。[Approval grants](../../src/renderer/components/settings/agents/permissions-grants-section.tsx) 列出已保存的权限，支持通过[授权状态仓库](../../src/renderer/stores/approval-grants-store.ts)单独或批量撤销。
-- 只读研究目标和[定时运行](../../src/main/desktop/task-scheduler.ts)固定使用 `read-only` 与 `dont-ask`，禁用 Code Mode，跳过模型审批。定时任务和 Run once 禁用委派。工具访问为默认模式且启用委派时，Auto run 每次尝试可用当前模型启动最多两个隔离的前台只读助手。目标合计主代理和助手的步数，按轮数、步数、活跃时间和连续失败次数限额。报告驱动未上报金额，通用美元上限无法限制报告费用。未指定项目的任务在执行时使用默认工作区。若已有后台任务运行，本次任务可能被跳过。定时任务页订阅当前运行的任务 ID。运行期间暂时禁止手动发起其他只读任务，仍可发送提醒。
+- 只读研究目标和[定时运行](../../src/main/desktop/tasks/scheduler.ts)固定使用 `read-only` 与 `dont-ask`，禁用 Code Mode，跳过模型审批。定时任务和 Run once 禁用委派。工具访问为默认模式且启用委派时，Auto run 每次尝试可用当前模型启动最多两个隔离的前台只读助手。目标合计主代理和助手的步数，按轮数、步数、活跃时间和连续失败次数限额。报告驱动未上报金额，通用美元上限无法限制报告费用。未指定项目的任务在执行时使用默认工作区。若已有后台任务运行，本次任务可能被跳过。定时任务页订阅当前运行的任务 ID。运行期间暂时禁止手动发起其他只读任务，仍可发送提醒。
 
 ## 渲染端聊天与输入框
 
@@ -122,7 +122,7 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 [外部状态仓库](../../src/renderer/stores/index.ts)提供快照和订阅。[偏好设置](../../src/renderer/stores/preferences-store.ts)按分区排队更新，收到推送后忽略过期读取结果。[工作区目录](../../src/renderer/stores/workspace-store.ts)复用进行中的加载请求。[终端状态](../../src/renderer/stores/terminal-store.ts)分别管理项目列表、会话状态与终端输出监听器。
 
-[AppearancePreferences](../../src/main/desktop/appearance-preferences.ts) 将外观持久化到 `preferences.json`，同步原生外观、选择初始窗口底色并广播已解析的 `ThemeState`。React 挂载前，[启动入口](../../src/renderer/main.tsx)调用 [`preheatAppearance`](../../src/renderer/stores/appearance-store.ts)，先应用本地记录或系统外观，再订阅并读取主进程状态，最多等待 1.5 秒。修订号防止过期读写覆盖较新的推送。[AppearanceProvider](../../src/renderer/components/appearance-provider.tsx) 将已挂载的组件连接到状态仓库。样式变量归属见[样式原则](../styling.zh-CN.md)。
+[AppearancePreferences](../../src/main/desktop/settings/appearance.ts) 将外观持久化到 `preferences.json`，同步原生外观、选择初始窗口底色并广播已解析的 `ThemeState`。React 挂载前，[启动入口](../../src/renderer/main.tsx)调用 [`preheatAppearance`](../../src/renderer/stores/appearance-store.ts)，先应用本地记录或系统外观，再订阅并读取主进程状态，最多等待 1.5 秒。修订号防止过期读写覆盖较新的推送。[AppearanceProvider](../../src/renderer/components/appearance-provider.tsx) 将已挂载的组件连接到状态仓库。样式变量归属见[样式原则](../styling.zh-CN.md)。
 
 ### 聊天状态边界与传输层
 
@@ -151,7 +151,7 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 [TurnDisplayAssembler](../../packages/coding-agent/src/session/presentation/display.ts) 在实时和恢复的回复中保留文本、推理、工具与纠偏的顺序。助手文本默认显示上限为 262,144 个字符。[工具摘要](../../packages/coding-agent/src/session/presentation/tool-trace.ts)对预览单独限长，不影响 Provider 重放。若工具结果未知，先检查脱敏后的调用，独立核实结果并记录证据。重试需单独操作。
 
-[`/context`](../../src/renderer/components/chat/conversation/context-report.tsx) 优先读取最新的[实时估算](../../packages/protocol/src/types/context-measurement.ts)。已保存的空闲会话若无实时估算，会请求 `sessions.contextProjections`，采用最新步骤中可用的估算。[明细](../../src/renderer/components/chat/conversation/context-report-breakdown.tsx)按可用数据展示八类用量、预留输出和剩余输入空间。数据缺失时可能只显示模型限制与历史计数。[检查器](../../src/renderer/components/chat/conversation/use-context-projections.ts)按需读取步骤详情，切换会话时重置缓存。估算不含 Provider 隐藏状态。
+[`/context`](../../src/renderer/components/chat/conversation/context-report.tsx) 优先读取最新的[实时估算](../../packages/protocol/src/context/measurement.ts)。已保存的空闲会话若无实时估算，会请求 `sessions.contextProjections`，采用最新步骤中可用的估算。[明细](../../src/renderer/components/chat/conversation/context-report-breakdown.tsx)按可用数据展示八类用量、预留输出和剩余输入空间。数据缺失时可能只显示模型限制与历史计数。[检查器](../../src/renderer/components/chat/conversation/use-context-projections.ts)按需读取步骤详情，切换会话时重置缓存。估算不含 Provider 隐藏状态。
 
 ## 跟进队列、实时纠偏与运行诊断
 
@@ -163,7 +163,7 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 ### 实时轮次纠偏
 
-[纠偏](../../src/main/ai/session/journal/steering.ts)绑定发送方、会话和请求。[上限](../../packages/protocol/src/types/session.ts)为每次尝试 32 条，每条去除首尾空白后最多 8,192 个 UTF-16 码元。相同 ID 对应不同文本时会被拒绝。
+[纠偏](../../src/main/ai/session/journal/steering.ts)绑定发送方、会话和请求。[上限](../../packages/protocol/src/conversation/turn.ts)为每次尝试 32 条，每条去除首尾空白后最多 8,192 个 UTF-16 码元。相同 ID 对应不同文本时会被拒绝。
 
 日志先记录 `pending` 回执。进行中的工具结算后，下一次请求按到达顺序纳入纠偏并检查输入预算。`applied` 表示发送前已纳入请求，Provider 仍可能失败。未用纠偏随本次尝试结束而过期。[TurnSteering](../../src/renderer/hooks/chat/turn-steering.ts) 通过 `chat.listSteering` 核对丢失的回执并保持终态稳定。参见 [SteeringQueue.tla](../../packages/coding-agent/models/SteeringQueue.tla)。
 
@@ -171,4 +171,4 @@ RunCode 复用之前的结果时，轨迹会保留原始执行耗时和文件改
 
 [运行诊断](../../src/main/ai/session/observability/diagnostics.ts)汇总规范化记录，不传输提示词正文、工具参数或输出。[契约](../../src/shared/ipc/schemas/diagnostics.ts)包含总计与最近最多十次尝试。缺失的耗时和令牌计数可为 `null`。工具总计包含已结算调用及核对后确认的成功与失败。每种工具首次失败之后的错误计为重复失败。
 
-缓存诊断纳入辅助模型步骤，包括没有关联运行的会话级用量。[用量报表](../../src/main/ai/session/observability/usage.ts)按模型和工作区汇总所选时间段内的常规与辅助用量。[SystemSettings](../../src/main/desktop/system-settings.ts) 负责报表及导出。
+缓存诊断纳入辅助模型步骤，包括没有关联运行的会话级用量。[用量报表](../../src/main/ai/session/observability/usage.ts)按模型和工作区汇总所选时间段内的常规与辅助用量。[SystemSettings](../../src/main/desktop/settings/system-settings.ts) 负责报表及导出。

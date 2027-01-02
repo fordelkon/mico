@@ -29,14 +29,14 @@
 
 日志使用两种标识。Blob 摘要定位 `blobs` 中的字节，产物句柄用于在会话中找回文本。两者的编码不同。
 
-- [`CasBlobStore`](../../src/main/data/cas-blobs.ts) 对 UTF-8 文本计算 SHA-256，JSON 先经[规范化序列化](../../src/main/data/canonical-json.ts)。重复摘要增加引用计数。超过 2 KiB 的内容仅在 `Z_BEST_SPEED` gzip 节省空间时压缩，已校验的不可变文本缓存在 32 MiB 内存 LRU 中。[日志读取](../../src/main/ai/session/persistence/integrity.ts)会校验解压后的内容摘要。
+- [`CasBlobStore`](../../src/main/data/sessions/cas-blobs.ts) 对 UTF-8 文本计算 SHA-256，JSON 先经[规范化序列化](../../src/main/data/canonical-json.ts)。重复摘要增加引用计数。超过 2 KiB 的内容仅在 `Z_BEST_SPEED` gzip 节省空间时压缩，已校验的不可变文本缓存在 32 MiB 内存 LRU 中。[日志读取](../../src/main/ai/session/persistence/integrity.ts)会校验解压后的内容摘要。
 - 删除和更新触发器释放引用。多次引用及插入冲突还需显式增减计数。[删除会话](../../src/main/ai/session/lifecycle/session-crud.ts)会清理无引用的 Blob。新增引用列时应一并核对迁移触发器和删除路径。
-- [`ArtifactHandleStore`](../../src/main/data/artifact-handle-store.ts) 取 UTF-16LE 文本 SHA-256 的前 24 位十六进制字符作为句柄，记录有界预览，并将约 4 KiB 的[按行分块](../../src/main/data/artifact-chunker.ts)写入 FTS5。[`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) 支持分页、行切片、正则筛选和关键词搜索。
+- [`ArtifactHandleStore`](../../src/main/data/sessions/artifact-handle-store.ts) 取 UTF-16LE 文本 SHA-256 的前 24 位十六进制字符作为句柄，记录有界预览，并将约 4 KiB 的[按行分块](../../src/main/data/sessions/artifact-chunker.ts)写入 FTS5。[`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) 支持分页、行切片、正则筛选和关键词搜索。
 - 迁移 `0005_artifact_run_links` 为每个去重句柄记录全部来源运行。读取、预览、检索与固定仅覆盖[当前分支及各级祖先分叉前的记录](../../src/main/data/sessions/branch-history.ts)。迁移通过 `tool_ledger.result_handle` 和 `artifact_handles.run_id` 恢复来源，无法确认来源的旧产物仅在 `main` 上可见。结算前写入的新产物关联当前运行，无活动运行时仅在写入它的分支上可见。
 
-## MVCC 时钟与会话租约
+## MVCC 事务与会话租约
 
-[`MvccClock`](../../src/main/data/mvcc.ts) 在 `sessions.db` 中分配单调递增的 `mvcc_tx.tx_id`。租约管理器用它作为代际编号。租约过期后可由更高代际接管。续期检查持有者与代际，释放时可校验代际，避免旧持有者释放新租约。
+[`beginTx` 与 `currentTx`](../../src/main/data/sessions/mvcc.ts) 在 `sessions.db` 中分配和读取单调递增的 `mvcc_tx.tx_id` 水位线。[`SessionLeaseManager`](../../src/main/data/sessions/mvcc.ts) 用它作为代际编号。租约过期后可由更高代际接管。续期检查持有者与代际，释放时可校验代际，避免旧持有者释放新租约。
 
 | 租约类型 | 默认 TTL | 获取位置 | 隔离（Fencing）语义 |
 | --- | --- | --- | --- |
@@ -116,8 +116,8 @@
 | --- | --- | --- | --- |
 | `mcp-servers.json` | [`McpServers`](../../src/main/ai/mcp/servers.ts) | 加载上限 **16 MiB**（`16 * 1024 * 1024`）；`0o600` POSIX 权限；文件损坏或超限时失败关闭且不阻塞工作区启动 | 经审核的 MCP 服务器定义、缓存的工具发现目录、修订号与协商协议模式（同步至 `catalog.db`）。 |
 | `workspace-projects.json` | [`Workspaces`](../../src/main/ai/workspace/workspaces.ts) | 默认 `0o600` POSIX 权限；模式 `version: 1` | 已注册项目根目录、默认项目 ID 与归档时间戳。 |
-| `settings.json` | [`PreferencesStore`](../../src/main/desktop/preferences.ts) | 默认 `0o600` POSIX 权限；Zod 校验 | 桌面、技能、代理策略与工作区偏好设置。 |
-| `preferences.json` | [AppearancePreferences](../../src/main/desktop/appearance-preferences.ts) | `0600` | 外观、预设与代码主题。 |
-| `network.json` | [SystemSettings](../../src/main/desktop/system-settings.ts) | `0600` | 供应商超时设置。 |
+| `settings.json` | [`PreferencesStore`](../../src/main/desktop/settings/preferences.ts) | 默认 `0o600` POSIX 权限；Zod 校验 | 桌面、技能、代理策略与工作区偏好设置。 |
+| `preferences.json` | [AppearancePreferences](../../src/main/desktop/settings/appearance.ts) | `0600` | 外观、预设与代码主题。 |
+| `network.json` | [SystemSettings](../../src/main/desktop/settings/system-settings.ts) | `0600` | 供应商超时设置。 |
 | `secrets.json` | [SecretVault](../../src/main/security/secret-vault.ts) | `0600` | Electron `safeStorage` 密文。 |
-| `tasks.json` | [TaskScheduler](../../src/main/desktop/task-scheduler.ts) | `0600` | 定时任务与执行状态。 |
+| `tasks.json` | [TaskScheduler](../../src/main/desktop/tasks/scheduler.ts) | `0600` | 定时任务与执行状态。 |
