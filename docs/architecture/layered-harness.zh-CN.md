@@ -25,7 +25,7 @@
 
 | 变更 | 从这里开始 | 重点检查 |
 | --- | --- | --- |
-| Provider 请求、模型发现或流格式 | [协议注册表](../../packages/ai-providers/src/provider-registry.ts)与[适配器](../../packages/ai-providers/src/adapters/) | [重放规整](../../packages/ai-providers/src/replay/transform-messages.ts)在切换模型时保持调用 ID 成对。 |
+| Provider 请求、模型发现或流格式 | [对话注册表](../../packages/ai-providers/src/registry.ts)、[协议实现](../../packages/ai-providers/src/protocols/)与[模型发现](../../packages/ai-providers/src/discovery/) | [重放规整](../../packages/ai-providers/src/replay/transform-messages.ts)在切换模型时保持调用 ID 成对。 |
 | 重试、续写或工具结算顺序 | [模型循环](../../packages/agent-core/src/loop/model-loop.ts)、[步骤重试](../../packages/agent-core/src/retry/model-step-retry.ts)与[工具批次](../../packages/agent-core/src/loop/tool-batch.ts) | 相关事实先写入 [ExecutionJournal](../../packages/agent-core/src/contracts/events.ts) 再发布。 |
 | 非会话桌面叶子契约 | [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 与 [`@mico/coding-agent/sandbox`](../../packages/coding-agent/src/sandbox.ts) | 按[导入检查](../../scripts/lint/architecture.mjs)保持两处叶子入口独立于 `runtime/`、`session/`、`agents/` 与 `context/`。 |
 | 无头默认配置、发起请求或取消 | [工厂](../../packages/coding-agent/src/create-agent-session.ts)与[会话适配器](../../packages/coding-agent/src/runtime/agent-session.ts) | [宿主测试](../../packages/coding-agent/src/runtime/agent-session.test.ts)覆盖审批、排队和清理。 |

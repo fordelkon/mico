@@ -1,7 +1,7 @@
 ---- MODULE ProviderNegotiation ----
-\* Maps to src/transport/request-negotiator.ts. Two sequential sends share one
-\* provider instance, modeling hint-guided priority, mandatory-thinking none->low
-\* bounded fallback, candidate deduplication, and 401 auth fallback.
+\* Maps to src/negotiation/request-negotiator.ts and src/negotiation/candidate-planner.ts.
+\* Two sequential sends share one provider instance, modeling hint-guided priority,
+\* mandatory-thinking none->low bounded fallback, candidate deduplication, and 401 auth fallback.
 EXTENDS FiniteSets, Naturals, Sequences
 
 CONSTANT Requests
