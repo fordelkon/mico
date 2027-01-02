@@ -1,8 +1,9 @@
+import type { ThinkingSelection } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
+import type { IpcMainInvokeEvent } from 'electron'
 
-import { createCoalescedTurnEventSender } from '../event-emitter'
-import type { RendererSenderGate } from '../renderer-sender-gate'
-import { ensureSubagentEventsAttached } from './agents'
+import type { RendererSenderGate } from '../transport/renderer-sender-gate'
+import { createCoalescedTurnEventSender } from '../transport/stream-coalescer'
 import type { DomainHandlers, IpcServices } from './types'
 
 type ChatChannel =
@@ -14,16 +15,16 @@ type ChatChannel =
   | IpcChannel.Chat_ListSteering
   | IpcChannel.Chat_AbortTurn
 
-type ChatHandlerServices = Pick<
-  IpcServices,
-  'activity' | 'preferences' | 'sessionHost' | 'workspace'
-> & {
+type ChatHandlerServices = Pick<IpcServices, 'activity' | 'sessionHost' | 'workspace'> & {
   senderGate: RendererSenderGate
+  attachSubagentEvents: (sender: IpcMainInvokeEvent['sender']) => void
+  rememberThinkingEffort: (thinkingEffort: ThinkingSelection) => void
 }
 
 function createChatHandlers({
   activity,
-  preferences,
+  attachSubagentEvents,
+  rememberThinkingEffort,
   senderGate,
   sessionHost,
   workspace
@@ -31,11 +32,9 @@ function createChatHandlers({
   return {
     [IpcChannel.Chat_StartTurn]: (request, { event, window }) => {
       const ownerId = String(event.sender.id)
-      ensureSubagentEventsAttached(event.sender, { senderGate, sessionHost })
+      attachSubagentEvents(event.sender)
       const { emitTurnEvent, emitTitleUpdate } = senderGate.connectTurn(event)
-      const coalesced = createCoalescedTurnEventSender(event.sender, emitTurnEvent, {
-        sessionId: request.sessionId
-      })
+      const coalesced = createCoalescedTurnEventSender(event.sender, emitTurnEvent)
       const unregisterCoalescer = senderGate.registerCleanup(
         event.sender,
         `turn-coalescer:${request.requestId}`,
@@ -45,24 +44,16 @@ function createChatHandlers({
       )
       const senderId = event.sender.id
 
-      if (request.thinkingEffort && preferences.patchDesktop) {
-        const nextEffort = request.thinkingEffort
-        void preferences
-          .patchDesktop((current) =>
-            current.lastThinkingEffort === nextEffort
-              ? current
-              : { ...current, lastThinkingEffort: nextEffort }
-          )
-          .catch(() => undefined)
+      if (request.thinkingEffort) {
+        rememberThinkingEffort(request.thinkingEffort)
       }
 
-      const hasDedicatedSubagentStream = Boolean(sessionHost.subscribeSubagentEvents)
       activity.begin(window, request.requestId)
       try {
         sessionHost.agent.startTurn(
           { ownerId, request },
           (item) => {
-            if (item.type !== 'subagent' || !hasDedicatedSubagentStream) {
+            if (item.type !== 'subagent') {
               coalesced.emit(item)
             }
             if (item.type === 'finish' || item.type === 'error' || item.type === 'cancelled') {

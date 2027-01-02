@@ -15,7 +15,7 @@ describe('SecretVault', () => {
     const dir = await mkdtemp(join(tmpdir(), 'mico-vault-'))
     dirs.push(dir)
     const vault = new SecretVault({
-      getUserDataDir: () => dir,
+      secretsFile: join(dir, 'secrets.json'),
       isEncryptionAvailable: () => encryptionAvailable,
       encryptString: (value) => Buffer.from(`enc:${value}`, 'utf8'),
       decryptString: (buffer) => {
@@ -76,11 +76,15 @@ describe('SecretVault', () => {
   it('user encrypts and decrypts inline keys when keychain is available, then legacy plain strings still decrypt', async () => {
     const vault = await createVault(true)
     const encrypted = vault.encrypt('sk-inline-key')
+    expect(vault.isEncrypted(encrypted)).toBe(true)
+    expect(vault.isEncrypted('legacy-plain-key')).toBe(false)
     expect(encrypted.startsWith('enc:v1:')).toBe(true)
     expect(vault.decrypt(encrypted)).toBe('sk-inline-key')
     expect(vault.decrypt('legacy-plain-key')).toBe('legacy-plain-key')
     const prefixedKey = 'enc:v1:manual-key'
+    expect(vault.isEncrypted(prefixedKey)).toBe(true)
     const protectedKey = vault.encrypt(prefixedKey)
+    expect(vault.isEncrypted(protectedKey)).toBe(true)
     expect(protectedKey).not.toBe(prefixedKey)
     expect(vault.decrypt(protectedKey)).toBe(prefixedKey)
   })

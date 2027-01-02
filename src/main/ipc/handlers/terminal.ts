@@ -1,10 +1,8 @@
-import { IpcError } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { IpcMainInvokeEvent } from 'electron'
 
-import { sendIpcEvent } from '../event-emitter'
-import type { RendererSenderGate } from '../renderer-sender-gate'
-import type { DomainHandlers, IpcServices, WorkspaceTerminalService } from './types'
+import type { RendererSenderGate } from '../transport/renderer-sender-gate'
+import type { DomainHandlers, IpcServices } from './types'
 
 type TerminalChannel =
   | IpcChannel.Terminal_List
@@ -26,63 +24,23 @@ function createTerminalHandlers({
   terminal,
   workspace
 }: TerminalHandlerServices): DomainHandlers<TerminalChannel> {
-  const activeSenders = new Set<number>()
-
-  const requireTerminal = (): WorkspaceTerminalService => {
-    if (!terminal) {
-      throw new IpcError('UNAVAILABLE', 'Workspace terminal is unavailable.')
-    }
-    return terminal
-  }
-
-  const ensureTerminalSubscription = (event: IpcMainInvokeEvent): void => {
-    if (!terminal) return
-    const { sender, senderFrame } = event
-    if (!senderFrame || sender.isDestroyed() || senderFrame.isDestroyed()) return
-    if (activeSenders.has(sender.id)) return
-
-    let unsubscribe: (() => void) | undefined
-    let unregisterGateCleanup: (() => void) | undefined
-
-    const detach = (): void => {
-      if (!activeSenders.delete(sender.id)) return
-      const unregister = unregisterGateCleanup
-      unregisterGateCleanup = undefined
-      unregister?.()
-      const stop = unsubscribe
-      unsubscribe = undefined
-      stop?.()
-    }
-
-    activeSenders.add(sender.id)
-    unsubscribe = terminal.subscribe((terminalEvent) => {
-      if (sender.isDestroyed() || senderFrame.isDestroyed()) {
-        detach()
-        return
-      }
-      try {
-        const delivered = sendIpcEvent(sender, IpcChannel.Terminal_Event, terminalEvent)
-        if (!delivered && sender.isDestroyed()) {
-          detach()
-        }
-      } catch {
-        detach()
-      }
-    })
-    unregisterGateCleanup = senderGate.registerCleanup(sender, TERMINAL_CLEANUP_KEY, detach)
+  const ensureTerminalSubscription = (sender: IpcMainInvokeEvent['sender']): void => {
+    senderGate.ensureSubscription(sender, TERMINAL_CLEANUP_KEY, ({ send }) =>
+      terminal.subscribe((terminalEvent) => {
+        send(IpcChannel.Terminal_Event, terminalEvent)
+      })
+    )
   }
 
   return {
     [IpcChannel.Terminal_List]: (projectId, { event }) => {
-      const terminalManager = requireTerminal()
-      ensureTerminalSubscription(event)
-      return { sessions: [...terminalManager.list(projectId)] }
+      ensureTerminalSubscription(event.sender)
+      return { sessions: [...terminal.list(projectId)] }
     },
     [IpcChannel.Terminal_Create]: (request, { event }) => {
-      const terminalManager = requireTerminal()
-      ensureTerminalSubscription(event)
+      ensureTerminalSubscription(event.sender)
       const context = workspace.getActiveProjectContext(request.projectId)
-      return terminalManager.create({
+      return terminal.create({
         projectId: context.projectId,
         cwd: context.rootPath,
         name: request.name,
@@ -91,23 +49,21 @@ function createTerminalHandlers({
       })
     },
     [IpcChannel.Terminal_Attach]: (sessionId, { event }) => {
-      const terminalManager = requireTerminal()
-      ensureTerminalSubscription(event)
-      return terminalManager.attach(sessionId)
+      ensureTerminalSubscription(event.sender)
+      return terminal.attach(sessionId)
     },
     [IpcChannel.Terminal_Write]: ({ sessionId, data }) => {
-      requireTerminal().write(sessionId, data)
+      terminal.write(sessionId, data)
     },
     [IpcChannel.Terminal_Resize]: ({ sessionId, cols, rows }) => {
-      requireTerminal().resize(sessionId, cols, rows)
+      terminal.resize(sessionId, cols, rows)
     },
     [IpcChannel.Terminal_Kill]: (sessionId) => {
-      requireTerminal().kill(sessionId)
+      terminal.kill(sessionId)
     },
     [IpcChannel.Terminal_Restart]: (sessionId, { event }) => {
-      const terminalManager = requireTerminal()
-      ensureTerminalSubscription(event)
-      return terminalManager.restart(sessionId)
+      ensureTerminalSubscription(event.sender)
+      return terminal.restart(sessionId)
     }
   }
 }

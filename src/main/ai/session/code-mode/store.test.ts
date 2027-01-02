@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-import { CasBlobStore } from '@main/data/cas-blob-store'
+import { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import { SessionDatabase } from '@main/data/sessions/database'
 import {
   type CodeModeStoredReplayRecord,

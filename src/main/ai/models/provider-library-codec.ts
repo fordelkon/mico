@@ -1,4 +1,4 @@
-import type { SecretCodec } from '@main/security/secret-vault'
+import type { SecretCodec } from '@main/security/contracts'
 import type {
   CustomProvider,
   ModelCapabilities,

@@ -1,4 +1,4 @@
-import { beginTx } from '@main/data/mvcc'
+import { beginTx } from '@main/data/sessions/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { JsonValue } from '@mico/ai-providers'

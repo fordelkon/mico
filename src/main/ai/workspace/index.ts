@@ -1,2 +1,1 @@
-export type { ListWorkspaceFilesOptions } from './inspector'
-export { type WorkspaceOpenTarget, Workspaces, type WorkspacesDependencies } from './workspaces'
+export { Workspaces } from './workspaces'

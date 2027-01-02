@@ -1,31 +1,43 @@
 import { electronApp, optimizer } from '@electron-toolkit/utils'
 import { IpcChannel } from '@shared/IpcChannel'
-import { app, dialog } from 'electron'
+import type { EventChannel, IpcEventPayload } from '@shared/ipc/contracts'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  nativeTheme,
+  Notification,
+  powerMonitor,
+  safeStorage,
+  session,
+  shell
+} from 'electron'
 import { McpServers } from './ai/mcp'
 import { Memories } from './ai/memory'
-import { Models } from './ai/models'
-import { SessionHost } from './ai/session'
+import { Models, networkProviders } from './ai/models'
+import { readUsage, SessionHost } from './ai/session'
 import { Workspaces } from './ai/workspace'
 import { CatalogDatabase, CatalogStore } from './data/catalog'
 import { SessionDatabase } from './data/sessions/database'
-import { DesktopActivity } from './desktop/activity'
-import { AppearancePreferences } from './desktop/appearance-preferences'
-import { LifoDisposer, registerAppQuitHandler, runStartupPhases } from './desktop/lifecycle'
-import { MainWindow } from './desktop/main-window'
+import { LifoDisposer, runStartupPhases } from './desktop/lifecycle'
 import { createPathRegistry } from './desktop/paths'
-import { PreferencesStore } from './desktop/preferences'
-import { registerProviderDraftFlush } from './desktop/provider-draft-flush'
-import { SystemSettings } from './desktop/system-settings'
-import { TaskScheduler } from './desktop/task-scheduler'
-import { SystemTray } from './desktop/tray'
-import { WorkspaceTerminalManager } from './desktop/workspace-terminal'
-import { sendIpcEvent } from './ipc/event-emitter'
+import { AppearancePreferences } from './desktop/settings/appearance'
+import { PreferencesStore } from './desktop/settings/preferences'
+import { SystemSettings } from './desktop/settings/system-settings'
+import { TaskScheduler } from './desktop/tasks/scheduler'
+import { WorkspaceTerminalManager } from './desktop/terminal'
+import { DesktopActivity } from './desktop/window/activity'
+import { registerAppQuitHandler, registerProviderDraftFlush } from './desktop/window/closing'
+import { MainWindow } from './desktop/window/main-window'
+import { SystemTray } from './desktop/window/tray'
 import { registerIpc } from './ipc/register'
+import { sendIpcEvent } from './ipc/transport/event-emitter'
 import { SecretVault } from './security/secret-vault'
 
 type MainServices = {
+  activity: DesktopActivity
   preferences: PreferencesStore
-  systemSettings: SystemSettings
+  systemSettings: SystemSettings<BrowserWindow>
   secretVault: SecretVault
   tasks: TaskScheduler
   memories: Memories
@@ -34,13 +46,17 @@ type MainServices = {
   mcp: McpServers
   appearancePreferences: AppearancePreferences
   models: Models
-  catalogDatabase: CatalogDatabase
-  sessionDatabase: SessionDatabase
   tray: SystemTray
   terminal: WorkspaceTerminalManager
   workspace: Workspaces
   disposer: LifoDisposer
 }
+
+const WINDOW_STATE_CHANNEL = {
+  fullscreen: IpcChannel.WindowControls_FullscreenChanged,
+  maximized: IpcChannel.WindowControls_MaximizedChanged,
+  focus: IpcChannel.WindowControls_FocusChanged
+} as const
 
 function confirmQuitDialog(services: MainServices | undefined): boolean {
   if (!services) return true
@@ -75,17 +91,43 @@ async function createMainServices(): Promise<MainServices> {
   let servicesRef: MainServices | undefined
   let preferences!: PreferencesStore
 
-  const appearancePreferences = new AppearancePreferences()
-  const secretVault = new SecretVault()
+  const appearancePreferences = new AppearancePreferences({
+    appearanceFile: paths.appearanceFile,
+    nativeTheme,
+    onThemeChanged: (state) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed()) continue
+        sendIpcEvent(window.webContents, IpcChannel.Appearance_ThemeChanged, state)
+      }
+    }
+  })
+  const secretVault = new SecretVault({
+    secretsFile: paths.secretsFile,
+    isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+    encryptString: (value) => safeStorage.encryptString(value),
+    decryptString: (buffer) => safeStorage.decryptString(buffer)
+  })
   const sessionDatabase = new SessionDatabase({ getUserDataPath })
   const catalogDatabase = new CatalogDatabase({ getUserDataPath })
-  const systemSettings = new SystemSettings(sessionDatabase, {
-    getSandboxSettings: () => preferences.get().agents.sandbox,
-    getUserDataDir: getUserDataPath,
-    countSessions: () => servicesRef?.sessionHost.sessions.countSessions() ?? 0
+  const systemSettings = new SystemSettings<BrowserWindow>({
+    paths,
+    tempDir: app.getPath('temp'),
+    appVersion: app.getVersion(),
+    openPath: (fullPath) => shell.openPath(fullPath),
+    showSaveDialog: (window, options) => dialog.showSaveDialog(window, options),
+    sessionCache: {
+      getCacheSize: () => session.defaultSession.getCacheSize(),
+      clearCache: () => session.defaultSession.clearCache()
+    },
+    readUsage: (period) => readUsage(sessionDatabase, period),
+    countSessions: () => servicesRef?.sessionHost.sessions.countSessions() ?? 0,
+    backupSessions: async (destinationPath) => {
+      await sessionDatabase.backup(destinationPath)
+    },
+    getSandboxSettings: () => preferences.get().agents.sandbox
   })
   const models = new Models({
-    ...systemSettings.providerDependencies,
+    ...networkProviders(() => systemSettings.getNetworkSettings()),
     getUserDataPath,
     secretResolver: secretVault,
     secretCodec: secretVault
@@ -99,7 +141,7 @@ async function createMainServices(): Promise<MainServices> {
         {
           name: 'preferences',
           run: async () => {
-            preferences = await PreferencesStore.open(paths.userDataDir)
+            preferences = await PreferencesStore.open(paths.settingsFile)
           }
         },
         { name: 'systemSettings', run: () => systemSettings.initialize() },
@@ -164,7 +206,6 @@ async function createMainServices(): Promise<MainServices> {
     workspaceSettings: () => preferences.get().workspace,
     networkSettings: () => systemSettings.getNetworkSettings(),
     userDataDir: paths.userDataDir,
-    resolveBackgroundModel: (entryId) => models.resolveBackgroundModel(entryId),
     database: sessionDatabase,
     mcp,
     models,
@@ -190,25 +231,50 @@ async function createMainServices(): Promise<MainServices> {
       preferences.get().desktop.closeToTray && tray.shouldKeepWindowOpen(),
     confirmClose: () => confirmQuitDialog(servicesRef),
     flushProviderDraft,
-    getInitialBackgroundColor: () => appearancePreferences.getWindowBackgroundColor()
+    getInitialBackgroundColor: () => appearancePreferences.getWindowBackgroundColor(),
+    onWindowStateChange: (win, change) => {
+      sendIpcEvent(win.webContents, WINDOW_STATE_CHANNEL[change.kind], change.value)
+    }
   })
   tray = new SystemTray(mainWindow)
 
-  preferences.onChange((snapshot) => {
+  const sendToMainWindow = <C extends EventChannel>(
+    channel: C,
+    payload: NoInfer<IpcEventPayload<C>>
+  ): void => {
     const win = mainWindow.getWindow()
-    if (win) sendIpcEvent(win.webContents, IpcChannel.Preferences_Changed, snapshot)
+    if (win) sendIpcEvent(win.webContents, channel, payload)
+  }
+
+  preferences.onChange((snapshot) => {
+    sendToMainWindow(IpcChannel.Preferences_Changed, snapshot)
   })
 
   const tasks = new TaskScheduler({
-    userDataDir: paths.userDataDir,
-    focusWindow: () => mainWindow.show(),
+    tasksFile: paths.tasksFile,
+    notify: (title, body) => {
+      try {
+        if (!Notification.isSupported()) return
+        const notification = new Notification({ title: `Mico · ${title}`, body })
+        notification.on('click', () => {
+          mainWindow.show()
+        })
+        notification.show()
+      } catch {
+        // Ignore notification errors in headless runs.
+      }
+    },
+    onSystemResume: (listener) => {
+      powerMonitor.on('resume', listener)
+      return () => {
+        powerMonitor.off('resume', listener)
+      }
+    },
     onTriggered: (event) => {
-      const win = mainWindow.getWindow()
-      if (win) sendIpcEvent(win.webContents, IpcChannel.Tasks_Triggered, event)
+      sendToMainWindow(IpcChannel.Tasks_Triggered, event)
     },
     onRunningChanged: (taskId) => {
-      const win = mainWindow.getWindow()
-      if (win) sendIpcEvent(win.webContents, IpcChannel.Tasks_RunningChanged, taskId)
+      sendToMainWindow(IpcChannel.Tasks_RunningChanged, taskId)
     },
     runReadonlyTask: async (task, effectivePrompt) => {
       const context = task.projectId
@@ -226,20 +292,23 @@ async function createMainServices(): Promise<MainServices> {
 
   mainWindow.initialize()
   tray.initialize()
+  const activity = new DesktopActivity(() => preferences.get().desktop)
   const terminal = new WorkspaceTerminalManager()
 
   // Register disposers in initialization order so LIFO teardown closes upper
-  // services (tasks, terminal, agent) before underlying databases and tray.
+  // services (tasks, terminal, activity, agent) before underlying databases and tray.
   disposer.register('tray', () => tray.dispose())
   disposer.register('sessionDatabase', () => sessionDatabase.close())
   disposer.register('catalogDatabase', () => catalogDatabase.close())
   disposer.register('memories', () => memories.close())
   disposer.register('models', () => models.close())
   disposer.register('agent', () => sessionHost.dispose())
+  disposer.register('activity', () => activity.dispose())
   disposer.register('terminal', () => terminal.dispose())
   disposer.register('tasks', () => tasks.dispose())
 
   const services: MainServices = {
+    activity,
     preferences,
     systemSettings,
     secretVault,
@@ -250,8 +319,6 @@ async function createMainServices(): Promise<MainServices> {
     mcp,
     appearancePreferences,
     models,
-    catalogDatabase,
-    sessionDatabase,
     tray,
     terminal,
     workspace,
@@ -263,7 +330,7 @@ async function createMainServices(): Promise<MainServices> {
 
 function startApp(services: MainServices): void {
   registerIpc({
-    activity: new DesktopActivity(() => services.preferences.get().desktop),
+    activity: services.activity,
     preferences: services.preferences,
     tasks: services.tasks,
     terminal: services.terminal,

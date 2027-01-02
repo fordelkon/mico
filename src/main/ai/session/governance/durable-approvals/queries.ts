@@ -1,4 +1,4 @@
-import type { CasBlobStore, CasJsonValue } from '@main/data/cas-blob-store'
+import type { CasBlobStore, CasJsonValue } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import {

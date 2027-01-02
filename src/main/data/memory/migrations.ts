@@ -1,12 +1,6 @@
 import type { SqliteMigration } from '../sqlite-database'
 
-type MemoryMigrationId = '0001_memory_mvcc_bitemporal'
-
-interface MemoryMigration extends SqliteMigration {
-  id: MemoryMigrationId
-}
-
-const memoryMigrations: readonly MemoryMigration[] = [
+const memoryMigrations: readonly SqliteMigration[] = [
   {
     id: '0001_memory_mvcc_bitemporal',
     sql: `
@@ -158,5 +152,4 @@ const memoryMigrations: readonly MemoryMigration[] = [
   }
 ]
 
-export type { MemoryMigration, MemoryMigrationId }
 export { memoryMigrations }

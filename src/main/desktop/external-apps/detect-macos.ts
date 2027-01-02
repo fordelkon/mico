@@ -62,17 +62,6 @@ const MAC_APP_LAUNCH_NAME = new Map<ExternalAppId, string>([
   ['windsurf', 'Windsurf']
 ])
 
-const TERMINAL_APP_IDS: ReadonlySet<ExternalAppId> = new Set([
-  'terminal',
-  'iterm',
-  'ghostty',
-  'warp',
-  'wezterm',
-  'kitty',
-  'windows-terminal',
-  'powershell'
-])
-
 async function detectDarwinApps(
   homeDir: string,
   pathExists: PathExistsProbe
@@ -105,4 +94,4 @@ async function detectDarwinApps(
   ]
 }
 
-export { detectDarwinApps, MAC_APP_LAUNCH_NAME, TERMINAL_APP_IDS }
+export { detectDarwinApps, MAC_APP_LAUNCH_NAME }

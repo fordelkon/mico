@@ -130,15 +130,4 @@ class CatalogStore {
 }
 
 export { CatalogStore }
-export type {
-  CatalogDomain,
-  McpProtocolMode,
-  McpToolFtsSearchHit,
-  McpToolFtsSearchOptions,
-  SkillFtsSearchHit,
-  SkillFtsSearchOptions,
-  SkillStatCacheRecord,
-  StoredMcpServerEntry,
-  StoredMcpToolEntry,
-  StoredSkillEntry
-}
+export type { StoredMcpServerEntry, StoredMcpToolEntry, StoredSkillEntry }

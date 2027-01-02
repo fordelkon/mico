@@ -73,4 +73,3 @@ class JsonDocument<T> {
 }
 
 export { JsonDocument }
-export type { JsonDocumentOptions }

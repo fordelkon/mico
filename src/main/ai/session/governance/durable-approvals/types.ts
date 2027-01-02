@@ -1,5 +1,5 @@
 import { canonicalJson } from '@main/data/canonical-json'
-import type { CasBlobStore, CasJsonValue } from '@main/data/cas-blob-store'
+import type { CasBlobStore, CasJsonValue } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import * as z from 'zod'
 import { sha256Utf8 } from '../../persistence/primitives'

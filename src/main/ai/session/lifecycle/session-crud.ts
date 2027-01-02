@@ -1,7 +1,7 @@
 import { canonicalJson } from '@main/data/canonical-json'
-import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
 import { visibleNodes } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx, SessionLeaseManager } from '@main/data/sessions/mvcc'
 import { prepareCached } from '@main/data/sqlite-database'
 import { redactSecrets } from '@mico/coding-agent'
 import {

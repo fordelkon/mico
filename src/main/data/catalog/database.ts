@@ -1,20 +1,18 @@
 import { join } from 'node:path'
 
-import Database from 'better-sqlite3'
+import type Database from 'better-sqlite3'
 
 import { SqliteDatabase } from '../sqlite-database'
 import { catalogMigrations } from './migrations'
 
 type CatalogDatabaseDependencies = {
   getUserDataPath?: () => string
-  openDatabase?: (path: string) => Database.Database
 }
 
 const defaultDependencies: Required<CatalogDatabaseDependencies> = {
   getUserDataPath: () => {
     throw new Error('Catalog database requires getUserDataPath to be supplied.')
-  },
-  openDatabase: (path) => new Database(path)
+  }
 }
 
 /**
@@ -42,8 +40,7 @@ class CatalogDatabase {
       path: userDataPath === ':memory:' ? ':memory:' : join(userDataPath, 'catalog.db'),
       migrations: catalogMigrations,
       migrationTable: 'catalog_schema_migrations',
-      label: 'Catalog',
-      open: this.dependencies.openDatabase
+      label: 'Catalog'
     })
   }
 
@@ -58,5 +55,4 @@ class CatalogDatabase {
   }
 }
 
-export type { CatalogDatabaseDependencies }
 export { CatalogDatabase }

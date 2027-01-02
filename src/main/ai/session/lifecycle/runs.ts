@@ -1,6 +1,6 @@
 import { canonicalJson, canonicalJsonFromUnknown } from '@main/data/canonical-json'
-import { beginTx, SessionLeaseManager } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx, SessionLeaseManager } from '@main/data/sessions/mvcc'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { type SessionStore, toProviderReplayContext } from '@mico/coding-agent'

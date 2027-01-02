@@ -1,5 +1,5 @@
-import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx } from '@main/data/sessions/mvcc'
 import type { SessionEventLog } from '../persistence/event-log'
 import { findSessionRow } from '../persistence/primitives'
 import type { SessionRuns } from './runs'

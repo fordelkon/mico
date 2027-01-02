@@ -2,8 +2,8 @@ import type Database from 'better-sqlite3'
 import * as z from 'zod'
 
 import { canonicalJsonFromUnknown } from '../canonical-json'
-import { CasBlobStore } from '../cas-blobs'
 import type { SqliteMigration } from '../sqlite-database'
+import { CasBlobStore } from './cas-blobs'
 
 type SessionMigrationId =
   | '0001_mvcc_session_store'
@@ -1563,5 +1563,5 @@ const sessionMigrations: readonly SessionMigration[] = [
   }
 ]
 
-export type { SessionMigration, SessionMigrationId }
+export type { SessionMigrationId }
 export { sessionMigrations }

@@ -1,4 +1,5 @@
-import type { ArtifactHandleStore, CasBlobStore } from '@main/data/cas-blob-store'
+import type { ArtifactHandleStore } from '@main/data/sessions/artifact-handle-store'
+import type { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import { redactSecrets } from '@mico/coding-agent'
 import {
   type ContextProjectionArtifactPreview,

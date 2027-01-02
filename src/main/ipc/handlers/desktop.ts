@@ -1,10 +1,10 @@
 import {
   type CodeDocumentPickerDependencies,
   pickCodeDocuments
-} from '@main/attachments/code-document-picker'
-import { IpcError } from '@mico/protocol'
+} from '@main/desktop/attachments/code-document-picker'
 import { IpcChannel } from '@shared/IpcChannel'
 import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
+import type { BrowserWindow } from 'electron'
 
 import type { DomainHandlers, IpcServices } from './types'
 
@@ -48,15 +48,15 @@ function createDesktopHandlers(
     secretVault,
     systemSettings
   }: DesktopHandlerServices,
-  dependencies: CodeDocumentPickerDependencies
+  dependencies: CodeDocumentPickerDependencies<BrowserWindow>
 ): DomainHandlers<DesktopChannel> {
   const getSecretConsumers = (secretId: string): SecretConsumer[] => [
-    ...(models.getSecretConsumers?.(secretId) ?? []),
-    ...(mcp.getSecretConsumers?.(secretId) ?? [])
+    ...models.getSecretConsumers(secretId),
+    ...mcp.getSecretConsumers(secretId)
   ]
   const onSecretChanged = (secretId: string): void => {
-    models.invalidateCache?.()
-    mcp.invalidateSecret?.(secretId)
+    models.invalidateCache()
+    mcp.invalidateSecret(secretId)
   }
 
   return {
@@ -67,18 +67,12 @@ function createDesktopHandlers(
       return saved
     },
     [IpcChannel.Preferences_MigrateLegacy]: async (payload) => {
-      const saved = preferences.migrateLegacy
-        ? await preferences.migrateLegacy(payload)
-        : preferences.get()
+      const saved = await preferences.migrateLegacy(payload)
       activity.sync()
       return saved
     },
-    [IpcChannel.Secrets_Manage]: (request) => {
-      if (!secretVault) {
-        throw new IpcError('UNAVAILABLE', 'Secret vault is unavailable.')
-      }
-      return secretVault.manage(request, { getConsumers: getSecretConsumers, onSecretChanged })
-    },
+    [IpcChannel.Secrets_Manage]: (request) =>
+      secretVault.manage(request, { getConsumers: getSecretConsumers, onSecretChanged }),
     [IpcChannel.SystemSettings_Manage]: (request, { window }) =>
       systemSettings.manage(request, window),
 

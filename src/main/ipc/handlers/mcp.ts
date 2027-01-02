@@ -1,7 +1,6 @@
-import { IpcError } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 
-import type { RendererSenderGate } from '../renderer-sender-gate'
+import type { RendererSenderGate } from '../transport/renderer-sender-gate'
 import type { DomainHandlers, IpcDependencies, IpcServices } from './types'
 
 type McpChannel =
@@ -55,20 +54,11 @@ function createMcpHandlers(
     },
     [IpcChannel.Mcp_Save]: (server) => mcp.save(server),
     [IpcChannel.Mcp_Remove]: (id) => mcp.remove(id),
-    [IpcChannel.Mcp_Marketplace]: async (request) => {
-      if (!mcp.marketplace) {
-        throw new IpcError('UNAVAILABLE', 'MCP marketplace is unavailable.')
-      }
-      return mcp.marketplace(
+    [IpcChannel.Mcp_Marketplace]: (request) =>
+      mcp.marketplace(
         preferences.get().agents.mcp.includeOnline ? request : { ...request, includeOnline: false }
-      )
-    },
-    [IpcChannel.Mcp_Disconnect]: async (id) => {
-      if (!mcp.disconnect) {
-        throw new IpcError('UNAVAILABLE', 'MCP disconnect is unavailable.')
-      }
-      return mcp.disconnect(id)
-    }
+      ),
+    [IpcChannel.Mcp_Disconnect]: (id) => mcp.disconnect(id)
   }
 }
 

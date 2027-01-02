@@ -1,16 +1,6 @@
-type ProviderMigration = {
-  id:
-    | '0001_initial_provider_library'
-    | '0002_add_provider_library_columns'
-    | '0003_remove_lm_studio_builtin_provider'
-    | '0004_remove_use_max_completion_tokens'
-    | '0005_model_parameters'
-    | '0006_provider_secrets_and_manual_models'
-    | '0007_model_metadata'
-  sql: string
-}
+import type { SqliteMigration } from '../sqlite-database'
 
-const providerMigrations: readonly ProviderMigration[] = [
+const providerMigrations: readonly SqliteMigration[] = [
   {
     id: '0001_initial_provider_library',
     sql: `
@@ -101,4 +91,3 @@ const providerMigrations: readonly ProviderMigration[] = [
 ]
 
 export { providerMigrations }
-export type { ProviderMigration }

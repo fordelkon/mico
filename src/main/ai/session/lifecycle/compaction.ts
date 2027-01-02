@@ -1,9 +1,9 @@
+import type { SessionDatabase } from '@main/data/sessions/database'
 import {
   type SessionLeaseKind,
   SessionLeaseManager,
   type SessionLeaseRecord
-} from '@main/data/mvcc'
-import type { SessionDatabase } from '@main/data/sessions/database'
+} from '@main/data/sessions/mvcc'
 import type { SessionCheckpoints } from '../journal/checkpoints'
 import { getSessionReplay } from '../journal/replay'
 import type { SessionToolJournal } from '../journal/tool-journal'

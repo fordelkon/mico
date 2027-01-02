@@ -4,6 +4,17 @@ const EXTERNAL_APPS_CACHE_TTL_MS = 30_000
 const PROBE_TIMEOUT_MS = 1_500
 const LAUNCH_TIMEOUT_MS = 5_000
 
+const TERMINAL_APP_IDS: ReadonlySet<ExternalAppId> = new Set([
+  'terminal',
+  'iterm',
+  'ghostty',
+  'warp',
+  'wezterm',
+  'kitty',
+  'windows-terminal',
+  'powershell'
+])
+
 type ExternalAppPlatform = 'darwin' | 'win32' | 'linux'
 type PathExistsProbe = (candidatePath: string) => Promise<boolean>
 type ExecutableProbe = (executable: string) => Promise<boolean>
@@ -60,7 +71,6 @@ type OpenExternalAppInput = {
 type ExternalAppRunnerDeps = {
   readonly platform?: NodeJS.Platform
   readonly env?: NodeJS.ProcessEnv
-  readonly homeDir?: string
   readonly execFile?: (
     file: string,
     args: readonly string[],
@@ -71,8 +81,8 @@ type ExternalAppRunnerDeps = {
     args: readonly string[],
     options: DetachedSpawnOptions
   ) => Promise<void>
-  readonly openPath?: (fullPath: string) => Promise<string>
-  readonly showItemInFolder?: (fullPath: string) => void
+  readonly openPath: (fullPath: string) => Promise<string>
+  readonly showItemInFolder: (fullPath: string) => void
   readonly pathExists?: PathExistsProbe
   readonly findOnPath?: ExecutableProbe
 }
@@ -114,4 +124,4 @@ export type {
   ResolvedExternalAppTarget,
   WindowsAppCandidate
 }
-export { EXTERNAL_APPS_CACHE_TTL_MS, LAUNCH_TIMEOUT_MS, PROBE_TIMEOUT_MS }
+export { EXTERNAL_APPS_CACHE_TTL_MS, LAUNCH_TIMEOUT_MS, PROBE_TIMEOUT_MS, TERMINAL_APP_IDS }

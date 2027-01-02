@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { JsonDocument } from '@main/data/atomic-json'
 import {
   MAX_SECRETS,
@@ -11,8 +10,8 @@ import {
   type SecretRequest,
   type SecretView
 } from '@shared/ipc/schemas/secrets'
-import { app, safeStorage } from 'electron'
 import * as z from 'zod'
+import type { SecretCodec, SecretResolver } from './contracts'
 
 const ENCRYPTED_PREFIX = 'enc:v1:'
 
@@ -32,29 +31,11 @@ const VaultSchema = z.strictObject({
 
 type VaultDocument = z.output<typeof VaultSchema>
 
-interface SecretResolver {
-  isEncryptionAvailable(): boolean
-  resolve(secretId: string): string | null
-}
-
-interface SecretCodec {
-  isEncryptionAvailable(): boolean
-  encrypt(plaintext: string): string
-  decrypt(stored: string): string
-}
-
 interface SecretVaultDependencies {
-  getUserDataDir: () => string
+  secretsFile: string
   isEncryptionAvailable: () => boolean
   encryptString: (value: string) => Buffer
   decryptString: (buffer: Buffer) => string
-}
-
-const defaultVaultDependencies: SecretVaultDependencies = {
-  getUserDataDir: () => app.getPath('userData'),
-  isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-  encryptString: (value) => safeStorage.encryptString(value),
-  decryptString: (buffer) => safeStorage.decryptString(buffer)
 }
 
 interface ManageSecretOptions {
@@ -72,10 +53,14 @@ class SecretVault implements SecretResolver, SecretCodec {
   private document?: JsonDocument<VaultDocument>
   private initPromise?: Promise<JsonDocument<VaultDocument>>
 
-  constructor(private readonly dependencies: SecretVaultDependencies = defaultVaultDependencies) {}
+  constructor(private readonly dependencies: SecretVaultDependencies) {}
 
   isEncryptionAvailable(): boolean {
     return this.dependencies.isEncryptionAvailable()
+  }
+
+  isEncrypted(stored: string): boolean {
+    return stored.startsWith(ENCRYPTED_PREFIX)
   }
 
   async initialize(): Promise<void> {
@@ -90,7 +75,7 @@ class SecretVault implements SecretResolver, SecretCodec {
   }
 
   decrypt(stored: string): string {
-    if (!stored.startsWith(ENCRYPTED_PREFIX)) return stored
+    if (!this.isEncrypted(stored)) return stored
     if (!this.isEncryptionAvailable()) {
       throw new Error(
         'OS credential decryption is unavailable on this device. Unlock your keychain or re-enter your API key.'
@@ -183,7 +168,7 @@ class SecretVault implements SecretResolver, SecretCodec {
   private async openDocument(): Promise<JsonDocument<VaultDocument>> {
     if (this.document) return this.document
     if (!this.initPromise) {
-      const filePath = join(this.dependencies.getUserDataDir(), 'secrets.json')
+      const filePath = this.dependencies.secretsFile
       this.initPromise = (async () => {
         let parsed: VaultDocument = { version: 1, entries: [] }
         try {
@@ -230,11 +215,4 @@ class SecretVault implements SecretResolver, SecretCodec {
   }
 }
 
-export {
-  ENCRYPTED_PREFIX,
-  type ManageSecretOptions,
-  type SecretCodec,
-  type SecretResolver,
-  SecretVault,
-  type SecretVaultDependencies
-}
+export { SecretVault }

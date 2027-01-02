@@ -1,8 +1,7 @@
 import type { ExternalAppId } from '@shared/ipc/schemas/external-apps'
-import { shell } from 'electron'
 
 import { LINUX_EDITOR_CLI } from './detect-linux'
-import { MAC_APP_LAUNCH_NAME, TERMINAL_APP_IDS } from './detect-macos'
+import { MAC_APP_LAUNCH_NAME } from './detect-macos'
 import { resolveWindowsEditorExecutable } from './detect-win32'
 import {
   createDefaultFindOnPath,
@@ -13,7 +12,7 @@ import {
   normalizePlatform,
   pathApiFor,
   probeWithTimeout,
-  sanitizeExternalAppEnv
+  stripElectronEnv
 } from './probes'
 import {
   type DetachedSpawnOptions,
@@ -25,7 +24,8 @@ import {
   type OpenExternalAppInput,
   type PathExistsProbe,
   PROBE_TIMEOUT_MS,
-  type ResolvedExternalAppTarget
+  type ResolvedExternalAppTarget,
+  TERMINAL_APP_IDS
 } from './types'
 
 function resolveValidatedTargets(
@@ -198,26 +198,24 @@ async function openOnLinux(
  */
 async function openInExternalApp(
   input: OpenExternalAppInput,
-  deps: ExternalAppRunnerDeps = {}
+  deps: ExternalAppRunnerDeps
 ): Promise<void> {
   const platform = normalizePlatform(deps.platform ?? process.platform)
   const { targetPath, targetDir } = resolveValidatedTargets(platform, input)
 
   if (input.appId === 'file-manager') {
     if (input.isFile) {
-      const revealFile = deps.showItemInFolder ?? ((fullPath) => shell.showItemInFolder(fullPath))
-      revealFile(targetPath)
+      deps.showItemInFolder(targetPath)
       return
     }
-    const openDirectory = deps.openPath ?? ((fullPath) => shell.openPath(fullPath))
-    const openError = await openDirectory(targetPath)
+    const openError = await deps.openPath(targetPath)
     if (openError) {
       throw new Error(`Unable to open workspace folder: ${openError}`)
     }
     return
   }
 
-  const sanitizedEnv = sanitizeExternalAppEnv(deps.env ?? process.env)
+  const sanitizedEnv = stripElectronEnv(deps.env ?? process.env)
   const runExecFile = deps.execFile ?? defaultExecFile
   const runSpawnDetached = deps.spawnDetached ?? defaultSpawnDetached
   const pathExists = deps.pathExists ?? defaultPathExists

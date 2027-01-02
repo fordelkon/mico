@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { CasBlobStore, type CasJsonValue } from '@main/data/cas-blob-store'
-import { beginTx } from '@main/data/mvcc'
+import { CasBlobStore, type CasJsonValue } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx } from '@main/data/sessions/mvcc'
 import { prepareCached } from '@main/data/sqlite-database'
 import type Database from 'better-sqlite3'
 import {

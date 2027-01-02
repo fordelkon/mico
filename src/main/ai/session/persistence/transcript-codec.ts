@@ -1,4 +1,4 @@
-import type { CasBlobStore } from '@main/data/cas-blob-store'
+import type { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { parseToolTracePayload, type StoredToolTrace } from '@mico/coding-agent'
 import type { ChatMessage, ChatSkillInvocationPart, ChatToolTracePart } from '@mico/protocol'

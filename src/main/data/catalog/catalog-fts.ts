@@ -97,4 +97,3 @@ export {
   parseJsonOrUndefined,
   splitDescriptionColumns
 }
-export type { DescriptionColumns }

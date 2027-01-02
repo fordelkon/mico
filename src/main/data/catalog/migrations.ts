@@ -1,9 +1,6 @@
-type CatalogMigration = {
-  id: '0001_catalog_index'
-  sql: string
-}
+import type { SqliteMigration } from '../sqlite-database'
 
-const catalogMigrations: readonly CatalogMigration[] = [
+const catalogMigrations: readonly SqliteMigration[] = [
   {
     id: '0001_catalog_index',
     sql: `
@@ -115,4 +112,3 @@ const catalogMigrations: readonly CatalogMigration[] = [
 ]
 
 export { catalogMigrations }
-export type { CatalogMigration }

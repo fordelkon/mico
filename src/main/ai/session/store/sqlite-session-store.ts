@@ -1,6 +1,7 @@
-import type { CasBlobStore, ObservationBackingStore } from '@main/data/cas-blob-store'
-import type { SessionLeaseKind, SessionLeaseRecord } from '@main/data/mvcc'
+import type { ObservationBackingStore } from '@main/data/sessions/artifact-handle-store'
+import type { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import type { SessionLeaseKind, SessionLeaseRecord } from '@main/data/sessions/mvcc'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import type {
   CodeModeReplayStorePort,

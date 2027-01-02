@@ -1,6 +1,6 @@
-import { CasBlobStore } from '@main/data/cas-blob-store'
-import { beginTx } from '@main/data/mvcc'
+import { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx } from '@main/data/sessions/mvcc'
 import * as z from 'zod'
 import {
   assertDigestMatches,

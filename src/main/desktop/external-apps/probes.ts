@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { access, constants, stat } from 'node:fs/promises'
 import { posix as posixPath, win32 as win32Path } from 'node:path'
 
+import { stripElectronEnv } from '../env'
 import {
   type DetachedSpawnOptions,
   type ExecFileInvocationOptions,
@@ -42,19 +43,6 @@ function isPathWithinOrEqual(
   if (rel.startsWith(`..${pathApi.sep}`) || rel.startsWith('../')) return false
   if (pathApi.isAbsolute(rel)) return false
   return true
-}
-
-/**
- * Strips Electron-internal environment variables before spawning external user tools.
- */
-function sanitizeExternalAppEnv(sourceEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const sanitized: NodeJS.ProcessEnv = {}
-  for (const [key, value] of Object.entries(sourceEnv)) {
-    if (value === undefined) continue
-    if (key.toUpperCase().startsWith('ELECTRON_')) continue
-    sanitized[key] = value
-  }
-  return sanitized
 }
 
 async function probeWithTimeout(
@@ -221,5 +209,5 @@ export {
   normalizePlatform,
   pathApiFor,
   probeWithTimeout,
-  sanitizeExternalAppEnv
+  stripElectronEnv
 }

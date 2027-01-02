@@ -1,5 +1,5 @@
 import type { ProviderDatabase } from '@main/data/providers/database'
-import { ENCRYPTED_PREFIX, type SecretCodec } from '@main/security/secret-vault'
+import type { SecretCodec } from '@main/security/contracts'
 import {
   type ModelEntry,
   type ProviderLibrary,
@@ -110,7 +110,7 @@ function encryptStoredApiKeys(database: ProviderDatabase, codec?: SecretCodec): 
       'SELECT id, api_key FROM providers WHERE api_key IS NOT NULL'
     )
     .all()
-  const needsUpdate = rows.filter((row) => row.api_key && !row.api_key.startsWith(ENCRYPTED_PREFIX))
+  const needsUpdate = rows.filter((row) => row.api_key && !codec.isEncrypted(row.api_key))
   if (needsUpdate.length === 0) return
   const updateApiKey = database.connection.prepare<[string, string]>(
     'UPDATE providers SET api_key = ? WHERE id = ?'

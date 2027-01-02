@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { ProviderDatabase } from '@main/data/providers/database'
-import type { SecretResolver } from '@main/security/secret-vault'
+import type { SecretResolver } from '@main/security/contracts'
 import type {
   ChatProvider,
   ChatProviderConfiguration,
@@ -112,6 +112,7 @@ describe('Models', () => {
       }),
       secretCodec: {
         isEncryptionAvailable: () => !locked,
+        isEncrypted: (stored) => stored.startsWith('enc:v1:'),
         encrypt: (key) => 'enc:v1:' + key,
         decrypt: (key) => {
           if (locked) throw new Error('locked')
@@ -139,6 +140,48 @@ describe('Models', () => {
     expect(() => models.getLibrary()).toThrow(/unlock/i)
     locked = false
     expect(models.getLibrary().customProviders[0].apiKey).toBe('private')
+  })
+
+  it('user initializes with a codec when plaintext keys exist, then only unencrypted keys are encrypted once', async () => {
+    const database = new ProviderDatabase({ getUserDataPath: () => ':memory:' })
+    await database.initialize()
+    const legacy = new Models({ database })
+    await legacy.saveLibrary({
+      ...legacy.getLibrary(),
+      customProviders: [
+        {
+          id: 'plain',
+          name: 'Plain',
+          icon: 'cloud',
+          apiFormat: 'openai-compatible',
+          baseUrl: 'https://plain.example.com',
+          headers: {},
+          apiKey: 'legacy-plain-key'
+        }
+      ]
+    })
+
+    const encryptedInputs: string[] = []
+    const models = new Models({
+      database,
+      secretCodec: {
+        isEncryptionAvailable: () => true,
+        isEncrypted: (stored) => stored.startsWith('enc:v1:'),
+        encrypt: (key) => {
+          encryptedInputs.push(key)
+          return `enc:v1:${key}`
+        },
+        decrypt: (stored) => (stored.startsWith('enc:v1:') ? stored.slice(7) : stored)
+      }
+    })
+    openModels.push(models)
+
+    await models.initialize()
+    expect(encryptedInputs).toEqual(['legacy-plain-key'])
+    expect(models.getLibrary().customProviders[0]?.apiKey).toBe('legacy-plain-key')
+
+    await models.initialize()
+    expect(encryptedInputs).toEqual(['legacy-plain-key'])
   })
 
   it('user tunes a model when adding it, then refresh keeps the settings and a later edit invalidates retries', async () => {

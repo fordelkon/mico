@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import type { SecretResolver } from '@main/security/secret-vault'
+import type { SecretResolver } from '@main/security/contracts'
 import {
   type ChatProvider,
   type ChatProviderConfiguration,

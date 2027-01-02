@@ -1,4 +1,4 @@
-import type { CasBlobStore } from '@main/data/cas-blob-store'
+import type { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { redactSecrets } from '@mico/coding-agent'
 import type { ToolRecoveryRequest, ToolRecoveryState } from '@shared/ipc/schemas/tool-recovery'

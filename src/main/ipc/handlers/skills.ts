@@ -1,6 +1,4 @@
-import { IpcError } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
-import { type BrowserWindow, dialog } from 'electron'
 
 import type { DomainHandlers, IpcDependencies, IpcServices } from './types'
 
@@ -30,34 +28,15 @@ function createSkillHandlers(
     },
     [IpcChannel.Skills_ReadDocument]: async ({ projectId, skillId }) =>
       workspace.readSkillDocument(projectId, skillId),
-    [IpcChannel.Skills_ListSources]: async ({ projectId }) => {
-      if (!workspace.listSkillSources) return []
-      return workspace.listSkillSources(projectId)
-    },
-    [IpcChannel.Skills_Validate]: async (request) => {
-      if (!workspace.validateSkill) {
-        throw new IpcError('UNAVAILABLE', 'Skill validation is unavailable.')
-      }
-      return workspace.validateSkill(request)
-    },
-    [IpcChannel.Skills_Save]: async (request) => {
-      if (!workspace.saveSkill) {
-        throw new IpcError('UNAVAILABLE', 'Saving skills is unavailable.')
-      }
-      return workspace.saveSkill(request)
-    },
+    [IpcChannel.Skills_ListSources]: async ({ projectId }) => workspace.listSkillSources(projectId),
+    [IpcChannel.Skills_Validate]: async (request) => workspace.validateSkill(request),
+    [IpcChannel.Skills_Save]: async (request) => workspace.saveSkill(request),
     [IpcChannel.Skills_Delete]: async (request) => {
-      if (!workspace.deleteSkill) {
-        throw new IpcError('UNAVAILABLE', 'Deleting skills is unavailable.')
-      }
       await workspace.deleteSkill(request)
     },
     [IpcChannel.Skills_OpenFolder]: async (request) => {
-      if (!workspace.resolveSkillOpenPath) {
-        throw new IpcError('UNAVAILABLE', 'Opening skill folders is unavailable.')
-      }
       const target = await workspace.resolveSkillOpenPath(request)
-      if (target.isFile && dependencies.showItemInFolder) {
+      if (target.isFile) {
         dependencies.showItemInFolder(target.path)
         return
       }
@@ -65,20 +44,7 @@ function createSkillHandlers(
       if (openError) throw new Error(openError)
     },
     [IpcChannel.Skills_ImportFromDialog]: async ({ projectId, kind }, { window }) => {
-      if (!workspace.previewSkillImport) {
-        throw new IpcError('UNAVAILABLE', 'Skill import is unavailable.')
-      }
-      const picker =
-        dependencies.pickSkillImportSource ??
-        (async (win: BrowserWindow) => {
-          const result = await dialog.showOpenDialog(win, {
-            title: 'Import skill folder or SKILL.md',
-            properties: kind === 'folder' ? ['openDirectory'] : ['openFile'],
-            filters: [{ name: 'Skill Markdown', extensions: ['md'] }]
-          })
-          return result.canceled ? undefined : result.filePaths[0]
-        })
-      const selectedPath = await picker(window)
+      const selectedPath = await dependencies.pickSkillImportSource(window, kind)
       if (!selectedPath) return null
       return workspace.previewSkillImport(projectId, selectedPath)
     }

@@ -1,11 +1,4 @@
-import {
-  detectExternalApps,
-  type OpenExternalAppInput,
-  openInExternalApp
-} from '@main/desktop/external-apps'
-import { IpcError } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
-import { shell } from 'electron'
 
 import type { DomainHandlers, IpcDependencies, IpcServices } from './types'
 
@@ -25,7 +18,7 @@ type WorkspaceChannel =
 
 type WorkspaceHandlerDependencies = Pick<
   IpcDependencies,
-  'externalApps' | 'openPath' | 'pickDirectory' | 'showItemInFolder'
+  'externalApps' | 'openPath' | 'pickDirectory'
 >
 
 function createWorkspaceHandlers(
@@ -49,57 +42,26 @@ function createWorkspaceHandlers(
     },
     [IpcChannel.Workspaces_Archive]: (projectId) => workspace.archiveProject(projectId),
     [IpcChannel.Workspaces_ListFiles]: (request) => {
-      if (!workspace.listFiles) {
-        throw new IpcError('UNAVAILABLE', 'Workspace file listing is unavailable.')
-      }
       const { projectId, ...filters } = request
       return filters.query || filters.paths
         ? workspace.listFiles(projectId, filters)
         : workspace.listFiles(projectId)
     },
-    [IpcChannel.Workspaces_ReadFilePreview]: ({ projectId, relativePath }) => {
-      if (!workspace.readFilePreview) {
-        throw new IpcError('UNAVAILABLE', 'Workspace file preview is unavailable.')
-      }
-      return workspace.readFilePreview(projectId, relativePath)
-    },
-    [IpcChannel.Workspaces_GitChanges]: (projectId) => {
-      if (!workspace.gitChanges) {
-        throw new IpcError('UNAVAILABLE', 'Workspace git changes are unavailable.')
-      }
-      return workspace.gitChanges(projectId)
-    },
-    [IpcChannel.Workspaces_GitFileDiff]: ({ projectId, relativePath }) => {
-      if (!workspace.gitFileDiff) {
-        throw new IpcError('UNAVAILABLE', 'Workspace git diff is unavailable.')
-      }
-      return workspace.gitFileDiff(projectId, relativePath)
-    },
-    [IpcChannel.Workspaces_ListExternalApps]: async () => {
-      const apps = dependencies.externalApps
-        ? await dependencies.externalApps.list()
-        : await detectExternalApps()
-      return { apps: [...apps] }
-    },
+    [IpcChannel.Workspaces_ReadFilePreview]: ({ projectId, relativePath }) =>
+      workspace.readFilePreview(projectId, relativePath),
+    [IpcChannel.Workspaces_GitChanges]: (projectId) => workspace.gitChanges(projectId),
+    [IpcChannel.Workspaces_GitFileDiff]: ({ projectId, relativePath }) =>
+      workspace.gitFileDiff(projectId, relativePath),
+    [IpcChannel.Workspaces_ListExternalApps]: async () => ({
+      apps: [...(await dependencies.externalApps.list())]
+    }),
     [IpcChannel.Workspaces_OpenExternal]: async ({ projectId, appId, relativePath }) => {
-      if (!workspace.resolveOpenTarget) {
-        throw new IpcError('UNAVAILABLE', 'Workspace external launch is unavailable.')
-      }
       const target = await workspace.resolveOpenTarget(projectId, relativePath)
-      const launchInput: OpenExternalAppInput = {
+      await dependencies.externalApps.open({
         rootPath: target.rootPath,
         targetPath: target.targetPath,
         isFile: target.isFile,
         appId
-      }
-      if (dependencies.externalApps) {
-        await dependencies.externalApps.open(launchInput)
-        return
-      }
-      await openInExternalApp(launchInput, {
-        openPath: dependencies.openPath,
-        showItemInFolder:
-          dependencies.showItemInFolder ?? ((fullPath) => shell.showItemInFolder(fullPath))
       })
     }
   }

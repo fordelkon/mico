@@ -1,1 +1,1 @@
-export { McpServers, type McpServersOptions } from './servers'
+export { McpServers } from './servers'

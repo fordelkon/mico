@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { CasBlobStore } from '@main/data/cas-blob-store'
+import { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import { SessionDatabase } from '@main/data/sessions/database'
 import {
   type ChatProvider,

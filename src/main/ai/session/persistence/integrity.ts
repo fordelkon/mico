@@ -1,5 +1,5 @@
 import { canonicalJson, canonicalJsonFromUnknown } from '@main/data/canonical-json'
-import type { CasBlobStore, CasJsonValue as JsonValue } from '@main/data/cas-blob-store'
+import type { CasBlobStore, CasJsonValue as JsonValue } from '@main/data/sessions/cas-blobs'
 import type { ProviderUsage } from '@mico/ai-providers'
 import { sha256Utf8 } from './primitives'
 

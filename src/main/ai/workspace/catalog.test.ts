@@ -21,7 +21,7 @@ import {
 } from '@shared/ipc/schemas/skill-settings'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Workspaces, type WorkspacesDependencies } from './index'
+import { Workspaces, type WorkspacesDependencies } from './workspaces'
 
 describe('Workspaces', () => {
   const userDataPaths: string[] = []

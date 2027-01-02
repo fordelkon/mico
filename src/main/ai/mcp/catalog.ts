@@ -1,5 +1,5 @@
 import type { CatalogStore, StoredMcpServerEntry, StoredMcpToolEntry } from '@main/data/catalog'
-import type { SecretResolver } from '@main/security/secret-vault'
+import type { SecretResolver } from '@main/security/contracts'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import {
   MAX_MCP_ALLOWED_TOOLS,

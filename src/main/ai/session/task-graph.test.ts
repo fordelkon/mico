@@ -3,6 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { SessionDatabase } from '@main/data/sessions/database'
+import { sessionMigrations } from '@main/data/sessions/migrations'
+import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { SessionTaskGraphStore } from './planning/task-graph'
@@ -334,5 +336,80 @@ describe('SessionTaskGraphStore', () => {
     const reopenedStore = new SessionTaskGraphStore({ database: reopenedDb, now: () => 6_000 })
     expect(reopenedStore.read('sess-orch', 'main').nodes).toEqual(cloned.nodes)
     expect(reopenedStore.read('sess-orch', 'branch-2').nodes).toEqual(cloned.nodes)
+  })
+
+  it('user opens a 0012 database when upgraded through 0013, then SessionTaskGraphStore reads legacy rows and persists orchestration fields', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mico-task-graph-v12-upgrade-'))
+    temporaryDirs.push(dir)
+
+    const preUpgrade = new Database(join(dir, 'sessions.db'))
+    try {
+      const end = sessionMigrations.findIndex(({ id }) => id === '0012_subagent_parent_wait')
+      preUpgrade.pragma('foreign_keys = ON')
+      preUpgrade.exec(
+        'CREATE TABLE session_schema_migrations (id TEXT PRIMARY KEY NOT NULL, applied_at INTEGER NOT NULL)'
+      )
+      const mark = preUpgrade.prepare('INSERT INTO session_schema_migrations VALUES (?, 1)')
+      for (const migration of sessionMigrations.slice(0, end + 1)) {
+        preUpgrade.exec(migration.sql)
+        migration.afterSql?.(preUpgrade)
+        mark.run(migration.id)
+      }
+      preUpgrade.exec(`
+        INSERT INTO sessions (id, title, created_at, updated_at, last_activity_at)
+          VALUES ('session-v12', 'Pre-0013', 1, 1, 1);
+        INSERT INTO working_task_nodes (
+          session_id, branch_id, node_id, graph_revision, title, status,
+          scope_files_json, acceptance_check, evidence_receipt_id, attempt_count, notes,
+          created_tx, updated_tx, created_at, updated_at
+        ) VALUES
+          ('session-v12', 'main', 'n1', 1, 'Inspect schema', 'verified', '["src/a.ts"]', 'pnpm test', 'rcpt-1', 1, 'Done', 1, 1, 10, 10),
+          ('session-v12', 'main', 'n2', 1, 'Implement fix', 'pending', '["src/b.ts"]', 'pnpm test', NULL, 0, NULL, 1, 1, 10, 10);
+        INSERT INTO working_task_edges (session_id, branch_id, node_id, depends_on_node_id)
+          VALUES ('session-v12', 'main', 'n2', 'n1');
+      `)
+    } finally {
+      preUpgrade.close()
+    }
+
+    const upgraded = await createDatabase(dir)
+    const taskGraph = new SessionTaskGraphStore({ database: upgraded, now: () => 30 })
+    const initialGraph = taskGraph.read('session-v12', 'main')
+    expect(initialGraph.graphRevision).toBe(1)
+    expect(initialGraph.nodes.map((node) => ({ id: node.nodeId, deps: node.dependsOn }))).toEqual([
+      { id: 'n1', deps: [] },
+      { id: 'n2', deps: ['n1'] }
+    ])
+
+    const updatedGraph = taskGraph.update('session-v12', 'main', {
+      expectedGraphRevision: 1,
+      upsertNodes: [
+        {
+          nodeId: 'n2',
+          title: 'Implement fix',
+          status: 'in_progress',
+          dependsOn: ['n1'],
+          role: 'coder',
+          assignedRunId: 'sr-ws',
+          isolationMode: 'shared-workspace',
+          scopeFiles: ['src/b.ts'],
+          acceptanceCheck: 'pnpm test'
+        }
+      ]
+    })
+    expect(updatedGraph.ok).toBe(true)
+
+    const clonedGraph = taskGraph.cloneBranch('session-v12', 'main', 'branch-v13')
+    expect(clonedGraph.nodes).toEqual([
+      expect.objectContaining({ nodeId: 'n1', status: 'verified', dependsOn: [] }),
+      expect.objectContaining({
+        nodeId: 'n2',
+        status: 'in_progress',
+        dependsOn: ['n1'],
+        role: 'coder',
+        assignedRunId: 'sr-ws',
+        isolationMode: 'shared-workspace'
+      })
+    ])
   })
 })

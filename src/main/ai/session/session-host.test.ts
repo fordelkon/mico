@@ -1,6 +1,6 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { computeArtifactHandle } from '@main/data/cas-blob-store'
+import { computeArtifactHandle } from '@main/data/sessions/artifact-chunker'
 import {
   type ChatProviderStreamInput,
   ProviderError,

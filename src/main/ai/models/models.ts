@@ -1,5 +1,5 @@
 import { ProviderDatabase } from '@main/data/providers/database'
-import type { SecretCodec, SecretResolver } from '@main/security/secret-vault'
+import type { SecretCodec, SecretResolver } from '@main/security/contracts'
 import {
   type ChatProviderConfiguration,
   createChatProvider,
@@ -309,5 +309,4 @@ class Models {
   }
 }
 
-export type { ModelsDependencies }
 export { Models }

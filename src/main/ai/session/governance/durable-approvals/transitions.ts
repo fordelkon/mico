@@ -1,6 +1,6 @@
 import { canonicalJson } from '@main/data/canonical-json'
-import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx } from '@main/data/sessions/mvcc'
 import { getApprovalRow } from './queries'
 import {
   ApprovalRefusalSafetyError,

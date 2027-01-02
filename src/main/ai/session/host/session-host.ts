@@ -95,7 +95,8 @@ interface SessionHostOptions
     | 'onTurnLifecycle'
     | 'models'
   > {
-  models: CodingAgentOptions['models'] & Partial<Pick<Models, 'resolveFastModel'>>
+  models: CodingAgentOptions['models'] &
+    Partial<Pick<Models, 'resolveBackgroundModel' | 'resolveFastModel'>>
   desktopSettings?: () => DesktopSettings
   agentSettings?: () => AgentSettings
   workspaceSettings?: () => WorkspacePreferences
@@ -117,7 +118,6 @@ type DesktopSessions = Pick<
   | 'createSession'
   | 'listSessions'
   | 'loadSession'
-  | 'updateExecutionModes'
   | 'updateFollowUps'
   | 'listSteering'
   | 'getSessionDiagnostics'
@@ -256,6 +256,12 @@ class SessionHost {
         now: this.nowFn
       })
     const modelsRef = options.models
+    const defaultResolveBackgroundModel = modelsRef.resolveBackgroundModel
+    const resolveBackgroundModelFn: Models['resolveBackgroundModel'] | undefined =
+      resolveBackgroundModel ??
+      (defaultResolveBackgroundModel
+        ? (entryId) => defaultResolveBackgroundModel.call(modelsRef, entryId)
+        : undefined)
     const resolveFastModelFn =
       resolveFastModel ??
       (modelsRef.resolveFastModel
@@ -296,7 +302,7 @@ class SessionHost {
           resolveSpecCriticProvider: (modelEntryId, sessionId) => {
             if (modelEntryId) {
               try {
-                return resolveBackgroundModel?.(modelEntryId).provider
+                return resolveBackgroundModelFn?.(modelEntryId).provider
               } catch {
                 // Never route review material to a different provider without user consent.
                 return undefined
@@ -385,7 +391,7 @@ class SessionHost {
                 if (!role?.model) return undefined
                 let selection: ReturnType<Models['resolveBackgroundModel']> | undefined
                 try {
-                  selection = resolveBackgroundModel?.(role.model)
+                  selection = resolveBackgroundModelFn?.(role.model)
                 } catch {
                   selection = undefined
                 }
@@ -483,7 +489,7 @@ class SessionHost {
       isReadonlySession: (sessionId) => this.scheduledReadonlySessions.has(sessionId),
       resolveSandboxPosture: (sessionId, settings, sessionMeta) =>
         this.resolveSessionSandboxPosture(sessionId, settings, sessionMeta),
-      resolveBackgroundModel,
+      resolveBackgroundModel: resolveBackgroundModelFn,
       resolveFastModel: resolveFastModelFn,
       resolveAutoClassifier
     })

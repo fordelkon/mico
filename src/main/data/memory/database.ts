@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 
-import Database from 'better-sqlite3'
+import type Database from 'better-sqlite3'
 
 import { SqliteDatabase } from '../sqlite-database'
 import { memoryMigrations } from './migrations'
@@ -8,7 +8,6 @@ import { memoryMigrations } from './migrations'
 interface MemoryDatabaseOptions {
   /** Directory hosting `memory.db`, or `':memory:'` for an isolated in-memory database. */
   directory: string
-  openDatabase?: (path: string) => Database.Database
 }
 
 /**
@@ -18,16 +17,10 @@ interface MemoryDatabaseOptions {
  */
 class MemoryDatabase {
   readonly #directory: string
-  readonly #openDatabase: (path: string) => Database.Database
   #sqlite: SqliteDatabase | undefined
 
   constructor(options: MemoryDatabaseOptions) {
     this.#directory = options.directory
-    this.#openDatabase = options.openDatabase ?? ((path) => new Database(path))
-  }
-
-  get dbPath(): string {
-    return this.#directory === ':memory:' ? ':memory:' : join(this.#directory, 'memory.db')
   }
 
   get isInitialized(): boolean {
@@ -43,11 +36,10 @@ class MemoryDatabase {
     if (this.#sqlite) return
 
     this.#sqlite = await SqliteDatabase.open({
-      path: this.dbPath,
+      path: this.#directory === ':memory:' ? ':memory:' : join(this.#directory, 'memory.db'),
       migrations: memoryMigrations,
       migrationTable: 'memory_schema_migrations',
-      label: 'Memory',
-      open: this.#openDatabase
+      label: 'Memory'
     })
   }
 
@@ -62,5 +54,4 @@ class MemoryDatabase {
   }
 }
 
-export type { MemoryDatabaseOptions }
 export { MemoryDatabase }

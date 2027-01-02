@@ -1,2 +1,2 @@
-export { Models, type ModelsDependencies } from './models'
+export { Models } from './models'
 export { networkProviders } from './network'

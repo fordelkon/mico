@@ -149,5 +149,5 @@ class SqliteDatabase {
   }
 }
 
-export { clearPreparedCache, prepareCached, SqliteDatabase }
+export { prepareCached, SqliteDatabase }
 export type { SqliteMigration }

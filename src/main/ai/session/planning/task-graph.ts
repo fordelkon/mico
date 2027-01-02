@@ -1,5 +1,5 @@
-import { beginTx } from '@main/data/mvcc'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx } from '@main/data/sessions/mvcc'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { SessionTaskGraphPort } from '@mico/coding-agent'
 import {

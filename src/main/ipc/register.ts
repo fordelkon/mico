@@ -1,10 +1,9 @@
 import { open, stat as statFile } from 'node:fs/promises'
 import { detectExternalApps, openInExternalApp } from '@main/desktop/external-apps'
-import { IpcError } from '@mico/protocol'
+import { IpcError, type ThinkingSelection } from '@mico/protocol'
 import { BrowserWindow, dialog, type IpcMainInvokeEvent, ipcMain, shell } from 'electron'
 
-import { registerInvokeChannels } from './define-channel'
-import { createAgentHandlers } from './handlers/agents'
+import { createAgentHandlers, createSubagentEventAttacher } from './handlers/agents'
 import { createApprovalHandlers } from './handlers/approvals'
 import { createChatHandlers } from './handlers/chat'
 import { createDesktopHandlers } from './handlers/desktop'
@@ -17,7 +16,8 @@ import { createTaskHandlers } from './handlers/tasks'
 import { createTerminalHandlers } from './handlers/terminal'
 import type { IpcDependencies, IpcServices } from './handlers/types'
 import { createWorkspaceHandlers } from './handlers/workspaces'
-import { RendererSenderGate } from './renderer-sender-gate'
+import { registerInvokeChannels } from './transport/define-channel'
+import { RendererSenderGate } from './transport/renderer-sender-gate'
 
 function createDefaultDependencies(): IpcDependencies {
   return {
@@ -48,10 +48,16 @@ function createDefaultDependencies(): IpcDependencies {
       const result = await dialog.showOpenDialog(window, { properties: ['openDirectory'] })
       return result.canceled ? undefined : result.filePaths[0]
     },
-    pickSkillImportSource: async (window) => {
+    pickSkillImportSource: async (window, kind) => {
+      const properties: Array<'openFile' | 'openDirectory'> =
+        kind === 'file'
+          ? ['openFile']
+          : kind === 'folder'
+            ? ['openDirectory']
+            : ['openFile', 'openDirectory']
       const result = await dialog.showOpenDialog(window, {
         title: 'Import skill folder or SKILL.md',
-        properties: ['openFile', 'openDirectory'],
+        properties,
         filters: [{ name: 'Skill Markdown', extensions: ['md'] }]
       })
       return result.canceled ? undefined : result.filePaths[0]
@@ -91,20 +97,42 @@ function registerIpc(
     cancelCompaction: (sessionId) => services.sessionHost.agent.cancelCompaction(sessionId)
   })
 
+  const attachSubagentEvents = createSubagentEventAttacher({
+    senderGate,
+    sessionHost: services.sessionHost
+  })
+
+  const rememberThinkingEffort = (thinkingEffort: ThinkingSelection): void => {
+    void services.preferences
+      .patchDesktop((current) =>
+        current.lastThinkingEffort === thinkingEffort
+          ? current
+          : { ...current, lastThinkingEffort: thinkingEffort }
+      )
+      .catch(() => undefined)
+  }
+
+  const handlerServices = {
+    ...services,
+    senderGate,
+    attachSubagentEvents,
+    rememberThinkingEffort
+  }
+
   registerInvokeChannels(dependencies.ipcMain, getCallingWindow, {
-    ...createDesktopHandlers(services, dependencies),
-    ...createAgentHandlers({ ...services, senderGate }),
-    ...createApprovalHandlers({ ...services, senderGate }),
-    ...createTaskHandlers(services),
-    ...createMemoryHandlers(services),
-    ...createMcpHandlers({ ...services, senderGate }, dependencies),
-    ...createSkillHandlers(services, dependencies),
-    ...createChatHandlers({ ...services, senderGate }),
-    ...createSessionHandlers({ ...services, senderGate }),
-    ...createWorkspaceHandlers(services, dependencies),
-    ...createTerminalHandlers({ ...services, senderGate }),
-    ...createProviderHandlers(services)
+    ...createDesktopHandlers(handlerServices, dependencies),
+    ...createAgentHandlers(handlerServices),
+    ...createApprovalHandlers(handlerServices),
+    ...createTaskHandlers(handlerServices),
+    ...createMemoryHandlers(handlerServices),
+    ...createMcpHandlers(handlerServices, dependencies),
+    ...createSkillHandlers(handlerServices, dependencies),
+    ...createChatHandlers(handlerServices),
+    ...createSessionHandlers(handlerServices),
+    ...createWorkspaceHandlers(handlerServices, dependencies),
+    ...createTerminalHandlers(handlerServices),
+    ...createProviderHandlers(handlerServices)
   })
 }
 
-export { registerIpc, type IpcDependencies, type IpcServices }
+export { registerIpc }

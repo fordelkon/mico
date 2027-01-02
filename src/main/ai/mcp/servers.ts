@@ -3,7 +3,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { CatalogStore } from '@main/data/catalog'
-import type { SecretResolver } from '@main/security/secret-vault'
+import type { SecretResolver } from '@main/security/contracts'
 import type { McpTool, McpToolSource } from '@mico/coding-agent/knowledge'
 import {
   DEFAULT_MCP_TIMEOUT_MS,
@@ -364,5 +364,4 @@ class McpServers implements McpToolSource {
   }
 }
 
-export type { McpServersOptions }
 export { McpServers }

@@ -10,8 +10,7 @@ import {
   createDefaultFindOnPath,
   defaultPathExists,
   getEnvCaseInsensitive,
-  normalizePlatform,
-  sanitizeExternalAppEnv
+  normalizePlatform
 } from './probes'
 import {
   type DetachedSpawnOptions,
@@ -20,7 +19,6 @@ import {
   type ExecFileInvocationOptions,
   type ExecutableProbe,
   type ExternalAppPlatform,
-  type ExternalAppRunnerDeps,
   type ExternalAppsCacheEntry,
   type OpenExternalAppInput,
   type PathExistsProbe
@@ -111,12 +109,5 @@ async function detectExternalApps(
   return [...detected]
 }
 
-export type {
-  DetachedSpawnOptions,
-  DetectExternalAppsOptions,
-  ExecFileInvocationOptions,
-  ExternalAppPlatform,
-  ExternalAppRunnerDeps,
-  OpenExternalAppInput
-}
-export { detectExternalApps, EXTERNAL_APPS_CACHE_TTL_MS, openInExternalApp, sanitizeExternalAppEnv }
+export type { DetachedSpawnOptions, ExecFileInvocationOptions, OpenExternalAppInput }
+export { detectExternalApps, EXTERNAL_APPS_CACHE_TTL_MS, openInExternalApp }

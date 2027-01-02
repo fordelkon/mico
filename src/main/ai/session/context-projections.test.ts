@@ -2,7 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { CasBlobStore, computeArtifactHandle } from '@main/data/cas-blob-store'
+import { computeArtifactHandle } from '@main/data/sessions/artifact-chunker'
+import { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import { SessionDatabase } from '@main/data/sessions/database'
 import type { ContextProjectionSnapshot, ExecutionProfileSnapshot } from '@mico/protocol'
 import {

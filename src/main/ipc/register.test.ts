@@ -8,18 +8,17 @@ import { Models } from '@main/ai/models'
 import type { SessionHost } from '@main/ai/session'
 import { Workspaces } from '@main/ai/workspace'
 import { ProviderDatabase } from '@main/data/providers/database'
-import type { DesktopActivity } from '@main/desktop/activity'
-import type { AppearancePreferences } from '@main/desktop/appearance-preferences'
 import type { OpenExternalAppInput } from '@main/desktop/external-apps'
-import type { MainWindow } from '@main/desktop/main-window'
-import type { PreferencesStore } from '@main/desktop/preferences'
-import type { SystemSettings } from '@main/desktop/system-settings'
-import {
-  type TerminalProcessHandle,
-  WorkspaceTerminalManager
-} from '@main/desktop/workspace-terminal'
+import type { AppearancePreferences } from '@main/desktop/settings/appearance'
+import type { PreferencesStore } from '@main/desktop/settings/preferences'
+import type { SystemSettings } from '@main/desktop/settings/system-settings'
+import type { TaskScheduler } from '@main/desktop/tasks/scheduler'
+import { type TerminalProcessHandle, WorkspaceTerminalManager } from '@main/desktop/terminal'
+import type { DesktopActivity } from '@main/desktop/window/activity'
+import type { MainWindow } from '@main/desktop/window/main-window'
 import { SecretVault } from '@main/security/secret-vault'
 import {
+  IpcError,
   type IpcResult,
   type ModelReasoningCapabilities,
   type SubagentRunRecord,
@@ -32,6 +31,7 @@ import type { ApprovalGrantsChangedEvent } from '@shared/ipc/schemas/approvals'
 import type { ExternalAppDescriptor } from '@shared/ipc/schemas/external-apps'
 import { PreferencesSchema } from '@shared/ipc/schemas/preferences'
 import { SecretViewSchema } from '@shared/ipc/schemas/secrets'
+import type { SkillImportDialogRequest } from '@shared/ipc/schemas/skill-settings'
 import Database from 'better-sqlite3'
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from 'electron'
 import { describe, expect, it, vi } from 'vitest'
@@ -122,15 +122,18 @@ function createHarness(
     listSessions: vi.fn<SessionHost['sessions']['listSessions']>(),
     loadSession: vi.fn<SessionHost['sessions']['loadSession']>(),
     getSessionDiagnostics: vi.fn<SessionHost['sessions']['getSessionDiagnostics']>(),
+    getSessionCacheDiagnostics: vi.fn<SessionHost['sessions']['getSessionCacheDiagnostics']>(),
     getSessionContextProjections: vi.fn<SessionHost['sessions']['getSessionContextProjections']>(),
     getStepContextProjectionDetail:
       vi.fn<SessionHost['sessions']['getStepContextProjectionDetail']>(),
     readArtifactPreview: vi.fn<SessionHost['sessions']['readArtifactPreview']>(),
     getSessionPlanState: vi.fn<SessionHost['sessions']['getSessionPlanState']>(),
+    toolRecovery: vi.fn<SessionHost['sessions']['toolRecovery']>(),
     getMemorySource: vi.fn<SessionHost['sessions']['getMemorySource']>(),
     updateFollowUps: vi.fn<SessionHost['sessions']['updateFollowUps']>(),
     renameSession: vi.fn<SessionHost['sessions']['renameSession']>()
   }
+  const manageSession = vi.fn<SessionHost['manageSession']>()
   const governance = {
     updateExecutionModes: vi.fn<SessionHost['updateExecutionModes']>(),
     listApprovalGrants: vi.fn<SessionHost['listApprovalGrants']>(() => []),
@@ -220,26 +223,47 @@ function createHarness(
   const mcpConsumers = vi.fn<McpServers['getSecretConsumers']>(() => [])
   const invalidateSecret = vi.fn<McpServers['invalidateSecret']>()
   const pickSkillImportSource = vi
-    .fn<(window: BrowserWindow) => Promise<string | undefined>>()
+    .fn<
+      (
+        window: BrowserWindow,
+        kind?: SkillImportDialogRequest['kind']
+      ) => Promise<string | undefined>
+    >()
     .mockResolvedValue(undefined)
   const getSourceAnchor = vi.fn<Memories['getSourceAnchor']>()
+  const defaultPreferences = PreferencesSchema.parse({
+    desktop: {},
+    agents: { mcp: { includeOnline: false } },
+    workspace: {},
+    skills: {}
+  })
+  const preferences = {
+    get: () => defaultPreferences,
+    update: vi.fn<PreferencesStore['update']>().mockResolvedValue(defaultPreferences),
+    migrateLegacy: vi.fn<PreferencesStore['migrateLegacy']>().mockResolvedValue(defaultPreferences),
+    patchDesktop: vi.fn<PreferencesStore['patchDesktop']>().mockResolvedValue(defaultPreferences)
+  }
+  const secretVaultManage = vi.fn<SecretVault['manage']>()
+  const secretVault = options.secretVault ?? { manage: secretVaultManage }
+  const terminal = options.terminal ?? {
+    list: vi.fn<WorkspaceTerminalManager['list']>(() => []),
+    create: vi.fn<WorkspaceTerminalManager['create']>(),
+    attach: vi.fn<WorkspaceTerminalManager['attach']>(),
+    write: vi.fn<WorkspaceTerminalManager['write']>(),
+    resize: vi.fn<WorkspaceTerminalManager['resize']>(),
+    kill: vi.fn<WorkspaceTerminalManager['kill']>(),
+    restart: vi.fn<WorkspaceTerminalManager['restart']>(),
+    subscribe: vi.fn<WorkspaceTerminalManager['subscribe']>(() => () => undefined)
+  }
   registerIpc(
     {
       activity,
-      terminal: options.terminal,
-      secretVault: options.secretVault,
+      tasks: { manage: vi.fn<TaskScheduler['manage']>() },
+      terminal,
+      secretVault,
       memories: { manage: vi.fn<Memories['manage']>(), getSourceAnchor },
-      systemSettings: { manage: vi.fn<SystemSettings['manage']>() },
-      preferences: {
-        get: () =>
-          PreferencesSchema.parse({
-            desktop: {},
-            agents: { mcp: { includeOnline: false } },
-            workspace: {},
-            skills: {}
-          }),
-        update: vi.fn<PreferencesStore['update']>()
-      },
+      systemSettings: { manage: vi.fn<SystemSettings<BrowserWindow>['manage']>() },
+      preferences,
       mcp: {
         getSecretConsumers: mcpConsumers,
         invalidateSecret,
@@ -254,6 +278,7 @@ function createHarness(
       appearancePreferences,
       models: provider,
       sessionHost: {
+        manageSession,
         updateExecutionModes: governance.updateExecutionModes,
         listApprovalGrants: governance.listApprovalGrants,
         revokeApprovalGrant: governance.revokeApprovalGrant,
@@ -328,6 +353,8 @@ function createHarness(
     mcpConsumers,
     invalidateSecret,
     pickSkillImportSource,
+    preferences,
+    secretVaultManage,
     externalApps,
     turnExecutor,
     modelProfile,
@@ -758,13 +785,30 @@ describe('registerIpc skill catalog', () => {
     }
   })
 
-  it('user cancels the skill import file picker when importing, then IPC returns null without reading disk', async () => {
-    const { handlers, event, pickSkillImportSource } = createHarness()
+  it('user cancels or picks a file or folder when importing a skill, then kind forwards to the picker', async () => {
+    const { handlers, event, window, pickSkillImportSource } = createHarness()
     pickSkillImportSource.mockResolvedValue(undefined)
 
     await expect(
       handlers.get(IpcChannel.Skills_ImportFromDialog)?.(event, { projectId: 'registered' })
     ).resolves.toBeNull()
+    expect(pickSkillImportSource).toHaveBeenNthCalledWith(1, window, undefined)
+
+    await expect(
+      handlers.get(IpcChannel.Skills_ImportFromDialog)?.(event, {
+        projectId: 'registered',
+        kind: 'file'
+      })
+    ).resolves.toBeNull()
+    expect(pickSkillImportSource).toHaveBeenNthCalledWith(2, window, 'file')
+
+    await expect(
+      handlers.get(IpcChannel.Skills_ImportFromDialog)?.(event, {
+        projectId: 'registered',
+        kind: 'folder'
+      })
+    ).resolves.toBeNull()
+    expect(pickSkillImportSource).toHaveBeenNthCalledWith(3, window, 'folder')
   })
 
   it('user lists, validates, saves, and deletes a skill through IPC when editing in settings, then full lifecycle succeeds', async () => {
@@ -1123,7 +1167,7 @@ describe('registerIpc chat handlers', () => {
 
 describe('registerIpc session profile handlers', () => {
   it('user sets model and thinking effort when the input is valid, then both apply', () => {
-    const { modelProfile, handlers, event } = createHarness()
+    const { modelProfile, preferences, handlers, event } = createHarness()
 
     handlers.get(IpcChannel.Sessions_SetModelEntry)?.(event, {
       sessionId: 'session-1',
@@ -1136,6 +1180,7 @@ describe('registerIpc session profile handlers', () => {
 
     expect(modelProfile.updateSessionModelEntry).toHaveBeenCalledWith('session-1', 'ollama:qwen3')
     expect(modelProfile.updateSessionThinkingEffort).toHaveBeenCalledWith('session-1', 'high')
+    expect(preferences.patchDesktop).toHaveBeenCalledOnce()
   })
 
   it.each([
@@ -1879,7 +1924,7 @@ describe('registerIpc terminal handlers', () => {
 
 describe('registerIpc structured envelopes, secrets fail-closed, and stream coalescing', () => {
   it('user invokes IPC channels directly when validating envelopes, then ok and structured error codes return without throwing', async () => {
-    const { rawHandlers, mainWindow } = createHarness()
+    const { rawHandlers, mainWindow, secretVaultManage } = createHarness()
     const { event } = createEvent({ id: 99 })
 
     expect(rawHandlers.get(IpcChannel.WindowControls_IsFocused)?.(event)).toEqual({
@@ -1896,6 +1941,9 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
         code: 'INVALID_OUTPUT',
         message: `Invalid response for ${IpcChannel.Chat_GetCapabilities}. Restart the application and try again.`
       }
+    })
+    secretVaultManage.mockImplementationOnce(() => {
+      throw new IpcError('UNAVAILABLE', 'Secret vault is unavailable.')
     })
     expect(rawHandlers.get(IpcChannel.Secrets_Manage)?.(event, { action: 'list' })).toEqual({
       ok: false,
@@ -1914,7 +1962,7 @@ describe('registerIpc structured envelopes, secrets fail-closed, and stream coal
     try {
       // Use a temporary vault with a stand-in for the OS keychain.
       const secretVault = new SecretVault({
-        getUserDataDir: () => dir,
+        secretsFile: join(dir, 'secrets.json'),
         isEncryptionAvailable: () => true,
         encryptString: (value) => Buffer.from(value),
         decryptString: (buffer) => buffer.toString()

@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 
 import { canonicalJson } from '@main/data/canonical-json'
-import { beginTx } from '@main/data/mvcc'
 import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx } from '@main/data/sessions/mvcc'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { JsonObject } from '@mico/ai-providers'
 import type { ApprovalMode, PermissionResponse } from '@mico/protocol'

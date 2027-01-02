@@ -27,8 +27,6 @@ import {
 } from './store/mutations'
 import { MemoryRepository } from './store/repository'
 
-type MemoryBinding = TurnMemoryBinding
-
 interface MemoriesOptions {
   directory: string
 }
@@ -159,7 +157,7 @@ class Memories {
     )
   }
 
-  openContext(binding: MemoryBinding = {}): MemoryContext {
+  openContext(binding: TurnMemoryBinding = {}): MemoryContext {
     return createMemoryContextSnapshot(
       {
         initialize: () => this.initialize(),
@@ -206,5 +204,4 @@ class Memories {
   }
 }
 
-export type { MemoriesOptions, MemoryBinding }
 export { Memories }

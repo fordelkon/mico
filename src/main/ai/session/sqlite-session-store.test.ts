@@ -1,4 +1,4 @@
-import { computeArtifactHandle } from '@main/data/cas-blob-store'
+import { computeArtifactHandle } from '@main/data/sessions/artifact-chunker'
 import { SessionDatabase } from '@main/data/sessions/database'
 import { runModelLoop } from '@mico/agent-core'
 import { type ChatProvider, type ChatProviderMessage, providerFinish } from '@mico/ai-providers'

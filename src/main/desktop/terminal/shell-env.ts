@@ -3,7 +3,7 @@ import { posix as posixPath, win32 as win32Path } from 'node:path'
 
 import type { TerminalSessionSummary } from '@shared/ipc/schemas/terminal'
 
-import { sanitizeExternalAppEnv } from '../external-apps'
+import { stripElectronEnv } from '../env'
 import type { TerminalSessionRecord } from './types'
 
 function clampDimension(
@@ -41,7 +41,7 @@ function resolveCanonicalDirectory(cwd: string): string {
 }
 
 function buildTerminalEnv(sourceEnv: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const sanitized = sanitizeExternalAppEnv(sourceEnv)
+  const sanitized = stripElectronEnv(sourceEnv)
   const lang = sanitized.LANG?.trim()
   return {
     ...sanitized,

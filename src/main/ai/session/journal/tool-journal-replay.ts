@@ -1,4 +1,4 @@
-import type { CasBlobStore } from '@main/data/cas-blob-store'
+import type { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'

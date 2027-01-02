@@ -1,6 +1,6 @@
-import type { CasBlobStore } from '@main/data/cas-blob-store'
-import { beginTx } from '@main/data/mvcc'
+import type { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
+import { beginTx } from '@main/data/sessions/mvcc'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ContextProjectionSnapshot } from '@mico/protocol'
 import type { RunRow } from '../../persistence/event-log-types'

@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { SessionTaskGraphStore } from '@main/ai/session'
-import { ArtifactHandleStore, CasBlobStore, computeArtifactHandle } from '../cas-blob-store'
+import { computeArtifactHandle } from './artifact-chunker'
+import { ArtifactHandleStore } from './artifact-handle-store'
+import { CasBlobStore } from './cas-blobs'
 import { SessionDatabase } from './database'
 import { type SessionMigrationId, sessionMigrations } from './migrations'
 
@@ -197,45 +198,60 @@ describe('Session migrations', () => {
       db.exec("UPDATE subagent_runs SET isolation_mode = 'invalid' WHERE id = 'sr-ws'")
     ).toThrow(/CHECK/i)
 
-    // Real SessionTaskGraphStore preserves existing nodes/edges and persists new orchestration columns.
-    const taskGraph = new SessionTaskGraphStore({ database: upgraded, now: () => 30 })
-    const initialGraph = taskGraph.read('session-v12', 'main')
-    expect(initialGraph.graphRevision).toBe(1)
-    expect(initialGraph.nodes.map((node) => ({ id: node.nodeId, deps: node.dependsOn }))).toEqual([
-      { id: 'n1', deps: [] },
-      { id: 'n2', deps: ['n1'] }
+    // Migrated working_task_nodes preserve legacy rows/edges and accept new orchestration columns.
+    expect(
+      db
+        .prepare(
+          `SELECT node_id, status, role, assigned_run_id, isolation_mode
+           FROM working_task_nodes
+           WHERE session_id = 'session-v12' AND branch_id = 'main'
+           ORDER BY node_id`
+        )
+        .all()
+    ).toEqual([
+      {
+        node_id: 'n1',
+        status: 'verified',
+        role: null,
+        assigned_run_id: null,
+        isolation_mode: null
+      },
+      {
+        node_id: 'n2',
+        status: 'pending',
+        role: null,
+        assigned_run_id: null,
+        isolation_mode: null
+      }
     ])
+    expect(
+      db
+        .prepare(
+          `SELECT node_id, depends_on_node_id
+           FROM working_task_edges
+           WHERE session_id = 'session-v12' AND branch_id = 'main'`
+        )
+        .all()
+    ).toEqual([{ node_id: 'n2', depends_on_node_id: 'n1' }])
 
-    const updatedGraph = taskGraph.update('session-v12', 'main', {
-      expectedGraphRevision: 1,
-      upsertNodes: [
-        {
-          nodeId: 'n2',
-          title: 'Implement fix',
-          status: 'in_progress',
-          dependsOn: ['n1'],
-          role: 'coder',
-          assignedRunId: 'sr-ws',
-          isolationMode: 'shared-workspace',
-          scopeFiles: ['src/b.ts'],
-          acceptanceCheck: 'pnpm test'
-        }
-      ]
+    db.prepare(
+      `UPDATE working_task_nodes
+       SET status = 'in_progress', role = 'coder', assigned_run_id = 'sr-ws', isolation_mode = 'shared-workspace'
+       WHERE session_id = 'session-v12' AND branch_id = 'main' AND node_id = 'n2'`
+    ).run()
+    expect(
+      db
+        .prepare(
+          `SELECT role, assigned_run_id, isolation_mode
+           FROM working_task_nodes
+           WHERE session_id = 'session-v12' AND branch_id = 'main' AND node_id = 'n2'`
+        )
+        .get()
+    ).toEqual({
+      role: 'coder',
+      assigned_run_id: 'sr-ws',
+      isolation_mode: 'shared-workspace'
     })
-    expect(updatedGraph.ok).toBe(true)
-
-    const clonedGraph = taskGraph.cloneBranch('session-v12', 'main', 'branch-v13')
-    expect(clonedGraph.nodes).toEqual([
-      expect.objectContaining({ nodeId: 'n1', status: 'verified', dependsOn: [] }),
-      expect.objectContaining({
-        nodeId: 'n2',
-        status: 'in_progress',
-        dependsOn: ['n1'],
-        role: 'coder',
-        assignedRunId: 'sr-ws',
-        isolationMode: 'shared-workspace'
-      })
-    ])
 
     // working_task_nodes enforces the isolation_mode CHECK constraint.
     expect(() =>
@@ -355,27 +371,35 @@ describe('Session migrations', () => {
         task_node_id: hasTaskColumns ? 'node-mid' : null
       })
 
-      const taskGraph = new SessionTaskGraphStore({ database: upgraded })
-      expect(taskGraph.read('session-mid', 'main').nodes).toEqual([
+      expect(
+        db
+          .prepare(
+            `SELECT node_id, title, status, scope_files_json, role, assigned_run_id, isolation_mode, attempt_count
+             FROM working_task_nodes
+             WHERE session_id = 'session-mid' AND branch_id = 'main'`
+          )
+          .all()
+      ).toEqual([
         hasTaskColumns
           ? {
-              nodeId: 'node-mid',
+              node_id: 'node-mid',
               title: 'Already wired',
               status: 'in_progress',
-              dependsOn: [],
-              scopeFiles: ['src/x.ts'],
+              scope_files_json: '["src/x.ts"]',
               role: 'coder',
-              assignedRunId: 'sr-mid',
-              isolationMode: 'shared-workspace',
-              attemptCount: 0
+              assigned_run_id: 'sr-mid',
+              isolation_mode: 'shared-workspace',
+              attempt_count: 0
             }
           : {
-              nodeId: 'node-mid',
+              node_id: 'node-mid',
               title: 'Pre task columns',
               status: 'pending',
-              dependsOn: [],
-              scopeFiles: ['src/x.ts'],
-              attemptCount: 0
+              scope_files_json: '["src/x.ts"]',
+              role: null,
+              assigned_run_id: null,
+              isolation_mode: null,
+              attempt_count: 0
             }
       ])
       expect(db.prepare('SELECT id FROM subagent_events').pluck().all()).toEqual(['se-mid'])

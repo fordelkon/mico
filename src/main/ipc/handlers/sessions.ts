@@ -1,8 +1,8 @@
 import type { SessionExecutionModesPatch } from '@main/ai/session'
-import { IpcError } from '@mico/protocol'
+import type { ThinkingSelection } from '@mico/protocol'
 import { IpcChannel } from '@shared/IpcChannel'
 
-import type { RendererSenderGate } from '../renderer-sender-gate'
+import type { RendererSenderGate } from '../transport/renderer-sender-gate'
 import type { DomainHandlers, IpcServices } from './types'
 
 type SessionChannel =
@@ -26,12 +26,13 @@ type SessionChannel =
   | IpcChannel.Sessions_FollowUps
   | IpcChannel.Sessions_Rename
 
-type SessionHandlerServices = Pick<IpcServices, 'preferences' | 'sessionHost' | 'workspace'> & {
+type SessionHandlerServices = Pick<IpcServices, 'sessionHost' | 'workspace'> & {
   senderGate: RendererSenderGate
+  rememberThinkingEffort: (thinkingEffort: ThinkingSelection) => void
 }
 
 function createSessionHandlers({
-  preferences,
+  rememberThinkingEffort,
   senderGate,
   sessionHost,
   workspace
@@ -39,15 +40,7 @@ function createSessionHandlers({
   return {
     [IpcChannel.Sessions_SetThinkingEffort]: ({ sessionId, thinkingEffort }) => {
       sessionHost.agent.setSessionThinkingEffort(sessionId, thinkingEffort)
-      if (preferences.patchDesktop) {
-        void preferences
-          .patchDesktop((current) =>
-            current.lastThinkingEffort === thinkingEffort
-              ? current
-              : { ...current, lastThinkingEffort: thinkingEffort }
-          )
-          .catch(() => undefined)
-      }
+      rememberThinkingEffort(thinkingEffort)
     },
     [IpcChannel.Sessions_SetModelEntry]: ({ sessionId, modelEntryId }) =>
       sessionHost.agent.setSessionModelEntry(sessionId, modelEntryId),
@@ -55,30 +48,14 @@ function createSessionHandlers({
       const patch: SessionExecutionModesPatch = {}
       if (sandboxMode !== undefined) patch.sandboxMode = sandboxMode
       if (approvalMode !== undefined) patch.approvalMode = approvalMode
-      if (sessionHost.updateExecutionModes) {
-        return sessionHost.updateExecutionModes(sessionId, patch)
-      }
-      if (sessionHost.sessions.updateExecutionModes) {
-        return sessionHost.sessions.updateExecutionModes(sessionId, patch)
-      }
-      throw new IpcError('UNAVAILABLE', 'Session execution mode controls are unavailable.')
+      return sessionHost.updateExecutionModes(sessionId, patch)
     },
     [IpcChannel.Sessions_Compact]: (request, { event }) =>
       senderGate.runCompaction(event, request, () => sessionHost.agent.compact(request.sessionId)),
     [IpcChannel.Sessions_CancelCompact]: (request, { event }) =>
       senderGate.cancelCompaction(event, request),
-    [IpcChannel.Sessions_Manage]: (request) => {
-      if (!sessionHost.manageSession) {
-        throw new IpcError('UNAVAILABLE', 'Session controls are unavailable.')
-      }
-      return sessionHost.manageSession(request)
-    },
-    [IpcChannel.Sessions_ToolRecovery]: (request) => {
-      if (!sessionHost.sessions.toolRecovery) {
-        throw new IpcError('UNAVAILABLE', 'Tool recovery is unavailable.')
-      }
-      return sessionHost.sessions.toolRecovery(request)
-    },
+    [IpcChannel.Sessions_Manage]: (request) => sessionHost.manageSession(request),
+    [IpcChannel.Sessions_ToolRecovery]: (request) => sessionHost.sessions.toolRecovery(request),
     [IpcChannel.Sessions_List]: () => sessionHost.sessions.listSessions(),
     [IpcChannel.Sessions_Create]: ({ title, projectId, sandboxMode, approvalMode }) => {
       const context = projectId
@@ -98,36 +75,16 @@ function createSessionHandlers({
     [IpcChannel.Sessions_Delete]: (sessionId) => sessionHost.sessions.deleteSession(sessionId),
     [IpcChannel.Sessions_Load]: (sessionId) => sessionHost.sessions.loadSession(sessionId),
     [IpcChannel.Sessions_Diagnostics]: (id) => sessionHost.sessions.getSessionDiagnostics(id),
-    [IpcChannel.Sessions_CacheDiagnostics]: (id) => {
-      if (!sessionHost.sessions.getSessionCacheDiagnostics) {
-        throw new IpcError('UNAVAILABLE', 'Session cache diagnostics are unavailable.')
-      }
-      return sessionHost.sessions.getSessionCacheDiagnostics(id)
-    },
-    [IpcChannel.Sessions_ContextProjections]: (id) => {
-      if (!sessionHost.sessions.getSessionContextProjections) {
-        throw new IpcError('UNAVAILABLE', 'Session context projections are unavailable.')
-      }
-      return sessionHost.sessions.getSessionContextProjections(id)
-    },
-    [IpcChannel.Sessions_ContextProjectionDetail]: (input) => {
-      if (!sessionHost.sessions.getStepContextProjectionDetail) {
-        throw new IpcError('UNAVAILABLE', 'Step context projection details are unavailable.')
-      }
-      return sessionHost.sessions.getStepContextProjectionDetail(input)
-    },
-    [IpcChannel.Sessions_ReadArtifactPreview]: (input) => {
-      if (!sessionHost.sessions.readArtifactPreview) {
-        throw new IpcError('UNAVAILABLE', 'Session artifact preview is unavailable.')
-      }
-      return sessionHost.sessions.readArtifactPreview(input)
-    },
-    [IpcChannel.Sessions_PlanState]: (sessionId) => {
-      if (!sessionHost.sessions.getSessionPlanState) {
-        throw new IpcError('UNAVAILABLE', 'Session plan state is unavailable.')
-      }
-      return sessionHost.sessions.getSessionPlanState(sessionId)
-    },
+    [IpcChannel.Sessions_CacheDiagnostics]: (id) =>
+      sessionHost.sessions.getSessionCacheDiagnostics(id),
+    [IpcChannel.Sessions_ContextProjections]: (id) =>
+      sessionHost.sessions.getSessionContextProjections(id),
+    [IpcChannel.Sessions_ContextProjectionDetail]: (input) =>
+      sessionHost.sessions.getStepContextProjectionDetail(input),
+    [IpcChannel.Sessions_ReadArtifactPreview]: (input) =>
+      sessionHost.sessions.readArtifactPreview(input),
+    [IpcChannel.Sessions_PlanState]: (sessionId) =>
+      sessionHost.sessions.getSessionPlanState(sessionId),
     [IpcChannel.Sessions_FollowUps]: (input) => sessionHost.sessions.updateFollowUps(input),
     [IpcChannel.Sessions_Rename]: ({ sessionId, title }) =>
       sessionHost.sessions.renameSession(sessionId, title)

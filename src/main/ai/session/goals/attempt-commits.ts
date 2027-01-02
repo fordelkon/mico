@@ -1,4 +1,4 @@
-import { beginTx } from '@main/data/mvcc'
+import { beginTx } from '@main/data/sessions/mvcc'
 import type Database from 'better-sqlite3'
 import type { GoalAttemptStatus, GoalRecord, GoalStatus, RuntimeVerdictReceipt } from './types'
 

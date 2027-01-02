@@ -1,20 +1,18 @@
 import { join } from 'node:path'
 
-import Database from 'better-sqlite3'
+import type Database from 'better-sqlite3'
 
 import { SqliteDatabase } from '../sqlite-database'
 import { sessionMigrations } from './migrations'
 
 type SessionDatabaseDependencies = {
   getUserDataPath?: () => string
-  openDatabase?: (path: string) => Database.Database
 }
 
 const defaultDependencies: Required<SessionDatabaseDependencies> = {
   getUserDataPath: () => {
     throw new Error('Session database requires getUserDataPath to be supplied.')
-  },
-  openDatabase: (path) => new Database(path)
+  }
 }
 
 class SessionDatabase {
@@ -45,9 +43,12 @@ class SessionDatabase {
       migrationTable: 'session_schema_migrations',
       label: 'Session',
       // Override the base 16 MiB cache to 64 MiB for multi-turn CAS + session journal workloads.
-      extraPragmas: ['cache_size = -65536'],
-      open: this.dependencies.openDatabase
+      extraPragmas: ['cache_size = -65536']
     })
+  }
+
+  async backup(destinationPath: string): Promise<void> {
+    await this.connection.backup(destinationPath)
   }
 
   transaction<T>(operation: () => T): T {
@@ -61,5 +62,4 @@ class SessionDatabase {
   }
 }
 
-export type { SessionDatabaseDependencies }
 export { SessionDatabase }

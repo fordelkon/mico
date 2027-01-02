@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { CasBlobStore } from '@main/data/cas-blob-store'
+import { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { runModelLoop } from '@mico/agent-core'
 import {

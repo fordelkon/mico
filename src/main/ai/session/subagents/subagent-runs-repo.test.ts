@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 
-import { CasBlobStore } from '@main/data/cas-blob-store'
+import { CasBlobStore } from '@main/data/sessions/cas-blobs'
 import { SessionDatabase } from '@main/data/sessions/database'
 import { sessionMigrations } from '@main/data/sessions/migrations'
 import type { SubagentWorkerHistorySnapshot } from '@mico/coding-agent'

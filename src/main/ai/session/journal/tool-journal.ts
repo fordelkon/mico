@@ -1,5 +1,5 @@
 import { canonicalJson, canonicalJsonFromUnknown } from '@main/data/canonical-json'
-import { computeArtifactHandle } from '@main/data/cas-blob-store'
+import { computeArtifactHandle } from '@main/data/sessions/artifact-chunker'
 import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type {
