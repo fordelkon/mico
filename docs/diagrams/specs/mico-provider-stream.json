@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
+      "revision": "7353fb27e8c82be3ecd7e4e18027d03afbe92cfd"
     },
     "legend": {
       "entries": {
@@ -100,14 +100,14 @@
       "explanation": "The adapter checks the HTTP response and parses each SSE payload. It reads text and tool deltas from the first choice. A single event can also report usage or a finish reason.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 380,
-          "end_line": 387
+          "path": "packages/ai-providers/src/protocols/openai-compatible/adapter.ts",
+          "line": 100,
+          "end_line": 105
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 400,
-          "end_line": 414
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 192,
+          "end_line": 207
         }
       ]
     },
@@ -121,19 +121,19 @@
       "explanation": "The adapter reads native reasoning fields and also extracts tagged reasoning from content. The sequencer closes any open reasoning segment before emitting answer text.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 272,
-          "end_line": 280
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 146,
+          "end_line": 154
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 435
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 212,
+          "end_line": 219
         },
         {
-          "path": "packages/ai-providers/src/streaming/sequencer.ts",
-          "line": 17,
-          "end_line": 30
+          "path": "packages/ai-providers/src/streaming/chunk-emitters.ts",
+          "line": 92,
+          "end_line": 105
         }
       ]
     },
@@ -148,14 +148,14 @@
       "explanation": "Each tool_calls entry has a separate buffer keyed by index, defaulting to zero. The adapter retains early fragments until it knows the call ID and function name.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 388,
-          "end_line": 396
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 179,
+          "end_line": 187
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 436,
-          "end_line": 460
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 220,
+          "end_line": 247
         }
       ]
     },
@@ -170,14 +170,14 @@
       "explanation": "The assembler emits tool-input-start once per call ID, then sends buffered and new argument fragments for display. Agent core drops previews without an open call.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 445,
-          "end_line": 458
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 229,
+          "end_line": 245
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 113,
-          "end_line": 124
+          "line": 105,
+          "end_line": 116
         },
         {
           "path": "packages/agent-core/src/loop/tool-call-ids.ts",
@@ -197,14 +197,14 @@
       "explanation": "The adapter waits for a native finish reason. Only tool_calls completes the buffered arguments. A length limit clears partial calls. Other reasons leave pending calls unresolved at stream end.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 412,
-          "end_line": 427
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 205,
+          "end_line": 211
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 461,
-          "end_line": 475
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 248,
+          "end_line": 262
         }
       ]
     },
@@ -219,14 +219,14 @@
       "explanation": "A native output limit discards buffered calls without producing tool-input-available or tool-input-error for them. The adapter can still emit provider-finish with reason length when the stream ends.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 472
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 255,
+          "end_line": 259
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 474,
-          "end_line": 483
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 261,
+          "end_line": 270
         }
       ]
     },
@@ -241,9 +241,9 @@
       "explanation": "Both the call ID and the tool name must be present to complete a call. After processing all entries the adapter clears the map.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 461,
-          "end_line": 467
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 248,
+          "end_line": 254
         }
       ]
     },
@@ -259,18 +259,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 10,
+          "line": 9,
           "end_line": 16
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 69,
-          "end_line": 83
+          "line": 68,
+          "end_line": 82
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 125,
-          "end_line": 131
+          "line": 117,
+          "end_line": 123
         }
       ]
     },
@@ -285,8 +285,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 125,
-          "end_line": 131
+          "line": 117,
+          "end_line": 123
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
@@ -313,8 +313,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 125,
-          "end_line": 129
+          "line": 117,
+          "end_line": 121
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
@@ -345,14 +345,14 @@
       "explanation": "A final usage event can follow finish_reason. The adapter keeps the most recent usage information until it reaches the end of the stream.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 400,
-          "end_line": 410
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 192,
+          "end_line": 203
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 474,
-          "end_line": 483
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 261,
+          "end_line": 270
         }
       ]
     },
@@ -367,19 +367,19 @@
       "explanation": "A nonempty finish_reason must have appeared and every call must have been completed or discarded. The [DONE] marker alone cannot satisfy this check.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 400,
-          "end_line": 404
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 192,
+          "end_line": 196
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 412,
-          "end_line": 427
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 205,
+          "end_line": 211
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 474,
-          "end_line": 475
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 261,
+          "end_line": 262
         }
       ]
     },
@@ -394,19 +394,19 @@
       "explanation": "An unresolved call, a missing identity at tool_calls or a missing finish reason fails the stream. The factory also rejects any adapter stream that ends without provider-finish.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 401,
-          "end_line": 404
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 193,
+          "end_line": 196
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 461,
-          "end_line": 475
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 248,
+          "end_line": 262
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         }
       ]
     },
@@ -420,19 +420,19 @@
       "explanation": "The adapter flushes remaining tagged content and closes open text and reasoning chunks. It then emits the normalized reason and any reported token usage.",
       "sources": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 476,
-          "end_line": 483
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 263,
+          "end_line": 270
         },
         {
-          "path": "packages/ai-providers/src/streaming/sequencer.ts",
-          "line": 22,
-          "end_line": 28
+          "path": "packages/ai-providers/src/streaming/chunk-emitters.ts",
+          "line": 97,
+          "end_line": 103
         },
         {
-          "path": "packages/ai-providers/src/provider/contracts.ts",
-          "line": 44,
-          "end_line": 49
+          "path": "packages/ai-providers/src/contracts/stream.ts",
+          "line": 21,
+          "end_line": 26
         }
       ]
     },
@@ -480,14 +480,14 @@
       "role": "branch",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 405,
-          "end_line": 411
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 197,
+          "end_line": 204
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 428,
-          "end_line": 435
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 212,
+          "end_line": 219
         }
       ]
     },
@@ -499,14 +499,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 405,
-          "end_line": 411
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 197,
+          "end_line": 204
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 436,
-          "end_line": 443
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 220,
+          "end_line": 227
         }
       ]
     },
@@ -518,14 +518,14 @@
       "role": "branch",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 445,
-          "end_line": 457
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 229,
+          "end_line": 244
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 113,
-          "end_line": 124
+          "line": 105,
+          "end_line": 116
         }
       ]
     },
@@ -536,9 +536,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 453,
-          "end_line": 471
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 238,
+          "end_line": 258
         }
       ],
       "label": "Buffer"
@@ -551,14 +551,14 @@
       "role": "branch",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 415,
-          "end_line": 420
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 208,
+          "end_line": 211
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 468,
-          "end_line": 472
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 255,
+          "end_line": 259
         }
       ]
     },
@@ -570,9 +570,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 461,
-          "end_line": 467
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 248,
+          "end_line": 254
         }
       ]
     },
@@ -584,19 +584,19 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 461,
-          "end_line": 466
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 248,
+          "end_line": 253
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 125,
-          "end_line": 127
+          "line": 117,
+          "end_line": 119
         },
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 69,
-          "end_line": 83
+          "line": 68,
+          "end_line": 82
         }
       ]
     },
@@ -609,9 +609,9 @@
       "role": "error",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 461,
-          "end_line": 463
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 248,
+          "end_line": 250
         }
       ]
     },
@@ -624,8 +624,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 125,
-          "end_line": 131
+          "line": 117,
+          "end_line": 123
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
@@ -644,8 +644,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/streaming/tool-calls.ts",
-          "line": 125,
-          "end_line": 131
+          "line": 117,
+          "end_line": 123
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
@@ -661,14 +661,14 @@
       "label": "end of stream",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 400,
-          "end_line": 410
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 192,
+          "end_line": 203
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 473,
-          "end_line": 475
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 260,
+          "end_line": 262
         }
       ]
     },
@@ -678,14 +678,14 @@
       "to": "guard",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 400,
-          "end_line": 404
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 192,
+          "end_line": 196
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 474,
-          "end_line": 475
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 261,
+          "end_line": 262
         }
       ],
       "label": "Check"
@@ -699,14 +699,14 @@
       "role": "error",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 401,
-          "end_line": 404
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 193,
+          "end_line": 196
         },
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 474,
-          "end_line": 475
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 261,
+          "end_line": 262
         }
       ]
     },
@@ -718,9 +718,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 474,
-          "end_line": 483
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 261,
+          "end_line": 270
         }
       ]
     },
@@ -731,14 +731,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/ai-providers/src/adapters/openai-compatible.ts",
-          "line": 480,
-          "end_line": 483
+          "path": "packages/ai-providers/src/protocols/openai-compatible/stream.ts",
+          "line": 267,
+          "end_line": 270
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 102,
-          "end_line": 107
+          "line": 94,
+          "end_line": 99
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",

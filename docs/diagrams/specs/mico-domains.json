@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
+      "revision": "7353fb27e8c82be3ecd7e4e18027d03afbe92cfd"
     },
     "legend": {
       "entries": {
@@ -330,13 +330,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 27,
-          "end_line": 58
+          "line": 24,
+          "end_line": 55
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         }
       ],
       "drilldowns": [
@@ -552,8 +552,8 @@
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 68
+          "line": 49,
+          "end_line": 65
         }
       ]
     },

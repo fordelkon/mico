@@ -524,15 +524,15 @@ svg[data-node-ui] [data-legend] > text { font-size: 12px; }</style>
           <text data-detail="context" x="118" y="115.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="155">List available models</text>
         </g>
 
-        <g id="node-registry" data-node-id="registry" data-node-label="Protocol registry" tabindex="0" role="button" aria-label="Focus Protocol registry, Four descriptors, Protocol selection" aria-pressed="false" data-node-kind="database" data-node-sublabel="Four descriptors" data-node-context="Protocol selection" data-node-card="">
-          <title>Protocol registry · Four descriptors · Protocol selection</title>
+        <g id="node-registry" data-node-id="registry" data-node-label="Protocol registry" tabindex="0" role="button" aria-label="Focus Protocol registry, Four protocols, Protocol selection" aria-pressed="false" data-node-kind="database" data-node-sublabel="Four protocols" data-node-context="Protocol selection" data-node-card="">
+          <title>Protocol registry · Four protocols · Protocol selection</title>
           <rect x="393" y="64" width="256" height="78" rx="10" class="c-mask"/>
           <rect x="393" y="64" width="256" height="78" rx="10" class="c-database" data-animate="node" style="--step:1" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="bookmark" class="semantic-sigil s-database" transform="translate(411 91) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M3.3 14.4V3.5a1.8 1.8 0 0 1 1.8-1.8h5.8a1.8 1.8 0 0 1 1.8 1.8v10.9L8 11.3Z"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="453" y="98.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="184">Protocol registry</text>
-          <text data-detail="context" x="453" y="115.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="184">Four descriptors</text>
+          <text data-detail="context" x="453" y="115.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="184">Four protocols</text>
         </g>
 
         <g id="node-factory" data-node-id="factory" data-node-label="Provider factory" tabindex="0" role="button" aria-label="Focus Provider factory, createChatProvider, Protocol selection" aria-pressed="false" data-node-kind="backend" data-node-sublabel="createChatProvider" data-node-context="Protocol selection" data-node-card="">

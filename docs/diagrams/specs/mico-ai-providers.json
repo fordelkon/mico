@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
+      "revision": "7353fb27e8c82be3ecd7e4e18027d03afbe92cfd"
     }
   },
   "layout": {
@@ -26,9 +26,9 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/ai-providers/src/discovery.ts",
-          "line": 38,
-          "end_line": 59
+          "path": "packages/ai-providers/src/discovery/discover-models.ts",
+          "line": 74,
+          "end_line": 95
         }
       ]
     },
@@ -37,24 +37,24 @@
       "type": "database",
       "icon": "bookmark",
       "label": "Protocol registry",
-      "sublabel": "Four descriptors",
+      "sublabel": "Four protocols",
       "row": 0,
       "col": 1,
       "sources": [
         {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 249,
-          "end_line": 265
+          "path": "packages/ai-providers/src/registry.ts",
+          "line": 39,
+          "end_line": 49
         },
         {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 280,
-          "end_line": 310
+          "path": "packages/ai-providers/src/registry.ts",
+          "line": 51,
+          "end_line": 84
         },
         {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 314,
-          "end_line": 350
+          "path": "packages/ai-providers/src/discovery/discover-models.ts",
+          "line": 29,
+          "end_line": 62
         }
       ]
     },
@@ -69,13 +69,13 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 27,
-          "end_line": 58
+          "line": 24,
+          "end_line": 55
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         }
       ]
     },
@@ -113,12 +113,12 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 64
+          "line": 49,
+          "end_line": 61
         },
         {
           "path": "packages/ai-providers/src/replay/transform-messages.ts",
-          "line": 95,
+          "line": 80,
           "end_line": 155
         }
       ],
@@ -141,18 +141,18 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 30,
-          "end_line": 40
+          "line": 27,
+          "end_line": 37
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 91,
-          "end_line": 96
+          "line": 83,
+          "end_line": 88
         },
         {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 281,
-          "end_line": 310
+          "path": "packages/ai-providers/src/registry.ts",
+          "line": 51,
+          "end_line": 84
         }
       ],
       "drilldowns": [
@@ -202,8 +202,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
@@ -223,8 +223,8 @@
       "sources": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         }
       ]
     }
@@ -249,14 +249,14 @@
       "label": "List API",
       "citations": [
         {
-          "path": "packages/ai-providers/src/discovery.ts",
-          "line": 38,
-          "end_line": 59
+          "path": "packages/ai-providers/src/discovery/discover-models.ts",
+          "line": 74,
+          "end_line": 95
         },
         {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 249,
-          "end_line": 265
+          "path": "packages/ai-providers/src/discovery/discover-models.ts",
+          "line": 29,
+          "end_line": 62
         }
       ]
     },
@@ -268,13 +268,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 27,
-          "end_line": 58
+          "line": 24,
+          "end_line": 55
         },
         {
-          "path": "packages/ai-providers/src/provider-registry.ts",
-          "line": 249,
-          "end_line": 265
+          "path": "packages/ai-providers/src/registry.ts",
+          "line": 51,
+          "end_line": 84
         }
       ]
     },
@@ -287,13 +287,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 27,
-          "end_line": 58
+          "line": 24,
+          "end_line": 55
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 30,
-          "end_line": 40
+          "line": 27,
+          "end_line": 37
         }
       ]
     },
@@ -311,8 +311,8 @@
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 64
+          "line": 49,
+          "end_line": 61
         }
       ]
     },
@@ -325,13 +325,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 52,
-          "end_line": 64
+          "line": 49,
+          "end_line": 61
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 30,
-          "end_line": 40
+          "line": 83,
+          "end_line": 88
         }
       ]
     },
@@ -344,13 +344,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 30,
-          "end_line": 40
+          "line": 83,
+          "end_line": 88
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         }
       ]
     },
@@ -363,8 +363,8 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
@@ -382,13 +382,13 @@
       "citations": [
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 91,
+          "end_line": 104
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
-          "line": 99,
-          "end_line": 112
+          "line": 103,
+          "end_line": 104
         }
       ]
     },

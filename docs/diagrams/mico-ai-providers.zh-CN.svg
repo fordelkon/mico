@@ -524,15 +524,15 @@ svg[data-node-ui] [data-legend] > text { font-size: 12px; }</style>
           <text data-detail="context" x="118" y="115.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="148">列出可用模型</text>
         </g>
 
-        <g id="node-registry" data-node-id="registry" data-node-label="协议注册表" tabindex="0" role="button" aria-label="聚焦协议注册表，四种协议描述符, 协议选择" aria-pressed="false" data-node-kind="database" data-node-sublabel="四种协议描述符" data-node-context="协议选择" data-node-card="">
-          <title>协议注册表 · 四种协议描述符 · 协议选择</title>
+        <g id="node-registry" data-node-id="registry" data-node-label="协议注册表" tabindex="0" role="button" aria-label="聚焦协议注册表，四种协议, 协议选择" aria-pressed="false" data-node-kind="database" data-node-sublabel="四种协议" data-node-context="协议选择" data-node-card="">
+          <title>协议注册表 · 四种协议 · 协议选择</title>
           <rect x="374" y="64" width="220" height="78" rx="10" class="c-mask"/>
           <rect x="374" y="64" width="220" height="78" rx="10" class="c-database" data-animate="node" style="--step:1" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="bookmark" class="semantic-sigil s-database" transform="translate(392 91) scale(1.5)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
             <path d="M3.3 14.4V3.5a1.8 1.8 0 0 1 1.8-1.8h5.8a1.8 1.8 0 0 1 1.8 1.8v10.9L8 11.3Z"/>
           </g>
           <text data-node-label="" data-detail-anchor="" x="434" y="98.5" class="t-primary" font-size="14" font-weight="600" text-anchor="start" data-card-width="148">协议注册表</text>
-          <text data-detail="context" x="434" y="115.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="148">四种协议描述符</text>
+          <text data-detail="context" x="434" y="115.5" class="t-muted" font-size="11.5" text-anchor="start" data-card-width="148">四种协议</text>
         </g>
 
         <g id="node-factory" data-node-id="factory" data-node-label="服务商工厂" tabindex="0" role="button" aria-label="聚焦服务商工厂，createChatProvider, 协议选择" aria-pressed="false" data-node-kind="backend" data-node-sublabel="createChatProvider" data-node-context="协议选择" data-node-card="">
