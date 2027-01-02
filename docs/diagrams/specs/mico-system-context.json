@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
+      "revision": "c76b79451e956116cea0a3841ced2b33e7e053fc"
     }
   },
   "layout": {
@@ -27,8 +27,8 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 138,
-          "end_line": 155
+          "line": 181,
+          "end_line": 213
         },
         {
           "path": "src/main/ai/session/host/session-host.ts",
@@ -55,8 +55,8 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 126,
-          "end_line": 143
+          "line": 168,
+          "end_line": 179
         },
         {
           "path": "src/main/ai/memory/memories.ts",
@@ -83,8 +83,8 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 125
+          "line": 160,
+          "end_line": 167
         }
       ],
       "drilldowns": [
@@ -106,8 +106,8 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 87,
-          "end_line": 99
+          "line": 129,
+          "end_line": 134
         },
         {
           "path": "src/main/ai/models/models.ts",
@@ -171,8 +171,8 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 125
+          "line": 160,
+          "end_line": 167
         },
         {
           "path": "src/main/data/catalog/database.ts",
@@ -225,8 +225,8 @@
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 138,
-          "end_line": 155
+          "line": 181,
+          "end_line": 213
         },
         {
           "path": "src/main/data/sessions/database.ts",
@@ -244,8 +244,8 @@
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 126,
-          "end_line": 143
+          "line": 168,
+          "end_line": 179
         },
         {
           "path": "src/main/ai/memory/memories.ts",
@@ -263,13 +263,13 @@
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 125
+          "line": 160,
+          "end_line": 167
         },
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 125
+          "line": 160,
+          "end_line": 167
         }
       ]
     },
@@ -282,8 +282,8 @@
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 87,
-          "end_line": 99
+          "line": 129,
+          "end_line": 134
         },
         {
           "path": "src/main/ai/models/models.ts",
@@ -323,8 +323,8 @@
         },
         {
           "path": "src/main/main.ts",
-          "line": 118,
-          "end_line": 126
+          "line": 160,
+          "end_line": 168
         }
       ]
     },
@@ -336,8 +336,8 @@
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 139,
-          "end_line": 162
+          "line": 181,
+          "end_line": 213
         },
         {
           "path": "src/main/ai/models/models.ts",

@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "afd77f5ec014052f211e5b95af7e932a2beb27e4"
+      "revision": "c76b79451e956116cea0a3841ced2b33e7e053fc"
     },
     "legend": {
       "entries": {
@@ -48,13 +48,13 @@
       "sources": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 46
+          "line": 33,
+          "end_line": 45
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 75
+          "line": 51,
+          "end_line": 66
         }
       ],
       "drilldowns": [
@@ -436,8 +436,8 @@
       "citations": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 74
+          "line": 51,
+          "end_line": 66
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",

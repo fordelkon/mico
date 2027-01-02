@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
+      "revision": "c76b79451e956116cea0a3841ced2b33e7e053fc"
     }
   },
   "layout": {
@@ -104,8 +104,8 @@
       "sources": [
         {
           "path": "src/main/main.ts",
-          "line": 173,
-          "end_line": 181
+          "line": 214,
+          "end_line": 222
         },
         {
           "path": "src/main/ai/session/lifecycle/runs.ts",
@@ -311,8 +311,8 @@
       "citations": [
         {
           "path": "src/main/main.ts",
-          "line": 173,
-          "end_line": 181
+          "line": 214,
+          "end_line": 222
         },
         {
           "path": "src/main/ai/session/journal/tool-journal.ts",

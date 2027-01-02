@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.zh-CN.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
+      "revision": "c76b79451e956116cea0a3841ced2b33e7e053fc"
     },
     "legend": {
       "mode": "hidden"
@@ -132,18 +132,18 @@
       "sources": [
         {
           "path": "src/main/ipc/register.ts",
-          "line": 70,
-          "end_line": 84
+          "line": 76,
+          "end_line": 90
         },
         {
-          "path": "src/main/ipc/define-channel.ts",
+          "path": "src/main/ipc/transport/define-channel.ts",
           "line": 64,
           "end_line": 74
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 32,
-          "end_line": 45
+          "line": 33,
+          "end_line": 44
         }
       ],
       "drilldowns": [
@@ -365,13 +365,13 @@
       "sources": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 75
+          "line": 51,
+          "end_line": 66
         },
         {
-          "path": "src/main/ipc/renderer-sender-gate.ts",
-          "line": 40,
-          "end_line": 58
+          "path": "src/main/ipc/transport/renderer-sender-gate.ts",
+          "line": 46,
+          "end_line": 65
         },
         {
           "path": "src/preload/desktop-api.ts",
@@ -434,8 +434,8 @@
       "sources": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 93,
-          "end_line": 94
+          "line": 84,
+          "end_line": 85
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/registry.ts",
@@ -513,7 +513,7 @@
           "end_line": 265
         },
         {
-          "path": "src/main/ipc/define-channel.ts",
+          "path": "src/main/ipc/transport/define-channel.ts",
           "line": 64,
           "end_line": 74
         }
@@ -528,8 +528,8 @@
       "citations": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 59,
-          "end_line": 75
+          "line": 51,
+          "end_line": 66
         },
         {
           "path": "packages/coding-agent/src/runtime/coding-agent.ts",
@@ -654,8 +654,8 @@
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 62,
-          "end_line": 75
+          "line": 53,
+          "end_line": 66
         }
       ]
     },
@@ -679,8 +679,8 @@
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 62,
-          "end_line": 67
+          "line": 53,
+          "end_line": 58
         }
       ]
     },
@@ -736,8 +736,8 @@
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 62,
-          "end_line": 75
+          "line": 53,
+          "end_line": 66
         }
       ]
     },
@@ -749,9 +749,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "src/main/ipc/renderer-sender-gate.ts",
-          "line": 47,
-          "end_line": 58
+          "path": "src/main/ipc/transport/renderer-sender-gate.ts",
+          "line": 53,
+          "end_line": 65
         },
         {
           "path": "src/preload/desktop-api.ts",
@@ -804,8 +804,8 @@
         },
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 93,
-          "end_line": 94
+          "line": 84,
+          "end_line": 85
         }
       ]
     },
@@ -818,8 +818,8 @@
       "citations": [
         {
           "path": "src/main/ipc/handlers/chat.ts",
-          "line": 93,
-          "end_line": 94
+          "line": 84,
+          "end_line": 85
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/registry.ts",
