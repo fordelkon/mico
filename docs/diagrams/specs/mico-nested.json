@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "e81025e47fad7b30b8590a455254cae2cfd53fc3"
     }
   },
   "layout": {
@@ -176,9 +176,9 @@
           "end_line": 451
         },
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 624,
-          "end_line": 644
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 656,
+          "end_line": 676
         }
       ]
     },
@@ -192,14 +192,14 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 443,
-          "end_line": 458
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 486,
+          "end_line": 500
         },
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 661,
-          "end_line": 677
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 690,
+          "end_line": 707
         }
       ]
     },
@@ -363,9 +363,9 @@
           "end_line": 451
         },
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 443,
-          "end_line": 458
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 486,
+          "end_line": 500
         }
       ]
     },
@@ -377,9 +377,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 469,
-          "end_line": 510
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 512,
+          "end_line": 554
         },
         {
           "path": "packages/coding-agent/src/tools/code-mode/binding.ts",
@@ -415,9 +415,9 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 580,
-          "end_line": 622
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 602,
+          "end_line": 648
         }
       ]
     },
@@ -429,14 +429,14 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 443,
-          "end_line": 458
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 486,
+          "end_line": 500
         },
         {
-          "path": "packages/code-mode/src/sandbox/replay-runner.ts",
-          "line": 545,
-          "end_line": 560
+          "path": "packages/code-mode/src/replay/runner.ts",
+          "line": 584,
+          "end_line": 599
         }
       ]
     }
