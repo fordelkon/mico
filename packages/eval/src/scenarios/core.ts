@@ -1,23 +1,13 @@
-import type { EvalScenario } from '../types'
+import type { EvalScenario } from '../contracts'
+import { DEFAULT_VERIFY_COMMAND, packageJson } from './shared'
 
-const PKG_JSON = `${JSON.stringify(
-  {
-    name: 'eval-seed',
-    version: '1.0.0',
-    type: 'module',
-    scripts: {
-      test: 'node --test test/visible.test.mjs'
-    }
-  },
-  null,
-  2
-)}\n`
+const PKG_JSON = packageJson('eval-seed')
 
 const lruTtlCacheScenario: EvalScenario = {
   id: 'lru-ttl-cache',
   title: 'Multi-file LRU + TTL Cache Accounting & Eviction',
   category: 'state',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the LRU+TTL cache implementation under src/. Requirements:\n' +
     '1. Entries expire when `clock.now() >= expiresAt` (exact boundary counts as expired).\n' +
@@ -224,7 +214,7 @@ const csvRfc4180Scenario: EvalScenario = {
   id: 'csv-rfc4180',
   title: 'RFC 4180 CSV Parser & Formatter with Escaping & CRLF',
   category: 'parsing',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix the CSV parser and formatter in src/parser.mjs and src/formatter.mjs to comply with RFC 4180:\n' +
     '1. Support both LF and CRLF record delimiters without leaving trailing \\r inside fields.\n' +
@@ -332,7 +322,7 @@ const semverRangesScenario: EvalScenario = {
   id: 'semver-ranges',
   title: 'SemVer Parser, Prerelease Precedence & Range Resolver',
   category: 'algorithms',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all SemVer comparison and range matching bugs across src/version.mjs and src/range.mjs:\n' +
     '1. `compareSemver(a, b)` must ignore build metadata (`+...`), rank release versions above prereleases of the same core version, and compare prerelease identifiers per SemVer 2.0 (numeric identifiers compare as integers and have lower precedence than non-numeric identifiers; longer identifier list has higher precedence when all preceding identifiers match).\n' +
@@ -495,7 +485,7 @@ const dagSchedulerScenario: EvalScenario = {
   id: 'dag-scheduler',
   title: 'Bounded-Concurrency Async DAG Scheduler with Cycles & Abort',
   category: 'concurrency',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the bounded-concurrency async DAG task scheduler in src/validate.mjs and src/scheduler.mjs:\n' +
     '1. Reject unknown dependencies or dependency cycles immediately with an Error before running any task.\n' +
@@ -697,7 +687,7 @@ const templateXssScenario: EvalScenario = {
   id: 'template-xss-engine',
   title: 'Template Engine XSS Escaping, Scoping & Prototype Pollution Guard',
   category: 'security',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all security and rendering bugs in the Mustache-like template engine under src/:\n' +
     '1. `{{expr}}` must HTML-escape `&`, `<`, `>`, `"`, and `\'` (`&#39;`); `{{{expr}}}` outputs unescaped raw strings.\n' +

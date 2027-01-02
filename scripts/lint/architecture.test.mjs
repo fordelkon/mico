@@ -1028,8 +1028,72 @@ describe('Process imports', () => {
       "import './__tests__/test-helpers'",
       ['production modules must not import test fixtures']
     ],
-    ['packages/eval/src/scenarios/fault-injection.ts', "import '../fault-probe'"],
-    ['packages/eval/src/types/index.ts', "import '../scenarios'"],
+    // @mico/eval strict internal directional layer guards (T4 -> T3 -> T2 -> T1 -> T0)
+    [
+      'packages/eval/src/contracts/scenario.ts',
+      "import '../scenarios'",
+      ['eval/src/contracts', 'independent of its consumers']
+    ],
+    [
+      'packages/eval/src/contracts/primitives.ts',
+      "import './scenario'",
+      ['contracts/primitives', 'pure leaf']
+    ],
+    [
+      'packages/eval/src/contracts/trial.ts',
+      "import './index'",
+      ['contracts modules must not import the contracts barrel index']
+    ],
+    [
+      'packages/eval/src/shared/fs.ts',
+      "import '../grading/workspace'",
+      ['eval/src/shared (T1)', 'pure over contracts/']
+    ],
+    [
+      'packages/eval/src/scenarios/fault-injection.ts',
+      "import '../replay/fault-probe'",
+      ['Scenario definitions (T2)', 'independent of evaluation execution and grading']
+    ],
+    [
+      'packages/eval/src/runner/trial-scoring.ts',
+      "import '../scenarios/stamina-curve'",
+      ['independent of scenario fixtures']
+    ],
+    [
+      'packages/eval/src/replay/fault-probe.ts',
+      "import '../manifest/disclosure'",
+      ['eval/src/replay (T2)', 'isolated from sibling domains']
+    ],
+    [
+      'packages/eval/src/grading/patch-analysis.ts',
+      "import './grader'",
+      ['grading leaf modules', 'independent of grader and patch-minimality']
+    ],
+    [
+      'packages/eval/src/evidence/checkpoint-store.ts',
+      "import '../reporting/attribution'",
+      ['eval/src/evidence (T2b)', 'independent of reporting']
+    ],
+    [
+      'packages/eval/src/telemetry/dossier.ts',
+      "import '../reporting/report-diff'",
+      ['eval/src/telemetry (T2b)', 'non-attribution reporting']
+    ],
+    [
+      'packages/eval/src/execution/trial-execution.ts',
+      "import '../runner/trial-scoring'",
+      ['eval/src/execution (T3a)', 'independent of runner']
+    ],
+    [
+      'packages/eval/src/runner/paired-suite.ts',
+      "import '../lint'",
+      ['eval/src/runner (T3b)', 'independent of scenarios, lint, and replay']
+    ],
+    [
+      'packages/eval/src/runner/paired-suite.ts',
+      "import '../__tests__/test-helpers'",
+      ['production modules must not import test fixtures']
+    ],
     ['src/renderer/components/settings/agents/agents-settings.tsx', "import '../settings-main'"],
     // @mico/agent-core strict internal directional layer guards
     [
@@ -1140,7 +1204,7 @@ describe('Process imports', () => {
     ],
     ['packages/agent-core/src/loop/model-loop.js', "import '..'"],
     ['packages/agent-core/src/loop/model-loop.js', "import '@mico/agent-core'"],
-    ['packages/eval/src/runner.js', "import './index'"],
+    ['packages/eval/src/runner/paired-suite.ts', "import '../index'"],
     ['packages/protocol/src/types/chat.js', "import '../index'"],
     [
       'src/renderer/example.ts',
@@ -1673,10 +1737,10 @@ describe('Process imports', () => {
     ['src/main/example.js', "import '@mico/protocol/schemas'"],
     ['src/main/ai/session/example.js', "import '@mico/coding-agent'"],
     ['src/main/ai/session/example.js', "import '@mico/code-mode'"],
-    ['packages/eval/src/runner.js', "import '@mico/coding-agent'"],
-    ['packages/eval/src/runner.js', "import '@mico/code-mode'"],
-    ['packages/eval/src/runner.js', "import '@mico/ai-providers/testing'"],
-    ['packages/eval/src/runner.js', "import '@mico/protocol/schemas'"],
+    ['packages/eval/src/runner/paired-suite.ts', "import '@mico/coding-agent'"],
+    ['packages/eval/src/runner/paired-suite.ts', "import '@mico/code-mode'"],
+    ['packages/eval/src/runner/paired-suite.ts', "import '@mico/ai-providers/testing'"],
+    ['packages/eval/src/runner/paired-suite.ts', "import '@mico/protocol/schemas'"],
     ['packages/agent-core/src/contracts/events.ts', "import '../usage/provider-usage'"],
     ['packages/agent-core/src/telemetry/spans.ts', "import '../contracts/errors'"],
     ['packages/agent-core/src/telemetry/collector.ts', "import '../usage/provider-usage'"],
@@ -1729,8 +1793,14 @@ describe('Process imports', () => {
     ['packages/ai-providers/src/streaming/wire-codec.ts', "import '../contracts/errors'"],
     ['packages/ai-providers/src/faux/provider.ts', "import '../contracts/errors'"],
     ['packages/ai-providers/src/contracts/provider.ts', "import './messages'"],
-    ['packages/eval/src/scenarios/fault-injection.ts', "import '../types/core'"],
-    ['packages/eval/src/types/index.ts', "import './telemetry'"],
+    ['packages/eval/src/scenarios/fault-injection.ts', "import '../contracts'"],
+    ['packages/eval/src/scenarios/security.ts', "import '../shared/security-markers'"],
+    ['packages/eval/src/contracts/index.ts', "import './analytics'"],
+    ['packages/eval/src/evidence/episode-bundle.ts', "import '../grading/grader'"],
+    ['packages/eval/src/telemetry/dossier.ts', "import '../reporting/attribution'"],
+    ['packages/eval/src/execution/trial-execution.ts', "import '../replay/fault-probe'"],
+    ['packages/eval/src/runner/runner.test.ts', "import '../scenarios'"],
+    ['packages/eval/src/__tests__/test-harness.test.ts', "import '../index'"],
     ['src/renderer/components/settings/more/about-settings.tsx', "import '../settings-navigation'"],
     ['packages/ai-providers/src/protocols/openai-compatible/adapter.ts', "import '../shared'"],
     [

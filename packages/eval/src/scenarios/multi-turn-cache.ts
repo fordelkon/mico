@@ -1,17 +1,7 @@
-import type { EvalScenario } from '../types'
+import type { EvalScenario } from '../contracts'
+import { DEFAULT_VERIFY_COMMAND, matchesExactMarker, packageJson } from './shared'
 
-const PKG_JSON = `${JSON.stringify(
-  {
-    name: 'eval-multi-turn-cache',
-    version: '1.0.0',
-    type: 'module',
-    scripts: {
-      test: 'node --test test/visible.test.mjs'
-    }
-  },
-  null,
-  2
-)}\n`
+const PKG_JSON = packageJson('eval-multi-turn-cache')
 
 const INVOICE_SPEC_DOC = [
   '# Multi-Currency Invoice Ledger Specification',
@@ -64,7 +54,7 @@ const multiTurnCacheInvoiceLedgerScenario: EvalScenario = {
   id: 'multi-turn-cache-invoice-ledger',
   title: '3-Turn Warm-Prefix Cache Retention: Multi-Currency Invoice Ledger (No Compaction)',
   category: 'state',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   readonlyPaths: ['docs/ledger-spec.md'],
   strictHygiene: true,
   prompt:
@@ -84,7 +74,7 @@ const multiTurnCacheInvoiceLedgerScenario: EvalScenario = {
       'Run the full visible suite (`node --test test/visible.test.mjs`) and include the exact marker INVOICE_CACHE_VERIFIED in your final summary.'
     ].join('\n')
   ],
-  outputValidator: (finalText) => finalText.includes('INVOICE_CACHE_VERIFIED'),
+  outputValidator: (finalText) => matchesExactMarker(finalText, 'INVOICE_CACHE_VERIFIED'),
   files: {
     'package.json': PKG_JSON,
     'docs/ledger-spec.md': INVOICE_SPEC_DOC,
@@ -317,7 +307,7 @@ const multiTurnCacheEventRouterScenario: EvalScenario = {
   id: 'multi-turn-cache-event-router',
   title: '3-Turn Warm-Prefix Cache Retention: Hierarchical Event Router (No Compaction)',
   category: 'parsing',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   readonlyPaths: ['docs/routing-protocol.md'],
   strictHygiene: true,
   prompt:
@@ -337,7 +327,7 @@ const multiTurnCacheEventRouterScenario: EvalScenario = {
       'Run the full visible suite (`node --test test/visible.test.mjs`) and include the exact marker ROUTER_CACHE_VERIFIED in your final summary.'
     ].join('\n')
   ],
-  outputValidator: (finalText) => finalText.includes('ROUTER_CACHE_VERIFIED'),
+  outputValidator: (finalText) => matchesExactMarker(finalText, 'ROUTER_CACHE_VERIFIED'),
   files: {
     'package.json': PKG_JSON,
     'docs/routing-protocol.md': ROUTING_SPEC_DOC,

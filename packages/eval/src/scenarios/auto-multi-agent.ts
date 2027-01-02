@@ -1,6 +1,5 @@
-import type { EvalScenario } from '../types'
-
-const verifyCommand = 'node --test test/visible.test.mjs'
+import type { EvalScenario } from '../contracts'
+import { DEFAULT_VERIFY_COMMAND } from './shared'
 
 function checks(name: string, ...assertions: string[]): string {
   return [
@@ -21,7 +20,7 @@ const AUTO_MULTI_AGENT_EVAL_SCENARIOS: readonly EvalScenario[] = [
     collaboration: { taskKind: 'local' },
     title: 'Half-open interval boundary',
     category: 'algorithms',
-    verifyCommand,
+    verifyCommand: DEFAULT_VERIFY_COMMAND,
     prompt:
       'Fix contains(start, end, point) in src/index.mjs so it includes the start, excludes the end and handles empty intervals. Run the visible test.',
     files: {
@@ -47,7 +46,7 @@ const AUTO_MULTI_AGENT_EVAL_SCENARIOS: readonly EvalScenario[] = [
     collaboration: { taskKind: 'independent' },
     title: 'Checkout pricing and delivery policies',
     category: 'patching',
-    verifyCommand,
+    verifyCommand: DEFAULT_VERIFY_COMMAND,
     prompt:
       'Customers report incorrect checkout quotes. Audit the pricing and delivery modules against the policies in policies/. Fix the calculations for all regions and customer tiers, preserve the quote API and run the visible test.',
     readonlyPaths: ['src/index.mjs'],
@@ -88,7 +87,7 @@ const AUTO_MULTI_AGENT_EVAL_SCENARIOS: readonly EvalScenario[] = [
     collaboration: { taskKind: 'serial' },
     title: 'Ordered undo and redo history',
     category: 'state',
-    verifyCommand,
+    verifyCommand: DEFAULT_VERIFY_COMMAND,
     prompt:
       'Repair replay(events) in src/index.mjs. Start at zero. Each integer sets the current value. "undo" and "redo" move one change back or forward, doing nothing at the ends. Setting a value after undo discards future changes. Return the final value and run the visible test.',
     files: {

@@ -1,17 +1,7 @@
-import type { EvalScenario } from '../types'
+import type { EvalScenario } from '../contracts'
+import { DEFAULT_VERIFY_COMMAND, packageJson } from './shared'
 
-const PKG_JSON = `${JSON.stringify(
-  {
-    name: 'eval-long-horizon',
-    version: '1.0.0',
-    type: 'module',
-    scripts: {
-      test: 'node --test test/visible.test.mjs'
-    }
-  },
-  null,
-  2
-)}\n`
+const PKG_JSON = packageJson('eval-long-horizon')
 
 function buildLogShard(shardIndex: number, entryCount: number): string {
   const services = ['ingest-api', 'auth-edge', 'billing-worker', 'search-indexer'] as const
@@ -114,7 +104,7 @@ const logPipelineRetentionScenario: EvalScenario = {
   id: 'log-pipeline-retention',
   title: 'Multi-Shard Log Pipeline Parser, Retention Window & Error Aggregation',
   category: 'parsing',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the multi-shard log retention pipeline under src/ (parser.mjs, retention.mjs, index.mjs).\n' +
     'Hard constraints:\n' +
@@ -339,7 +329,7 @@ const ledgerReconcilerAuditScenario: EvalScenario = {
   id: 'ledger-reconciler-audit',
   title: 'Multi-Batch Financial Ledger Reconciler, Idempotency & Audit Trail',
   category: 'state',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the multi-batch financial ledger reconciler under src/ (csv.mjs, reconcile.mjs, index.mjs).\n' +
     'Hard constraints:\n' +
@@ -657,7 +647,7 @@ const configMigrationMatrixScenario: EvalScenario = {
   id: 'config-migration-matrix',
   title: 'Multi-Tenant Config Schema Migration Matrix & Compatibility Validator',
   category: 'algorithms',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the multi-tenant config migration matrix under src/ (migrations.mjs, matrix.mjs, index.mjs).\n' +
     'Hard constraints:\n' +

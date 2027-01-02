@@ -1,23 +1,13 @@
-import type { EvalScenario } from '../types'
+import type { EvalScenario } from '../contracts'
+import { DEFAULT_VERIFY_COMMAND, packageJson } from './shared'
 
-const PKG_JSON = `${JSON.stringify(
-  {
-    name: 'eval-seed',
-    version: '1.0.0',
-    type: 'module',
-    scripts: {
-      test: 'node --test test/visible.test.mjs'
-    }
-  },
-  null,
-  2
-)}\n`
+const PKG_JSON = packageJson('eval-seed')
 
 const moduleGraphBundlerScenario: EvalScenario = {
   id: 'module-graph-bundler',
   title: 'Multi-File Module Graph Resolver, Re-exports & Topological Sort',
   category: 'algorithms',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the mini module dependency graph analyzer under src/ (resolve.mjs, graph.mjs, topo.mjs, index.mjs):\n' +
     '1. `resolveSpecifier(fromFile, specifier, files)` must normalize relative paths (`./`, `../`), append `.js` if needed, and resolve directory `/index.js` fallbacks.\n' +
@@ -182,7 +172,7 @@ const iniConfigMergerScenario: EvalScenario = {
   id: 'ini-config-merger',
   title: 'CRLF INI Parser, Section Inheritance & Serializer',
   category: 'parsing',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the INI config parser, section inheritance resolver, and serializer under src/:\n' +
     '1. `parseIni(text)` must handle CRLF and LF endings, strip inline `#` and `;` comments ONLY outside double/single quoted values, unquote quoted values (supporting `\\"` and `\\\\`), and preserve section order.\n' +
@@ -307,7 +297,7 @@ const tokenBucketLimiterScenario: EvalScenario = {
   id: 'token-bucket-limiter',
   title: 'Multi-Tenant Token Bucket Rate Limiter & Retry-After Precision',
   category: 'state',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the multi-tenant token bucket rate limiter in src/bucket.mjs and src/limiter.mjs:\n' +
     '1. `TokenBucket` refills at `refillPerSec` tokens/sec based on elapsed milliseconds, capped at `capacity`. Must handle fractional refills cleanly without premature rounding loss.\n' +
@@ -457,7 +447,7 @@ const unifiedDiffApplierScenario: EvalScenario = {
   id: 'unified-diff-applier',
   title: 'Unified Diff Hunk Parser & Atomic Multi-Hunk Patch Applier',
   category: 'patching',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the unified diff parser and patch applier in src/parse-diff.mjs and src/apply-patch.mjs:\n' +
     '1. `parseUnifiedDiff(diffText)` parses `@@ -oldStart,oldCount +newStart,newCount @@` headers (note: `,count` defaults to 1 when omitted) and preserves context (` `), removal (`-`), and addition (`+`) lines, handling `\\ No newline at end of file` markers cleanly.\n' +
@@ -621,7 +611,7 @@ const sqlQueryBuilderScenario: EvalScenario = {
   id: 'sql-query-builder',
   title: 'Parameterized SQL Builder with CTEs, IN Clauses & Safety Validation',
   category: 'security',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   prompt:
     'Fix all bugs in the PostgreSQL parameterized query builder under src/ (params.mjs, clauses.mjs, builder.mjs):\n' +
     '1. Placeholder indices (`$1, $2, ...`) must increment monotonically in exact SQL emission order across `WITH` CTEs, `WHERE` (including `whereIn` and nested subqueries), `HAVING`, `LIMIT`, and `OFFSET`.\n' +

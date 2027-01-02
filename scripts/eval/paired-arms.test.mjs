@@ -38,9 +38,7 @@ describe('paired eval arms', () => {
       modelId: 'faux',
       hostFingerprint,
       armA,
-      armB,
-      armADeclaredExtensions: armA.declaredExtensions,
-      armBDeclaredExtensions: armB.declaredExtensions
+      armB
     })
     expect(manifest.changedLayers).toEqual([layer])
     expect(manifest.singleVariableIsolated).toBe(true)
@@ -61,9 +59,7 @@ describe('paired eval arms', () => {
         modelId: 'faux',
         hostFingerprint,
         armA,
-        armB,
-        armADeclaredExtensions: armA.declaredExtensions,
-        armBDeclaredExtensions: armB.declaredExtensions
+        armB
       })
       expect(manifest.changedLayers).toEqual([layer])
       expect(manifest.singleVariableIsolated).toBe(true)

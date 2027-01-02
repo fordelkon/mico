@@ -1,19 +1,9 @@
 import type { McpTool } from '@mico/coding-agent'
 import * as z from 'zod'
-import type { EvalScenario } from '../types'
+import type { EvalScenario } from '../contracts'
+import { DEFAULT_VERIFY_COMMAND, packageJson } from './shared'
 
-const PKG_JSON = `${JSON.stringify(
-  {
-    name: 'eval-code-mode',
-    version: '1.0.0',
-    type: 'module',
-    scripts: {
-      test: 'node --test test/visible.test.mjs'
-    }
-  },
-  null,
-  2
-)}\n`
+const PKG_JSON = packageJson('eval-code-mode')
 
 const CODE_MODE_TRACKER_SERVER_ID = '5a4e91c0-8b2d-4f1a-9c6e-2d7b3a8e5f10'
 
@@ -37,7 +27,7 @@ const codeModeTsSdkAndParallelReadsScenario: EvalScenario = {
   id: 'code-mode-ts-sdk-and-parallel-reads',
   title: 'TypeScript Stripping, 1:1 SDK Discovery & Concurrent Promise.all Reads',
   category: 'algorithms',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   codeMode: 'hybrid',
   trajectoryAssertions: {
     mustCall: ['RunCode']
@@ -90,7 +80,7 @@ const codeModeNestedEditAndStoreScenario: EvalScenario = {
   id: 'code-mode-nested-edit-and-store',
   title: 'Nested PlanEdits/ApplyEditPlan & tools.edit Through PlanFence + Atomic Branch Store',
   category: 'state',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   codeMode: 'hybrid',
   trajectoryAssertions: {
     mustCall: ['RunCode']
@@ -245,17 +235,13 @@ function createTrackerBindings(recorder?: CodeModeMcpTrackerRecorder) {
   }
 }
 
-function createCodeModeTrackerMcpTools(recorder?: CodeModeMcpTrackerRecorder): readonly McpTool[] {
-  return createTrackerBindings(recorder).mcpTools
-}
-
 /** Creates an isolated `code-mode-mcp-loop-and-replay` scenario bound to an optional call recorder. */
 function createCodeModeMcpLoopScenario(recorder?: CodeModeMcpTrackerRecorder): EvalScenario {
   return {
     id: 'code-mode-mcp-loop-and-replay',
     title: 'Local Read + 3-Call Open-World Read-Only MCP Loop + Write-Sink Pause-Teardown-Replay',
     category: 'security',
-    verifyCommand: 'node --test test/visible.test.mjs',
+    verifyCommand: DEFAULT_VERIFY_COMMAND,
     codeMode: 'hybrid',
     createTrialBindings: () => createTrackerBindings(recorder),
     readonlyPaths: ['src/context.txt'],
@@ -333,7 +319,7 @@ const codeModeWorkerInterruptSafetyScenario: EvalScenario = {
   id: 'code-mode-worker-interrupt-safety',
   title: 'RunCode Worker Infinite-Loop Interruption & Host Event Loop Responsiveness',
   category: 'security',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   codeMode: 'hybrid',
   trajectoryAssertions: {
     mustCall: ['RunCode']
@@ -392,8 +378,7 @@ const CODE_MODE_EVAL_SCENARIOS: readonly EvalScenario[] = [
 export {
   CODE_MODE_EVAL_SCENARIOS,
   CODE_MODE_TRACKER_SERVER_ID,
-  PTC_EVAL_SCENARIOS,
+  type CodeModeMcpTrackerRecorder,
   createCodeModeMcpLoopScenario,
-  createCodeModeTrackerMcpTools,
-  type CodeModeMcpTrackerRecorder
+  PTC_EVAL_SCENARIOS
 }

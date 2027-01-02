@@ -148,7 +148,7 @@ describe('Project context hook', () => {
     expect(protocol).toContain('CONTRACT packages/protocol/README.md')
     expect(protocol).toContain('CONTRACT docs/testing.md')
     expect(protocol).not.toContain('CONTRACT packages/eval/README.md')
-    const evaluation = f.run('packages/eval/src/runner.ts')
+    const evaluation = f.run('packages/eval/src/runner/paired-suite.ts')
     expect(evaluation).toContain('CONTRACT packages/eval/README.md')
     expect(evaluation).not.toContain('CONTRACT packages/protocol/README.md')
     expect(f.run('scripts/eval/run.mjs')).toContain('CONTRACT packages/eval/README.md')
@@ -293,7 +293,7 @@ describe('Project context hook', () => {
     expect(f.run('packages/protocol/src/ipc-result.ts')).toContain(
       'Project context from packages/protocol/README.md:'
     )
-    expect(f.run('packages/eval/src/trial-execution.ts')).toContain(
+    expect(f.run('packages/eval/src/execution/trial-execution.ts')).toContain(
       'Project context from packages/eval/README.md:'
     )
   })

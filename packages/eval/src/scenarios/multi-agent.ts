@@ -1,18 +1,8 @@
 import { DEFAULT_SUBAGENT_PROFILES, type SubagentProfile } from '@mico/protocol'
-import type { EvalScenario } from '../types'
+import type { EvalScenario } from '../contracts'
+import { DEFAULT_VERIFY_COMMAND, packageJson } from './shared'
 
-const PKG_JSON = `${JSON.stringify(
-  {
-    name: 'eval-multi-agent',
-    version: '1.0.0',
-    type: 'module',
-    scripts: {
-      test: 'node --test test/visible.test.mjs'
-    }
-  },
-  null,
-  2
-)}\n`
+const PKG_JSON = packageJson('eval-multi-agent')
 
 /**
  * Delegating lead profile authorized to spawn nested workers up to depth 2 while
@@ -40,7 +30,7 @@ const multiAgentParallelBatchAndLargeStreamScenario: EvalScenario = {
   },
   title: 'Parallel Typed SpawnAgent Batch (Fork + Isolated) & >600 KiB Stream Spill',
   category: 'concurrency',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   subagents: {
     enabled: true,
     maxDelegationDepth: 2,
@@ -122,7 +112,7 @@ const multiAgentSoftBudgetWrapupAndResumeScenario: EvalScenario = {
   id: 'multi-agent-soft-budget-wrapup-and-resume',
   title: 'Subagent Soft Budget Warning, Tool-Free Wrap-Up, and SendAgent Resume',
   category: 'state',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   subagents: {
     enabled: true,
     maxDelegationDepth: 2,
@@ -188,7 +178,7 @@ const multiAgentWritableWorktreeIsolationScenario: EvalScenario = {
   id: 'multi-agent-writable-worktree-isolation',
   title: 'Parallel Writable Coder Worktrees, .worktreeinclude & Failed Verify Rollback',
   category: 'patching',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   subagents: {
     enabled: true,
     maxDelegationDepth: 2,
@@ -261,7 +251,7 @@ const multiAgentDepth2OrchestrationScenario: EvalScenario = {
   id: 'multi-agent-depth2-orchestration',
   title: 'Depth-0 -> Depth-1 -> Depth-2 Delegation with Fail-Closed Depth-3 & Worker Cap',
   category: 'concurrency',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   subagents: {
     enabled: true,
     maxDelegationDepth: 2,
@@ -323,7 +313,7 @@ const multiAgentBackgroundPromoteAndSteerScenario: EvalScenario = {
   id: 'multi-agent-background-promote-and-steer',
   title: 'Background Subagent Launch, Mid-Run SendAgent Steering, WaitAgents & StopAgent Wrap-Up',
   category: 'concurrency',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   subagents: {
     enabled: true,
     maxDelegationDepth: 2,
@@ -378,7 +368,7 @@ const multiAgentCodeModeBridgeScenario: EvalScenario = {
   id: 'multi-agent-code-mode-bridge',
   title: 'RunCode QuickJS Bridge Invoking agents.spawn, agents.wait & agents.send',
   category: 'concurrency',
-  verifyCommand: 'node --test test/visible.test.mjs',
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
   codeMode: 'hybrid',
   subagents: {
     enabled: true,

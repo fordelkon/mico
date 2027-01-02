@@ -318,12 +318,97 @@ const internalPackageGuards = [
   leafGuard('coding-agent', 'session/presentation'),
   leafGuard('coding-agent', 'workspace'),
   leafGuard('coding-agent', 'workspace/outline'),
-  leafGuard('eval', 'types'),
+  // Strict internal directional layers inside packages/eval/src/ (T4 -> T3 -> T2 -> T1 -> T0)
+  leafGuard('eval', 'contracts'),
+  {
+    source: /^packages\/eval\/src\/contracts\/primitives(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/eval\/src\//,
+    reason: 'packages/eval/src/contracts/primitives must stay a pure leaf',
+    remediation:
+      'Keep core eval primitive types independent of sibling contract modules and runtime domains.'
+  },
+  {
+    source: /^packages\/eval\/src\/contracts\/(?!index(?:\.[cm]?[jt]s)?$)/,
+    target: /^packages\/eval\/src\/contracts(?:\/index(?:\.[cm]?[jt]s)?)?$/,
+    reason: 'packages/eval/src/contracts modules must not import the contracts barrel index',
+    remediation: 'Import sibling contract slices directly (e.g., ./primitives, ./scenario).'
+  },
+  {
+    source: /^packages\/eval\/src\/shared\//,
+    target: /^packages\/eval\/src\/(?!(?:shared|contracts)(?:\/|$))/,
+    reason: 'packages/eval/src/shared (T1) must stay pure over contracts/',
+    remediation:
+      'Keep shared eval utilities (fs, hash, redact, math, tools, markdown, pricing, invariants, security) independent of domain modules.'
+  },
   {
     source: /^packages\/eval\/src\/scenarios\//,
-    target: /^packages\/eval\/src\/(?!scenarios(?:\/|$)|types(?:\/|$))/,
-    reason: 'Scenario definitions must stay independent of evaluation execution',
-    remediation: 'Use the scenario and fault contracts from ../types or ../types/core.'
+    target: /^packages\/eval\/src\/(?!(?:scenarios|contracts|shared)(?:\/|$))/,
+    reason: 'Scenario definitions (T2) must stay independent of evaluation execution and grading',
+    remediation: 'Use scenario contracts from ../contracts and pure helpers from ../shared/.'
+  },
+  {
+    source: /^packages\/eval\/src\/(?!scenarios(?:\/|$)|index(?:\.[cm]?[jt]s)?$)/,
+    target: /^packages\/eval\/src\/scenarios(?:\/|$)/,
+    reason:
+      'Evaluation engine, grading, and analytics modules must stay independent of scenario fixtures',
+    remediation:
+      'Move reusable metrics or policies out of scenarios/ into grading/, shared/, or execution/.'
+  },
+  ...['statistics', 'manifest', 'grading', 'lint', 'replay', 'reliability', 'reporting'].map(
+    (folder) => ({
+      source: new RegExp(`^packages/eval/src/${folder}/`),
+      target: new RegExp(`^packages/eval/src/(?!(?:${folder}|contracts|shared)(?:/|$))`),
+      reason: `packages/eval/src/${folder} (T2) must stay isolated from sibling domains, execution, and runner`,
+      remediation: `Depend only on sibling ${folder}/ modules, ../contracts, or ../shared/ inside packages/eval/src/${folder}/.`
+    })
+  ),
+  {
+    source:
+      /^packages\/eval\/src\/grading\/(?:workspace|tap-parser|patch-analysis|mutation-sanity|transcript-audit|stamina)(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/eval\/src\/grading\/(?:grader|patch-minimality)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/eval/src/grading leaf modules must stay independent of grader and patch-minimality',
+    remediation:
+      'Keep workspace, TAP, patch analysis, mutation, transcript audit, and stamina primitives below grading/grader and grading/patch-minimality.'
+  },
+  {
+    source: /^packages\/eval\/src\/evidence\//,
+    target: /^packages\/eval\/src\/(?!(?:evidence|grading|contracts|shared)(?:\/|$))/,
+    reason:
+      'packages/eval/src/evidence (T2b) must stay independent of reporting, telemetry, execution, and runner',
+    remediation:
+      'Share trial invariants via ../shared/trial-invariants and depend only on ../grading/, ../contracts, or ../shared/.'
+  },
+  {
+    source: /^packages\/eval\/src\/telemetry\//,
+    target:
+      /^packages\/eval\/src\/(?!(?:telemetry|reporting\/attribution(?:\.[cm]?[jt]s)?$|contracts|shared)(?:\/|$))/,
+    reason:
+      'packages/eval/src/telemetry (T2b) must stay independent of evidence, execution, runner, and non-attribution reporting',
+    remediation:
+      'Depend only on sibling telemetry/ modules, ../reporting/attribution, ../contracts, or ../shared/.'
+  },
+  {
+    source: /^packages\/eval\/src\/execution\//,
+    target:
+      /^packages\/eval\/src\/(?!(?:execution|grading|manifest|replay|reporting\/attribution(?:\.[cm]?[jt]s)?$|telemetry\/context-waterfall(?:\.[cm]?[jt]s)?$|contracts|shared)(?:\/|$))/,
+    reason:
+      'packages/eval/src/execution (T3a) must stay independent of runner, scenarios, evidence, reliability, statistics, and lint',
+    remediation:
+      'Compose trial scoring and paired orchestration in runner/ rather than importing upper layers from execution/.'
+  },
+  {
+    source: /^packages\/eval\/src\/runner\//,
+    target: /^packages\/eval\/src\/(?:scenarios|lint|replay)(?:\/|$)/,
+    reason: 'packages/eval/src/runner (T3b) must stay independent of scenarios, lint, and replay',
+    remediation:
+      'Accept scenarios as data inputs via EvalScenario contracts and delegate fault/replay instrumentation to execution/.'
+  },
+  {
+    source: /^packages\/eval\/src\//,
+    target: /^packages\/eval\/src\/__tests__(?:\/|$)/,
+    reason: 'packages/eval/src production modules must not import test fixtures from __tests__/',
+    remediation: 'Keep test helpers scoped to *.test.ts files.'
   },
   // Strict internal directional layers inside packages/agent-core/src/
   leafGuard('agent-core', 'usage'),
@@ -780,7 +865,8 @@ const internalPackageGuards = [
     source: /^packages\/eval\/src\//,
     target: /^packages\/eval\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/eval/src modules must not import the package barrel index',
-    remediation: 'Import sibling eval modules directly (e.g., ./types) to keep @mico/eval acyclic.'
+    remediation:
+      'Import sibling eval modules directly (e.g., ../contracts, ../shared/fs) to keep @mico/eval acyclic.'
   },
   {
     source: /^packages\/protocol\/src\//,
