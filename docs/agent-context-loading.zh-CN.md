@@ -24,7 +24,7 @@
 
 `PreToolUse` 的结果供下一次模型请求使用，不能改变已发出的编辑。使用 Shell、Codex 或未启用钩子、未发现指令时，编辑前先按任务链接读取。此注册只配置 Claude，保留各客户端原有信任和权限控制。
 
-技能发现失败时直接打开[前端技能](../.agents/skills/mico-frontend/SKILL.md)。Claude 别名位于 `.claude/skills/`。仅在相关设计任务中访问外部参考。
+技能发现失败时直接打开[前端技能](../.agents/skills/mico-frontend/SKILL.md)或[自顶向下重构技能](../.agents/skills/top-down-refactor/SKILL.md)。Claude 别名位于 `.claude/skills/`。仅在相关设计任务中访问外部 UI 参考。
 
 ## 验证
 

@@ -22,7 +22,7 @@ Reuse existing pnpm scripts from [package.json](package.json). Follow [verificat
 Read the [working method](docs/agent-guide.md#working-method) before editing. Use the relevant links below for shell reads or clients without the [optional hook](.claude/hooks/context.mjs).
 
 - **Package guides** — [protocol types and schemas](packages/protocol/README.md), [providers and discovery](packages/ai-providers/README.md), [model loop and text generation](packages/agent-core/README.md), [QuickJS Code Mode sandbox](packages/code-mode/README.md), [coding agent harness](packages/coding-agent/README.md), [evals and test harness](packages/eval/README.md) or [shared UI](packages/ui/README.md).
-- **Boundaries, public APIs and imports** — [design](docs/design.md) and [architecture index](docs/architecture/README.md).
+- **Boundaries, public APIs and imports** — [design](docs/design.md), [architecture index](docs/architecture/README.md), [top-down refactor skill](.agents/skills/top-down-refactor/SKILL.md).
 - **Desktop** — [lifecycle, IPC, renderer stores and chat](docs/architecture/desktop-host.md), [main AI services](src/main/ai/README.md).
 - **Turns** — [host integration and session trees](docs/architecture/layered-harness.md), [steering, queues and retries](docs/architecture/session-runtime.md).
 - **State** — [SQLite, leases, CAS and recovery](docs/architecture/storage-and-durability.md), [context, folding, compaction and memory](docs/architecture/context-and-memory.md).

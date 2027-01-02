@@ -24,7 +24,7 @@ Matches combine. Each document is sent in full once per nonempty session ID, can
 
 `PreToolUse` informs the next model request. It cannot revise an edit already issued. For shell reads, Codex, disabled hooks or missing project discovery, follow the task links **before** editing. This registration only configures Claude. Keep client trust and permission controls intact.
 
-Read [the frontend skill](../.agents/skills/mico-frontend/SKILL.md) directly when discovery fails. Claude aliases live in `.claude/skills/`. Follow its external UI reference only for matching design work.
+Read [the frontend skill](../.agents/skills/mico-frontend/SKILL.md) or [the top-down refactor skill](../.agents/skills/top-down-refactor/SKILL.md) directly when discovery fails. Claude aliases live in `.claude/skills/`. Follow external UI references only for matching design work.
 
 ## Verification
 
