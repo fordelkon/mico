@@ -3,10 +3,8 @@ import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers
 import type { CodeModeNamespace, ToolOutputDeltaData } from '@mico/protocol'
 
 import * as z from 'zod'
-import { freezeInput, isDeepFrozenInput } from './input-snapshot'
 import {
   type BashCommandAnalyzer,
-  type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,
   type BashGitAccessSummary,
@@ -17,12 +15,8 @@ import {
   type ToolOperation,
   ToolPermissionDeniedError
 } from '../../ports/tool-contract'
+import { freezeInput, isDeepFrozenInput } from './input-snapshot'
 
-const MAX_READ_BYTES = 256 * 1024
-const MAX_READ_LINES = 2_000
-const MAX_WRITE_BYTES = 1024 * 1024
-const MAX_BASH_OUTPUT_BYTES = 256 * 1024
-const DEFAULT_BASH_TIMEOUT_MS = 120_000
 // Bounds model history without changing complete tool results or persisted traces.
 const MAX_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
 
@@ -49,8 +43,6 @@ type ToolExecutionContext = {
    * authoritative, persisted trace; consumers must tolerate dropped deltas.
    */
   onOutputDelta?: (delta: ToolOutputFragment) => void
-  /** Controlled recursive dispatch through the same registry (inherits active policy and hooks). */
-  readonly invokeSiblingTool?: (toolName: string, input: JsonObject) => Promise<ToolExecutionResult>
 }
 type ToolExecutionResult = {
   output: string
@@ -338,22 +330,16 @@ export {
   type AgentTool,
   type AgentToolDefinition,
   type BashCommandAnalyzer,
-  type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,
   type BashGitAccessSummary,
   type BashNetworkDirection,
   type CodeModeToolMetadata,
-  DEFAULT_BASH_TIMEOUT_MS,
   defineAgentTool,
   emitToolOutputDelta,
   freezeInput,
   type GitWriteScope,
   isDeepFrozenInput,
-  MAX_BASH_OUTPUT_BYTES,
-  MAX_READ_BYTES,
-  MAX_READ_LINES,
-  MAX_WRITE_BYTES,
   type RegisteredAgentTool,
   registerTool,
   type ToolExecutionContext,

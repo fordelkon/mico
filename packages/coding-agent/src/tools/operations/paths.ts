@@ -1,17 +1,17 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import type { SandboxNetworkPolicy } from '@mico/protocol'
-import type { SandboxReadOptions } from '../types'
+import type { SandboxReadOptions } from './types'
 
 import {
-  normalizePolicySegment,
   resolveDefaultDeniedHostReadPaths,
   SAFE_ENV_TEMPLATE_NAMES,
   TIER0_PROTECTED_DIRECTORY_NAMES as PROTECTED_SUBPATHS,
   TIER0_PROTECTED_FILE_NAMES as PROTECTED_FILES,
   TIER0_PROTECTED_SEGMENT_SEQUENCES as PROTECTED_SEGMENT_SEQUENCES
-} from '../../../workspace/fs/path-policy'
+} from '../../governance/path-policy'
+import { isContainedWithinPath, normalizePolicySegment } from '../../workspace/paths'
 
 /** Non-secret `.env.*` template suffixes excluded from Tier-0 OS write locks. */
 const SAFE_ENV_TEMPLATE_SUFFIXES = SAFE_ENV_TEMPLATE_NAMES.map((name) => name.slice('.env.'.length))
@@ -47,11 +47,6 @@ function isValidTcpPort(port: number | undefined): port is number {
 function expandHome(path: string): string {
   if (path === '~') return homedir()
   return path.startsWith('~/') || path.startsWith('~\\') ? join(homedir(), path.slice(2)) : path
-}
-
-function isWithinDirectory(baseDir: string, candidate: string): boolean {
-  const rel = relative(baseDir, candidate)
-  return rel === '' || (!rel.startsWith('../') && rel !== '..' && !isAbsolute(rel))
 }
 
 function canonicalizePath(targetPath: string): string {
@@ -154,11 +149,7 @@ function pathContains(parent: string, child: string): boolean {
   const caseInsensitive = isCaseInsensitivePlatform()
   const normParent = caseInsensitive ? resolve(parent).toLowerCase() : resolve(parent)
   const normChild = caseInsensitive ? resolve(child).toLowerCase() : resolve(child)
-  const rel = relative(normParent, normChild)
-  return (
-    rel === '' ||
-    (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../'))
-  )
+  return isContainedWithinPath(normParent, normChild)
 }
 
 /**
@@ -399,7 +390,6 @@ export {
   isPathCoveredByDeniedTargets,
   isTier0ProtectedFileName,
   isValidTcpPort,
-  isWithinDirectory,
   resolveDefaultDeniedHostReadPaths,
   resolveDeniedReadTargets,
   resolveEffectiveNetworkPolicy,

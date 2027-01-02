@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, parse, relative } from 'node:path'
 import { finished } from 'node:stream/promises'
 import type { ContainerRequest } from '@microsoft/mxc-sdk/v1'
 import type { GitWriteScope } from '../../../ports/tool-contract'
-import { utf8CmdArgs } from '../process/cmd'
+import { utf8CmdArgs } from '../cmd'
 import type { BashExecOptions, BashExecResult } from '../types'
 import { resolveMxcTools } from '../toolchains/windows'
 import {
@@ -17,7 +17,7 @@ import {
   PROTECTED_SUBPATHS,
   resolveSandboxReadTargets,
   resolveDeniedReadTargets
-} from './paths'
+} from '../paths'
 
 type MxcSdk = typeof import('@microsoft/mxc-sdk/v1')
 let sdk: MxcSdk | undefined

@@ -1,4 +1,4 @@
-import { registerTool } from '../core/contract'
+import { registerTool } from '../contract/contract'
 import {
   createEmptyTaskGraphSnapshot,
   getDispatchableTaskNodes,
@@ -8,7 +8,7 @@ import {
   validateAndApplyTaskGraphUpdate
 } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../core/registry'
+import { ToolRegistry } from '../registry/registry'
 import { createInMemoryTaskGraphStore, createTaskGraphTools } from './task-graph-tool'
 
 function createRegistry() {

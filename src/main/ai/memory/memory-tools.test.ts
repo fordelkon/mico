@@ -79,8 +79,8 @@ describe('Memory tools', () => {
         return true
       }
     })
-    const results = await tools.executeBatch(
-      [
+    const results = await tools.executeBatch({
+      calls: [
         { toolCallId: 'create', toolName: 'RememberMemory', input: preference },
         { toolCallId: 'find-created', toolName: 'SearchMemory', input: { query: 'Chinese' } },
         {
@@ -96,8 +96,8 @@ describe('Memory tools', () => {
         },
         { toolCallId: 'find-deleted', toolName: 'SearchMemory', input: { query: 'Chinese' } }
       ],
-      new AbortController().signal
-    )
+      signal: new AbortController().signal
+    })
 
     expect(results.map(({ result }) => result.isError)).toEqual([
       false,
@@ -166,8 +166,8 @@ describe('Memory tools', () => {
           return false
         }
       })
-      const results = await tools.executeBatch(
-        [
+      const results = await tools.executeBatch({
+        calls: [
           {
             toolCallId: 'deny-update',
             toolName: 'RememberMemory',
@@ -184,8 +184,8 @@ describe('Memory tools', () => {
             input: { scope: 'user', key: preference.key, expectedRevision: 1 }
           }
         ],
-        new AbortController().signal
-      )
+        signal: new AbortController().signal
+      })
 
       expect(results.map(({ result }) => result.isError)).toEqual([true, true, true])
       expect(
@@ -212,8 +212,8 @@ describe('Memory tools', () => {
     })
     const other = owner.openContext({ projectId: 'project-b' })
     const tools = createWorkspaceTools(null, { memory: other, requestApproval: async () => true })
-    const results = await tools.executeBatch(
-      [
+    const results = await tools.executeBatch({
+      calls: [
         {
           toolCallId: 'search-bound',
           toolName: 'SearchMemory',
@@ -235,8 +235,8 @@ describe('Memory tools', () => {
           input: { scope: 'project', key: 'private-detail', expectedRevision: 1 }
         }
       ],
-      new AbortController().signal
-    )
+      signal: new AbortController().signal
+    })
 
     expect(outputOf(results[0])).toMatchObject({
       records: [],

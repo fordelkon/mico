@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import { defineAgentTool, ToolValidationError, type AgentTool } from '../core/contract'
+import { defineAgentTool, ToolValidationError, type AgentTool } from '../contract/contract'
 
 const MAX_FOLD_SPAN_KEY_CHARS = 128
 const MAX_FOLD_GIST_CHARS = 2_048

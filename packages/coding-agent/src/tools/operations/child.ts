@@ -12,7 +12,7 @@ import type {
   GitWriteScope,
   LocalBashOperationsOptions,
   ShellConfig
-} from '../types'
+} from './types'
 
 const SIGTERM_GRACE_MS = 500
 const FORCE_KILL_DEADLINE_MS = 5_000

@@ -13,7 +13,7 @@ import {
   emitToolOutputDelta,
   ToolExecutionFailureError,
   type AgentTool
-} from '../core/contract'
+} from '../contract/contract'
 import {
   applyEditHunks,
   detectLineEnding,
@@ -24,20 +24,20 @@ import {
   generateWindowedDiff,
   splitBom
 } from './edit-diff'
-import { assertEditSize } from './edit-size'
+import { assertEditSize } from '../contract/limits'
 import {
   computeContentHash,
   shortContentHash,
   verifyFileContent,
   type FileContentTracker
 } from './file-content-tracker'
-import { withFileMutationQueue } from './file-mutation-queue'
+import { withFileMutationQueue } from '../operations/file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
 import { ExpectedHashSchema, filePathSchema } from './schemas'
 import { checkWrittenFileSyntax } from './syntax-check'
 import { defaultEditOperations } from '../operations/filesystem'
 import type { EditOperations } from '../operations/types'
-import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { resolveWorkspacePath } from '../../governance/path-policy'
 
 const EditInputSchema = z.strictObject({
   file_path: filePathSchema().describe(

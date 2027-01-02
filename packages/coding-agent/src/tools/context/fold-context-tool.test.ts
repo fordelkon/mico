@@ -1,7 +1,7 @@
 import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
 import { computeFoldableSpans } from '../../context/pipeline/folding'
-import { registerTool } from '../core/contract'
+import { registerTool } from '../contract/contract'
 import {
   createFoldContextTool,
   type FoldContextOptions,
@@ -9,7 +9,7 @@ import {
   type FoldContextRequest,
   MAX_FOLD_GIST_CHARS
 } from './fold-context-tool'
-import { ToolRegistry } from '../core/registry'
+import { ToolRegistry } from '../registry/registry'
 
 function createFoldToolRegistry(options: FoldContextOptions): ToolRegistry {
   return new ToolRegistry(process.cwd(), [registerTool(createFoldContextTool(options))])

@@ -89,10 +89,4 @@ function applyJsonFieldProjection(
   return { text: JSON.stringify(combined), extractedPaths }
 }
 
-export {
-  applyJsonFieldProjection,
-  isJsonObject,
-  MAX_JSON_TRAVERSAL_DEPTH,
-  parseStructuredJson,
-  type FieldProjectionResult
-}
+export { applyJsonFieldProjection, MAX_JSON_TRAVERSAL_DEPTH, type FieldProjectionResult }

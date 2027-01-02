@@ -6,7 +6,7 @@ import type {
   ToolExecutionTrace
 } from '@mico/agent-core'
 import type { ChatProviderToolResultPart, JsonValue } from '@mico/ai-providers'
-import { ToolExecutionFailureError } from '../core/contract'
+import { ToolExecutionFailureError } from '../contract/contract'
 import { applyAfterToolCall, type ToolHookOptions } from './interceptors'
 import { classifyError, type ToolPreparation } from './preparation'
 

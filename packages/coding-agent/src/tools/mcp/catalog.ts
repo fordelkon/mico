@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { JsonObject } from '@mico/ai-providers'
 import {
+  bindCodeModeDescriptors,
+  type CodeModeToolDescriptor,
+  mcpToolDescriptor,
+  renderMcpCatalogPage
+} from '@mico/code-mode'
+import {
   canonicalizeJson,
   type McpCallInput,
   type McpSearchResults,
@@ -16,11 +22,6 @@ import {
 } from '../../knowledge/search/hybrid-bm25'
 import { isJsonObject } from '../output/structured-json'
 import { MAX_MCP_OUTPUT_BYTES } from './presenter'
-import {
-  type BoundMcpStubDescriptor,
-  bindMcpStubDescriptors,
-  renderBoundMcpStubs
-} from './stub-renderer'
 
 // Keep the model's tool declarations stable while disclosing large schemas on demand.
 const MCP_DEFERRED_TOOL_COUNT_THRESHOLD = 16
@@ -96,7 +97,7 @@ type SearchHints = Pick<McpSearchResults, keyof typeof searchHints>
 type SearchPage = z.infer<typeof SearchMcpToolsOutputSchema>
 
 type IndexedMcpTool = McpTool & {
-  readonly stubDescriptor: BoundMcpStubDescriptor
+  readonly stubDescriptor: CodeModeToolDescriptor
   readonly schemaBytes: number
   readonly schemaDigest: string
   readonly computedNamespace: string
@@ -386,10 +387,10 @@ function catalogPage(
     // Stub identifiers were bound over the entire catalog. Only render the requested page.
     const pageSize =
       limit ?? (query && multiResultSearch && largeCatalog ? MCP_SEARCH_PAGE_SIZE : matches.length)
-    const selected: BoundMcpStubDescriptor[] = []
+    const selected: CodeModeToolDescriptor[] = []
     const render = () => ({
       format: 'ts_stub' as const,
-      stubs: renderBoundMcpStubs(selected),
+      stubs: renderMcpCatalogPage(selected),
       toolCount: selected.length,
       ...continuation(selected.length),
       ...meta
@@ -447,7 +448,7 @@ function catalogPage(
 
 function createMcpCatalog(snapshot: readonly McpTool[]) {
   // Pin the exact catalog, precompute schema sizes, and clone schemas before a potentially long approval.
-  const descriptors = bindMcpStubDescriptors(snapshot)
+  const descriptors = bindCodeModeDescriptors(snapshot.map(mcpToolDescriptor))
   const tools: IndexedMcpTool[] = snapshot.map((tool, index) => {
     const clonedSchema = structuredClone(tool.inputSchema)
     const pinned = { ...tool, inputSchema: clonedSchema }

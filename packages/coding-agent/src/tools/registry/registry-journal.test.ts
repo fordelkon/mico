@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
-import { createTestWorkspaceRegistry } from './registry-test-helper'
+import { createTestWorkspaceRegistry } from './__tests__/workspace-registry-helper'
 
 const commandCleanups: Array<() => Promise<void>> = []
 
@@ -49,14 +49,13 @@ describe('Tool execution journal boundary', () => {
     const controller = new AbortController()
     const starts: string[] = []
     const settlements: string[] = []
-    const outcome = createTestWorkspaceRegistry(cwd).executeBatch(
-      [
+    const outcome = createTestWorkspaceRegistry(cwd).executeBatch({
+      calls: [
         { toolCallId: 'first', toolName: 'Read', input: { file_path: 'a' } },
         { toolCallId: 'second', toolName: 'Read', input: { file_path: 'a' } }
       ],
-      controller.signal,
-      undefined,
-      {
+      signal: controller.signal,
+      callbacks: {
         onExecutionStarted: (call) => {
           starts.push(call.toolCallId)
         },
@@ -65,7 +64,7 @@ describe('Tool execution journal boundary', () => {
           controller.abort()
         }
       }
-    )
+    })
     await outcome.catch(() => undefined)
     expect([...starts].sort()).toEqual(['first', 'second'])
     expect([...settlements].sort()).toEqual(['first', 'second'])

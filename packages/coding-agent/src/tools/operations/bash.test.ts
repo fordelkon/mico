@@ -10,25 +10,25 @@ import {
   DEFAULT_DEV_ALLOWLIST_DOMAINS,
   isKernelContainedForWorkspaceBash,
   isNetworkContained
-} from '../../../governance/sandbox/sandbox-posture'
-import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
+} from '../../governance/sandbox-posture'
+import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createLocalBashOperations, resolveActiveBashSandbox, resolveSandboxPosture } from './bash'
-import { isMxcAvailable } from '../sandbox/mxc'
 import { scrubbedParentEnv } from './child'
 import {
-  BWRAP_EGRESS_SOCKET_ENV_VAR,
-  BWRAP_EGRESS_SOCKET_PATH,
-  LINUX_BWRAP_EXEC,
   buildBwrapArgs,
   buildBwrapInvocation,
-  isBwrapAvailable
-} from '../sandbox/bwrap'
+  BWRAP_EGRESS_SOCKET_ENV_VAR,
+  BWRAP_EGRESS_SOCKET_PATH,
+  isBwrapAvailable,
+  LINUX_BWRAP_EXEC
+} from './sandbox/bwrap'
+import { isMxcAvailable } from './sandbox/mxc'
 import {
-  MACOS_SANDBOX_EXEC,
   buildSeatbeltProfile,
   isSeatbeltAvailable,
+  MACOS_SANDBOX_EXEC,
   resolveDefaultDeniedHostReadPaths
-} from '../sandbox/seatbelt'
+} from './sandbox/seatbelt'
 
 function createFakeChildProcess() {
   const child = new ChildProcess()

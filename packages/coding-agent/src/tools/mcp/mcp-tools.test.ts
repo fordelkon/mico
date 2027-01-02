@@ -18,7 +18,7 @@ import {
   presentMcpCallOutput,
   shouldDeferMcpSchemas
 } from './mcp-tools'
-import { ToolRegistry } from '../core/registry'
+import { ToolRegistry } from '../registry/registry'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 
 const entry = {
@@ -219,10 +219,10 @@ describe('MCP tools', () => {
         requestApproval,
         approvalMode
       })
-      const denied = await registry.executeBatch(
-        [comment, { ...comment, toolCallId: 'again' }],
-        new AbortController().signal
-      )
+      const denied = await registry.executeBatch({
+        calls: [comment, { ...comment, toolCallId: 'again' }],
+        signal: new AbortController().signal
+      })
       expect(denied.map(({ result }) => result.isError)).toEqual([true, true])
       expect(requestApproval).toHaveBeenCalledOnce()
       expect(requestApproval.mock.calls[0][0]).toMatchObject({

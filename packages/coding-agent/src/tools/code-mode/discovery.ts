@@ -10,8 +10,8 @@ import {
 } from '@mico/code-mode'
 import type { CodeModeNamespace } from '@mico/protocol'
 import * as z from 'zod'
-import type { NestedToolCallRunner } from '../execution/nested-runner'
 import { isJsonObject } from '../output/structured-json'
+import type { NestedToolCallRunner } from './nested-runner'
 
 const NonEmptyStringSchema = z.string().min(1)
 const OptionalBooleanSchema = z.boolean().optional()

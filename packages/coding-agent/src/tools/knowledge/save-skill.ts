@@ -11,9 +11,9 @@ import {
 } from '../../knowledge/skills/lint'
 import { createSkillSnapshot } from '../../knowledge/skills/snapshot'
 import { gradeSkillTrust } from '../../knowledge/skills/trust'
-import { defineAgentTool, registerTool } from '../core/contract'
-import { withFileMutationQueue } from '../filesystem/file-mutation-queue'
-import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { defineAgentTool, registerTool } from '../contract/contract'
+import { withFileMutationQueue } from '../operations/file-mutation-queue'
+import { resolveWorkspacePath } from '../../governance/path-policy'
 
 const SKILL_EXTRACTION_REMINDER =
   '[Skill extraction] Decide BEFORE writing the final reply: SKIP SaveSkill for routine, cosmetic, or single-step edits (typos, spelling, wording, formatting, or tasks already covered by a skill). CALL SaveSkill once now (even when asked for a brief summary) if the verified fix used a reusable multi-step or domain-specific procedure (reproduce with a fixture or test, apply a non-obvious rule or fix, and verify with a check). Omit private paths/secrets; never retry after denial; then give the requested reply.'

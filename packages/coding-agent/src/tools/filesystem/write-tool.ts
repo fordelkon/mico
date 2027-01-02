@@ -7,20 +7,20 @@ import {
   emitToolOutputDelta,
   ToolExecutionFailureError,
   type AgentTool
-} from '../core/contract'
+} from '../contract/contract'
 import {
   computeContentHash,
   shortContentHash,
   verifyFileContent,
   type FileContentTracker
 } from './file-content-tracker'
-import { withFileMutationQueue } from './file-mutation-queue'
+import { withFileMutationQueue } from '../operations/file-mutation-queue'
 import { fileMutationResult } from './file-mutation-result'
 import { ExpectedHashSchema, filePathSchema, writeContentSchema } from './schemas'
 import { checkWrittenFileSyntax } from './syntax-check'
 import { defaultEditOperations, defaultWriteOperations } from '../operations/filesystem'
 import type { WriteOperations } from '../operations/types'
-import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { resolveWorkspacePath } from '../../governance/path-policy'
 
 const WriteInputSchema = z.strictObject({
   file_path: filePathSchema().describe(

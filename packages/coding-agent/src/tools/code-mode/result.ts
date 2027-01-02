@@ -3,11 +3,12 @@ import type { CodeModeReplayResult, CodeModeUnifiedRpcRequest } from '@mico/code
 import { type CodeModeMetrics, type IfcTaintFlags, sliceUtf8Start } from '@mico/protocol'
 import { MAX_CODE_PROGRAM_RESULT_BYTES } from '@mico/protocol/schemas'
 import * as z from 'zod'
+import { OBSERVATION_HANDLE_HEX_RE } from '../../context/observations/handle-codec'
 import { previewStructuredJson } from '../../context/pipeline/rendering/smart-crusher'
-import { type ToolExecutionResult, ToolExecutionFailureError } from '../core/contract'
+import { type ToolExecutionResult, ToolExecutionFailureError } from '../contract/contract'
 import { isJsonObject } from '../output/structured-json'
 
-const SPILL_HANDLE_PATTERN = /^[a-f0-9]{24}$/
+const JsonStringSchema = z.string()
 const OBJECT_COERCION_HINT =
   'Use JSON.stringify(...) or return the object directly instead of string concatenation.'
 
@@ -42,13 +43,10 @@ type RunCodeSpillResult = {
 
 type SpillObservation = (fullOutput: string) => RunCodeSpillResult | undefined
 
-function isJsonString(value: JsonValue): value is string {
-  return Object.prototype.toString.call(value) === '[object String]'
-}
-
 function combineRunCodeOutputs(consoleOutput: string, returnValue: JsonValue | undefined): string {
   if (returnValue === undefined) return consoleOutput
-  const formatted = isJsonString(returnValue) ? returnValue : JSON.stringify(returnValue, null, 2)
+  const parsed = JsonStringSchema.safeParse(returnValue)
+  const formatted = parsed.success ? parsed.data : JSON.stringify(returnValue, null, 2)
   return consoleOutput ? `${consoleOutput}\n\n[Return value]\n${formatted}` : formatted
 }
 
@@ -67,7 +65,7 @@ function finalizeRunCodeOutput(
     return { output: combinedOutput }
   }
   const candidate = onSpillObservation?.(combinedOutput)?.handle.trim()
-  const spillHandle = candidate && SPILL_HANDLE_PATTERN.test(candidate) ? candidate : undefined
+  const spillHandle = candidate && OBSERVATION_HANDLE_HEX_RE.test(candidate) ? candidate : undefined
   if (
     standaloneValue !== undefined &&
     (Array.isArray(standaloneValue) || isJsonObject(standaloneValue))

@@ -4,14 +4,12 @@ import {
   defineAgentTool,
   emitToolOutputDelta,
   ToolValidationError
-} from '../../core/contract'
+} from '../../contract/contract'
 import type { FileContentTracker } from '../file-content-tracker'
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
 
-import { applyEditPlan } from './applier'
-import { planEdits } from './planner'
-import { EditPlanStore } from './store'
+import { applyEditPlan, EditPlanStore, planEdits } from './engine'
 import {
   ApplyEditPlanInputSchema,
   type EditPlanFileOperations,
@@ -53,7 +51,6 @@ type PlanEditsOutput = z.infer<typeof PlanEditsOutputSchema>
 const ApplyEditPlanOutputSchema = z.object({
   applied: z.literal(true),
   ...planCounts,
-  backupUsedGitSnapshot: z.boolean(),
   files: z.array(
     z.object({
       ...fileIdentity,
@@ -85,10 +82,6 @@ function planResult(structuredContent: JsonObject) {
 type EditPlanToolsOptions = {
   readonly store?: EditPlanStore
   readonly contentTracker?: FileContentTracker
-  /** Defaults to `false`: protected paths fail closed unless explicitly allowed by host policy. */
-  readonly allowProtectedPaths?: boolean
-  readonly useGitSnapshotBackup?: boolean
-  readonly gitExecutable?: string
   readonly fileOperations?: Partial<EditPlanFileOperations>
 }
 
@@ -121,7 +114,6 @@ function createEditPlanTools(options: EditPlanToolsOptions = {}): EditPlanTools 
         operations: input.operations,
         store,
         contentTracker: options.contentTracker,
-        allowProtectedPaths: options.allowProtectedPaths,
         signal: context.signal,
         fileOperations: options.fileOperations
       })
@@ -166,8 +158,6 @@ function createEditPlanTools(options: EditPlanToolsOptions = {}): EditPlanTools 
         store,
         contentTracker: options.contentTracker,
         signal: context.signal,
-        useGitSnapshotBackup: options.useGitSnapshotBackup,
-        gitExecutable: options.gitExecutable,
         fileOperations: options.fileOperations
       })
       return planResult(ApplyEditPlanOutputSchema.parse(applied))

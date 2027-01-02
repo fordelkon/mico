@@ -1,7 +1,7 @@
 import type { TelemetryContext } from '@mico/agent-core'
 import { buildMcpCodeModeDescriptors, type McpCodeModeToolInput } from '@mico/code-mode'
-import { createNestedToolCallRunner } from '../execution/nested-runner'
-import type { ToolRegistry } from '../core/registry'
+import type { ToolRegistry } from '../registry/registry'
+import { createNestedToolCallRunner } from './nested-runner'
 import { createStepApprovalBridge } from './run-code-tool'
 
 interface CodeModeBindingOptions {

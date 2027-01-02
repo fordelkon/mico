@@ -7,10 +7,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import type { BashExecOptions, ShellConfig } from '../types'
 import { buildHardenedGitEnv, runGit } from '../../../workspace/snapshot'
-import { createLocalBashOperations } from '../process/bash'
+import { createLocalBashOperations } from '../bash'
 import { buildBwrapArgs, buildBwrapInvocation, LINUX_BWRAP_EXEC } from './bwrap'
 import { resolveMxcGitFilesystemPlan } from './mxc'
-import { isPathCoveredByDeniedTargets, resolveWorkspaceGitTargets } from './paths'
+import { isPathCoveredByDeniedTargets, resolveWorkspaceGitTargets } from '../paths'
 import {
   buildSeatbeltProfile,
   clearSeatbeltProfileCache,

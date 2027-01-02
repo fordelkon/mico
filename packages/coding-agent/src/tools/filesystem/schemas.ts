@@ -1,5 +1,5 @@
 import * as z from 'zod'
-import { MAX_WRITE_BYTES } from '../core/contract'
+import { MAX_WRITE_BYTES } from '../contract/limits'
 import { EXPECTED_HASH_PATTERN } from './file-content-tracker'
 
 function filePathSchema(message?: string) {

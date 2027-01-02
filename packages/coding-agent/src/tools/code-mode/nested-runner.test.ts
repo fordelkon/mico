@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
 import type { CodeModeToolDescriptor } from '@mico/code-mode'
-import { createCodeModeBinding } from '../code-mode/binding'
-import { defineAgentTool, registerTool } from '../core/contract'
-import { ToolRegistry } from '../core/registry'
+import { createCodeModeBinding } from './binding'
+import { defineAgentTool, registerTool } from '../contract/contract'
+import { ToolRegistry } from '../registry/registry'
 import { createNestedToolCallRunner } from './nested-runner'
 
 const DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
@@ -238,7 +238,7 @@ describe('NestedToolCallRunner', () => {
     })
     expect(pf.status).toBe('needs_approval')
 
-    // Invoke emits start, delta, end with parentToolCallId, tracks innerRawBytes, and records child span.
+    // Invoke emits start, delta, end with parentToolCallId, reports rawBytes, and records child span.
     const res = await runner.invoke({
       parentToolCallId: 'run-code-1',
       toolName: 'Read',
@@ -247,7 +247,6 @@ describe('NestedToolCallRunner', () => {
     })
     expect(res.isError).toBe(false)
     expect(res.rawBytes).toBeGreaterThan(2048)
-    expect(runner.getInnerRawBytes()).toBe(res.rawBytes)
 
     const phases = deltas.map((delta) => delta.nestedCall?.phase)
     expect(phases).toEqual(['paused_approval', 'start', 'delta', 'end'])

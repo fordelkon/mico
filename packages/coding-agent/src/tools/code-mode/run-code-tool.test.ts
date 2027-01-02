@@ -3,26 +3,25 @@ import { join } from 'node:path'
 import type { ToolOutputDelta } from '@mico/agent-core'
 import type { JsonValue } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse } from '@mico/ai-providers/testing'
+import type { CodeModeStoreMutation, CodeModeStorePort } from '@mico/code-mode'
 import type { CodeModeExecutionEvent } from '@mico/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-
-import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
-import { createBashTool } from '../shell/bash-tool'
-import { registerTool } from '../core/contract'
-import { createReadTool } from '../filesystem/read-tool'
-import { createWriteTool } from '../filesystem/write-tool'
-import type { CodeModeStoreMutation, CodeModeStorePort } from '@mico/code-mode'
 import { TurnObservations } from '../../context/observations/projection-state'
 import { defaultShellAnalyzer } from '../../governance/shell'
-import { ToolRegistry } from '../core/registry'
 import type { McpTool } from '../../ports/mcp'
-import { createMcpTools } from '../mcp/mcp-tools'
-import { createRunCodeTool } from './run-code-tool'
-import { createEditPlanTools } from '../filesystem/edit-plan/edit-plan-tools'
-import { createCodeModeBinding } from './binding'
+import type { AgentOrchestrationPort } from '../../ports/subagent-store'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
+import { registerTool } from '../contract/contract'
+import { ToolRegistry } from '../registry/registry'
+import { createEditPlanTools } from '../filesystem/edit-plan/edit-plan-tools'
+import { createReadTool } from '../filesystem/read-tool'
+import { createWriteTool } from '../filesystem/write-tool'
+import { createMcpTools } from '../mcp/mcp-tools'
+import { createBashTool } from '../shell/bash-tool'
+import { createCodeModeBinding } from './binding'
+import { createRunCodeTool } from './run-code-tool'
 
 function createStore(initial: Record<string, JsonValue> = {}): CodeModeStorePort & {
   readonly batches: CodeModeStoreMutation[][]
@@ -60,7 +59,6 @@ function createAgentPort(
     wait: vi.fn<AgentOrchestrationPort['wait']>(),
     stop: vi.fn<AgentOrchestrationPort['stop']>(),
     list,
-    promoteToBackground: vi.fn<AgentOrchestrationPort['promoteToBackground']>(),
     inspectWorktreeDiff: vi.fn<AgentOrchestrationPort['inspectWorktreeDiff']>(),
     mergeWorktree: vi.fn<AgentOrchestrationPort['mergeWorktree']>(),
     discardWorktree: vi.fn<AgentOrchestrationPort['discardWorktree']>(),
@@ -208,8 +206,7 @@ describe('RunCode unified Code Mode tool', () => {
   it.each([
     { policy: 'legacy', coordination: false },
     { policy: 'restricted', coordination: true },
-    { policy: 'foreground', coordination: true, foregroundOnly: true },
-    { policy: 'reviewed', coordination: true, onAfterDelegate: () => undefined }
+    { policy: 'foreground', coordination: true, foregroundOnly: true }
   ])(
     'user inspects agent tools when running a $policy session, then every SDK view hides live coordination',
     async ({ policy, ...limits }) => {

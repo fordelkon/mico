@@ -1,27 +1,26 @@
+import { sliceUtf8End, sliceUtf8Start } from '@mico/protocol'
 import * as z from 'zod'
 import { formatObservationHandleRef } from '../../context/observations/handle-codec'
 import { redactSecrets } from '../../governance/security/secret-redactor'
 import {
   type AgentTool,
   type BashCommandAnalyzer,
-  type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,
   type BashGitAccessSummary,
   type BashNetworkDirection,
-  DEFAULT_BASH_TIMEOUT_MS,
   defineAgentTool,
   emitToolOutputDelta,
-  MAX_BASH_OUTPUT_BYTES,
   type ToolExecutionContext,
   ToolExecutionFailureError,
   type ToolExecutionResult,
   type ToolOperation
-} from '../core/contract'
-import { classifyCmdGitInspection, isCmdGitChain } from '../operations/process/cmd'
-import { createBasicBashOperations } from '../operations/process/child'
+} from '../contract/contract'
+import { DEFAULT_BASH_TIMEOUT_MS, MAX_BASH_OUTPUT_BYTES } from '../contract/limits'
+import { createBasicBashOperations } from '../operations/child'
+import { classifyCmdGitInspection, isCmdGitChain } from '../operations/cmd'
 import type { BashExecOptions, BashOperations } from '../operations/types'
-import { sliceUtf8End, sliceUtf8Start, truncateHeadTail } from '../output/truncate'
+import { truncateHeadTail } from '../output/truncate'
 
 // Strip ANSI CSI/OSC terminal color and cursor sequences so model context and literal
 // search handles stay clean without losing readable stdout/stderr content.
@@ -456,7 +455,6 @@ function createBashTool(options: BashToolOptions = {}): AgentTool<BashInput, Bas
 
 export {
   type BashCommandAnalyzer,
-  type BashCommandClassification,
   type BashCommandIntent,
   type BashCommandIntentResult,
   type BashFullOutputHook,

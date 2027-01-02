@@ -1,5 +1,5 @@
 import { diffLineArrays, formatUnifiedHunk, type LineDiffOp } from '@mico/protocol'
-import { assertEditSize } from './edit-size'
+import { assertEditSize } from '../contract/limits'
 
 type EditSpan = {
   start: number
@@ -635,7 +635,6 @@ export {
   findClosestEditLine,
   findEditMatches,
   findLineNumberAtOffset,
-  formatMultiMatchPreview,
   formatNumberedSnippet,
   generateWindowedDiff,
   normalizeForFuzzyMatch,

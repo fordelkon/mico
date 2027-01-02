@@ -1,24 +1,15 @@
-import { sliceUtf8End, sliceUtf8HeadTail, sliceUtf8Start } from '@mico/protocol'
+import { sliceUtf8HeadTail } from '@mico/protocol'
 
-const DEFAULT_TRUNCATE_MAX_LINES = 2_000
-const DEFAULT_TRUNCATE_MAX_BYTES = 50 * 1024
 const DEFAULT_HEAD_TAIL_MARKER = '\n\n[Output truncated.]\n\n'
-
-type TruncateLimits = {
-  maxLines?: number
-  maxBytes?: number
-}
 
 type TruncationResult = {
   content: string
   truncated: boolean
-  truncatedBy: 'lines' | 'bytes' | null
+  truncatedBy: 'bytes' | null
   totalLines: number
   totalBytes: number
   outputLines: number
   outputBytes: number
-  firstLineExceedsLimit?: boolean
-  lastLinePartial?: boolean
 }
 
 function countLines(text: string): number {
@@ -28,170 +19,6 @@ function countLines(text: string): number {
     if (text.charCodeAt(index) === 10) lines++
   }
   return lines
-}
-
-function truncateHead(text: string, limits: TruncateLimits = {}): TruncationResult {
-  const maxLines = Math.max(0, limits.maxLines ?? DEFAULT_TRUNCATE_MAX_LINES)
-  const maxBytes = Math.max(0, limits.maxBytes ?? DEFAULT_TRUNCATE_MAX_BYTES)
-  const totalBytes = Buffer.byteLength(text, 'utf8')
-  if (text.length === 0) {
-    return {
-      content: '',
-      truncated: false,
-      truncatedBy: null,
-      totalLines: 0,
-      totalBytes: 0,
-      outputLines: 0,
-      outputBytes: 0
-    }
-  }
-  const lines = text.split('\n')
-  const totalLines = lines.length
-  if (totalLines <= maxLines && totalBytes <= maxBytes) {
-    return {
-      content: text,
-      truncated: false,
-      truncatedBy: null,
-      totalLines,
-      totalBytes,
-      outputLines: totalLines,
-      outputBytes: totalBytes
-    }
-  }
-  if (maxLines === 0) {
-    return {
-      content: '',
-      truncated: true,
-      truncatedBy: 'lines',
-      totalLines,
-      totalBytes,
-      outputLines: 0,
-      outputBytes: 0
-    }
-  }
-  const firstLineBytes = Buffer.byteLength(lines[0], 'utf8')
-  if (firstLineBytes > maxBytes) {
-    return {
-      content: '',
-      truncated: true,
-      truncatedBy: 'bytes',
-      totalLines,
-      totalBytes,
-      outputLines: 0,
-      outputBytes: 0,
-      firstLineExceedsLimit: true
-    }
-  }
-
-  const kept: string[] = []
-  let outputBytes = 0
-  let truncatedBy: 'lines' | 'bytes' = 'lines'
-  for (let index = 0; index < lines.length; index++) {
-    if (kept.length >= maxLines) {
-      truncatedBy = 'lines'
-      break
-    }
-    const line = lines[index]
-    const nextBytes = Buffer.byteLength(line, 'utf8') + (kept.length > 0 ? 1 : 0)
-    if (outputBytes + nextBytes > maxBytes) {
-      truncatedBy = 'bytes'
-      break
-    }
-    kept.push(line)
-    outputBytes += nextBytes
-  }
-
-  return {
-    content: kept.join('\n'),
-    truncated: true,
-    truncatedBy,
-    totalLines,
-    totalBytes,
-    outputLines: kept.length,
-    outputBytes
-  }
-}
-
-function truncateTail(text: string, limits: TruncateLimits = {}): TruncationResult {
-  const maxLines = Math.max(0, limits.maxLines ?? DEFAULT_TRUNCATE_MAX_LINES)
-  const maxBytes = Math.max(0, limits.maxBytes ?? DEFAULT_TRUNCATE_MAX_BYTES)
-  const totalBytes = Buffer.byteLength(text, 'utf8')
-  if (text.length === 0) {
-    return {
-      content: '',
-      truncated: false,
-      truncatedBy: null,
-      totalLines: 0,
-      totalBytes: 0,
-      outputLines: 0,
-      outputBytes: 0
-    }
-  }
-  const lines = text.split('\n')
-  const totalLines = lines.length
-  if (totalLines <= maxLines && totalBytes <= maxBytes) {
-    return {
-      content: text,
-      truncated: false,
-      truncatedBy: null,
-      totalLines,
-      totalBytes,
-      outputLines: totalLines,
-      outputBytes: totalBytes
-    }
-  }
-  if (maxLines === 0) {
-    return {
-      content: '',
-      truncated: true,
-      truncatedBy: 'lines',
-      totalLines,
-      totalBytes,
-      outputLines: 0,
-      outputBytes: 0
-    }
-  }
-
-  const keptReversed: string[] = []
-  let outputBytes = 0
-  let truncatedBy: 'lines' | 'bytes' = 'lines'
-  let lastLinePartial = false
-
-  for (let index = lines.length - 1; index >= 0; index--) {
-    if (keptReversed.length >= maxLines) {
-      truncatedBy = 'lines'
-      break
-    }
-    const line = lines[index]
-    const nextBytes = Buffer.byteLength(line, 'utf8') + (keptReversed.length > 0 ? 1 : 0)
-    if (outputBytes + nextBytes > maxBytes) {
-      truncatedBy = 'bytes'
-      if (keptReversed.length === 0) {
-        const partial = sliceUtf8End(line, maxBytes)
-        if (partial.length > 0) {
-          keptReversed.push(partial)
-          outputBytes = Buffer.byteLength(partial, 'utf8')
-          lastLinePartial = true
-        }
-      }
-      break
-    }
-    keptReversed.push(line)
-    outputBytes += nextBytes
-  }
-
-  keptReversed.reverse()
-  const result: TruncationResult = {
-    content: keptReversed.join('\n'),
-    truncated: true,
-    truncatedBy,
-    totalLines,
-    totalBytes,
-    outputLines: keptReversed.length,
-    outputBytes
-  }
-  if (lastLinePartial) result.lastLinePartial = true
-  return result
 }
 
 function truncateHeadTail(
@@ -245,16 +72,4 @@ function truncateLine(line: string, maxChars: number): string {
   return line.slice(0, end) + suffix
 }
 
-export {
-  DEFAULT_HEAD_TAIL_MARKER,
-  DEFAULT_TRUNCATE_MAX_BYTES,
-  DEFAULT_TRUNCATE_MAX_LINES,
-  sliceUtf8End,
-  sliceUtf8Start,
-  truncateHead,
-  truncateHeadTail,
-  truncateLine,
-  truncateTail,
-  type TruncateLimits,
-  type TruncationResult
-}
+export { DEFAULT_HEAD_TAIL_MARKER, truncateHeadTail, truncateLine, type TruncationResult }

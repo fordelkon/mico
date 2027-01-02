@@ -1,9 +1,9 @@
 import type { JsonObject } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
 import { TurnObservations } from '../../context/observations/projection-state'
-import { registerTool } from '../core/contract'
+import { registerTool } from '../contract/contract'
 import { createReadToolResult } from './read-tool-result'
-import { ToolRegistry } from '../core/registry'
+import { ToolRegistry } from '../registry/registry'
 
 function createReadToolRegistry(observations: TurnObservations): ToolRegistry {
   return new ToolRegistry(process.cwd(), [registerTool(createReadToolResult(observations))])

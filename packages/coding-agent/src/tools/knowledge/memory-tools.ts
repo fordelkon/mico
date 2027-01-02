@@ -34,9 +34,8 @@ import {
   type MemorySearchResult,
   type MemoryToolRememberInput
 } from '@mico/protocol/schemas'
-import { type AgentTool, defineAgentTool, type ToolExecutionResult } from '../core/contract'
-
-const JsonValueSchema = z.json()
+import { type AgentTool, defineAgentTool, type ToolExecutionResult } from '../contract/contract'
+import { JsonValueSchema } from '../output/structured-json'
 
 const SearchMemoryOutputSchema = z.object({
   records: z.array(z.json()),

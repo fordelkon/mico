@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, relative } from 'node:path'
 
+import { isContainedWithinPath } from '../../../workspace/paths'
 import {
   PROTECTED_FILES,
   PROTECTED_SEGMENT_SEQUENCES,
@@ -12,12 +13,11 @@ import {
   filterWorkspaceGitTargetsByDenied,
   isValidTcpPort,
   resolveDefaultDeniedHostReadPaths,
-  isWithinDirectory,
   resolveSandboxReadTargets,
   resolveEffectiveNetworkPolicy,
   resolveWorkspaceGitTargets,
   type WorkspaceGitTargets
-} from './paths'
+} from '../paths'
 import type { GitWriteScope } from '../../../ports/tool-contract'
 import type { EgressProxyEndpoint, SandboxReadOptions, SeatbeltProfileOptions } from '../types'
 
@@ -85,10 +85,10 @@ function chunkItems<T>(items: readonly T[], size: number): T[][] {
  * that could be renamed to move a denied-read target out from under path-based Seatbelt rules.
  */
 function collectMoveBlockingAncestors(canonicalCwd: string, deniedTarget: string): string[] {
-  if (!isWithinDirectory(canonicalCwd, deniedTarget)) return []
+  if (!isContainedWithinPath(canonicalCwd, deniedTarget)) return []
   const ancestors: string[] = []
   let cursor = dirname(deniedTarget)
-  while (isWithinDirectory(canonicalCwd, cursor)) {
+  while (isContainedWithinPath(canonicalCwd, cursor)) {
     ancestors.push(cursor)
     if (cursor === canonicalCwd) break
     const parent = dirname(cursor)
@@ -99,7 +99,7 @@ function collectMoveBlockingAncestors(canonicalCwd: string, deniedTarget: string
 }
 
 function buildCaseInsensitivePathRegex(baseDir: string, target: string): string | undefined {
-  if (!isWithinDirectory(baseDir, target)) return undefined
+  if (!isContainedWithinPath(baseDir, target)) return undefined
   const rel = relative(baseDir, target)
   if (!rel) return undefined
   const regexBase = escapeSbplString(escapePosixRegex(baseDir))

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createSkillSnapshot } from '../../knowledge/skills/snapshot'
-import { skillDiscovery } from '../../context/prompt/skill-discovery'
+import { skillDiscovery } from '../../runtime/step/skill-discovery'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import type { ToolCall } from '@mico/agent-core'
 
@@ -134,8 +134,8 @@ describe('skill tools', () => {
     const snapshot = await createSkillSnapshot(cwd, home)
     const registry = createWorkspaceTools(cwd, { skills: snapshot })
     const signal = new AbortController().signal
-    const [loaded, resource] = await registry.executeBatch(
-      [
+    const [loaded, resource] = await registry.executeBatch({
+      calls: [
         { toolCallId: 'load', toolName: 'LoadSkill', input: { skill_id: 'user-agents:review' } },
         {
           toolCallId: 'resource',
@@ -144,7 +144,7 @@ describe('skill tools', () => {
         }
       ],
       signal
-    )
+    })
     const generic = await registry.execute(
       { toolCallId: 'generic', toolName: 'Read', input: { file_path: join(base, 'reference.md') } },
       signal

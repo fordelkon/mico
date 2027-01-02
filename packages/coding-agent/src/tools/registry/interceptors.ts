@@ -8,7 +8,7 @@ import type {
   ToolInput,
   ToolInterceptors
 } from '../../ports/tool-contract'
-import { freezeInput, isDeepFrozenInput } from '../core/contract'
+import { freezeInput, isDeepFrozenInput } from '../contract/contract'
 
 type ResolvedBeforeToolCall =
   | { kind: 'allow' }

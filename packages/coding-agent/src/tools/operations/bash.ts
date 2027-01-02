@@ -1,38 +1,38 @@
 import {
-  createEgressProxy,
-  type EgressProxy,
-  type EgressProxyLease,
-  type TcpEgressProxy
-} from '../sandbox/egress-proxy'
-import {
   DEFAULT_DEV_ALLOWLIST_DOMAINS,
   workspaceBashBlockReason,
   type SandboxMode,
   type SandboxPosture
-} from '../../../governance/sandbox/sandbox-posture'
+} from '../../governance/sandbox-posture'
+import type { ActiveBashSandbox, GitWriteScope } from '../../ports/tool-contract'
+import { prepareShellCommand, runShellCommand } from './child'
+import {
+  canonicalizePath,
+  resolveDeniedReadTargets,
+  resolveEffectiveNetworkPolicy,
+  resolveSandboxReadTargets
+} from './paths'
 import {
   buildBwrapEgressEnv as buildEgressProxyEnv,
-  LINUX_BWRAP_EXEC,
   buildBwrapInvocation,
-  isBwrapAvailable
-} from '../sandbox/bwrap'
-import { isMxcAvailable, runMxc } from '../sandbox/mxc'
-import type { ActiveBashSandbox, GitWriteScope } from '../../../ports/tool-contract'
-import { prepareShellCommand, runShellCommand } from './child'
+  isBwrapAvailable,
+  LINUX_BWRAP_EXEC
+} from './sandbox/bwrap'
+import {
+  createEgressProxy,
+  type EgressProxy,
+  type EgressProxyLease,
+  type TcpEgressProxy
+} from './sandbox/egress-proxy'
+import { isMxcAvailable, runMxc } from './sandbox/mxc'
+import { buildSeatbeltProfile, isSeatbeltAvailable, MACOS_SANDBOX_EXEC } from './sandbox/seatbelt'
+import { macToolPath } from './toolchains/macos'
 import type {
   BashOperations,
   EgressProxyEndpoint,
   LocalBashOperationsOptions,
   LocalBashSandboxMode
-} from '../types'
-import { macToolPath } from '../toolchains/macos'
-import {
-  canonicalizePath,
-  resolveSandboxReadTargets,
-  resolveDeniedReadTargets,
-  resolveEffectiveNetworkPolicy
-} from '../sandbox/paths'
-import { MACOS_SANDBOX_EXEC, buildSeatbeltProfile, isSeatbeltAvailable } from '../sandbox/seatbelt'
+} from './types'
 
 type HardenedLocalBashOperationsOptions = LocalBashOperationsOptions & {
   /** Preserve a failed resolution when rebuilding local operations from a posture. */

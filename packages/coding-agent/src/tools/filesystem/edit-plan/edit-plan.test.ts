@@ -1,14 +1,12 @@
 import { access, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { MAX_WRITE_BYTES } from '../../core/contract'
+import { MAX_WRITE_BYTES } from '../../contract/limits'
 import { computeContentHash, FileContentTracker } from '../file-content-tracker'
 import { defaultWriteOperations } from '../../operations/filesystem'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
-import { applyEditPlan } from './applier'
-import { type PlanEditsResult, planEdits } from './planner'
-import { EditPlanStore } from './store'
+import { applyEditPlan, EditPlanStore, type PlanEditsResult, planEdits } from './engine'
 import {
   type ApplyEditPlanResult,
   EditPlanError,
@@ -216,23 +214,6 @@ describe('multi-file edit plans', () => {
       expect(error.code).toBe('protected_path')
       expect(error.message).toContain(protectedFile)
     }
-
-    // Explicit host override allows modifying protected paths when authorized.
-    const store = new EditPlanStore()
-    const allowed = await planEdits({
-      cwd,
-      store,
-      allowProtectedPaths: true,
-      operations: [
-        {
-          kind: 'edit',
-          file_path: 'package.json',
-          edits: [{ old_string: '"demo"', new_string: '"demo-updated"' }]
-        }
-      ]
-    })
-    await applyEditPlan({ planHash: allowed.summary.planHash, store })
-    expect(await readFile(join(cwd, 'package.json'), 'utf8')).toBe('{"name":"demo-updated"}\n')
   })
 
   it('user targets outside workspace or escaping symlink when planning edits, then planner rejects workspace escape', async () => {
@@ -578,8 +559,7 @@ describe('multi-file edit plans', () => {
     // Because apply rolled back cleanly, the plan remains unconsumed and can succeed once disk recovers.
     const retryResult = await applyEditPlan({
       planHash: planned.summary.planHash,
-      store,
-      useGitSnapshotBackup: true
+      store
     })
     expect(retryResult.applied).toBe(true)
     expect(await pathExists(fileCreated)).toBe(true)

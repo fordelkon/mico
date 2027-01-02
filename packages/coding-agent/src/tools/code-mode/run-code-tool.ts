@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { TelemetryContext, ToolOutputDelta } from '@mico/agent-core'
-import type { JsonObject } from '@mico/ai-providers'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import {
   type CodeModeAgentOp,
   type CodeModeDeterministicConfig,
@@ -34,17 +34,13 @@ import {
   SubagentRunStateSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import {
-  isWorkspaceBashBlocked,
-  type SandboxPosture
-} from '../../governance/sandbox/sandbox-posture'
+import { isWorkspaceBashBlocked, type SandboxPosture } from '../../governance/sandbox-posture'
 import { isReadOnlyBashCommand } from '../../governance/shell'
-import type { AgentOrchestrationPort } from '../../ports/subagent-orchestrator'
-import { type AgentTool, defineAgentTool, ToolValidationError } from '../core/contract'
-import type { NestedToolCallRunner } from '../execution/nested-runner'
+import type { AgentOrchestrationPort } from '../../ports/subagent-store'
+import { type AgentTool, defineAgentTool, ToolValidationError } from '../contract/contract'
 import { isJsonObject, parseStructuredJson } from '../output/structured-json'
-import { prepareSpawnArguments } from '../core/subagent-arguments'
 import { discoverSdk } from './discovery'
+import type { NestedToolCallRunner } from './nested-runner'
 import {
   AGENT_TOOLS,
   createReplayPolicy,
@@ -108,6 +104,14 @@ function emitSafeCodeModeEvent(
   }
 }
 
+function parseJsonArrayField(value: JsonValue | undefined): readonly JsonValue[] | undefined {
+  if (Array.isArray(value)) return value
+  const text = NonEmptyStringSchema.safeParse(value)
+  if (!text.success) return undefined
+  const parsed = parseStructuredJson(text.data)
+  return Array.isArray(parsed) ? parsed : undefined
+}
+
 function didToolCallMutateWorkspace(toolName: string, args: JsonObject): boolean {
   if (toolName === 'Edit' || toolName === 'Write' || toolName === 'ApplyEditPlan') {
     return true
@@ -118,16 +122,19 @@ function didToolCallMutateWorkspace(toolName: string, args: JsonObject): boolean
   }
   if (toolName !== 'SpawnAgent') return false
 
-  const spawn = prepareSpawnArguments(args)
-  const specs = Array.isArray(spawn.agents) ? spawn.agents : [spawn]
-  return specs.some(
-    (spec) =>
-      isJsonObject(spec) &&
-      (spec.role === 'coder' ||
-        spec.isolationMode === 'worktree' ||
-        spec.isolationMode === 'shared-workspace' ||
-        (Array.isArray(spec.ownedPaths) && spec.ownedPaths.length > 0))
-  )
+  const specs = parseJsonArrayField(args.agents) ?? [args]
+  return specs.some((spec) => {
+    if (!isJsonObject(spec)) return false
+    if (
+      spec.role === 'coder' ||
+      spec.isolationMode === 'worktree' ||
+      spec.isolationMode === 'shared-workspace'
+    ) {
+      return true
+    }
+    const ownedPaths = parseJsonArrayField(spec.ownedPaths)
+    return ownedPaths !== undefined && ownedPaths.length > 0
+  })
 }
 
 function buildRunCodeDescription(options: RunCodeToolOptions): string {

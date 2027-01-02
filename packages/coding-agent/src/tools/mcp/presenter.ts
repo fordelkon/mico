@@ -1,9 +1,9 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import { type McpCallResult, sliceUtf16Safe, sliceUtf8Start } from '@mico/protocol'
-import * as z from 'zod'
-import type { McpToolCallResult } from '../../ports/mcp'
+import { OBSERVATION_HANDLE_HEX_RE } from '../../context/observations/handle-codec'
 import { redactSecrets } from '../../governance/security/secret-redactor'
-import { isJsonObject, parseStructuredJson } from '../output/structured-json'
+import type { McpToolCallResult } from '../../ports/mcp'
+import { isJsonObject, JsonValueSchema, parseStructuredJson } from '../output/structured-json'
 import { applyJsonFieldProjection, MAX_JSON_TRAVERSAL_DEPTH } from './projection'
 
 const MAX_MCP_OUTPUT_BYTES = 32 * 1024
@@ -11,9 +11,6 @@ const MCP_SPILL_HINT =
   'Full redacted output stored; call ReadToolResult with this handle to inspect omitted sections.'
 const MAX_MCP_INLINE_BYTES = 12 * 1024
 const MAX_MCP_STRUCTURED_DATA_BYTES = 1024 * 1024
-const HANDLE_PATTERN = /^[a-f0-9]{24}$/
-
-const JsonValueSchema = z.json()
 
 type McpPresenterOptions = {
   readonly maxInlineBytes?: number
@@ -233,7 +230,7 @@ function presentMcpToolResult(
 
   function spillRedactedText(): string | undefined {
     const handle = onSpillObservation?.(preRedacted.text.toWellFormed(), { toolName, serverName })
-    return handle && HANDLE_PATTERN.test(handle) ? handle : undefined
+    return handle && OBSERVATION_HANDLE_HEX_RE.test(handle) ? handle : undefined
   }
 
   let spillHandle = presented.isTruncated ? spillRedactedText() : undefined

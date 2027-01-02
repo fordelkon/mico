@@ -10,7 +10,7 @@ import {
   type AgentTool,
   type ToolExecutionContext,
   type ToolExecutionResult
-} from '../core/contract'
+} from '../contract/contract'
 import { defaultSearchOperations } from '../operations/filesystem'
 import type { SearchOperations } from '../operations/types'
 import {
@@ -19,7 +19,7 @@ import {
   resolveWorkspacePath,
   SENSITIVE_CREDENTIAL_EXCLUDE_GLOBS,
   type WorkspaceReadDenialMatcher
-} from '../../workspace/fs/path-policy'
+} from '../../governance/path-policy'
 import { truncateLine } from '../output/truncate'
 
 const MAX_GREP_LINE_CHARS = 500

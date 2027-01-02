@@ -1,8 +1,8 @@
 import { CallMcpToolOutputSchema, McpCallInputSchema } from '@mico/protocol/schemas'
-import * as z from 'zod'
-import type { McpTool } from '../../ports/mcp'
 import { redactSecrets } from '../../governance/security/secret-redactor'
-import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../core/contract'
+import type { McpTool } from '../../ports/mcp'
+import { defineAgentTool, type RegisteredAgentTool, registerTool } from '../contract/contract'
+import { JsonValueSchema } from '../output/structured-json'
 import { createMcpCatalog, SearchInput, SearchMcpToolsOutputSchema } from './catalog'
 import {
   MAX_MCP_INLINE_BYTES,
@@ -12,7 +12,6 @@ import {
 } from './presenter'
 
 const MCP_RATE_LIMIT_RE = /\b429\b|rate[\s_-]*limit|too\s+many\s+requests|retry\s+after/i
-const JsonValueSchema = z.json()
 
 type McpToolsOptions = {
   readonly maxInlineBytes?: number

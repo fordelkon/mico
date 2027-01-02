@@ -10,7 +10,7 @@ import type {
   MemoryRememberInput,
   MemorySearchInput
 } from '@mico/protocol'
-import { extractSymbolSourceBlock } from '../../workspace/outline/block-extractor'
+import { extractSymbolSourceBlock } from '../../workspace/outline'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { createWorkspaceTools } from '../../runtime/tools/workspace-tools'
 

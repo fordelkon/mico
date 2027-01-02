@@ -2,26 +2,23 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { ToolOutputDelta } from '@mico/agent-core'
-import { defineAgentTool, registerTool } from './contract'
+import { defineAgentTool, registerTool } from '../contract/contract'
 import { defaultReadOperations } from '../operations/filesystem'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
-import { createLocalBashOperations } from '../operations'
+import { createLocalBashOperations } from '../operations/bash'
 import {
   SessionApprovalRules,
   type ToolApprovalOutcome,
   type ToolApprovalRequest,
   type ToolPermissionOptions
 } from '../../governance/authorization'
-import type {
-  ApprovalGrantStorePort,
-  StoredApprovalGrant
-} from '../../governance/ports/approval-grants'
-import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
+import type { ApprovalGrantStorePort, StoredApprovalGrant } from '../../ports/session-store'
+import type { SandboxPosture } from '../../governance/sandbox-posture'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 import { ToolRegistry } from './registry'
-import { createTestWorkspaceRegistry } from './registry-test-helper'
+import { createTestWorkspaceRegistry } from './__tests__/workspace-registry-helper'
 
 describe('ToolRegistry', () => {
   afterEach(async () => {
@@ -42,8 +39,8 @@ describe('ToolRegistry', () => {
       approvalMode: 'auto',
       interceptors: { beforeToolCall: advanceClock }
     })
-    const executions = await registry.executeBatch(
-      [
+    const executions = await registry.executeBatch({
+      calls: [
         {
           toolCallId: 'write',
           toolName: 'Write',
@@ -51,15 +48,14 @@ describe('ToolRegistry', () => {
         },
         { toolCallId: 'read', toolName: 'Read', input: { file_path: 'timed.txt' } }
       ],
-      new AbortController().signal,
-      undefined,
-      {
+      signal: new AbortController().signal,
+      callbacks: {
         onExecutionSettled: () => {
           clock += 100
           vi.setSystemTime(clock)
         }
       }
-    )
+    })
     expect(
       executions.map(({ trace }) => ({
         id: trace.toolCallId,
@@ -137,8 +133,8 @@ describe('ToolRegistry', () => {
   it('user writes after a command when tools are submitted in order, then the command sees no new file', async () => {
     const registry = await createRegistry()
     const results = (
-      await registry.executeBatch(
-        [
+      await registry.executeBatch({
+        calls: [
           {
             toolCallId: 'call-command',
             toolName: 'Bash',
@@ -153,8 +149,8 @@ describe('ToolRegistry', () => {
             input: { file_path: 'created.txt', content: 'created after command' }
           }
         ],
-        new AbortController().signal
-      )
+        signal: new AbortController().signal
+      })
     ).map(({ result }) => result)
 
     expect(results.map((result) => result.isError)).toEqual([false, false])
@@ -216,13 +212,13 @@ describe('ToolRegistry', () => {
       }
     })
 
-    const [first] = await registry.executeBatch(
-      [
+    const [first] = await registry.executeBatch({
+      calls: [
         { toolCallId: 'first', toolName: 'Read', input },
         { toolCallId: 'second', toolName: 'Read', input: { file_path: 'other.txt' } }
       ],
-      new AbortController().signal
-    )
+      signal: new AbortController().signal
+    })
 
     expect(first.result.output).toBe('original')
     expect(first.trace.input).toEqual({ file_path: 'original.txt' })
@@ -258,13 +254,13 @@ describe('ToolRegistry', () => {
     })
 
     const results = (
-      await registry.executeBatch(
-        [
+      await registry.executeBatch({
+        calls: [
           { toolCallId: 'call-list', toolName: 'Bash', input: { command: 'ls -la' } },
           { toolCallId: 'call-read', toolName: 'Read', input: { file_path: 'a.txt' } }
         ],
-        new AbortController().signal
-      )
+        signal: new AbortController().signal
+      })
     ).map(({ result }) => result)
 
     expect(results.map((result) => result.isError)).toEqual([false, false])
@@ -590,14 +586,13 @@ describe('ToolRegistry', () => {
       }
     })
 
-    const executions = await registry.executeBatch(
-      [
+    const executions = await registry.executeBatch({
+      calls: [
         { toolCallId: 'call-cmd', toolName: 'Bash', input: { command: 'ls' } },
         { toolCallId: 'call-read', toolName: 'Read', input: { file_path: 'generated.txt' } }
       ],
-      new AbortController().signal,
-      undefined,
-      {
+      signal: new AbortController().signal,
+      callbacks: {
         onExecutionStarted: (call) => {
           lifecycle.push(`started:${call.toolCallId}`)
         },
@@ -605,7 +600,7 @@ describe('ToolRegistry', () => {
           lifecycle.push(`settled:${execution.result.toolCallId}`)
         }
       }
-    )
+    })
 
     expect(beforeCallCounts.get('call-cmd')).toBe(1)
     expect(beforeCallCounts.get('call-read')).toBe(1)

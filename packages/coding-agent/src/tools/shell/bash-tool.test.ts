@@ -6,13 +6,13 @@ import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { type BashFullOutputMeta, createBashTool, MAX_BASH_CAPTURE_BYTES } from './bash-tool'
-import { scrubbedParentEnv } from '../operations/process/child'
+import { scrubbedParentEnv } from '../operations/child'
 import {
   classifyBashCommandIntent,
   isReadOnlyBashCommand
 } from '../../governance/shell/analyzed-command'
 import { defaultShellAnalyzer } from '../../governance/shell'
-import { createLocalBashOperations } from '../operations/process/bash'
+import { createLocalBashOperations } from '../operations/bash'
 import { buildBwrapArgs } from '../operations/sandbox/bwrap'
 import { buildSeatbeltProfile, isSeatbeltAvailable } from '../operations/sandbox/seatbelt'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'

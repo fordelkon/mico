@@ -21,4 +21,4 @@ function parseStructuredJson(text: string): JsonObject | JsonValue[] | null {
   }
 }
 
-export { isJsonObject, parseStructuredJson }
+export { isJsonObject, JsonValueSchema, parseStructuredJson }

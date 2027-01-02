@@ -3,9 +3,8 @@ import { constants } from 'node:fs'
 import { access, lstat, mkdir, open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { rgPath } from '@vscode/ripgrep'
 
-import { MAX_READ_BYTES, MAX_WRITE_BYTES } from '../core/contract'
-import { assertEditSize } from '../filesystem/edit-size'
-import { scrubbedParentEnv } from './process/child'
+import { assertEditSize, MAX_READ_BYTES, MAX_WRITE_BYTES } from '../contract/limits'
+import { scrubbedParentEnv } from './child'
 import type {
   EditOperations,
   ReadOperations,

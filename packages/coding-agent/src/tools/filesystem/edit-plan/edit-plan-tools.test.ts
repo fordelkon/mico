@@ -4,10 +4,10 @@ import * as z from 'zod'
 import { defineExtension } from '../../../extensions/types'
 import { SessionApprovalRules } from '../../../governance/authorization'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../../test-helpers'
-import { ToolRegistry } from '../../core/registry'
+import { ToolRegistry } from '../../registry/registry'
 import type { ToolApprovalRequest } from '../../../governance/authorization/types'
 import { createTestHarness } from '../../../testing'
-import { registerTool } from '../../core/contract'
+import { registerTool } from '../../contract/contract'
 import { FileContentTracker } from '../file-content-tracker'
 import { createEditPlanTools } from './edit-plan-tools'
 
@@ -19,7 +19,7 @@ describe('EditPlan standard AgentTools', () => {
       expect(await rules.addRule(cwd, { scope: 'file_dir', value: 'src' })).toBe(true)
       const requests: ToolApprovalRequest[] = []
       const audit: string[] = []
-      const [plan, apply] = createEditPlanTools({ allowProtectedPaths: true })
+      const [plan, apply] = createEditPlanTools()
       const registry = new ToolRegistry(cwd, [registerTool(plan), registerTool(apply)], {
         sessionRules: rules,
         requestApproval: async (request) => {
@@ -51,10 +51,22 @@ describe('EditPlan standard AgentTools', () => {
         status: 'allow',
         decision: 'session_rule_approved'
       })
-      expect(await registry.preflight(await planCall('package.json'), signal)).toMatchObject({
-        status: 'needs_approval',
-        request: { isProtected: true }
-      })
+      const protectedPlan = await registry.execute(
+        {
+          toolCallId: 'plan-package.json',
+          toolName: 'PlanEdits',
+          input: {
+            operations: ['src/a.ts', 'package.json'].map((file_path) => ({
+              kind: 'write',
+              file_path,
+              content: 'export {}'
+            }))
+          }
+        },
+        signal
+      )
+      expect(protectedPlan.result.isError).toBe(true)
+      expect(protectedPlan.result.output).toContain('package.json')
       const call = await planCall('tests/a.ts')
       const preview = await registry.preflight(call, signal)
       expect(preview.status).toBe('needs_approval')

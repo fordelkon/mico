@@ -1,14 +1,14 @@
 import {
-  MAX_WRITE_BYTES,
   ToolExecutionFailureError,
   type ToolExecutionFailureOptions
-} from '../../core/contract'
+} from '../../contract/contract'
+import { MAX_WRITE_BYTES } from '../../contract/limits'
 import {
   MAX_EDITS_PER_FILE as MAX_EDIT_PLAN_HUNKS_PER_FILE,
   SingleEditHunkSchema
 } from '@mico/protocol/schemas'
 import { ExpectedHashSchema, filePathSchema, writeContentSchema } from '../schemas'
-import type { WorkspacePath } from '../../../workspace/fs/path-policy'
+import type { WorkspacePath } from '../../../governance/path-policy'
 import * as z from 'zod'
 
 const MAX_EDIT_PLAN_FILES = 16
@@ -123,7 +123,6 @@ type PlannedEdit = {
   readonly cwd: string
   readonly createdAt: number
   readonly expiresAt: number
-  readonly allowProtectedPaths: boolean
   readonly entries: readonly PlannedFileEntry[]
   readonly summary: EditPlanSummary
 }
@@ -174,7 +173,6 @@ type ApplyEditPlanResult = {
   readonly totalAddedLines: number
   readonly totalRemovedLines: number
   readonly syntaxDiagnostics: readonly EditSyntaxDiagnostic[]
-  readonly backupUsedGitSnapshot: boolean
 }
 
 export {

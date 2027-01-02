@@ -1,7 +1,7 @@
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ToolRegistry } from '../core/registry'
+import { ToolRegistry } from '../registry/registry'
 import { createSaveSkillTool, SKILL_EXTRACTION_REMINDER } from './save-skill'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 

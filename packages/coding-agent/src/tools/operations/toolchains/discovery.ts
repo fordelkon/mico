@@ -1,6 +1,6 @@
 import { discoverMacTools } from './macos'
 import { resolveMxcTools } from './windows'
-import { resolveSandboxReadTargets } from '../sandbox/paths'
+import { resolveSandboxReadTargets } from '../paths'
 import type { LocalBashOperationsOptions } from '../types'
 
 /** Inventory only. Discovery grants no read access and never executes a candidate. */

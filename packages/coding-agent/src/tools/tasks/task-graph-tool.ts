@@ -21,8 +21,8 @@ import {
   validateAndApplyTaskGraphUpdate
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import type { SessionTaskGraphPort as TaskGraphStore } from '../../ports/task-progress-store'
-import { type AgentTool, defineAgentTool, ToolValidationError } from '../core/contract'
+import type { SessionTaskGraphPort as TaskGraphStore } from '../../ports/session-store'
+import { type AgentTool, defineAgentTool, ToolValidationError } from '../contract/contract'
 
 const ReadTaskGraphInputSchema = z.strictObject({})
 type ReadTaskGraphInput = z.infer<typeof ReadTaskGraphInputSchema>

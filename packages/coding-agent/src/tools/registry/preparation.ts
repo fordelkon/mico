@@ -15,14 +15,14 @@ import {
   validateModifiedToolOperation
 } from '../../governance/authorization'
 import type { ToolExecutionGrant, ToolInput, ToolOperation } from '../../ports/tool-contract'
-import type { WorkspacePath } from '../../workspace/fs/path-policy'
+import type { WorkspacePath } from '../../governance/path-policy'
 import {
   type RegisteredAgentTool,
   type ToolExecutionContext,
   ToolExecutionFailureError,
   type ToolOutputFragment,
   ToolValidationError
-} from '../core/contract'
+} from '../contract/contract'
 import {
   jsonValuesEqual,
   type ResolvedBeforeToolCall,

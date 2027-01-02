@@ -2,11 +2,11 @@ import type { JsonObject } from '@mico/ai-providers'
 import type { MemoryContext } from '@mico/protocol'
 import { RECORD_TASK_PROGRESS, type TaskProgress, TaskProgressSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import { type AgentTool, defineAgentTool } from '../core/contract'
+import { type AgentTool, defineAgentTool } from '../contract/contract'
+import { JsonValueSchema } from '../output/structured-json'
 import { checkHandoffDependencies, snapshotTaskDependencies } from './dependencies'
 
 const emptyInput = z.strictObject({})
-const JsonValueSchema = z.json()
 const ReadTaskProgressOutputSchema = TaskProgressSchema.extend({
   staleDependencies: z.array(z.string()).optional(),
   staleMemoryDependencies: z.array(z.string()).optional(),
@@ -106,9 +106,3 @@ export {
   findStaleTaskDependenciesAsync,
   snapshotTaskDependencies
 } from './dependencies'
-export {
-  evaluatePlanFenceBeforeAction,
-  type EvaluatePlanFenceBeforeActionInput,
-  type PlanFenceDecision,
-  type PlanFenceMemoryRevisionChecker
-} from './plan-fence'

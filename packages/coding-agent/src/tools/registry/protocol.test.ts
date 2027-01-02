@@ -10,8 +10,8 @@ import {
   registerTool,
   toProviderInputSchema,
   toToolOutputJsonSchema
-} from './contract'
-import { snapshotToolCall } from '../execution/interceptors'
+} from '../contract/contract'
+import { snapshotToolCall } from './interceptors'
 import { ToolRegistry } from './registry'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
@@ -24,8 +24,8 @@ describe('workspace tool protocol', () => {
     const signal = new AbortController().signal
     const file_path = join(cwd, 'file.txt')
     const results = (
-      await registry.executeBatch(
-        [
+      await registry.executeBatch({
+        calls: [
           {
             toolCallId: 'write',
             toolName: 'Write',
@@ -39,7 +39,7 @@ describe('workspace tool protocol', () => {
           { toolCallId: 'read', toolName: 'Read', input: { file_path } }
         ],
         signal
-      )
+      })
     ).map(({ result }) => result)
     expect(results.map(({ isError }) => isError)).toEqual([false, false, false])
     expect(results[2].output).toContain('after after suffix')
@@ -152,13 +152,13 @@ describe('workspace tool protocol', () => {
     mutableCallerInput.payload = 'tampered'
     expect(firstSnapshot.input.payload).toBe(largePayload)
 
-    const executions = await registry.executeBatch(
-      [
+    const executions = await registry.executeBatch({
+      calls: [
         { toolCallId: 's-1', toolName: 'SerialInspect', input: { payload: largePayload } },
         { toolCallId: 'p-1', toolName: 'ParallelInspect', input: { payload: largePayload } }
       ],
       signal
-    )
+    })
     expect(executions.map((item) => item.result.isError)).toEqual([false, false])
     expect(serialParseCount).toBe(1)
     expect(parallelParseCount).toBe(1)

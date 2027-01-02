@@ -22,14 +22,14 @@ import {
   type ClassifyIfcSinkInput,
   evaluateIfcSinkPolicy,
   observeIfcTaintUpdate
-} from '../../governance/information-flow/ifc-sink-policy'
-import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
-import type { ToolExecutionContext } from '../core/contract'
+} from '../../governance/information-flow/taint-policy'
+import type { SandboxPosture } from '../../governance/sandbox-posture'
+import type { ToolExecutionContext } from '../contract/contract'
 import type {
   CodeModeApprovalPreflight,
   CodeModeApprovalPromptHost,
   NestedToolCallRunner
-} from '../execution/nested-runner'
+} from './nested-runner'
 
 const NonEmptyStringSchema = z.string().min(1)
 

@@ -8,20 +8,15 @@ import {
   isOutlineExtension,
   type SymbolOutlineEntry
 } from '../../workspace/outline'
-import {
-  defineAgentTool,
-  emitToolOutputDelta,
-  MAX_READ_LINES,
-  MAX_WRITE_BYTES,
-  type AgentTool
-} from '../core/contract'
+import { defineAgentTool, emitToolOutputDelta, type AgentTool } from '../contract/contract'
+import { MAX_READ_LINES, MAX_WRITE_BYTES } from '../contract/limits'
 import {
   defaultEditOperations,
   defaultReadOperations,
   getLocalReadFullBaseline
 } from '../operations/filesystem'
 import type { ReadOperations, ReadWindowResult } from '../operations/types'
-import { resolveWorkspacePath } from '../../workspace/fs/path-policy'
+import { resolveWorkspacePath } from '../../governance/path-policy'
 import { filePathSchema } from './schemas'
 import type { FileContentTracker } from './file-content-tracker'
 
@@ -43,10 +38,6 @@ const LOCKFILE_MANIFEST_BY_NAME: ReadonlyArray<readonly [string, string]> = [
   ['poetry.lock', 'pyproject.toml'],
   ['Gemfile.lock', 'Gemfile']
 ]
-
-const HIGH_NOISE_LOCKFILES: ReadonlySet<string> = new Set(
-  LOCKFILE_MANIFEST_BY_NAME.map(([name]) => name)
-)
 
 const LOCKFILE_MANIFEST_HINTS: ReadonlyMap<string, { canonical: string; manifest: string }> =
   new Map(
@@ -380,4 +371,4 @@ function createReadTool(options: ReadToolOptions = {}): AgentTool<ReadInput, Rea
   })
 }
 
-export { createReadTool, HIGH_NOISE_LOCKFILES, type ReadToolOptions }
+export { createReadTool, type ReadToolOptions }

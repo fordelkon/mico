@@ -5,10 +5,10 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { evaluatePlanFenceBeforeAction } from '../../runtime/guards/plan-fence'
 import {
   checkTaskMemoryDependencies,
   createTaskProgressTools,
-  evaluatePlanFenceBeforeAction,
   findStaleTaskDependencies,
   findStaleTaskDependenciesAsync,
   snapshotTaskDependencies,

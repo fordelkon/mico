@@ -27,7 +27,7 @@ import {
   type PreparedBm25Index,
   searchHybridBm25
 } from '../../knowledge/search/hybrid-bm25'
-import type { ToolExecutionContext } from '../core/contract'
+import type { ToolExecutionContext } from '../contract/contract'
 
 /** Structural host interface matching `ToolRegistry.promptApproval`. */
 interface CodeModeApprovalPromptHost {
@@ -142,11 +142,6 @@ type MutableNestedToolCallResult = {
   durationMs: number
   rawBytes: number
   effectiveInput?: NestedToolCallResult['effectiveInput']
-}
-
-interface ManagedNestedToolCallRunner extends NestedToolCallRunner {
-  getInnerRawBytes(): number
-  resetMetrics(): void
 }
 
 function safeEmitDelta(
@@ -328,13 +323,10 @@ function matchDescriptorRefLoose(descriptor: CodeModeToolDescriptor, ref: string
  *
  * - Stamps `parentToolCallId` and `nestedCall` (`start | delta | end | paused_approval`) onto
  *   live `ToolOutputDelta` frames so the renderer can display nested progress under `RunCode`.
- * - Tracks cumulative `innerRawBytes` for Code Mode token-savings telemetry.
+ * - Reports `rawBytes` per invocation for Code Mode token-savings telemetry.
  * - Emits content-free child `tool_execution` telemetry spans when `TelemetryContext` is supplied.
  */
-function createNestedToolCallRunner(
-  options: NestedToolCallRunnerOptions
-): ManagedNestedToolCallRunner {
-  let innerRawBytes = 0
+function createNestedToolCallRunner(options: NestedToolCallRunnerOptions): NestedToolCallRunner {
   let lastRawDescriptors: readonly CodeModeToolDescriptor[] | undefined
   let lastBoundDescriptors: readonly CodeModeToolDescriptor[] | undefined
 
@@ -354,11 +346,6 @@ function createNestedToolCallRunner(
   }
 
   return {
-    getInnerRawBytes: () => innerRawBytes,
-    resetMetrics: () => {
-      innerRawBytes = 0
-    },
-
     listDescriptors,
 
     async searchTools(
@@ -521,7 +508,6 @@ function createNestedToolCallRunner(
         const durationMs =
           execution.trace.durationMs ?? Math.max(0, Math.round(finishedPerf - startedPerf))
         const rawBytes = measureExecutionRawBytes(execution)
-        innerRawBytes += rawBytes
 
         safeEmitDelta(deltaSink, {
           toolCallId,
@@ -626,7 +612,6 @@ export {
   type CodeModeApprovalPromptHost,
   type CodeModeToolSearchOptions,
   createNestedToolCallRunner,
-  type ManagedNestedToolCallRunner,
   type NestedToolCallDispatch,
   type NestedToolCallRequest,
   type NestedToolCallResult,

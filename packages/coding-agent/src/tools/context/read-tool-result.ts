@@ -1,20 +1,18 @@
 import { splitsSurrogatePair } from '@mico/protocol'
 import * as z from 'zod'
+import { OBSERVATION_HANDLE_HEX_RE } from '../../context/observations/handle-codec'
 import type { TurnObservations } from '../../context/observations/projection-state'
-import { defineAgentTool } from '../core/contract'
+import { defineAgentTool } from '../contract/contract'
+import { JsonValueSchema } from '../output/structured-json'
 
 const MAX_PAGE_CHARS = 4_096
 const MAX_LINE_SPAN = 400
 const MAX_REGEX_MATCHES = 50
 const MAX_SEARCH_LIMIT = 20
 const MAX_REGEX_OUTPUT_CHARS = 16_384
-const JsonValueSchema = z.json()
 
 const pageInput = z.strictObject({
-  handle: z
-    .string()
-    .regex(/^[a-f0-9]{24}$/)
-    .optional(),
+  handle: z.string().regex(OBSERVATION_HANDLE_HEX_RE).optional(),
   offset: z.number().int().nonnegative().optional(),
   limit: z.number().int().min(2).max(MAX_PAGE_CHARS).optional(),
   find: z.string().min(1).max(256).optional(),

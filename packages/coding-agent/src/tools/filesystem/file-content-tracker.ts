@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 
-import { normalizeMutationKey } from './file-mutation-queue'
+import { normalizeMutationKey } from '../operations/file-mutation-queue'
 
 const DEFAULT_MAX_TRACKED_FILES = 2_048
 const SHORT_HASH_LENGTH = 16

@@ -10,7 +10,7 @@ import type {
   SandboxReadOptions,
   ShellConfig
 } from '../types'
-import { normalizePolicySegment } from '../../../workspace/fs/path-policy'
+import { isContainedWithinPath, normalizePolicySegment } from '../../../workspace/paths'
 import {
   PROTECTED_FILES,
   PROTECTED_SEGMENT_SEQUENCES,
@@ -18,11 +18,10 @@ import {
   canonicalizePath,
   isTier0ProtectedFileName,
   isValidTcpPort,
-  isWithinDirectory,
   resolveSandboxReadTargets,
   resolveEffectiveNetworkPolicy,
   resolveWorkspaceGitTargets
-} from './paths'
+} from '../paths'
 
 const LINUX_BWRAP_EXEC = 'bwrap'
 const BWRAP_EGRESS_SOCKET_PATH = '/run/mico-egress.sock'
@@ -201,10 +200,10 @@ function measureArgvBytes(args: readonly string[]): number {
  * from bypassing child read-only or `/dev/null` mounts.
  */
 function collectStrictAncestorsWithinRoot(rootDir: string, targetPath: string): string[] {
-  if (!isWithinDirectory(rootDir, targetPath) || targetPath === rootDir) return []
+  if (!isContainedWithinPath(rootDir, targetPath) || targetPath === rootDir) return []
   const ancestors: string[] = []
   let cursor = dirname(targetPath)
-  while (cursor !== rootDir && isWithinDirectory(rootDir, cursor)) {
+  while (cursor !== rootDir && isContainedWithinPath(rootDir, cursor)) {
     try {
       const info = lstatSync(cursor)
       if (info.isDirectory()) {
@@ -413,7 +412,7 @@ function buildBwrapInvocation(
   if (isReadOnly) {
     // `/` is already `--ro-bind / /`; only re-expose `canonicalCwd` read-only if it lives
     // underneath the fresh `--tmpfs /tmp` mount.
-    if (isWithinDirectory('/tmp', canonicalCwd)) {
+    if (isContainedWithinPath('/tmp', canonicalCwd)) {
       baseArgs.push('--ro-bind', canonicalCwd, canonicalCwd)
     }
   } else {

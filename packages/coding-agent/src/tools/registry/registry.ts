@@ -11,16 +11,16 @@ import {
   toCamelCaseMethodName
 } from '@mico/code-mode'
 import type { ToolInterceptors } from '../../ports/tool-contract'
-import type { RegisteredAgentTool, ToolExecutionContext } from './contract'
+import type { RegisteredAgentTool, ToolExecutionContext } from '../contract/contract'
 import {
   type PreparedToolCallHandle,
   ToolCallPreparer,
   ToolInterceptorBlockedError,
   type ToolRegistryPreflightResult
-} from '../execution/preparation'
-import { executePrepared, settleExecution } from '../execution/settlement'
-import { executeToolBatch, type ToolBatchDispatch, ToolBatchScheduler } from '../execution/batch'
-import { composeToolInterceptors } from '../execution/compose'
+} from './preparation'
+import { executePrepared, settleExecution } from './settlement'
+import { executeToolBatch, type ToolBatchDispatch, ToolBatchScheduler } from './batch'
+import { composeToolInterceptors } from './compose'
 import {
   HOOK_SELECTOR_FIELDS,
   preserveHookSelector,
@@ -28,7 +28,7 @@ import {
   resolveBeforeToolCall,
   snapshotToolCall,
   type ToolHookOptions
-} from '../execution/interceptors'
+} from './interceptors'
 import type { ChatProviderTool } from '@mico/ai-providers'
 import {
   type ApprovalMode,
@@ -48,7 +48,7 @@ import {
   type ToolApprovalRequest,
   type ToolPermissionOptions
 } from '../../governance/authorization'
-import type { SandboxPosture } from '../../governance/sandbox/sandbox-posture'
+import type { SandboxPosture } from '../../governance/sandbox-posture'
 
 type ToolPromptDescriptor = {
   readonly name: string
@@ -611,24 +611,7 @@ class ToolRegistry {
    * fail-closed) breaks the run and executes alone, so the next call observes
    * its effects. Results always come back indexed by submission order.
    */
-  async executeBatch(request: ToolBatchRequest): Promise<ToolExecution[]>
-  /** @deprecated Use the request-object form. Kept for direct registry consumers during migration. */
-  async executeBatch(
-    calls: readonly ToolCall[],
-    signal: AbortSignal,
-    onOutputDelta?: (delta: ToolOutputDelta) => void,
-    callbacks?: ToolExecutionCallbacks
-  ): Promise<ToolExecution[]>
-  async executeBatch(
-    requestOrCalls: ToolBatchRequest | readonly ToolCall[],
-    signal?: AbortSignal,
-    onOutputDelta?: (delta: ToolOutputDelta) => void,
-    callbacks?: ToolExecutionCallbacks
-  ): Promise<ToolExecution[]> {
-    const request: ToolBatchRequest =
-      'calls' in requestOrCalls
-        ? requestOrCalls
-        : { calls: requestOrCalls, signal: signal!, onOutputDelta, callbacks }
+  async executeBatch(request: ToolBatchRequest): Promise<ToolExecution[]> {
     return executeToolBatch(request.calls, request.signal, this.dispatch(request))
   }
 
