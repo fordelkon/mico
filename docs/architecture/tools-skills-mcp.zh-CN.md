@@ -12,13 +12,13 @@
 
 ## 工作区工具与沙箱
 
-[`createWorkspaceTools`](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) 组装注册表，[`ToolRegistry`](../../packages/coding-agent/src/tools/core/registry.ts) 派发调用。工具的[输入模式](../../packages/coding-agent/src/tools/core/contract.ts)用于生成供应商 JSON Schema 并在运行时校验。未分类的调用默认独占执行，操作类型为未知。
+[`createWorkspaceTools`](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) 组装注册表，[`ToolRegistry`](../../packages/coding-agent/src/tools/registry/registry.ts) 派发调用。工具的[输入模式](../../packages/coding-agent/src/tools/contract/contract.ts)用于生成供应商 JSON Schema 并在运行时校验。未分类的调用默认独占执行，操作类型为未知。
 
 [工具目录指南](../../packages/coding-agent/README.zh-CN.md#工具职责)按职责列出源码入口。调用的 `operation` 描述所需权限，调度器另用 `isConcurrencySafe` 判断能否并发。例如，`UpdateTaskGraph` 无需工作区写权限，但必须独占执行，让后续读取能看到更新后的任务图。
 
 ### 工具配置档、拦截器与可插拔操作后端
 
-[批调度器](../../packages/coding-agent/src/tools/execution/batch.ts)捕获[输入快照](../../packages/coding-agent/src/tools/core/input-snapshot.ts)，将相邻且可安全并发的调用分组。钩子改写参数后，批量调用和嵌套调用都会重新判断能否并发。[先进先出的读写锁](../../packages/coding-agent/src/tools/execution/async-rw-lock.ts)默认允许最多六个并发读者，保持写入顺序，按提交顺序返回结果。派发异常会停止新任务并等待活跃调用结束，普通工具错误仍正常结算。
+[批调度器](../../packages/coding-agent/src/tools/registry/batch.ts)捕获[输入快照](../../packages/coding-agent/src/tools/contract/input-snapshot.ts)，将相邻且可安全并发的调用分组。钩子改写参数后，批量调用和嵌套调用都会重新判断能否并发。[先进先出的读写锁](../../packages/coding-agent/src/tools/registry/async-rw-lock.ts)默认允许最多六个并发读者，保持写入顺序，按提交顺序返回结果。派发异常会停止新任务并等待活跃调用结束，普通工具错误仍正常结算。
 
 | `ToolProfile` | 绑定 `cwd` 时包含的内置工具 |
 | --- | --- |
@@ -29,7 +29,7 @@
 
 `createWorkspaceTools` 默认使用 `full`。无头工厂 [createAgentSession](../../packages/coding-agent/src/create-agent-session.ts) 在调用方未指定 `tools.profile` 时选择 `minimal`。工厂先用 `includeTools` 筛选内置工具，再按名称合并自定义工具并应用 `excludeTools`。注册 `RunCode` 和编排工具前还要满足额外条件。受限回合可使用 `onlyBuiltInTools` 禁用自定义工具。没有工作区时仍可能提供已注入的记忆、技能与折叠工具。
 
-- **`ToolInterceptors`**（[`execution/interceptors.ts`](../../packages/coding-agent/src/tools/execution/interceptors.ts)）：`beforeToolCall` 接收深度冻结的输入快照（`snapshotToolCall`），可返回 `'allow'`、`'ask'`、`'block'` 或 `'modify'`（可附带 `askReason`）；抛出异常或触发超时（`hookTimeoutMs`，默认 `10,000 ms`）时均失败关闭为 `'block'`。`afterToolCall` 可修订 `output`、`details` 或 `isError`。
+- **`ToolInterceptors`**（[`registry/interceptors.ts`](../../packages/coding-agent/src/tools/registry/interceptors.ts)）：`beforeToolCall` 接收深度冻结的输入快照（`snapshotToolCall`），可返回 `'allow'`、`'ask'`、`'block'` 或 `'modify'`（可附带 `askReason`）；抛出异常或触发超时（`hookTimeoutMs`，默认 `10,000 ms`）时均失败关闭为 `'block'`。`afterToolCall` 可修订 `output`、`details` 或 `isError`。
 - **扩展适配**：[`ExtensionRunner.toToolInterceptors`](../../packages/coding-agent/src/extensions/runner.ts) 将已注册的 `onToolCall` 与 `onToolResult` 处理器适配为 `ToolInterceptors` 并继承 `hookTimeoutMs`；仅在存在实际处理器时挂载对应钩子，避免只读扩展引入工具批处理串行化开销。
 - **可插拔 `WorkspaceOperations`**（[`operations/types.ts`](../../packages/coding-agent/src/tools/operations/types.ts)）：调用方可按需替换 `read`、`write`、`edit`、`bash`、`search` 五类操作后端，以接入虚拟工作区、远程沙箱或确定性测试，而无需改动授权与参数校验逻辑。
 
@@ -44,7 +44,7 @@
 | --- | --- |
 | `plan` | 直接策略可放行只读命令，不使用分类器。 |
 | `ask` | 未解决的调用交给用户判断，可单独允许安全命令。 |
-| `auto` | 可放行非只读模式下的普通工作区写入、只读命令，以及满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)的验证命令。 |
+| `auto` | 可放行非只读模式下的普通工作区写入、只读命令，以及满足[内核隔离条件](../../packages/coding-agent/src/governance/sandbox-posture.ts)的验证命令。 |
 | `turbo` | 在允许工作区写入且满足内核隔离条件时，还可放行普通命令（不含 Git 写入和远程 Git 命令）和符合条件的可写委派。 |
 | `dont-ask` | 拒绝仍需人工批准的请求。 |
 
@@ -57,10 +57,10 @@
 
 ### 路径保护与编辑
 
-[路径解析器](../../packages/coding-agent/src/workspace/fs/path-policy.ts)同时检查字面路径和规范路径，涵盖尚不存在的文件，按更严格的等级处理。第 0 级包括 `.git`、`.agents` 及凭据等严格保护的路径，直接文件写入不能交给分类器批准（获批的纯 Git Shell 命令使用独立的受限 `.git` 授权，参见[操作系统沙箱中的受限 Git 写入](#操作系统沙箱中的受限-git-写入)）。第 1 级涵盖 `package.json`、`AGENTS.md`、`.github` 等清单和项目指导，可交给分类器，但不会通过普通编辑自动放行。第 2 级为普通路径。
+[路径解析器](../../packages/coding-agent/src/governance/path-policy.ts)同时检查字面路径和规范路径，涵盖尚不存在的文件，按更严格的等级处理。第 0 级包括 `.git`、`.agents` 及凭据等严格保护的路径，直接文件写入不能交给分类器批准（获批的纯 Git Shell 命令使用独立的受限 `.git` 授权，参见[操作系统沙箱中的受限 Git 写入](#操作系统沙箱中的受限-git-写入)）。第 1 级涵盖 `package.json`、`AGENTS.md`、`.github` 等清单和项目指导，可交给分类器，但不会通过普通编辑自动放行。第 2 级为普通路径。
 
-- [文件变更队列](../../packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts)按规范路径串行执行。[`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) 使用[内容追踪](../../packages/coding-agent/src/tools/filesystem/file-content-tracker.ts)检测冲突，支持多处替换，保留 BOM 和换行符，并检查源文件与最终文件大小。写入后的[语法诊断](../../packages/coding-agent/src/tools/filesystem/syntax-check.ts)仅供参考。
-- [`PlanEdits`](../../packages/coding-agent/src/tools/filesystem/edit-plan/edit-plan-tools.ts) 预览改动并返回一次性计划哈希。多文件 `ApplyEditPlan` 的审批覆盖列出的全部目标，复用审批时，必须由同一条会话规则或同一份持久授权覆盖全部目标。否则按整组目标审核计划。[执行器](../../packages/coding-agent/src/tools/filesystem/edit-plan/applier.ts)按顺序锁定路径，写入前复核所有目标及其内容，再逐个写入文件。写入失败时，[回滚逻辑](../../packages/coding-agent/src/tools/filesystem/edit-plan/rollback.ts)尝试恢复已触及的文件。
+- [文件变更队列](../../packages/coding-agent/src/tools/operations/file-mutation-queue.ts)按规范路径串行执行。[`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) 使用[内容追踪](../../packages/coding-agent/src/tools/filesystem/file-content-tracker.ts)检测冲突，支持多处替换，保留 BOM 和换行符，并检查源文件与最终文件大小。写入后的[语法诊断](../../packages/coding-agent/src/tools/filesystem/syntax-check.ts)仅供参考。
+- [`PlanEdits`](../../packages/coding-agent/src/tools/filesystem/edit-plan/edit-plan-tools.ts) 预览改动并返回一次性计划哈希。多文件 `ApplyEditPlan` 的审批覆盖列出的全部目标，复用审批时，必须由同一条会话规则或同一份持久授权覆盖全部目标。否则按整组目标审核计划。[编辑计划引擎](../../packages/coding-agent/src/tools/filesystem/edit-plan/engine.ts)按顺序锁定路径，写入前复核所有目标及其内容，逐个写入文件，并在写入失败时尝试回滚恢复已触及的文件。
 - **文件活动追踪与作用域指引**：[`FileActivity`](../../packages/coding-agent/src/workspace/file-activity.ts) 在两次验证检查之间记录未验证的已修改文件，并在触及子目录或前端文件时按需排队子目录 `AGENTS.md` 与 `DESIGN.md` 设计指引以供尾部锁存注入。
 
 ### `Read`：锁文件噪音护栏与 29 扩展名 JumpTable 自动大纲
@@ -80,9 +80,9 @@
 
 强制要求的沙箱不可用时，直接 Bash 调用和 RunCode 预检都会在请求审批前拒绝命令，执行器在启动前再次检查。使用网络白名单时，桌面端列表为空表示出站代理不允许访问任何目标。只有调用方省略列表时，SDK 才会使用内置开发域名。
 
-[Shell 分类器](../../packages/coding-agent/src/governance/shell/analysis/verification.ts)区分只读、验证、普通与危险命令，[Git 分析器](../../packages/coding-agent/src/governance/shell/analysis/git.ts)进一步识别纯 Git 命令的写入范围与远程操作。[Shell 选择逻辑](../../packages/coding-agent/src/tools/operations/process/child.ts)在 Unix 上使用非登录 Shell，在 Windows 上优先查找 Git Bash，未找到时使用 `cmd.exe`。[进程适配器](../../packages/coding-agent/src/tools/operations/process/child.ts)默认清理敏感环境变量，并管理超时、取消与管道清理。
+[Shell 分类器](../../packages/coding-agent/src/governance/shell/analysis/verification.ts)区分只读、验证、普通与危险命令，[Git 分析器](../../packages/coding-agent/src/governance/shell/analysis/git.ts)进一步识别纯 Git 命令的写入范围与远程操作。[Shell 选择逻辑](../../packages/coding-agent/src/tools/operations/child.ts)在 Unix 上使用非登录 Shell，在 Windows 上优先查找 Git Bash，未找到时使用 `cmd.exe`。[进程适配器](../../packages/coding-agent/src/tools/operations/child.ts)默认清理敏感环境变量，并管理超时、取消与管道清理。
 
-[沙箱解析器](../../packages/coding-agent/src/tools/operations/process/bash.ts)在后端设为 `auto` 时按可用性选择 macOS 的 [Seatbelt](../../packages/coding-agent/src/tools/operations/sandbox/seatbelt.ts)、Linux 的 [bubblewrap](../../packages/coding-agent/src/tools/operations/sandbox/bwrap.ts)，以及受支持 Windows 上的 [Microsoft MXC](../../packages/coding-agent/src/tools/operations/sandbox/mxc.ts)。所请求的后端不可用时，`failClosed` 会阻止退回无沙箱执行。
+[沙箱解析器](../../packages/coding-agent/src/tools/operations/bash.ts)在后端设为 `auto` 时按可用性选择 macOS 的 [Seatbelt](../../packages/coding-agent/src/tools/operations/sandbox/seatbelt.ts)、Linux 的 [bubblewrap](../../packages/coding-agent/src/tools/operations/sandbox/bwrap.ts)，以及受支持 Windows 上的 [Microsoft MXC](../../packages/coding-agent/src/tools/operations/sandbox/mxc.ts)。所请求的后端不可用时，`failClosed` 会阻止退回无沙箱执行。
 
 Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选中 MXC 和显式指定 MXC 时，Bash 工具都通过 `cmd.exe` 执行，使用最小环境与独立临时目录，并禁止网络和回环通信。启用 MXC 期间，代理或不受限的网络设置都按断网处理。选中 MXC 后若启动失败，命令不会在宿主上重试。显式 `mxc` 在探测失败时也会阻止命令。若希望 `auto` 在没有可用后端时禁止无隔离回退，请开启 `failClosed`。
 
@@ -101,7 +101,7 @@ Windows 的 `mxc` 需要原生 BaseContainer 和拒绝路径能力。自动选�
 - Rust 支持 `RUSTUP_HOME`、手动指定的 rustup 主目录（如 `D:\Rust\.rustup`）或具体 MSVC 工具链根目录。主目录按本机架构查找 stable。沙箱检查 Cargo、rustc 和标准库，不导入 `.cargo\bin` 代理。用 `rustc --print sysroot` 检查实际选择。自定义链接环境可以添加含有 `bin\Hostx64\x64\link.exe` 的 MSVC 版本目录（ARM64 使用 `Hostarm64\arm64`）和含有 `Lib` 的 Windows SDK 根目录。
 - 其他工具填写安装根目录，如包含 `cmd\git.exe` 的 Git 目录或包含 `bin\java.exe` 的 JDK 目录。MXC 也会检查 `GOROOT`、`JAVA_HOME`、`DOTNET_ROOT`、`VCToolsInstallDir` 和 `WindowsSdkDir`。环境变量仅用于发现工具。修改宿主环境后请重新启动 Mico。
 
-**Read Git metadata** 默认关闭。`git status --short`、`git diff --cached` 等[独立查询](../../packages/coding-agent/src/tools/operations/process/cmd.ts)通过常规命令授权后，仅在本次调用中获得对工作区及其根目录下普通 `.git` 目录的只读权限。支持常用参数，`--` 后最多跟一个不含展开的相对路径。管道、重定向、指定历史版本、覆盖配置和其他程序都不能获得此权限。开启此设置会允许所有工作区的**任意** MXC 命令读取仓库配置和历史，其中可能包含凭据或旧版文件内容。此设置不授予写权限。
+**Read Git metadata** 默认关闭。`git status --short`、`git diff --cached` 等[独立查询](../../packages/coding-agent/src/tools/operations/cmd.ts)通过常规命令授权后，仅在本次调用中获得对工作区及其根目录下普通 `.git` 目录的只读权限。支持常用参数，`--` 后最多跟一个不含展开的相对路径。管道、重定向、指定历史版本、覆盖配置和其他程序都不能获得此权限。开启此设置会允许所有工作区的**任意** MXC 命令读取仓库配置和历史，其中可能包含凭据或旧版文件内容。此设置不授予写权限。
 
 桌面端的[首轮摘要](../../packages/coding-agent/src/extensions/builtin/local-context-snapshot.ts)遵守拒读路径，拒读配置改变后会重新计算。它不在宿主执行 Git。SDK 仅在受信任仓库显式设置 `includeGitStatus: true` 且没有冲突的拒读限制时采集状态。此选项在回合沙箱外运行 Git。Windows 的 **Git → Review Git access** 可直接定位 MXC 元数据授权。**Changes** 面板使用独立的只读 Git 查询，最多同时请求四份文件差异。
 
@@ -115,15 +115,15 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 #### 操作系统沙箱中的受限 Git 写入
 
-操作系统沙箱默认禁止写入 `.git`。MXC 仅在获得 Git 授权或开启全局读取设置时允许读取。与 `.git` 重叠的禁读规则优先生效，包括 `.git` 的父路径和子路径。只有在 `workspace-write` 模式下严格通过权限授权后（[`permission-policy.ts`](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)、[`evaluator.ts`](../../packages/coding-agent/src/governance/authorization/evaluator.ts)），[`ToolRegistry`](../../packages/coding-agent/src/tools/core/registry.ts) 才会向 [`bash.ts`](../../packages/coding-agent/src/tools/operations/process/bash.ts) 授予针对纯 Git 命令的 [`ToolExecutionGrant.gitWriteAccess`](../../packages/coding-agent/src/ports/tool-contract.ts)（`'metadata'` 或 `'config'`）。
+操作系统沙箱默认禁止写入 `.git`。MXC 仅在获得 Git 授权或开启全局读取设置时允许读取。与 `.git` 重叠的禁读规则优先生效，包括 `.git` 的父路径和子路径。只有在 `workspace-write` 模式下严格通过权限授权后（[`permission-policy.ts`](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)、[`evaluator.ts`](../../packages/coding-agent/src/governance/authorization/evaluator.ts)），[`ToolRegistry`](../../packages/coding-agent/src/tools/registry/registry.ts) 才会向 [`bash.ts`](../../packages/coding-agent/src/tools/operations/bash.ts) 授予针对纯 Git 命令的 [`ToolExecutionGrant.gitWriteAccess`](../../packages/coding-agent/src/ports/tool-contract.ts)（`'metadata'` 或 `'config'`）。
 
 | 范围（`gitWriteScope`） | 典型纯 Git 命令 | 操作系统沙箱写入放行范围（`workspace-write`） | 治理与复用策略 |
 | --- | --- | --- | --- |
-| `'none'`（默认） | 只读查询（`status`、`diff`、`log`、`stash list/show`、`worktree list`、`submodule status`、`notes list/show`、`check-ignore`、`count-objects`、`diff-index`、`diff-files`、`for-each-ref`、`show-ref`、`show-branch`、`whatchanged`、只读 `symbolic-ref`）、非 Git 或混合命令、路径覆盖（`-C`、`--git-dir`、`--work-tree`、`--bare`） | 所有后端均禁止写入 `.git`。MXC 的读取权限遵循上文规则。 | 安全只读查询（[`read-analyzer.ts`](../../packages/coding-agent/src/governance/shell/analysis/read.ts)）遵循常规只读策略；非纯 Git 或路径覆盖命令不会解锁 `.git`。 |
-| `'metadata'` | 本地元数据写入（`git add`、`git commit`、`git stash push`、`git tag`、`git merge`、`git rebase`、`git cherry-pick`、`git revert`、`git restore`、`git rm`、`git mv`，以及组合命令 `git add && git commit`） | 仅放行仓库 Git 元数据写入（`.git/index`、`objects`、`refs`、`HEAD`、`logs`；在 Seatbelt 与 `bwrap` 中还通过 [`resolveWorkspaceGitTargets`](../../packages/coding-agent/src/tools/operations/sandbox/paths.ts) 放行链接工作树的 `gitdir`/`commondir`，同时保持工作区 `.git` 指针文件只读）。**`.git/hooks`（及子模块 `modules/**/hooks`）、`.git/config`、`.git/config.lock`、`.git/config.worktree`、`.git/info/attributes`、`.env*`、`.husky`、宿主凭据和工作区外路径仍由内核锁定不可写。** | 绝不在 `turbo` 下静默自动批准。具备内核隔离时，可在 `auto`/`turbo` 下交给自动分类器审核。非破坏性命令（`git add`、`git commit`，含单引号字面量 heredoc 提交信息）支持按 `bash_prefix` 创建会话或工作区授权（[`session-rules.ts`](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)）。 |
+| `'none'`（默认） | 只读查询（`status`、`diff`、`log`、`stash list/show`、`worktree list`、`submodule status`、`notes list/show`、`check-ignore`、`count-objects`、`diff-index`、`diff-files`、`for-each-ref`、`show-ref`、`show-branch`、`whatchanged`、只读 `symbolic-ref`）、非 Git 或混合命令、路径覆盖（`-C`、`--git-dir`、`--work-tree`、`--bare`） | 所有后端均禁止写入 `.git`。MXC 的读取权限遵循上文规则。 | 安全只读查询（[`read.ts`](../../packages/coding-agent/src/governance/shell/analysis/read.ts)）遵循常规只读策略；非纯 Git 或路径覆盖命令不会解锁 `.git`。 |
+| `'metadata'` | 本地元数据写入（`git add`、`git commit`、`git stash push`、`git tag`、`git merge`、`git rebase`、`git cherry-pick`、`git revert`、`git restore`、`git rm`、`git mv`，以及组合命令 `git add && git commit`） | 仅放行仓库 Git 元数据写入（`.git/index`、`objects`、`refs`、`HEAD`、`logs`；在 Seatbelt 与 `bwrap` 中还通过 [`resolveWorkspaceGitTargets`](../../packages/coding-agent/src/tools/operations/paths.ts) 放行链接工作树的 `gitdir`/`commondir`，同时保持工作区 `.git` 指针文件只读）。**`.git/hooks`（及子模块 `modules/**/hooks`）、`.git/config`、`.git/config.lock`、`.git/config.worktree`、`.git/info/attributes`、`.env*`、`.husky`、宿主凭据和工作区外路径仍由内核锁定不可写。** | 绝不在 `turbo` 下静默自动批准。具备内核隔离时，可在 `auto`/`turbo` 下交给自动分类器审核。非破坏性命令（`git add`、`git commit`，含单引号字面量 heredoc 提交信息）支持按 `bash_prefix` 创建会话或工作区授权（[`session-rules.ts`](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)）。 |
 | `'config'` | 修改配置或仓库结构的命令（`git config`、`git remote`、`git init`、`git clone`、`git checkout -b`、`git switch -c`、`git branch -m/-d`、`git submodule`、`git worktree`、`git push -u`、`git sparse-checkout`） | 在元数据范围之外额外放行 `.git/config`，并允许在空工作区以 `GIT_TEMPLATE_DIR=''` 执行 `git init`（避免复制默认钩子模板）。**`.git/hooks` 与其余所有第 0 级保护路径仍由内核锁定不可写。** | **硬性底线（Hardline Floor）**：绝不在 `turbo` 下自动批准，排除自动分类器审核，且不允许创建或复用 `bash_prefix` 会话/持久授权；必须逐次人工审批。 |
 
-- **确定性分析与失败关闭边界**：[`analyzeGitCommandAccess`](../../packages/coding-agent/src/governance/shell/analysis/git.ts) 仅接受纯 Git 命令、纯 Git 组合链、可选的下游只读管道过滤器，以及单引号字面量 heredoc 消息写法（`git commit -m "$(cat <<'EOF'...EOF)"`、`git commit -F - <<'EOF'...EOF`）。包含任意命令执行参数（`rebase -x/--exec`、`bisect run`、`submodule foreach`、`--ext-diff`、`--textconv`、`--output`）、未加单引号的 heredoc、常规 Shell 展开、不安全的内联 `-c` 配置或混合非 Git 写入时，均失败关闭为 `writeScope: 'none'`。[`danger-analyzer.ts`](../../packages/coding-agent/src/governance/shell/analysis/danger.ts) 将劫持执行的 `git config` 写入（`core.hooksPath`、`core.sshCommand`、`core.fsmonitor`、`credential.helper`、`alias.*=!...`）、Git 传输层 RCE 参数（`--upload-pack`、`--receive-pack`、`--exec`）及批量递归 `git rm`（`.`、`*`、`..`、`.git`）标为 `dangerous`。
+- **确定性分析与失败关闭边界**：[`analyzeGitCommandAccess`](../../packages/coding-agent/src/governance/shell/analysis/git.ts) 仅接受纯 Git 命令、纯 Git 组合链、可选的下游只读管道过滤器，以及单引号字面量 heredoc 消息写法（`git commit -m "$(cat <<'EOF'...EOF)"`、`git commit -F - <<'EOF'...EOF`）。包含任意命令执行参数（`rebase -x/--exec`、`bisect run`、`submodule foreach`、`--ext-diff`、`--textconv`、`--output`）、未加单引号的 heredoc、常规 Shell 展开、不安全的内联 `-c` 配置或混合非 Git 写入时，均失败关闭为 `writeScope: 'none'`。[`danger.ts`](../../packages/coding-agent/src/governance/shell/analysis/danger.ts) 将劫持执行的 `git config` 写入（`core.hooksPath`、`core.sshCommand`、`core.fsmonitor`、`credential.helper`、`alias.*=!...`）、Git 传输层 RCE 参数（`--upload-pack`、`--receive-pack`、`--exec`）及批量递归 `git rm`（`.`、`*`、`..`、`.git`）标为 `dangerous`。
 - **远程 Git 命令**：标记为 `isRemote: true` 的命令（`push`、`pull`、`fetch`、`clone`、`ls-remote`、`send-email` 及会修改状态的 `submodule`）始终触发硬性底线（逐次人工审批、禁止 `turbo` 自动批准、禁止自动分类器与 `bash_prefix` 复用），并继续受当前沙箱网络策略（`deny` 或 `allowlist-proxy`；MXC 为完全断网）与宿主凭据隔离（`~/.ssh`、Keychain 及清理后的环境变量）约束。
 - **Windows MXC** 每次执行命令时都会重新检查工作区根目录。`git init` 获批完成后，可分别执行 `git status`、`git add <file>` 和 `git diff --cached`。初始化授权随进程结束而失效。元数据写权限允许读取 `.git/config`、`.git/config.worktree` 和 `.git/info/attributes`，这些文件仍不可写。获单次 Git 授权的命令也可读取根目录的 `.gitattributes`。元数据写入时仍禁止访问钩子和 `config.lock`。Windows 上混合命令链、管道和重定向无法获得 Git 写权限。
 - **平台与子代理工作树限制**。[Seatbelt](../../packages/coding-agent/src/tools/operations/sandbox/seatbelt.ts)、[bubblewrap](../../packages/coding-agent/src/tools/operations/sandbox/bwrap.ts) 与 [MXC](../../packages/coding-agent/src/tools/operations/sandbox/mxc.ts) 统一设置 `GIT_OPTIONAL_LOCKS=0` 与 `GIT_TERMINAL_PROMPT=0`。MXC 从不跟随链接工作树指针或目录联接。[隔离工作树子代理](../../packages/coding-agent/src/agents/isolation/worktree-pool/sandbox.ts)会移除 `gitInspection` 和 `gitWriteAccess` 两种授权。在 Windows 上，子代理的 Git 元数据也会列入禁读路径。
@@ -148,7 +148,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 父代理和子代理共用运行时的 [createCodeModeBinding](../../packages/coding-agent/src/tools/code-mode/binding.ts)，分别使用自己的工具注册表检查嵌套调用、处理审批并筛选 MCP 工具。如果无法为子代理绑定预检和执行能力，[子代理派发器](../../packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts)会移除 `RunCode`，防止沿用父代理的权限。
 
 - `off` 不挂载执行器。默认的 `hybrid` 同时提供执行器及符合条件的工具。使用 `code-only` 且执行器已注册时，外层只可出现 `RunCode`、`ReadToolResult` 和 `FoldContext`。
-- 在混合模式下，单次调用只返回少量结果时优先直接使用工具。过滤大结果、汇总多份数据或串联相互依赖的调用时使用程序。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查权限，禁止递归调用 `RunCode`。[编辑计划](../../packages/coding-agent/src/tools/filesystem/edit-plan/edit-plan-tools.ts)将规划与提交改动分开。
+- 在混合模式下，单次调用只返回少量结果时优先直接使用工具。过滤大结果、汇总多份数据或串联相互依赖的调用时使用程序。[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts)逐次检查权限，禁止递归调用 `RunCode`。[编辑计划](../../packages/coding-agent/src/tools/filesystem/edit-plan/edit-plan-tools.ts)将规划与提交改动分开。
 - [SDK 生成器](../../packages/code-mode/src/sandbox/sdk-generator.ts)在筛选和分页前分配可调用的路径。使用 `await searchTools('read', { page: true, readOnly: true })` 分页查找只读工具，默认每页最多五条。结果含 `results`、`total` 和可选的 `nextOffset`。按原筛选条件将其作为 `offset` 继续查询，每页上限 50 条。省略 `page: true` 时仍返回数组。把命中项的 `path` 传给 `describe()` 可区分重名工具。需要全部声明时再使用 `api()`。
 - [重放执行器](../../packages/code-mode/src/sandbox/replay-runner.ts)在等待审批前释放工作线程。宿主主动唤醒等待 RPC 的线程，保留强制终止兜底。重放按请求顺序校验参数，按原始结算顺序交付结果。请求不匹配或重放轮数耗尽时停止执行。`store` 缓冲变更只在成功完成后提交，已经发生的工具操作独立结算。
 - 内联结果上限 16 KiB。单独返回的对象或数组超限时，仍返回合法 JSON，包含 `truncated`、`originalBytes`、`preview` 和 `hint`。观察存储接收完整结果后还会提供 `handle`，可用 `ReadToolResult` 读取。包含控制台输出或附加提示时沿用文本处理方式。参见[桌面存储](storage-and-durability.zh-CN.md#会话日志与工具账本)。
@@ -243,7 +243,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ## 技能发现、静态检查与信任分级
 
-技能遵循 Agent Skills 规范，跨 [`knowledge/skills/roots.ts`](../../packages/coding-agent/src/knowledge/skills/roots.ts) 与 [`knowledge/skills/snapshot.ts`](../../packages/coding-agent/src/knowledge/skills/snapshot.ts) 定义的 12 个兼容根目录按精确覆盖优先级发现：
+技能遵循 Agent Skills 规范，跨 [`knowledge/skills/types.ts`](../../packages/coding-agent/src/knowledge/skills/types.ts) 定义并由 [`knowledge/skills/snapshot.ts`](../../packages/coding-agent/src/knowledge/skills/snapshot.ts) 解析的 12 个兼容根目录按精确覆盖优先级发现：
 
 | 层级 | 优先级 | Source ID | 目录 |
 | --- | --- | --- | --- |
@@ -284,7 +284,7 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ### 技能发现与保存
 
-- [提示词选择](../../packages/coding-agent/src/context/prompt/skill-discovery.ts)使用[目录构建器](../../packages/coding-agent/src/knowledge/skills/catalog-builder.ts)生成不超过 4 KiB 的完整或分组目录。当完整目录超限且没有项目技能或项目技能也超限时，保留 1 KiB 精简目录。最多三条排序建议另有 2 KiB 预算。
+- [提示词选择](../../packages/coding-agent/src/runtime/step/skill-discovery.ts)使用[目录构建器](../../packages/coding-agent/src/knowledge/skills/catalog-builder.ts)生成不超过 4 KiB 的完整或分组目录。当完整目录超限且没有项目技能或项目技能也超限时，保留 1 KiB 精简目录。最多三条排序建议另有 2 KiB 预算。
 - [技能工具](../../packages/coding-agent/src/tools/knowledge/skill-tools.ts)按范围、领域和信任等级搜索。手动调用允许访问指定技能的资源。设置 `disableModelInvocation` 的技能不进入自动发现。
 - [`SaveSkill`](../../packages/coding-agent/src/tools/knowledge/save-skill.ts) 需要启用建议且存在[已验证的工作区改动](../../packages/coding-agent/src/runtime/tools/save-skill-tracker.ts)。审批前检查知识安全、信任等级、静态错误与冲突。获批后以独占创建方式写入 `.agents/skills/learned-<name>/SKILL.md` 并设置 `disable-model-invocation: true`。
 
@@ -326,8 +326,8 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 ## Lethal Trifecta 安全护栏
 
-[回合适配器](../../packages/coding-agent/src/runtime/guards/taint-trifecta.ts)追踪当前回合、敏感等级及不可信输入。[策略](../../packages/coding-agent/src/governance/information-flow/taint-gate.ts)区分普通工作区源码与敏感凭据、已脱敏的秘密及记忆搜索结果。
+[回合适配器](../../packages/coding-agent/src/runtime/guards/taint-trifecta.ts)追踪当前回合、敏感等级及不可信输入。统一的[信息流策略](../../packages/coding-agent/src/governance/information-flow/taint-policy.ts)区分普通工作区源码与敏感凭据、已脱敏的秘密及记忆搜索结果。
 
 - 开放世界 MCP 结果和入站网络命令可能引入不可信数据。不可信上下文禁止通过 `RememberMemory` 写入 `hard_guardrail`。
-- 会话与 RunCode 重放共用[信息流策略](../../packages/coding-agent/src/governance/information-flow/ifc-sink-policy.ts)。私有数据与不可信输入同时存在时，即使只读的开放世界 MCP 请求也可能需要确认。如果操作系统后端没有实际限制网络，两条路径都会审核出站 Shell 命令。由于查询参数可能携带私有数据，重放还会审核入站请求。
+- 会话与 RunCode 重放共用 [`taint-policy.ts`](../../packages/coding-agent/src/governance/information-flow/taint-policy.ts)。私有数据与不可信输入同时存在时，即使只读的开放世界 MCP 请求也可能需要确认。如果操作系统后端没有实际限制网络，两条路径都会审核出站 Shell 命令。由于查询参数可能携带私有数据，重放还会审核入站请求。
 - 压缩保留污点。新的人类用户回合可以清除上回合的不可信输入标志和普通工作区敏感等级，同时保留敏感秘密分类。[宿主账本](../../src/main/ai/session/authorization-ledger.ts)持久化敏感等级和回合元数据。

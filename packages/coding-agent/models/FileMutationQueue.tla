@@ -1,5 +1,5 @@
 ---- MODULE FileMutationQueue ----
-\* Maps to: packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts (withFileMutationQueue)
+\* Maps to: packages/coding-agent/src/tools/operations/file-mutation-queue.ts (withFileMutationQueue)
 EXTENDS Integers, Sequences, FiniteSets, TLC
 
 CONSTANT MaxTasks

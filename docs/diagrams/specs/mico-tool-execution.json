@@ -113,12 +113,12 @@
           "end_line": 183
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 187,
           "end_line": 201
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 468,
           "end_line": 477
         }
@@ -195,17 +195,17 @@
       "explanation": "ToolRegistry in @mico/coding-agent passes calls to the batch scheduler. It freezes inputs and lets adjacent safe calls overlap. Each exclusive call waits for earlier reads and holds back later ones.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 627,
-          "end_line": 649
+          "path": "packages/coding-agent/src/tools/registry/registry.ts",
+          "line": 613,
+          "end_line": 632
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "path": "packages/coding-agent/src/tools/registry/batch.ts",
           "line": 87,
           "end_line": 119
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "path": "packages/coding-agent/src/tools/registry/batch.ts",
           "line": 128,
           "end_line": 151
         }
@@ -222,17 +222,17 @@
       "explanation": "A hook can block, request approval or change arguments. A timeout or hook failure blocks the call. In a parallel group the scheduler reviews each input in order and rechecks concurrency after a rewrite.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
+          "path": "packages/coding-agent/src/tools/registry/interceptors.ts",
           "line": 120,
           "end_line": 165
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "path": "packages/coding-agent/src/tools/registry/batch.ts",
           "line": 21,
           "end_line": 31
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 198,
           "end_line": 217
         }
@@ -248,7 +248,7 @@
       "explanation": "@mico/coding-agent checks the prepared operation against policy. A hard block ends the call. When per-call review is optional, a matching session rule or durable grant can authorize it. Dispatch rechecks that the grant is still active.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 401,
           "end_line": 431
         },
@@ -274,7 +274,7 @@
       "explanation": "For a model tool call, ToolRegistry invokes onExecutionStarted. The desktop run handle commits the step index, call ID and time before the operation can begin.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 36,
           "end_line": 50
         },
@@ -300,7 +300,7 @@
       "explanation": "The registry runs the prepared operation. For RunCode, @mico/coding-agent binds nested preflight and execution to the same registry over the @mico/code-mode QuickJS worker. If a worker lacks either capability, child dispatch removes RunCode from its tools.",
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 45,
           "end_line": 69
         },
@@ -337,7 +337,7 @@
           "end_line": 521
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 433,
           "end_line": 457
         }
@@ -425,9 +425,9 @@
           "end_line": 202
         },
         {
-          "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 627,
-          "end_line": 649
+          "path": "packages/coding-agent/src/tools/registry/registry.ts",
+          "line": 613,
+          "end_line": 632
         }
       ]
     },
@@ -458,14 +458,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/batch.ts",
+          "path": "packages/coding-agent/src/tools/registry/batch.ts",
           "line": 99,
           "end_line": 119
         },
         {
-          "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 635,
-          "end_line": 649
+          "path": "packages/coding-agent/src/tools/registry/registry.ts",
+          "line": 617,
+          "end_line": 632
         }
       ],
       "label": "Review"
@@ -479,17 +479,17 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/interceptors.ts",
+          "path": "packages/coding-agent/src/tools/registry/interceptors.ts",
           "line": 157,
           "end_line": 165
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 192,
           "end_line": 200
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 36,
           "end_line": 39
         }
@@ -502,12 +502,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 201,
           "end_line": 224
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 401,
           "end_line": 431
         }
@@ -528,12 +528,12 @@
           "end_line": 495
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 468,
           "end_line": 477
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 36,
           "end_line": 39
         }
@@ -547,17 +547,17 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 458,
           "end_line": 467
         },
         {
-          "path": "packages/coding-agent/src/tools/core/registry.ts",
-          "line": 594,
-          "end_line": 608
+          "path": "packages/coding-agent/src/tools/registry/registry.ts",
+          "line": 573,
+          "end_line": 595
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 41,
           "end_line": 50
         }
@@ -602,7 +602,7 @@
           "end_line": 495
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 433,
           "end_line": 457
         }
@@ -626,7 +626,7 @@
           "end_line": 305
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 45,
           "end_line": 52
         }
@@ -640,12 +640,12 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 47,
           "end_line": 73
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 103,
           "end_line": 121
         },
@@ -670,12 +670,12 @@
           "end_line": 183
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 36,
           "end_line": 39
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 103,
           "end_line": 121
         }
@@ -709,7 +709,7 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 65,
           "end_line": 67
         },

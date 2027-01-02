@@ -38,7 +38,7 @@
 
 ## 3. 模型究竟能看到什么
 
-[回合上下文构建器](../../packages/coding-agent/src/runtime/context/turn-capture.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文预算图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
+[回合上下文构建器](../../packages/coding-agent/src/runtime/turn/capture.ts)按缓存友好的环形层级组装请求，使输入未变时服务商可复用字节稳定的前缀。详见[上下文预算图](../diagrams/mico-context-assembly.zh-CN.html)与[上下文与记忆](context-and-memory.zh-CN.md)。
 
 | 位置 | 具体内容 |
 | --- | --- |
@@ -81,7 +81,7 @@ Mico 将目录中的技能描述上限设为 1,024 个 UTF-16 单元，同时保
 | 下一步路径依赖上一步结果 | [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在独立的 QuickJS-WASM 工作线程中执行短程序。每次嵌套调用仍经过工具注册表。 |
 | 多个问题可以独立调查 | [`SpawnAgent`](../../packages/coding-agent/src/agents/orchestration/tools.ts) 把任务分派给一个或多个子代理。在 [Agents 标签页](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx)跟踪它们。 |
 | 文件变动或输出截断后需回看原文 | [`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) 在持久化 CAS 索引中检索或切片，无需重复执行原工具。核实文件现状请用 `Read`。 |
-| 用户已授权修复 | [`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) 先精确匹配再保守模糊匹配，保留 UTF-8 BOM 与换行符；[`Write`](../../packages/coding-agent/src/tools/filesystem/write-tool.ts) 创建或替换文件。同路径改动经 [`FileMutationQueue`](../../packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts) 串行化。语法检查不能证明行为正确，应核对 diff 并通过 `Bash` 运行测试。 |
+| 用户已授权修复 | [`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) 先精确匹配再保守模糊匹配，保留 UTF-8 BOM 与换行符；[`Write`](../../packages/coding-agent/src/tools/filesystem/write-tool.ts) 创建或替换文件。同路径改动经 [`FileMutationQueue`](../../packages/coding-agent/src/tools/operations/file-mutation-queue.ts) 串行化。语法检查不能证明行为正确，应核对 diff 并通过 `Bash` 运行测试。 |
 
 ### 依赖上一步结果的读取
 
@@ -93,7 +93,7 @@ const log = await tools.read({ file_path: index.content.trim(), offset: 1, limit
 return log.content.split('\n').filter(line => line.includes('AssertionError')).slice(0, 5)
 ```
 
-在完整工作区中，[工具配置](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)决定外层可见工具。`hybrid` 同时展示常规工具和 `RunCode`，`code-only` 展示 `RunCode` 和可用的 `ReadToolResult`、`FoldContext`，`off` 关闭 `RunCode`。[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts)逐次检查实际调用。需要审批时，[重放逻辑](../../packages/code-mode/src/sandbox/replay-runner.ts)会为匹配的先前调用复用已有结果。可通过[执行轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx)查看内部调用、输出和暂停。
+在完整工作区中，[工具配置](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)决定外层可见工具。`hybrid` 同时展示常规工具和 `RunCode`，`code-only` 展示 `RunCode` 和可用的 `ReadToolResult`、`FoldContext`，`off` 关闭 `RunCode`。[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts)逐次检查实际调用。需要审批时，[重放逻辑](../../packages/code-mode/src/sandbox/replay-runner.ts)会为匹配的先前调用复用已有结果。可通过[执行轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx)查看内部调用、输出和暂停。
 
 ### 委派独立调查
 
@@ -113,17 +113,17 @@ return log.content.split('\n').filter(line => line.includes('AssertionError')).s
 
 ## 5. 授权与外部工具
 
-桌面宿主在派发前记录工具意图。[批量调度器](../../packages/coding-agent/src/tools/execution/batch.ts)保存输入快照，并在 [beforeToolCall 钩子](../../packages/coding-agent/src/tools/execution/interceptors.ts)改写参数时重判并发资格；钩子异常或超时均失败关闭。[注册表](../../packages/coding-agent/src/tools/core/registry.ts)将参数校验和权限检查交给 [`ToolCallPreparer`](../../packages/coding-agent/src/tools/execution/preparation.ts)。[执行回调](../../packages/coding-agent/src/tools/execution/settlement.ts)在副作用发生前记录启动事件，结果确定后记录结算事件。[ToolApprovals](../../src/main/ai/session/approvals.ts) 仅接受发起窗口的决定（由 [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) 验证）；[渲染端队列](../../src/renderer/hooks/chat/pending-approvals.ts)独立于会话流跟踪待审批卡片。
+桌面宿主在派发前记录工具意图。[批量调度器](../../packages/coding-agent/src/tools/registry/batch.ts)保存输入快照，并在 [beforeToolCall 钩子](../../packages/coding-agent/src/tools/registry/interceptors.ts)改写参数时重判并发资格；钩子异常或超时均失败关闭。[注册表](../../packages/coding-agent/src/tools/registry/registry.ts)将参数校验和权限检查交给 [`ToolCallPreparer`](../../packages/coding-agent/src/tools/registry/preparation.ts)。[执行回调](../../packages/coding-agent/src/tools/registry/settlement.ts)在副作用发生前记录启动事件，结果确定后记录结算事件。[ToolApprovals](../../src/main/ai/session/approvals.ts) 仅接受发起窗口的决定（由 [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla) 验证）；[渲染端队列](../../src/renderer/hooks/chat/pending-approvals.ts)独立于会话流跟踪待审批卡片。
 
 [输入框](../../src/renderer/components/chat/composer/composer-permission-selector.tsx)分别设置 **Access**（Workspace、Read-only、Full）与 **Approval**（Request、Auto、Turbo、Plan）。[默认值](../../packages/protocol/src/types/agent-defaults.ts)为 `workspace-write` 和 `ask`。判断实际隔离情况时请核对沙箱后端与网络策略。定时只读回合使用协议中的额外模式 `dont-ask`，需要提示审批的调用会被拒绝。
 
 | 操作 | 执行前应核查的内容 |
 | --- | --- |
-| 本地文件 | [路径策略](../../packages/coding-agent/src/workspace/fs/path-policy.ts)检查请求路径与规范路径。非只读模式下，`auto` 和 `turbo` 可以放行普通写入。[受保护路径](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)适用更严格的规则。分类器不能放行硬锁定目标和敏感凭据的写入。 |
-| 命令 | 安全读取与验证命令可能自动运行。普通 Shell 命令需要 Turbo 模式、工作区写权限和[内核隔离条件](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts)才符合自动放行策略。Plan 允许自动运行只读命令。危险命令可能被直接拦截。 |
+| 本地文件 | [路径策略](../../packages/coding-agent/src/governance/path-policy.ts)检查请求路径与规范路径。非只读模式下，`auto` 和 `turbo` 可以放行普通写入。[受保护路径](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)适用更严格的规则。分类器不能放行硬锁定目标和敏感凭据的写入。 |
+| 命令 | 安全读取与验证命令可能自动运行。普通 Shell 命令需要 Turbo 模式、工作区写权限和[内核隔离条件](../../packages/coding-agent/src/governance/sandbox-posture.ts)才符合自动放行策略。Plan 允许自动运行只读命令。危险命令可能被直接拦截。 |
 | 持久修改 | `RememberMemory`、`ForgetMemory` 与 `SaveSkill` 需要授权。测试通过、已存偏好与本轮纠正都不授予写入权限。 |
 | 拒绝 | [权限层](../../packages/coding-agent/src/governance/authorization/evaluator.ts)在同一尝试内抑制相同工具和参数的重复弹窗（含嵌套读取）。请求变更后按[策略](../../packages/coding-agent/src/governance/authorization/permission-policy.ts)重新评估。 |
-| [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/information-flow/taint-gate.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 或 `pinned` 记忆。 |
+| [Lethal Trifecta 安全护栏](../../packages/coding-agent/src/governance/information-flow/taint-policy.ts) | 私有数据与不可信输入的标记同时生效时，开放世界 MCP 调用（含只读）需确认。出站 Bash 检查会考虑网络隔离情况。不可信输入还会阻止保存 `hard_guardrail` 或 `pinned` 记忆。 |
 
 [授权检查](../../packages/coding-agent/src/governance/authorization/evaluator.ts)在调用[可选分类器](../../packages/coding-agent/src/governance/authorization/classifier/gate.ts)之前检查策略、[会话规则](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts)和适用的[授权记录](../../src/main/ai/session/stores/approval-grants-repo.ts)。钩子强制要求审批时不会自动放行。审批前请核实实际参数、来源与作用范围。修改参数后运行时会再次检查。
 
@@ -184,7 +184,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 
 ## 7. 检查点能保留什么
 
-会话空闲时使用 `/compact`。桌面与[无头会话](../../packages/coding-agent/src/runtime/agent-session.ts)共用[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts)、[摘要生成器](../../packages/coding-agent/src/context/compaction/summarizer.ts)和已配置的 `onBeforeCompact` / `onAfterCompact` 钩子。
+会话空闲时使用 `/compact`。桌面与[无头会话](../../packages/coding-agent/src/runtime/agent-session.ts)共用[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts)与[摘要生成器](../../packages/coding-agent/src/context/compaction/summarizer.ts)。
 
 [![切换分支会恢复文件吗？](../diagrams/mico-history.zh-CN.svg)](../diagrams/mico-history.zh-CN.html)
 
@@ -214,7 +214,7 @@ Mico 在项目会话中开放已选的 MCP 工具。启用前先审核服务器�
 * [检索](../../packages/coding-agent/src/knowledge/memory/recall/index.ts)按任务为记忆排序并生成大小受限的索引。[证据检查](../../packages/coding-agent/src/knowledge/memory/evidence/verify.ts)可以标记符号重命名及证据变更或缺失。执行前应对照工作区核实过期指导。
 * 记忆写入需要授权与[治理与安全检查](../../packages/coding-agent/src/knowledge/memory/governance.ts)。在 **Settings → Memory** 中可以查看来源或忘记记录。详见[记忆来源与复核](context-and-memory.zh-CN.md#记忆来源与复核)。
 
-[记忆契约](../../packages/protocol/src/types/memory.ts) · [校验规则](../../packages/protocol/src/schemas/memory.ts) · [版本过滤](../../packages/coding-agent/src/knowledge/memory/reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
+[记忆契约](../../packages/protocol/src/types/memory.ts) · [校验规则](../../packages/protocol/src/schemas/memory.ts) · [尝试记忆引用](../../packages/coding-agent/src/runtime/step/memory-reference.ts) · [记忆存储](../../src/main/ai/memory/memories.ts)
 
 ## 9. 流式显示、重试与恢复
 

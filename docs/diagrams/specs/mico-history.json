@@ -26,7 +26,7 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/jsonl-session-store.ts",
+          "path": "packages/coding-agent/src/session/tree/jsonl-session-store.ts",
           "line": 48,
           "end_line": 64
         }
@@ -42,9 +42,9 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 76,
-          "end_line": 112
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 95,
+          "end_line": 113
         }
       ]
     },
@@ -63,9 +63,9 @@
           "end_line": 525
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 235,
-          "end_line": 260
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 213,
+          "end_line": 236
         }
       ]
     },
@@ -79,14 +79,14 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 104,
-          "end_line": 126
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 115,
+          "end_line": 134
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 374,
-          "end_line": 396
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 311,
+          "end_line": 346
         }
       ]
     },
@@ -100,12 +100,12 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 266,
-          "end_line": 289
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 241,
+          "end_line": 258
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
           "line": 311,
           "end_line": 326
         }
@@ -121,9 +121,9 @@
       "col": 2,
       "sources": [
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 358,
-          "end_line": 405
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 277,
+          "end_line": 355
         }
       ],
       "drilldowns": [
@@ -209,14 +209,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/session/jsonl-session-store.ts",
+          "path": "packages/coding-agent/src/session/tree/jsonl-session-store.ts",
           "line": 48,
           "end_line": 64
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 76,
-          "end_line": 112
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 95,
+          "end_line": 113
         }
       ]
     },
@@ -232,9 +232,9 @@
           "end_line": 525
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 76,
-          "end_line": 112
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 95,
+          "end_line": 113
         }
       ]
     },
@@ -246,14 +246,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 76,
-          "end_line": 112
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 95,
+          "end_line": 113
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 266,
-          "end_line": 289
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 241,
+          "end_line": 258
         }
       ]
     },
@@ -264,14 +264,14 @@
       "label": "If present",
       "citations": [
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 104,
-          "end_line": 126
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 115,
+          "end_line": 134
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 266,
-          "end_line": 289
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 241,
+          "end_line": 258
         }
       ]
     },
@@ -283,14 +283,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 266,
-          "end_line": 289
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 241,
+          "end_line": 258
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 358,
-          "end_line": 405
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 277,
+          "end_line": 355
         }
       ]
     },
@@ -324,9 +324,9 @@
           "end_line": 575
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 266,
-          "end_line": 289
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 241,
+          "end_line": 258
         }
       ]
     },

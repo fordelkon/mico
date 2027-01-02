@@ -26,9 +26,9 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 123,
-          "end_line": 143
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 120,
+          "end_line": 130
         }
       ]
     },
@@ -42,14 +42,14 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 143,
-          "end_line": 158
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 140,
+          "end_line": 151
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
           "line": 247,
-          "end_line": 250
+          "end_line": 249
         }
       ],
       "drilldowns": [
@@ -70,14 +70,14 @@
       "col": 2,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 243,
-          "end_line": 250
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 244,
+          "end_line": 249
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 365,
-          "end_line": 375
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 361,
+          "end_line": 368
         }
       ]
     },
@@ -227,14 +227,14 @@
       "label": "Load",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 123,
-          "end_line": 143
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 120,
+          "end_line": 130
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 143,
-          "end_line": 158
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 140,
+          "end_line": 151
         }
       ]
     },
@@ -245,14 +245,14 @@
       "label": "Recall",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 243,
-          "end_line": 250
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 244,
+          "end_line": 249
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 143,
-          "end_line": 158
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 140,
+          "end_line": 151
         }
       ]
     },
@@ -264,9 +264,9 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 143,
-          "end_line": 158
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 140,
+          "end_line": 151
         },
         {
           "path": "packages/coding-agent/src/runtime/turn/admission.ts",

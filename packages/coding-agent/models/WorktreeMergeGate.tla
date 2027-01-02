@@ -3,7 +3,8 @@
 \*          packages/coding-agent/src/agents/isolation/worktree-pool/pool.ts (WorktreePool)
 \*          packages/coding-agent/src/agents/isolation/worktree-pool/diff.ts (inspectWorktreeDiff)
 \*          packages/coding-agent/src/agents/isolation/patch-transaction/transaction.ts (executePatchTransaction)
-\*          packages/coding-agent/src/agents/orchestration/{worktree-review,writable-runner}.ts
+\*          packages/coding-agent/src/agents/orchestration/state/worktree-review.ts,
+\*          packages/coding-agent/src/agents/orchestration/execution/worktree-runner.ts
 \*          src/main/ai/session/session-host.ts (manual merge and discard)
 \* One live pool, one worktree generation per worker. A store failure returns
 \* control to the patch transaction. Process death and restart are outside this model.

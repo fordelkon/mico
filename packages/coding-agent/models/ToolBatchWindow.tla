@@ -1,5 +1,5 @@
 ---- MODULE ToolBatchWindow ----
-\* Maps to AsyncRwLock and ToolBatchScheduler.runLockedWindow in src/tools/execution/batch.ts.
+\* Maps to AsyncRwLock (src/tools/registry/async-rw-lock.ts) and ToolBatchScheduler.runLockedWindow (src/tools/registry/batch.ts).
 \* One window of effective calls after hook review. IDs are submission positions.
 \* A write represents any exclusive call. A tool error returned as data still resolves.
 EXTENDS Integers, Sequences, FiniteSets

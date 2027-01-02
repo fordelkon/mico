@@ -1,7 +1,7 @@
 ---- MODULE SteeringQueue ----
 \* Maps to: src/main/ai/session/journal/steering.ts (SessionSteering.receive, apply, list),
 \*          packages/coding-agent/src/runtime/turn/executor.ts (TurnExecutor.steerTurn, getSteering),
-\*          packages/coding-agent/src/session/memory-session-store.ts (applySteering).
+\*          packages/coding-agent/src/session/store/run-journal.ts (applySteering).
 \* HeadlessTurnAdmission checks the host's pre-admission buffer across successive turns.
 EXTENDS Integers, Sequences, TLC
 

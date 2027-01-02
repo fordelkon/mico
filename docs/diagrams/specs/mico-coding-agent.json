@@ -164,9 +164,9 @@
           "end_line": 295
         },
         {
-          "path": "packages/coding-agent/src/session/session-tree.ts",
-          "line": 266,
-          "end_line": 284
+          "path": "packages/coding-agent/src/session/tree/session-tree.ts",
+          "line": 241,
+          "end_line": 258
         }
       ],
       "drilldowns": [
@@ -203,12 +203,12 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 449,
           "end_line": 475
         }
@@ -400,7 +400,7 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },
@@ -419,7 +419,7 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },
@@ -443,7 +443,7 @@
           "end_line": 522
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 430
         }

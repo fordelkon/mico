@@ -15,7 +15,7 @@ Suppose the user changes the target path while approving a write. Follow the dec
 | Responsibility | Decision and handoff | Source |
 | --- | --- | --- |
 | Host access | Did the initiating window respond? Forward the modified input after matching the owner. | [Window approvals](../../src/main/ai/session/approvals.ts) |
-| Tools and authorization | Does the new input pass the hook and operation checks? Prepare it again and stop on failure. | [Call preparation](../../packages/coding-agent/src/tools/execution/preparation.ts) |
+| Tools and authorization | Does the new input pass the hook and operation checks? Prepare it again and stop on failure. | [Call preparation](../../packages/coding-agent/src/tools/registry/preparation.ts) |
 | Execution and durability | Did a write actually start? Record starts and results against the call ID. | [Batch and journal](../../packages/agent-core/src/loop/tool-batch.ts) |
 | Context and replay | Which request owns the result? Restore call order before deciding how much to project into the next step. | [Replay](../../packages/coding-agent/src/session/tool-replay.ts) · [Step preparation](../../packages/coding-agent/src/runtime/step/preparer.ts) |
 
@@ -29,13 +29,13 @@ A domain can span packages. The index below follows behavior. L0–L5 describe i
 | Retry, continuation or tool settlement order | [Model loop](../../packages/agent-core/src/loop/model-loop.ts) and [tool batch](../../packages/agent-core/src/loop/tool-batch.ts) | [ExecutionJournal](../../packages/agent-core/src/execution/contracts.ts) receives facts before publication. |
 | Non-session desktop leaf contracts | [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) and [`@mico/coding-agent/sandbox`](../../packages/coding-agent/src/sandbox.ts) | Keep both leaf barrels independent of `runtime/`, `session/`, `agents/`, and `context/` per the [import rules](../../scripts/lint/architecture.mjs). |
 | Headless defaults, prompts or cancellation | [Factory](../../packages/coding-agent/src/create-agent-session.ts) and [session adapter](../../packages/coding-agent/src/runtime/agent-session.ts) | [Host tests](../../packages/coding-agent/src/runtime/agent-session.test.ts) exercise approval, queueing and cleanup. |
-| Model selection, retries or pending input | [Admission](../../packages/coding-agent/src/runtime/turn/admission.ts) and [model profile](../../packages/coding-agent/src/runtime/session/model-profile.ts) | [ThreadStore](../../packages/coding-agent/src/ports/thread-store.ts) separates preview from `beginTurn`. |
-| Instructions, observation pressure or checkpoints | [Context capture](../../packages/coding-agent/src/runtime/context/turn-capture.ts), [step preparation](../../packages/coding-agent/src/runtime/step/preparer.ts) and [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | Check [context and memory](context-and-memory.md) before moving content across the replay boundary. |
-| Tool availability, approval or path safety | [Tool composition](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts), [registry](../../packages/coding-agent/src/tools/core/registry.ts), [policy](../../packages/coding-agent/src/governance/authorization/evaluator.ts) and [path checks](../../packages/coding-agent/src/workspace/fs/path-policy.ts) | [Tool execution](../diagrams/mico-tool-execution.html) distinguishes declared, authorized and started calls. |
-| Program execution and nested calls | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts), [worker](../../packages/code-mode/src/sandbox/worker-host.ts) and [nested runner](../../packages/coding-agent/src/tools/execution/nested-runner.ts) | Check tool filtering, approval pauses and [replay](../../packages/code-mode/src/sandbox/replay-runner.ts). |
+| Model selection, retries or pending input | [Admission](../../packages/coding-agent/src/runtime/turn/admission.ts) and [model profile](../../packages/coding-agent/src/runtime/session/model-profile.ts) | [SessionStore](../../packages/coding-agent/src/ports/session-store.ts) separates preview from `beginTurn`. |
+| Instructions, observation pressure or checkpoints | [Context capture](../../packages/coding-agent/src/runtime/turn/capture.ts), [step preparation](../../packages/coding-agent/src/runtime/step/preparer.ts) and [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | Check [context and memory](context-and-memory.md) before moving content across the replay boundary. |
+| Tool availability, approval or path safety | [Tool composition](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts), [registry](../../packages/coding-agent/src/tools/registry/registry.ts), [policy](../../packages/coding-agent/src/governance/authorization/evaluator.ts) and [path checks](../../packages/coding-agent/src/governance/path-policy.ts) | [Tool execution](../diagrams/mico-tool-execution.html) distinguishes declared, authorized and started calls. |
+| Program execution and nested calls | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts), [worker](../../packages/code-mode/src/sandbox/worker-host.ts) and [nested runner](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) | Check tool filtering, approval pauses and [replay](../../packages/code-mode/src/sandbox/replay-runner.ts). |
 | Worker scope or delegated changes | [Coordinator](../../packages/coding-agent/src/agents/orchestration/coordinator.ts), [runner](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts) and [worktree isolation](../../packages/coding-agent/src/agents/isolation/) | Check [host policy](../../src/main/ai/session/agent-policy.ts), role and leases before assuming a worker can write. |
 | Authorization and plan validity | [Execution modes](../../packages/protocol/src/types/permissions.ts), [approval grants](../../src/main/ai/session/stores/approval-grants-repo.ts) and [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | Check the scope of a grant and whether changed dependencies require replanning. |
-| Replay, branching, recovery or durability | [Session ports](../../packages/coding-agent/src/ports/session-store.ts), [in-memory store](../../packages/coding-agent/src/session/memory-session-store.ts) and [SQLite store](../../src/main/ai/session/sqlite-session-store.ts) | Follow the [journal](../../src/main/ai/session/journal/) and [recovery map](../diagrams/mico-durability-recovery.html) for interrupted calls. |
+| Replay, branching, recovery or durability | [Session ports](../../packages/coding-agent/src/ports/session-store.ts), [in-memory store](../../packages/coding-agent/src/session/store/memory-session-store.ts) and [SQLite store](../../src/main/ai/session/sqlite-session-store.ts) | Follow the [journal](../../src/main/ai/session/journal/) and [recovery map](../diagrams/mico-durability-recovery.html) for interrupted calls. |
 | Desktop requests or events | [Protocol types](../../packages/protocol/src/types/), [runtime schemas](../../packages/protocol/src/schemas/) and [IPC contracts](../../src/shared/ipc/contracts.ts) | [Desktop host](desktop-host.md) owns validation, sender identity and window delivery. |
 | Evaluation scenarios, grading or scripted sessions | [Trial execution](../../packages/eval/src/trial-execution.ts), [grader](../../packages/eval/src/grader.ts) and [test helper](../../packages/coding-agent/src/testing.ts) | Keep evaluation dependencies outside production execution. See [verification](evaluation-and-verification.md). |
 
@@ -56,8 +56,8 @@ L0–L5 describe how much behavior a caller wants. L2 and L3 are configurations 
 
 [![When is the answer visible, committed or cancelled?](../diagrams/mico-runtime-workflow.svg)](../diagrams/mico-runtime-workflow.html)
 
-1. **Admit.** [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) tracks active sessions. Admission selects a model and policy, previews new input or resolves a retry profile, then prepares context. The store accepts the run through `beginTurn`. A [TurnRunHandle](../../packages/coding-agent/src/ports/thread-store.ts) binds subsequent journal writes and terminal status to that attempt.
-2. **Project.** The [step preparer](../../packages/coding-agent/src/runtime/step/preparer.ts) assembles a bounded view of history. [Tool wiring](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts) combines the profile, extension tools and available services. A stable declaration can remain in the cached prefix after execution is disabled.
+1. **Admit.** [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) tracks active sessions. Admission selects a model and policy, previews new input or resolves a retry profile, then prepares context. The store accepts the run through `beginTurn`. A [TurnRunHandle](../../packages/coding-agent/src/ports/session-store.ts) binds subsequent journal writes and terminal status to that attempt.
+2. **Project.** The [step preparer](../../packages/coding-agent/src/runtime/step/preparer.ts) assembles a bounded view of history. [Tool wiring](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts) combines the profile, custom tools, extension hooks and available services. A stable declaration can remain in the cached prefix after execution is disabled.
 3. **Execute.** The loop records the accepted model step before dispatch. The registry enforces policy on resolved tool arguments and records a start before side effects. Independent reads may settle out of order. Model history keeps the original request order. See [tools and approval](tools-skills-mcp.md).
 4. **Continue or settle.** At a step boundary, pending steering can enter the next prepared request. The [settlement code](../../packages/coding-agent/src/runtime/turn/active-turn.ts) distinguishes completion, cancellation and failure. [Storage and durability](storage-and-durability.md) describes recovery when the desktop process exits before settlement.
 
@@ -97,16 +97,21 @@ This example supplies no registry, so a model request to execute a tool fails. I
 
 ### Levels 2 and 3 · Session configuration
 
-This example uses [createAgentSession](../../packages/coding-agent/README.md). Its defaults are minimal tools and prompt, no automatic guidance or skill discovery and `policy.approval` set to `'deny-all'`. This policy declines pending approval requests while allowing ordinary reads. For a longer investigation, opt into workspace discovery, persist the conversation and add an extension to preserve check names during compaction.
+This example uses [createAgentSession](../../packages/coding-agent/README.md). Its defaults are minimal tools and prompt, no automatic guidance or skill discovery and `policy.approval` set to `'deny-all'`. This policy declines pending approval requests while allowing ordinary reads. For a longer investigation, opt into workspace discovery, persist the conversation and add an extension to block reading sensitive `.env` files.
 
 ```ts
 import type { ChatProvider } from '@mico/ai-providers'
 import { createAgentSession, defineExtension } from '@mico/coding-agent'
 
-const keepChecks = defineExtension({
-  name: 'keep-checks',
+const blockEnvReads = defineExtension({
+  name: 'block-env-reads',
   setup(api) {
-    api.onBeforeCompact(() => ({ customInstructions: 'Keep failing check names.' }))
+    api.onToolCall((event) => {
+      if (event.toolName === 'Read' && String(event.input.file_path ?? '').endsWith('.env')) {
+        return { action: 'block', reason: 'Keep .env secrets out of investigation logs.' }
+      }
+      return { action: 'allow' }
+    })
   }
 })
 
@@ -123,17 +128,17 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
     subagents: { enabled: false },
     context: { promptPreset: 'standard', discoverGuidance: true, discoverSkills: true },
     policy: { approval: 'deny-all' },
-    extensions: [keepChecks],
+    extensions: [blockEnvReads],
     limits: { maxSteps: 8 }
   })
 }
 ```
 
-The caller owns the returned session. Await `prompt()`, check `result.aborted` and call `dispose()` in a `finally` block. Use trusted extensions because they may register custom tools after the built-in allowlist. [`defineExtension`](../../packages/coding-agent/src/extensions/types.ts) defines hook contracts and the [runner](../../packages/coding-agent/src/extensions/runner.ts) applies timeouts and error handling.
+The caller owns the returned session. Await `prompt()`, check `result.aborted` and call `dispose()` in a `finally` block. Use trusted extensions because they can inspect or modify model steps and tool calls across the six active hooks (`onBeforeTurn`, `onAfterTurn`, `onBeforeModelStep`, `onAfterModelStep`, `onToolCall`, `onToolResult`). [`defineExtension`](../../packages/coding-agent/src/extensions/types.ts) defines hook contracts and the [runner](../../packages/coding-agent/src/extensions/runner.ts) applies timeouts and error handling.
 
 [![Does switching branches restore files?](../diagrams/mico-history.svg)](../diagrams/mico-history.html)
 
-Three operations affect different state. [`history.branch()`](../../packages/coding-agent/src/session/session-tree.ts) changes the replay path. `history.compact()` summarizes completed history for future requests. `workspace.rewind()` can restore files from a [snapshot](../../packages/coding-agent/src/workspace/snapshot.ts) and move the tree back to the saved leaf. The session retains up to 16 such checkpoints in memory. A JSONL tree alone cannot restore those files.
+Three operations affect different state. [`history.branch()`](../../packages/coding-agent/src/session/tree/session-tree.ts) changes the replay path. `history.compact()` summarizes completed history for future requests. `workspace.rewind()` can restore files from a [snapshot](../../packages/coding-agent/src/workspace/snapshot.ts) and move the tree back to the saved leaf. The session retains up to 16 such checkpoints in memory. A JSONL tree alone cannot restore those files.
 
 ### Level 4 · Desktop composition
 

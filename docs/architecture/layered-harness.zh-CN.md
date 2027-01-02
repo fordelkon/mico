@@ -15,7 +15,7 @@
 | 职责 | 判断与交接 | 代码入口 |
 | --- | --- | --- |
 | 宿主接入 | 响应是否来自发起请求的窗口？确认归属后传递修改后的参数。 | [窗口审批](../../src/main/ai/session/approvals.ts) |
-| 工具与授权 | 新参数能否通过钩子和操作校验？重新准备操作，失败时停止。 | [调用准备](../../packages/coding-agent/src/tools/execution/preparation.ts) |
+| 工具与授权 | 新参数能否通过钩子和操作校验？重新准备操作，失败时停止。 | [调用准备](../../packages/coding-agent/src/tools/registry/preparation.ts) |
 | 执行与持久化 | 是否真的开始了写入？记录开始与结果，保留调用 ID。 | [批次与日志](../../packages/agent-core/src/loop/tool-batch.ts) |
 | 上下文与重放 | 结果属于哪条请求？按模型提出调用的次序排列，再决定下一步保留多少内容。 | [重放](../../packages/coding-agent/src/session/tool-replay.ts) · [步骤准备](../../packages/coding-agent/src/runtime/step/preparer.ts) |
 
@@ -29,13 +29,13 @@
 | 重试、续写或工具结算顺序 | [模型循环](../../packages/agent-core/src/loop/model-loop.ts)与[工具批次](../../packages/agent-core/src/loop/tool-batch.ts) | 相关事实先写入 [ExecutionJournal](../../packages/agent-core/src/execution/contracts.ts) 再发布。 |
 | 非会话桌面叶子契约 | [`@mico/coding-agent/knowledge`](../../packages/coding-agent/src/knowledge.ts) 与 [`@mico/coding-agent/sandbox`](../../packages/coding-agent/src/sandbox.ts) | 按[导入检查](../../scripts/lint/architecture.mjs)保持两处叶子入口独立于 `runtime/`、`session/`、`agents/` 与 `context/`。 |
 | 无头默认配置、发起请求或取消 | [工厂](../../packages/coding-agent/src/create-agent-session.ts)与[会话适配器](../../packages/coding-agent/src/runtime/agent-session.ts) | [宿主测试](../../packages/coding-agent/src/runtime/agent-session.test.ts)覆盖审批、排队和清理。 |
-| 模型选择、重试或待发送输入 | [准入](../../packages/coding-agent/src/runtime/turn/admission.ts)与[模型配置](../../packages/coding-agent/src/runtime/session/model-profile.ts) | [ThreadStore](../../packages/coding-agent/src/ports/thread-store.ts) 将预览与 `beginTurn` 分开。 |
-| 指令、观察结果压力或检查点 | [上下文采集](../../packages/coding-agent/src/runtime/context/turn-capture.ts)、[步骤准备](../../packages/coding-agent/src/runtime/step/preparer.ts)与[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | 移动重放边界附近的内容前，检查[上下文与记忆](context-and-memory.zh-CN.md)。 |
-| 工具可用性、审批或路径安全 | [工具组合](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)、[注册表](../../packages/coding-agent/src/tools/core/registry.ts)、[授权策略](../../packages/coding-agent/src/governance/authorization/evaluator.ts)与[路径检查](../../packages/coding-agent/src/workspace/fs/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
-| 代码执行与嵌套调用 | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts)、[工作线程](../../packages/code-mode/src/sandbox/worker-host.ts)与[嵌套执行器](../../packages/coding-agent/src/tools/execution/nested-runner.ts) | 检查工具筛选、暂停审批和[重放](../../packages/code-mode/src/sandbox/replay-runner.ts)。 |
+| 模型选择、重试或待发送输入 | [准入](../../packages/coding-agent/src/runtime/turn/admission.ts)与[模型配置](../../packages/coding-agent/src/runtime/session/model-profile.ts) | [SessionStore](../../packages/coding-agent/src/ports/session-store.ts) 将预览与 `beginTurn` 分开。 |
+| 指令、观察结果压力或检查点 | [上下文采集](../../packages/coding-agent/src/runtime/turn/capture.ts)、[步骤准备](../../packages/coding-agent/src/runtime/step/preparer.ts)与[压缩器](../../packages/coding-agent/src/runtime/compaction/compactor.ts) | 移动重放边界附近的内容前，检查[上下文与记忆](context-and-memory.zh-CN.md)。 |
+| 工具可用性、审批或路径安全 | [工具组合](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)、[注册表](../../packages/coding-agent/src/tools/registry/registry.ts)、[授权策略](../../packages/coding-agent/src/governance/authorization/evaluator.ts)与[路径检查](../../packages/coding-agent/src/governance/path-policy.ts) | [工具执行图](../diagrams/mico-tool-execution.zh-CN.html)区分已声明、已授权和已开始的调用。 |
+| 代码执行与嵌套调用 | [RunCode](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts)、[工作线程](../../packages/code-mode/src/sandbox/worker-host.ts)与[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) | 检查工具筛选、暂停审批和[重放](../../packages/code-mode/src/sandbox/replay-runner.ts)。 |
 | 子代理范围与委托修改 | [协调器](../../packages/coding-agent/src/agents/orchestration/coordinator.ts)、[执行器](../../packages/coding-agent/src/agents/orchestration/execution/runner.ts)与[工作树隔离](../../packages/coding-agent/src/agents/isolation/) | 根据[宿主策略](../../src/main/ai/session/agent-policy.ts)、角色与租约判断是否可写。 |
 | 授权与计划时效 | [权限双轴](../../packages/protocol/src/types/permissions.ts)、[授权存储](../../src/main/ai/session/stores/approval-grants-repo.ts)与 [PlanFence v3](../../packages/coding-agent/src/runtime/guards/plan-fence-gate.ts) | 检查授权范围，核对依赖漂移是否要求重新规划。 |
-| 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/session-store.ts)、[内存存储](../../packages/coding-agent/src/session/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
+| 重放、分支、恢复或持久化 | [会话端口](../../packages/coding-agent/src/ports/session-store.ts)、[内存存储](../../packages/coding-agent/src/session/store/memory-session-store.ts)与 [SQLite 存储](../../src/main/ai/session/sqlite-session-store.ts) | 从[日志](../../src/main/ai/session/journal/)和[恢复流程图](../diagrams/mico-durability-recovery.zh-CN.html)追踪中断的调用。 |
 | 桌面请求或事件 | [协议类型](../../packages/protocol/src/types/)、[运行时校验](../../packages/protocol/src/schemas/)与 [IPC 契约](../../src/shared/ipc/contracts.ts) | [桌面宿主](desktop-host.zh-CN.md)负责校验、发送方身份与窗口投递。 |
 | 评测场景、评分或脚本化会话 | [试验执行](../../packages/eval/src/trial-execution.ts)、[评分](../../packages/eval/src/grader.ts)与[测试工具](../../packages/coding-agent/src/testing.ts) | 生产执行路径不能依赖评测包。详见[评测与验证](evaluation-and-verification.zh-CN.md)。 |
 
@@ -56,8 +56,8 @@ L0–L5 表示调用方需要的能力。L2 与 L3 使用同一个工厂的不�
 
 [![回复何时可见、提交或取消？](../diagrams/mico-runtime-workflow.zh-CN.svg)](../diagrams/mico-runtime-workflow.zh-CN.html)
 
-1. **准入。** [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 跟踪活跃会话。准入阶段选取模型和策略，预览新输入或解析重试配置，然后准备上下文。存储通过 `beginTurn` 接受本次执行。[TurnRunHandle](../../packages/coding-agent/src/ports/thread-store.ts) 将后续日志写入和结束状态绑定到这次尝试。
-2. **组装。** [步骤准备器](../../packages/coding-agent/src/runtime/step/preparer.ts)生成符合预算的历史视图。[工具装配](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts)组合工具配置、扩展工具和可用服务。某项工具禁用执行后，稳定的声明仍可保留在缓存前缀里。
+1. **准入。** [CodingAgent](../../packages/coding-agent/src/runtime/coding-agent.ts) 跟踪活跃会话。准入阶段选取模型和策略，预览新输入或解析重试配置，然后准备上下文。存储通过 `beginTurn` 接受本次执行。[TurnRunHandle](../../packages/coding-agent/src/ports/session-store.ts) 将后续日志写入和结束状态绑定到这次尝试。
+2. **组装。** [步骤准备器](../../packages/coding-agent/src/runtime/step/preparer.ts)生成符合预算的历史视图。[工具装配](../../packages/coding-agent/src/runtime/tools/tool-wiring.ts)组合工具配置、自定义工具、扩展钩子和可用服务。某项工具禁用执行后，稳定的声明仍可保留在缓存前缀里。
 3. **执行。** 模型循环先记录已接受的模型步骤再派发。注册表根据实际工具参数执行策略，并在产生副作用之前记录开始。独立读取可乱序完成，模型历史保留原始请求顺序。详见[工具与审批](tools-skills-mcp.zh-CN.md)。
 4. **继续或结算。** 在步骤边界，等待中的纠正可以进入下一次请求。[结算代码](../../packages/coding-agent/src/runtime/turn/active-turn.ts)区分完成、取消与失败。桌面进程在结算之前退出时，按[存储与持久化](storage-and-durability.zh-CN.md)中的规则恢复。
 
@@ -97,16 +97,21 @@ export async function runOneStep(provider: ChatProvider, signal: AbortSignal) {
 
 ### Level 2 和 3 · 会话配置
 
-下面使用 [createAgentSession](../../packages/coding-agent/README.zh-CN.md)。默认使用极简工具与提示词，关闭项目指导和技能自动发现，`policy.approval` 默认为 `'deny-all'`。该策略拒绝待审批请求，普通读取仍可执行。长时间调查可以开启工作区发现，持久化会话并使用扩展在压缩期间保留检查项名称。
+下面使用 [createAgentSession](../../packages/coding-agent/README.zh-CN.md)。默认使用极简工具与提示词，关闭项目指导和技能自动发现，`policy.approval` 默认为 `'deny-all'`。该策略拒绝待审批请求，普通读取仍可执行。长时间调查可以开启工作区发现，持久化会话并使用扩展拦截对敏感 `.env` 文件的读取。
 
 ```ts
 import type { ChatProvider } from '@mico/ai-providers'
 import { createAgentSession, defineExtension } from '@mico/coding-agent'
 
-const keepChecks = defineExtension({
-  name: 'keep-checks',
+const blockEnvReads = defineExtension({
+  name: 'block-env-reads',
   setup(api) {
-    api.onBeforeCompact(() => ({ customInstructions: 'Keep failing check names.' }))
+    api.onToolCall((event) => {
+      if (event.toolName === 'Read' && String(event.input.file_path ?? '').endsWith('.env')) {
+        return { action: 'block', reason: 'Keep .env secrets out of investigation logs.' }
+      }
+      return { action: 'allow' }
+    })
   }
 })
 
@@ -123,17 +128,17 @@ export async function openInvestigation(provider: ChatProvider, cwd: string, ses
     subagents: { enabled: false },
     context: { promptPreset: 'standard', discoverGuidance: true, discoverSkills: true },
     policy: { approval: 'deny-all' },
-    extensions: [keepChecks],
+    extensions: [blockEnvReads],
     limits: { maxSteps: 8 }
   })
 }
 ```
 
-调用方管理返回的会话。等待 `prompt()` 完成，检查 `result.aborted`，并在 `finally` 中调用 `dispose()`。扩展可以在内置工具筛选之后注册自定义工具，因此需确保扩展可信。[`defineExtension`](../../packages/coding-agent/src/extensions/types.ts) 定义钩子契约，[执行器](../../packages/coding-agent/src/extensions/runner.ts)处理超时和错误。
+调用方管理返回的会话。等待 `prompt()` 完成，检查 `result.aborted`，并在 `finally` 中调用 `dispose()`。扩展可以通过 6 个活跃生命周期钩子（`onBeforeTurn`、`onAfterTurn`、`onBeforeModelStep`、`onAfterModelStep`、`onToolCall`、`onToolResult`）检查或修改模型步骤与工具调用，因此需确保扩展可信。[`defineExtension`](../../packages/coding-agent/src/extensions/types.ts) 定义钩子契约，[执行器](../../packages/coding-agent/src/extensions/runner.ts)处理超时和错误。
 
 [![切换分支会恢复文件吗？](../diagrams/mico-history.zh-CN.svg)](../diagrams/mico-history.zh-CN.html)
 
-三个操作影响不同状态。[`history.branch()`](../../packages/coding-agent/src/session/session-tree.ts) 切换重放路径。`history.compact()` 将已完成的历史摘要用于后续请求。`workspace.rewind()` 可以通过[快照](../../packages/coding-agent/src/workspace/snapshot.ts)恢复文件并把树移回已保存的叶子。会话在内存中最多保留 16 个这样的检查点。单独的 JSONL 树无法恢复这些文件。
+三个操作影响不同状态。[`history.branch()`](../../packages/coding-agent/src/session/tree/session-tree.ts) 切换重放路径。`history.compact()` 将已完成的历史摘要用于后续请求。`workspace.rewind()` 可以通过[快照](../../packages/coding-agent/src/workspace/snapshot.ts)恢复文件并把树移回已保存的叶子。会话在内存中最多保留 16 个这样的检查点。单独的 JSONL 树无法恢复这些文件。
 
 ### Level 4 · 桌面组合
 

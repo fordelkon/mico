@@ -1,5 +1,5 @@
 ---- MODULE SessionTree ----
-\* Maps to: packages/coding-agent/src/session/session-tree.ts (SessionTree.appendMessage,
+\* Maps to: packages/coding-agent/src/session/tree/session-tree.ts (SessionTree.appendMessage,
 \*          appendCompaction, appendContextEdit, branch, collectAbandonedBranch, ROLLBACK_ENTRY)
 EXTENDS Integers, Sequences, FiniteSets, TLC
 

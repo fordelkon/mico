@@ -31,7 +31,7 @@
           "end_line": 268
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
           "line": 152,
           "end_line": 162
         }
@@ -101,7 +101,7 @@
           "end_line": 232
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 466,
           "end_line": 475
         }
@@ -117,12 +117,12 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 449,
           "end_line": 475
         },
@@ -303,7 +303,7 @@
           "end_line": 71
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         }
@@ -336,7 +336,7 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },
@@ -355,7 +355,7 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },

@@ -299,14 +299,14 @@
       "label": "召回",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 143,
-          "end_line": 158
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 140,
+          "end_line": 151
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
           "line": 247,
-          "end_line": 250
+          "end_line": 249
         }
       ]
     },
@@ -317,7 +317,7 @@
       "label": "工具快照",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
           "line": 152,
           "end_line": 162
         },

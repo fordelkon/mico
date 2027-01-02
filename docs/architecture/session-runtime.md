@@ -38,7 +38,7 @@ Queued messages stay out of model history until accepted. The live session dispa
 
 ## 3. What the model sees
 
-The [turn context builder](../../packages/coding-agent/src/runtime/context/turn-capture.ts) prepares requests in cache-oriented rings so providers reuse a byte-stable prefix whenever inputs remain unchanged. Follow the [context budget map](../diagrams/mico-context-assembly.html) and [Context and memory](context-and-memory.md) for the complete prefix layout.
+The [turn context builder](../../packages/coding-agent/src/runtime/turn/capture.ts) prepares requests in cache-oriented rings so providers reuse a byte-stable prefix whenever inputs remain unchanged. Follow the [context budget map](../diagrams/mico-context-assembly.html) and [Context and memory](context-and-memory.md) for the complete prefix layout.
 
 | Position | What goes there |
 | --- | --- |
@@ -81,7 +81,7 @@ Approved saves create `.agents/skills/learned-<name>/SKILL.md` exclusively (`wx`
 | The next path depends on an earlier result | [`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) runs a short program in an isolated QuickJS-WASM worker. Each nested tool still passes through the registry. |
 | Questions can be answered independently | [`SpawnAgent`](../../packages/coding-agent/src/agents/orchestration/tools.ts) assigns work to one or several workers. Track them in the [Agents tab](../../src/renderer/components/chat/workspace-dock/agents-tab.tsx). |
 | You need a previous observation after changes or truncation | [`ReadToolResult`](../../packages/coding-agent/src/tools/context/read-tool-result.ts) searches or slices durable CAS observations without re-running the tool. Use `Read` for current file contents. |
-| The user authorized a fix | [`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) tries exact text then conservative fuzzy match, preserving UTF-8 BOM and line endings; [`Write`](../../packages/coding-agent/src/tools/filesystem/write-tool.ts) creates or replaces files. Same-path mutations serialize via [`FileMutationQueue`](../../packages/coding-agent/src/tools/filesystem/file-mutation-queue.ts). Syntax checks cannot prove behavior; inspect the diff and run tests via `Bash`. |
+| The user authorized a fix | [`Edit`](../../packages/coding-agent/src/tools/filesystem/edit-tool.ts) tries exact text then conservative fuzzy match, preserving UTF-8 BOM and line endings; [`Write`](../../packages/coding-agent/src/tools/filesystem/write-tool.ts) creates or replaces files. Same-path mutations serialize via [`FileMutationQueue`](../../packages/coding-agent/src/tools/operations/file-mutation-queue.ts). Syntax checks cannot prove behavior; inspect the diff and run tests via `Bash`. |
 
 ### A dependent read
 
@@ -93,7 +93,7 @@ const log = await tools.read({ file_path: index.content.trim(), offset: 1, limit
 return log.content.split('\n').filter(line => line.includes('AssertionError')).slice(0, 5)
 ```
 
-In a full workspace, the [tool loadout](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) controls visibility. `hybrid` exposes direct tools and `RunCode`. `code-only` exposes `RunCode` with available `ReadToolResult` and `FoldContext`. `off` omits `RunCode`. The [nested runner](../../packages/coding-agent/src/tools/execution/nested-runner.ts) checks each resolved call. When approval is needed, [replay](../../packages/code-mode/src/sandbox/replay-runner.ts) reuses recorded results for matching prior calls. Inspect the [trace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) for inner calls, output and pauses.
+In a full workspace, the [tool loadout](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) controls visibility. `hybrid` exposes direct tools and `RunCode`. `code-only` exposes `RunCode` with available `ReadToolResult` and `FoldContext`. `off` omits `RunCode`. The [nested runner](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) checks each resolved call. When approval is needed, [replay](../../packages/code-mode/src/sandbox/replay-runner.ts) reuses recorded results for matching prior calls. Inspect the [trace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) for inner calls, output and pauses.
 
 ### A delegated investigation
 
@@ -113,17 +113,17 @@ The [desktop policy](../../src/main/ai/session/agent-policy.ts) can offer a code
 
 ## 5. Authorization and external tools
 
-The desktop host records tool intent before dispatch. The [batch scheduler](../../packages/coding-agent/src/tools/execution/batch.ts) snapshots inputs and rechecks parallel eligibility whenever a [beforeToolCall hook](../../packages/coding-agent/src/tools/execution/interceptors.ts) rewrites arguments; hook errors or timeouts fail closed. The [registry](../../packages/coding-agent/src/tools/core/registry.ts) delegates [input validation and authorization](../../packages/coding-agent/src/tools/execution/preparation.ts) to `ToolCallPreparer`. The [execution callbacks](../../packages/coding-agent/src/tools/execution/settlement.ts) record the start immediately before side effects and the outcome once known. [ToolApprovals](../../src/main/ai/session/approvals.ts) accepts decisions only from the requesting window (verified by [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)); the [renderer queue](../../src/renderer/hooks/chat/pending-approvals.ts) tracks pending cards separately from the transcript.
+The desktop host records tool intent before dispatch. The [batch scheduler](../../packages/coding-agent/src/tools/registry/batch.ts) snapshots inputs and rechecks parallel eligibility whenever a [beforeToolCall hook](../../packages/coding-agent/src/tools/registry/interceptors.ts) rewrites arguments; hook errors or timeouts fail closed. The [registry](../../packages/coding-agent/src/tools/registry/registry.ts) delegates [input validation and authorization](../../packages/coding-agent/src/tools/registry/preparation.ts) to `ToolCallPreparer`. The [execution callbacks](../../packages/coding-agent/src/tools/registry/settlement.ts) record the start immediately before side effects and the outcome once known. [ToolApprovals](../../src/main/ai/session/approvals.ts) accepts decisions only from the requesting window (verified by [`ApprovalSenderLifecycle.tla`](../../src/main/ai/session/models/ApprovalSenderLifecycle.tla)); the [renderer queue](../../src/renderer/hooks/chat/pending-approvals.ts) tracks pending cards separately from the transcript.
 
 The [composer](../../src/renderer/components/chat/composer/composer-permission-selector.tsx) separates **Access** (Workspace, Read-only, Full) from **Approval** (Request, Auto, Turbo, Plan). [Defaults](../../packages/protocol/src/types/agent-defaults.ts) are `workspace-write` and `ask`. Inspect the actual sandbox backend and network policy when checking containment. Scheduled read-only turns use the additional protocol mode `dont-ask`, which denies calls that would require a prompt.
 
 | Operation | What to check before proceeding |
 | --- | --- |
-| Local files | [Path policy](../../packages/coding-agent/src/workspace/fs/path-policy.ts) checks requested and canonical paths. `auto` and `turbo` can authorize ordinary writes outside read-only mode. [Protected paths](../../packages/coding-agent/src/governance/authorization/permission-policy.ts) follow stricter rules. Hard-locked and sensitive credential targets cannot receive classifier approval. |
-| Commands | Safe reads and verification commands may run automatically. Direct approval of standard shell commands requires Turbo, workspace write access and [kernel containment](../../packages/coding-agent/src/governance/sandbox/sandbox-posture.ts). Plan permits automatic read-only commands. A dangerous command can be blocked outright. |
+| Local files | [Path policy](../../packages/coding-agent/src/governance/path-policy.ts) checks requested and canonical paths. `auto` and `turbo` can authorize ordinary writes outside read-only mode. [Protected paths](../../packages/coding-agent/src/governance/authorization/permission-policy.ts) follow stricter rules. Hard-locked and sensitive credential targets cannot receive classifier approval. |
+| Commands | Safe reads and verification commands may run automatically. Direct approval of standard shell commands requires Turbo, workspace write access and [kernel containment](../../packages/coding-agent/src/governance/sandbox-posture.ts). Plan permits automatic read-only commands. A dangerous command can be blocked outright. |
 | Lasting changes | `RememberMemory`, `ForgetMemory` and `SaveSkill` require authorization. Passing tests, saved preferences and steering text never grant write access. |
 | Denial | [Permissions](../../packages/coding-agent/src/governance/authorization/evaluator.ts) suppress repeat prompts for the same denied tool and input within an attempt, including nested reads. Changing the request re-evaluates [policy](../../packages/coding-agent/src/governance/authorization/permission-policy.ts). |
-| [Lethal Trifecta guard](../../packages/coding-agent/src/governance/information-flow/taint-gate.ts) | When active private and untrusted inputs coincide, open-world MCP calls, including read-only ones, require confirmation. The outbound Bash guard accounts for network containment. Untrusted input also blocks saving `hard_guardrail` or `pinned` memories. |
+| [Lethal Trifecta guard](../../packages/coding-agent/src/governance/information-flow/taint-policy.ts) | When active private and untrusted inputs coincide, open-world MCP calls, including read-only ones, require confirmation. The outbound Bash guard accounts for network containment. Untrusted input also blocks saving `hard_guardrail` or `pinned` memories. |
 
 The [authorization evaluator](../../packages/coding-agent/src/governance/authorization/evaluator.ts) checks policy, [session rules](../../packages/coding-agent/src/governance/authorization/grants/session-rules.ts) and eligible [approval grants](../../src/main/ai/session/stores/approval-grants-repo.ts) before invoking the [optional classifier](../../packages/coding-agent/src/governance/authorization/classifier/gate.ts). A mandatory approval hook bypasses these automatic grants. Check the resolved arguments, origin and scope before approving. Modified inputs are checked again.
 
@@ -184,7 +184,7 @@ After compaction, up to 16 referenced handles are pinned in `artifact_handles` (
 
 ## 7. What a checkpoint preserves
 
-Use `/compact` when the session is idle. Desktop and [headless sessions](../../packages/coding-agent/src/runtime/agent-session.ts) share the [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts), [summarizer](../../packages/coding-agent/src/context/compaction/summarizer.ts) and configured `onBeforeCompact` / `onAfterCompact` hooks.
+Use `/compact` when the session is idle. Desktop and [headless sessions](../../packages/coding-agent/src/runtime/agent-session.ts) share the [compactor](../../packages/coding-agent/src/runtime/compaction/compactor.ts) and [summarizer](../../packages/coding-agent/src/context/compaction/summarizer.ts).
 
 [![Does switching branches restore files?](../diagrams/mico-history.svg)](../diagrams/mico-history.html)
 
@@ -214,7 +214,7 @@ With an active plan, the [pre-action check](../../packages/coding-agent/src/runt
 * [Recall](../../packages/coding-agent/src/knowledge/memory/recall/index.ts) ranks records for the task and fits them into a bounded index. The [evidence check](../../packages/coding-agent/src/knowledge/memory/evidence/verify.ts) can flag renamed symbols and changed or missing evidence. Verify stale guidance against the workspace.
 * Memory writes require authorization and [governance and safety checks](../../packages/coding-agent/src/knowledge/memory/governance.ts). Use **Settings → Memory** to review sources or forget a record. See [memory and source review](context-and-memory.md#memory-sources-and-review).
 
-[Memory contract](../../packages/protocol/src/types/memory.ts) · [Schemas](../../packages/protocol/src/schemas/memory.ts) · [Revision filtering](../../packages/coding-agent/src/knowledge/memory/reference.ts) · [Memory store](../../src/main/ai/memory/memories.ts)
+[Memory contract](../../packages/protocol/src/types/memory.ts) · [Schemas](../../packages/protocol/src/schemas/memory.ts) · [Attempt memory reference](../../packages/coding-agent/src/runtime/step/memory-reference.ts) · [Memory store](../../src/main/ai/memory/memories.ts)
 
 ## 9. Streaming, retries and recovery
 

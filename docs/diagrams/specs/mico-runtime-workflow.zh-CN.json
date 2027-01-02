@@ -290,7 +290,7 @@
       ],
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 41,
           "end_line": 50
         },

@@ -59,7 +59,7 @@
           "end_line": 158
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 45,
           "end_line": 70
         }

@@ -71,7 +71,7 @@
 | --- | --- | --- |
 | 静态检查 | 非法导入、禁用测试、测试写法不符合约束 | [Lint 规则](../tools/oxlint/anti-slop)和架构检查。额外照抄名称清单收益很小。 |
 | 有界协议模型 | 特定交错让两个持有者同时生效、结果丢失或等待者无法退出 | [TLA+ 模型](architecture/evaluation-and-verification.zh-CN.md#形式化验证tla)写清边界与公平性假设。可在临时副本中故意破坏一次转移，检查相应性质能否捕获反例。 |
-| 模块或组件 | 分类、排序、焦点或键盘交互错误 | [工具注册表测试](../packages/coding-agent/src/tools/core/registry.test.ts)用一次调用同时检查结果和轨迹。[NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx)负责步进、上下限、长按和重置。渲染层直接转导出不会增加新行为。 |
+| 模块或组件 | 分类、排序、焦点或键盘交互错误 | [工具注册表测试](../packages/coding-agent/src/tools/registry/registry.test.ts)用一次调用同时检查结果和轨迹。[NumberInput](../packages/ui/src/__tests__/components/composites/number-input.test.tsx)负责步进、上下限、长按和重置。渲染层直接转导出不会增加新行为。 |
 | 存储或进程集成 | 协议正确，但 SQL 条件、事务边界或传输事件出错 | 分开保留[租约代次](../src/main/data/mvcc.test.ts)和[检查点准入与回放](../src/main/ai/session/sqlite-session-store.test.ts)验证。通过[真实 stdio](../src/main/ai/mcp/servers.test.ts)检查工具目录失效。 |
 | 桌面用户流程 | 功能跨 IPC、窗口归属或重启后失效 | [Electron 场景](../tests/e2e/README.zh-CN.md)检查用户能看到的结果。[设置行点击区域](../src/renderer/components/settings/settings-controls.test.tsx)等局部交互仍由渲染层负责。 |
 | 评测 | 工具规模增大后漏检，或代理在多步任务中选错操作 | 确定性场景使用[离线探针](architecture/evaluation-and-verification.zh-CN.md#离线上下文评测)。真实模型选择需单独运行付费评测。 |
@@ -103,7 +103,7 @@
 | 确定性等待 | `anti-slop/no-sleep-in-tests` 检查睡眠助手、成员计时器和 `waitFor` 超时。 |
 | Vitest 规范 | `vitest/no-focused-tests`、`no-disabled-tests`、`no-identical-title`、`no-commented-out-tests`、`expect-expect`、`no-conditional-expect`、`no-test-prefixes`、`valid-title`。 |
 
-[静态规则](../tools/oxlint/anti-slop)检查语法。评审需判断测试价值、替身可信度、计时器覆盖和桩类型。共享助手和对应的 [coding-agent](../packages/coding-agent/src/test-helpers.ts)、[运行时](../packages/coding-agent/src/runtime/test-helpers.ts)、[工具注册表](../packages/coding-agent/src/tools/core/registry-test-helper.ts)或[供应商测试](../packages/ai-providers/src/__tests__/test-helpers.ts)放在一起，避免按调用方添加开关。
+[静态规则](../tools/oxlint/anti-slop)检查语法。评审需判断测试价值、替身可信度、计时器覆盖和桩类型。共享助手和对应的 [coding-agent](../packages/coding-agent/src/test-helpers.ts)、[运行时](../packages/coding-agent/src/runtime/__tests__/test-helpers.ts)、[工具注册表](../packages/coding-agent/src/tools/registry/__tests__/workspace-registry-helper.ts)或[供应商测试](../packages/ai-providers/src/__tests__/test-helpers.ts)放在一起，避免按调用方添加开关。
 
 ## 记忆检索基准
 

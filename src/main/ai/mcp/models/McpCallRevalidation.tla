@@ -2,8 +2,8 @@
 \* Maps to: src/main/ai/mcp/{servers,pool,revalidation}.ts (discovery, pooled dispatch,
 \*          per-tool matching, warm TTL and invalidation during listing),
 \*          packages/coding-agent/src/tools/mcp/mcp-tools.ts (createMcpTools),
-\*          packages/coding-agent/src/tools/execution/preparation.ts (ToolCallPreparer),
-\*          packages/coding-agent/src/tools/core/registry.ts (ToolRegistry.executeCall)
+\*          packages/coding-agent/src/tools/registry/preparation.ts (ToolCallPreparer),
+\*          packages/coding-agent/src/tools/registry/registry.ts (ToolRegistry.executeCall)
 EXTENDS Integers, FiniteSets, TLC
 
 CONSTANT MaxCallers, MaxRevisions, MaxEpochs, MaxEvictions

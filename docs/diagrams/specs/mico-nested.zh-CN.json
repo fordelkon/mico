@@ -32,8 +32,8 @@
         },
         {
           "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
-          "line": 585,
-          "end_line": 601
+          "line": 522,
+          "end_line": 550
         }
       ],
       "drilldowns": [
@@ -143,9 +143,9 @@
           "end_line": 42
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
-          "line": 432,
-          "end_line": 449
+          "path": "packages/coding-agent/src/tools/code-mode/nested-runner.ts",
+          "line": 420,
+          "end_line": 446
         }
       ],
       "drilldowns": [
@@ -213,9 +213,9 @@
       "col": 2,
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
-          "line": 508,
-          "end_line": 531
+          "path": "packages/coding-agent/src/tools/code-mode/nested-runner.ts",
+          "line": 498,
+          "end_line": 524
         },
         {
           "path": "packages/coding-agent/src/tools/code-mode/run-code-tool.ts",
@@ -247,8 +247,8 @@
       "citations": [
         {
           "path": "packages/coding-agent/src/runtime/tools/workspace-tools.ts",
-          "line": 585,
-          "end_line": 601
+          "line": 522,
+          "end_line": 550
         },
         {
           "path": "packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts",
@@ -401,9 +401,9 @@
           "end_line": 42
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/nested-runner.ts",
-          "line": 508,
-          "end_line": 531
+          "path": "packages/coding-agent/src/tools/code-mode/nested-runner.ts",
+          "line": 498,
+          "end_line": 524
         }
       ]
     },

@@ -268,12 +268,12 @@
       "col": 3,
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 449,
           "end_line": 475
         }
@@ -296,19 +296,19 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 143,
-          "end_line": 158
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 140,
+          "end_line": 151
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
           "line": 247,
-          "end_line": 250
+          "end_line": 249
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 123,
-          "end_line": 136
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 120,
+          "end_line": 130
         }
       ],
       "drilldowns": [
@@ -390,7 +390,7 @@
       "col": 3,
       "sources": [
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 45,
           "end_line": 70
         },
@@ -527,14 +527,14 @@
       "label": "Recall",
       "citations": [
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
-          "line": 143,
-          "end_line": 158
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
+          "line": 140,
+          "end_line": 151
         },
         {
-          "path": "packages/coding-agent/src/runtime/context/turn-capture.ts",
+          "path": "packages/coding-agent/src/runtime/turn/capture.ts",
           "line": 247,
-          "end_line": 250
+          "end_line": 249
         }
       ]
     },
@@ -584,12 +584,12 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 420,
           "end_line": 434
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 449,
           "end_line": 475
         }
@@ -603,12 +603,12 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/preparation.ts",
+          "path": "packages/coding-agent/src/tools/registry/preparation.ts",
           "line": 460,
           "end_line": 475
         },
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 45,
           "end_line": 70
         }
@@ -640,7 +640,7 @@
       "variant": "dashed",
       "citations": [
         {
-          "path": "packages/coding-agent/src/tools/execution/settlement.ts",
+          "path": "packages/coding-agent/src/tools/registry/settlement.ts",
           "line": 112,
           "end_line": 121
         },
