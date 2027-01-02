@@ -1,6 +1,7 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import { sliceUtf16Safe } from '@mico/protocol'
 import * as z from 'zod'
+import { shannonEntropy } from '../../../governance/security/secret-patterns'
 import { formatObservationHandleRef } from '../../observations/handle-codec'
 
 /**
@@ -106,23 +107,6 @@ function isJsonObject(value: JsonValue): value is JsonObject {
   return value !== null && !Array.isArray(value) && Object(value) === value
 }
 
-/** Computes character-level Shannon entropy in bits per Unicode code point. */
-function shannonEntropyBitsPerChar(text: string): number {
-  if (text.length === 0) return 0
-  const counts = new Map<string, number>()
-  let total = 0
-  for (const char of text) {
-    counts.set(char, (counts.get(char) ?? 0) + 1)
-    total += 1
-  }
-  let entropy = 0
-  for (const count of counts.values()) {
-    const probability = count / total
-    entropy -= probability * Math.log2(probability)
-  }
-  return entropy
-}
-
 /**
  * Identifies short high-information identifiers (UUIDs, hex hashes, file paths,
  * error codes, or high-Shannon-entropy strings <= 96 chars) that should stay intact
@@ -140,7 +124,7 @@ function isHighEntropyIdentifier(text: string): boolean {
   ) {
     return true
   }
-  const entropy = shannonEntropyBitsPerChar(text)
+  const entropy = shannonEntropy(text)
   if (HEX_HASH_RE.test(text) && entropy >= 2.0) {
     return true
   }

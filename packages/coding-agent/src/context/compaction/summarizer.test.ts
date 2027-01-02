@@ -1170,4 +1170,78 @@ describe('compaction summarizer', () => {
     expect(round2.summary).not.toContain('R-729')
     expect(round2.summary).not.toContain('L-183')
   })
+
+  it('user compacts under tight budget when facts crowd out modified files, then summary still passes validation', async () => {
+    const modifiedPath = 'src/services/rollout/ledger-coordinator.ts'
+    const pinnedBlock = [
+      '<pinned-constraints>',
+      '- Do not change src/ledger.ts.',
+      '- Correction: replace the earlier release ID with R-729.',
+      '</pinned-constraints>'
+    ].join('\n')
+    const factsBlock = [
+      '<checkpoint-facts>',
+      '- release ID: R-729',
+      '- rollback ticket: K-463',
+      '</checkpoint-facts>'
+    ].join('\n')
+    const modifiedBlock = `<modified-files>\n${modifiedPath}\n</modified-files>`
+    const maxSummaryChars = 260
+
+    // Budget sits squarely in the gap where pinned + modified alone would fit,
+    // but pinned + checkpoint-facts leaves no room for modified-files.
+    expect(pinnedBlock.length + 2 + modifiedBlock.length).toBeLessThanOrEqual(maxSummaryChars)
+    expect(pinnedBlock.length + 2 + factsBlock.length + 2 + modifiedBlock.length).toBeGreaterThan(
+      maxSummaryChars
+    )
+
+    const result = await generateCompactionSummary({
+      textGeneration: new TextGeneration(),
+      provider: createFauxChatProvider({
+        responses: [fauxResponse('Rollout paused pending review.')]
+      }),
+      maxSummaryChars,
+      signal: new AbortController().signal,
+      messages: [
+        userText('Track the rollout. Initial release ID is L-183. Do not change src/ledger.ts.'),
+        userText(
+          'Correction: replace the earlier release ID with R-729. The rollback ticket is K-463.'
+        ),
+        {
+          role: 'assistant',
+          parts: [
+            {
+              type: 'tool-call',
+              toolCallId: 'e1',
+              toolName: 'Edit',
+              argumentsJson: JSON.stringify({
+                file_path: modifiedPath,
+                old_string: 'a',
+                new_string: 'b'
+              })
+            }
+          ]
+        },
+        {
+          role: 'tool',
+          parts: [
+            {
+              type: 'tool-result',
+              toolCallId: 'e1',
+              toolName: 'Edit',
+              output: 'ok',
+              isError: false
+            }
+          ]
+        }
+      ]
+    })
+
+    expect(result.summary.length).toBeLessThanOrEqual(maxSummaryChars)
+    expect(result.summary).toContain('Rollout paused pending review.')
+    expect(result.summary).toContain(pinnedBlock)
+    expect(result.summary).toContain(factsBlock)
+    expect(result.summary).not.toContain('<modified-files>')
+    expect(result.fileOps.modifiedFiles).toEqual([modifiedPath])
+  })
 })

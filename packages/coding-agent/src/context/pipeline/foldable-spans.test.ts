@@ -97,4 +97,64 @@ describe('computeFoldableSpans for RunCode', () => {
     expect(spansByDetails).toHaveLength(1)
     expect(spansByDetails[0]?.toolCallIds).toEqual(['rc-read'])
   })
+
+  it('user reads a file with leading dot-slash and backslashes when scanning foldable spans, then span key and label normalize relative path', () => {
+    const history: ChatProviderMessage[] = [
+      { role: 'user', parts: [{ type: 'text', text: 'Check auth file' }] },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'read-win',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: '.\\src\\auth.ts' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'read-win',
+            toolName: 'Read',
+            output: 'export const auth = true;\n',
+            isError: false
+          }
+        ]
+      },
+      {
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-call',
+            toolCallId: 'read-tail',
+            toolName: 'Read',
+            argumentsJson: JSON.stringify({ file_path: 'src/tail.ts' })
+          }
+        ]
+      },
+      {
+        role: 'tool',
+        parts: [
+          {
+            type: 'tool-result',
+            toolCallId: 'read-tail',
+            toolName: 'Read',
+            output: 'export const tail = true;\n',
+            isError: false
+          }
+        ]
+      }
+    ]
+
+    const spans = computeFoldableSpans(history)
+    expect(spans).toHaveLength(1)
+    expect(spans[0]).toMatchObject({
+      spanKey: 'explore-1-auth',
+      label: 'Read src/auth.ts (1 call)',
+      toolCallIds: ['read-win']
+    })
+  })
 })

@@ -6,8 +6,13 @@ import type {
   ObservationRegexMatch,
   ObservationSearchHit,
   ObservationStoreMeta
-} from '../../ports/observation-store'
+} from '../../ports/session-store'
 import { archiveSettledWrites, reapplyArchivedWrites } from '../pipeline/write-archival'
+import {
+  readObservationLines,
+  searchObservationEntries,
+  searchObservationRegex
+} from './observation-store'
 import { TurnObservations } from './projection-state'
 
 function createInMemoryBackingStore() {
@@ -315,5 +320,122 @@ describe('TurnObservations durable CAS and in-memory operations', () => {
     observations.pruneRetaining(new Set())
     expect(observations.markFoldApplied('span-a')).toBe(true)
     expect(observations.markFoldApplied('span-b')).toBe(true)
+  })
+
+  it('user queries a backing store without retrieval methods when handles live on disk, then fallback helpers resolve them', () => {
+    const blobs = new Map<string, string>()
+    const minimalStore: ObservationBackingStore = {
+      get: (handle) => blobs.get(handle),
+      has: (handle) => blobs.has(handle),
+      put: (handle, text) => {
+        if (!blobs.has(handle)) blobs.set(handle, text)
+      }
+    }
+    const writer = new TurnObservations(minimalStore)
+    const handle = writer.storeExternal('line one\nneedle hit\nline three\n', { toolName: 'Bash' })
+
+    const reader = new TurnObservations(minimalStore)
+    expect(reader.search('needle', { handle })).toMatchObject([
+      { handle, toolName: null, startLine: 2, endLine: 2, score: 2 }
+    ])
+    expect(reader.readLines(handle, 2, 3)).toEqual({
+      text: 'needle hit\nline three',
+      totalLines: 3,
+      startLine: 2,
+      endLine: 3
+    })
+    expect(reader.searchRegex(handle, 'hit$')).toEqual([{ line: 2, text: 'needle hit' }])
+  })
+})
+
+describe('shared observation retrieval helpers', () => {
+  it('user searches observation entries when querying Unicode tokens or multi-line spans, then hits are scored, filtered, and clamped', () => {
+    const entries: Array<readonly [string, string, string | null]> = [
+      ['h-b', 'café error café\nother line\n', 'Bash'],
+      ['h-a', 'café error\nplain line\n', 'Read'],
+      ['h-win', 'intro\ncafé token\nmiddle\nerror detail\ntail\n', null]
+    ]
+
+    expect(searchObservationEntries(entries, '!!!   ---')).toEqual([])
+
+    const hits = searchObservationEntries(entries, 'CAFÉ !!! error')
+    expect(hits).toEqual([
+      {
+        handle: 'h-b',
+        toolName: 'Bash',
+        startLine: 1,
+        endLine: 1,
+        snippet: 'café error café',
+        score: 4
+      },
+      {
+        handle: 'h-a',
+        toolName: 'Read',
+        startLine: 1,
+        endLine: 1,
+        snippet: 'café error',
+        score: 3
+      },
+      {
+        handle: 'h-win',
+        toolName: null,
+        startLine: 1,
+        endLine: 4,
+        snippet: 'intro café token middle error detail',
+        score: 1
+      }
+    ])
+
+    expect(searchObservationEntries(entries, 'café error', { handle: 'h-win' })).toEqual([hits[2]])
+    expect(searchObservationEntries(entries, 'café error', { limit: 0 })).toEqual([hits[0]])
+    expect(searchObservationEntries(entries, 'café error', { limit: Number.NaN })).toHaveLength(3)
+
+    const manyLines = Array.from({ length: 120 }, (_, i) => `match-${i}`).join('\n')
+    expect(
+      searchObservationEntries([['h-many', manyLines, 'Bash']], 'match', { limit: 500 })
+    ).toHaveLength(100)
+    expect(
+      searchObservationEntries([['h-many', manyLines, 'Bash']], 'match', {
+        limit: Number.POSITIVE_INFINITY
+      })
+    ).toHaveLength(10)
+  })
+
+  it('user reads observation line slices when bounds are empty, inverted, fractional, or out of range, then ranges clamp cleanly', () => {
+    expect(readObservationLines('', 1, 5)).toEqual({
+      text: '',
+      totalLines: 0,
+      startLine: 1,
+      endLine: 0
+    })
+    expect(readObservationLines('a\nb\nc\n', -2, 2.9)).toEqual({
+      text: 'a\nb',
+      totalLines: 3,
+      startLine: 1,
+      endLine: 2
+    })
+    expect(readObservationLines('a\nb\nc\n', 4, 10)).toEqual({
+      text: '',
+      totalLines: 3,
+      startLine: 4,
+      endLine: 3
+    })
+    expect(readObservationLines('a\nb\nc\n', 3, 2)).toEqual({
+      text: '',
+      totalLines: 3,
+      startLine: 3,
+      endLine: 2
+    })
+  })
+
+  it('user searches observation text by regex when maxMatches is omitted, custom, zero, or non-finite, then match counts obey bounds', () => {
+    const text = Array.from({ length: 60 }, (_, i) => `err-${i + 1}`).join('\n') + '\n'
+    expect(searchObservationRegex(text, '^err-\\d+$')).toHaveLength(50)
+    expect(searchObservationRegex(text, '^err-\\d+$', Number.NaN)).toHaveLength(50)
+    expect(searchObservationRegex(text, '^err-\\d+$', 2.8)).toEqual([
+      { line: 1, text: 'err-1' },
+      { line: 2, text: 'err-2' }
+    ])
+    expect(searchObservationRegex(text, '^err-\\d+$', 0)).toEqual([])
   })
 })

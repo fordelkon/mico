@@ -6,20 +6,20 @@ import { toProviderCheckpointContext } from './provider-messages'
 import { formatMcpServerMapContext } from '../prompt/policy-sections'
 import { redactSecrets } from '../../governance/security/secret-redactor'
 import { TurnObservations } from '../observations/projection-state'
-import { ContextBuilder } from './context-builder'
+import { ContextBuilder, optionalReference } from './context-builder'
 import { classifyHistoryEntry } from './history-classifier'
-import { buildRuntimeMeter, optionalReference } from './optional-input'
 import type { RedactTextFn } from '../diagnostics/part-preview'
 import { buildContextProjectionSnapshot } from '../diagnostics/projection-snapshot'
-import { ReplayAnchors } from '../replay/replay-anchors'
+import { ReplayAnchors } from '../replay-anchors'
 import {
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
   createTaggedStaticEntry,
   type ContextDraftEntry
 } from './ring-taggers'
-import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import { ProjectionTraceCollector } from '../trace-collector'
 import { prepareTurnInput } from '../pipeline/prepare-turn-input'
+import { buildRuntimeMeter } from '../../runtime/step/metering'
 
 const sampleTools: ChatProviderTool[] = [
   {
@@ -281,9 +281,9 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(snapshot.blocks[9]?.source).toBe('scoped_guidance')
     expect(snapshot.blocks[10]?.source).toBe('runtime_meter')
 
-    // Stage-3 snip collapsed the superseded Read result and preserved its CAS handle.
+    // Superseded snip collapsed the stale Read result and preserved its CAS handle.
     const readResultBlock = snapshot.blocks[6]
-    expect(readResultBlock?.transforms).toContain('stage3_snip')
+    expect(readResultBlock?.transforms).toContain('superseded_snip')
     expect(readResultBlock?.parts[0]?.artifactHandle).toMatch(/^[0-9a-f]{24}$/)
     expect(readResultBlock?.parts[0]?.originalTokens).toBeGreaterThan(
       readResultBlock?.parts[0]?.estimatedTokens ?? 0
@@ -615,13 +615,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
   it('user runs call-id folds, sawtooth latches, and previews when preparing turns, then provenance distinguishes latched vs new transforms', () => {
     const observations = new TurnObservations()
     const bulkyRead = `line\n${'x'.repeat(3_500)}`
-    const researchOutput = JSON.stringify([
-      {
-        task: 'check-auth',
-        status: 'completed',
-        report: `Auth analysis: ${'detail '.repeat(600)}`
-      }
-    ])
+    const secondBulkyRead = `line\n${'y'.repeat(3_500)}`
     const baseHistory: ChatProviderMessage[] = [
       { role: 'user', parts: [{ type: 'text', text: 'Investigate auth and summarize' }] },
       {
@@ -652,9 +646,9 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         parts: [
           {
             type: 'tool-call',
-            toolCallId: 'call-res1',
-            toolName: 'DelegateResearch',
-            argumentsJson: '{"tasks":[{"name":"check-auth"}]}'
+            toolCallId: 'call-r2',
+            toolName: 'Read',
+            argumentsJson: '{"file_path":"src/b.ts"}'
           }
         ]
       },
@@ -663,16 +657,16 @@ describe('ContextBuilder and dynamic projection tracing', () => {
         parts: [
           {
             type: 'tool-result',
-            toolCallId: 'call-res1',
-            toolName: 'DelegateResearch',
-            output: researchOutput,
+            toolCallId: 'call-r2',
+            toolName: 'Read',
+            output: secondBulkyRead,
             isError: false
           }
         ]
       }
     ]
 
-    // Step 1: budget 350 shrinks Read through Phase 1 + Phase 2 and DelegateResearch through research_preview + Phase 2.
+    // Step 1: budget 350 shrinks the older Read through Phase 1 + Phase 2 and the newest Read through Phase 2.
     const trace1 = new ProjectionTraceCollector()
     const step1 = prepareTurnInput({
       history: baseHistory,
@@ -680,10 +674,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       toolContext: {
         observations,
         definitions: sampleTools,
-        historyBudgets: new Map([
-          ['Read', 64 * 1024],
-          ['DelegateResearch', 64 * 1024]
-        ])
+        historyBudgets: new Map([['Read', 64 * 1024]])
       },
       applicationInputBudgetTokens: 350,
       stepIndex: 1,
@@ -694,7 +685,8 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(step1.measurement.shortenedToolResults).toBeGreaterThanOrEqual(1)
     expect(trace1.getPartTrace(2, 0)?.transforms).toContain('sawtooth_phase1')
     expect(trace1.getPartTrace(2, 0)?.transforms).toContain('sawtooth_phase2')
-    expect(trace1.getPartTrace(4, 0)?.transforms).toContain('research_preview')
+    expect(trace1.getPartTrace(4, 0)?.transforms).not.toContain('sawtooth_phase1')
+    expect(trace1.getPartTrace(4, 0)?.transforms).toContain('sawtooth_phase2')
 
     // Step 2: warm step with generous budget MUST preserve sawtooth latch (NEVER ingest_cap!) & latchedFromPriorStep: true.
     const trace2 = new ProjectionTraceCollector()
@@ -704,10 +696,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       toolContext: {
         observations,
         definitions: sampleTools,
-        historyBudgets: new Map([
-          ['Read', 64 * 1024],
-          ['DelegateResearch', 64 * 1024]
-        ])
+        historyBudgets: new Map([['Read', 64 * 1024]])
       },
       applicationInputBudgetTokens: 100_000,
       stepIndex: 2,
@@ -722,9 +711,10 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(readTrace2?.observationAgeSteps).toBe(1)
     expect(readTrace2?.inHotWindow).toBe(true)
 
-    const researchTrace2 = trace2.getPartTrace(4, 0)
-    expect(researchTrace2?.transforms).toContain('research_preview')
-    expect(researchTrace2?.latchedFromPriorStep).toBe(true)
+    const newestReadTrace2 = trace2.getPartTrace(4, 0)
+    expect(newestReadTrace2?.transforms).toContain('sawtooth_phase2')
+    expect(newestReadTrace2?.transforms).not.toContain('ingest_cap')
+    expect(newestReadTrace2?.latchedFromPriorStep).toBe(true)
 
     // Verify idle-TTL sweep latches as idle_ttl_sweep on warm step 2 (never ingest_cap!).
     const idleObservations = new TurnObservations()
@@ -1820,7 +1810,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(builder.getEntries()[0]?.message).toBe(item.message)
     expect(builder.dynamicInsertIndex).toBe(dynamicBeforeAdmit + 1)
     expect(trace.getPartTrace(3, 0)).toBeUndefined()
-    expect(trace.getPartTrace(4, 0)?.transforms).toContain('stage3_snip')
+    expect(trace.getPartTrace(4, 0)?.transforms).toContain('superseded_snip')
     expect(calibratedMeasurement.estimatedInputTokens).toBe(
       tokensBeforeAdmit + expectedCalibratedCost
     )
@@ -1853,11 +1843,15 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(syncedAssistant).toBe(projectedMessages[3])
     expect(syncedAssistant?.role === 'assistant' ? syncedAssistant.replay : 'wrong').toBeUndefined()
 
-    // 5. buildSnapshot materializes directly from bound entries, messages, measurement, and trace.
-    const snapshot = builder.buildSnapshot({
+    // 5. buildContextProjectionSnapshot materializes directly from bound entries, messages, measurement, and trace.
+    expect(builder.measurement).toBe(calibratedMeasurement)
+    expect(builder.trace).toBe(trace)
+    const snapshot = buildContextProjectionSnapshot({
       stepIndex: 1,
       createdAt: 1_700_000_000_000,
       userPromptText: 'Inspect file',
+      entries: builder.getEntries(),
+      messages: builder.getMessages(),
       tools: undefined,
       toolChoice: 'auto',
       toolsAllowed: true,
@@ -1866,6 +1860,8 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       promptPreset: 'standard',
       taskPhase: 'focused_execution',
       cacheRetention: 'short',
+      measurement: builder.measurement!,
+      trace: builder.trace!,
       decisions: [],
       idleTtlExpired: false,
       midTurnSnipEnabled: false,
@@ -1876,7 +1872,7 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     })
     expect(snapshot.blocks).toHaveLength(5)
     expect(snapshot.blocks[3]?.anchorStripped).toBe(true)
-    expect(snapshot.blocks[4]?.transforms).toContain('stage3_snip')
+    expect(snapshot.blocks[4]?.transforms).toContain('superseded_snip')
 
     // clear() resets invalidated response IDs cleanly.
     anchors.clear()
@@ -1955,19 +1951,10 @@ describe('ContextBuilder and dynamic projection tracing', () => {
       role: 'user',
       parts: [{ type: 'text', text: '[Folded span explore-1-auth: Verified token checks.]' }]
     }
-    const legacySubagentCheckpointMsg: ChatProviderMessage = {
-      role: 'user',
-      parts: [
-        {
-          type: 'text',
-          text: '[Subagent compaction checkpoint — earlier steps summarized]\nDone inspecting.'
-        }
-      ]
-    }
 
     const counters = { userTurns: 0, assistantTurns: 0 }
     const taggedDesign = createTaggedScopedGuidanceEntry(designTokensMsg)
-    const historyDesign = classifyHistoryEntry(designTokensMsg, 0, 5, counters)
+    const historyDesign = classifyHistoryEntry(designTokensMsg, 0, 4, counters)
     expect(taggedDesign.label).toBe('Design tokens: packages/ui/DESIGN.md')
     expect(historyDesign.label).toBe('Design tokens: packages/ui/DESIGN.md')
     expect(historyDesign.ring).toBe('tail')
@@ -1977,34 +1964,23 @@ describe('ContextBuilder and dynamic projection tracing', () => {
     expect(createTaggedScopedGuidanceEntry(designTokensNoPathMsg).label).toBe(
       'Scoped DESIGN.md tokens'
     )
-    expect(classifyHistoryEntry(designTokensNoPathMsg, 1, 5, counters).label).toBe(
+    expect(classifyHistoryEntry(designTokensNoPathMsg, 1, 4, counters).label).toBe(
       'Scoped DESIGN.md tokens'
     )
 
     const taggedMemory = createTaggedDynamicEntry(unavailableMemoryMsg)
-    const historyMemory = classifyHistoryEntry(unavailableMemoryMsg, 2, 5, counters)
+    const historyMemory = classifyHistoryEntry(unavailableMemoryMsg, 2, 4, counters)
     expect(taggedMemory.detail).toBe('Saved memory unavailable notice')
     expect(historyMemory.detail).toBe('Saved memory unavailable notice')
     expect(historyMemory.ring).toBe('dynamic')
     expect(historyMemory.source).toBe('recalled_memory')
     expect(historyMemory.bucket).toBe('recalledMemory')
 
-    const historyFold = classifyHistoryEntry(foldedSpanMsg, 3, 5, counters)
+    const historyFold = classifyHistoryEntry(foldedSpanMsg, 3, 4, counters)
     expect(historyFold.label).toBe('Folded span: explore-1-auth')
     expect(historyFold.detail).toBe('FoldContext overlay')
     expect(historyFold.ring).toBe('history')
     expect(historyFold.source).toBe('folded_span')
     expect(historyFold.bucket).toBe('toolObservations')
-
-    const historySubagentCheckpoint = classifyHistoryEntry(
-      legacySubagentCheckpointMsg,
-      4,
-      5,
-      counters
-    )
-    expect(historySubagentCheckpoint.ring).toBe('checkpoint')
-    expect(historySubagentCheckpoint.source).toBe('compaction_checkpoint')
-    expect(historySubagentCheckpoint.bucket).toBe('compactionCheckpoint')
-    expect(historySubagentCheckpoint.label).toBe('Subagent checkpoint')
   })
 })

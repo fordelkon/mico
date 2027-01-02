@@ -6,10 +6,11 @@ import type {
 } from '@mico/ai-providers'
 import { ATTRIBUTED_PREFIXES, FOLDABLE_EXPLORATION_TOOLS } from '@mico/protocol'
 import { hasMutatedWorkspaceFlag } from '@mico/protocol/schemas'
+import { normalizeRelativePath } from '../../workspace/paths'
 import { estimatePartPayloadTokens } from '../budget/estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
 import type { TurnObservations } from '../observations/projection-state'
-import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import type { ProjectionTraceCollector } from '../trace-collector'
 import { parseToolCallTargetArgs } from '../observations/tool-call-args'
 
 const MAX_SLUG_CHARS = 24
@@ -19,6 +20,15 @@ interface ActiveContextFold {
   readonly spanKey: string
   readonly gist: string
   readonly coveredToolCallIds?: readonly string[]
+}
+
+function collectFoldedCallIds(folds: readonly ActiveContextFold[]): Set<string> {
+  const ids = new Set<string>()
+  for (const fold of folds) {
+    if (!fold.coveredToolCallIds) continue
+    for (const id of fold.coveredToolCallIds) ids.add(id)
+  }
+  return ids
 }
 
 interface ComputeFoldableSpansOptions {
@@ -45,12 +55,6 @@ interface CallIdFoldState {
   readonly observations?: TurnObservations
   readonly retroactivelyMutatedIndices?: Set<number>
   readonly trace?: ProjectionTraceCollector
-}
-
-interface RawExplorationBatch {
-  readonly fromMessageIndex: number
-  readonly toMessageIndex: number
-  readonly results: readonly ChatProviderToolResultPart[]
 }
 
 interface RawExplorationSpan {
@@ -136,7 +140,7 @@ function parseToolCallHint(call: ChatProviderToolCallPart | undefined): ParsedTo
   let hint: ParsedToolHint = EMPTY_TOOL_HINT
   const pathLike = parsedArgs.filePath ?? parsedArgs.path
   if (pathLike) {
-    const cleanPath = pathLike.replaceAll('\\', '/').replace(/^\.\//, '')
+    const cleanPath = normalizeRelativePath(pathLike)
     hint = {
       slugCandidate: sanitizeSlug(extractBasenameWithoutExt(cleanPath)),
       displayTarget: cleanPath
@@ -253,7 +257,7 @@ function computeFoldableSpans(
 
   const scanLimit = findExcludedTrailingStartIndex(messages)
   const rawSpans: RawExplorationSpan[] = []
-  let openBatches: RawExplorationBatch[] = []
+  let openBatches: RawExplorationSpan[] = []
 
   const flushOpenSpan = (): void => {
     if (openBatches.length === 0) return
@@ -404,7 +408,7 @@ function buildFoldByCallIdMap(
 
 /**
  * Pass 1 overlay helper — applies a `coveredToolCallIds` fold overlay to one tool result
- * part while preserving assistant/tool call pairing, CAS handle indexing, and `stage4_fold`
+ * part while preserving assistant/tool call pairing, CAS handle indexing, and `fold_context`
  * provenance traces.
  */
 function projectCallIdFoldOutput(
@@ -445,10 +449,5 @@ function projectCallIdFoldOutput(
   return foldedText
 }
 
-export {
-  buildFoldByCallIdMap,
-  computeFoldableSpans,
-  formatFoldedSpanNotice,
-  projectCallIdFoldOutput
-}
+export { buildFoldByCallIdMap, collectFoldedCallIds, computeFoldableSpans, projectCallIdFoldOutput }
 export type { ActiveContextFold, CallIdFoldState, ComputeFoldableSpansOptions, FoldableSpan }

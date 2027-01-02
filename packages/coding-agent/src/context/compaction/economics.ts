@@ -108,6 +108,7 @@ function computeEffectiveCompactionTokens(
 }
 
 /**
+ * @internal
  * SoL-Pi Online Context Compact break-even ROI gate for soft-budget compaction.
  * Rewriting history invalidates the warm KV-cache prefix, paying `ratio * prefix`
  * up front to save `remainingSteps * evictedTokens` over the rest of the run.
@@ -245,10 +246,6 @@ function evaluateCompactionTrigger(input: ShouldTriggerCompactionInput): Compact
   }
 }
 
-function shouldTriggerCompaction(input: ShouldTriggerCompactionInput): boolean {
-  return evaluateCompactionTrigger(input).shouldCompact
-}
-
 export type {
   CompactionEconomicsDecision,
   CompactionEconomicsInput,
@@ -258,11 +255,9 @@ export type {
 }
 export {
   MAX_CONSECUTIVE_AUTO_COMPACTION_FAILURES,
-  MIN_COMPACTION_ROI_REMAINING_STEPS,
   computeEffectiveCompactionTokens,
   evaluateCompactionEconomics,
   evaluateCompactionTrigger,
   resolveCacheWriteReadRatio,
-  resolveCompactionLimits,
-  shouldTriggerCompaction
+  resolveCompactionLimits
 }

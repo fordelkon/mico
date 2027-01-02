@@ -8,17 +8,16 @@ import { createReasoningSandwichExtension } from '../../extensions/builtin/reaso
 import { createExtensionRunner } from '../../extensions/runner'
 import { defineExtension } from '../../extensions/types'
 import { SessionModelProfile } from '../../runtime/session/model-profile'
-import type { SessionStore } from '../../ports/session-store'
-import type { TurnRunHandle } from '../../ports/thread-store'
+import type { SessionStore, TurnRunHandle } from '../../ports/session-store'
 import { createSessionRuntimeState, SessionRuntime } from '../../runtime/session/runtime'
 import {
   collectTurnEvents,
   createMockTurnHandle,
   createTestModels,
   TEST_PROFILE
-} from '../../runtime/test-helpers'
+} from '../../runtime/__tests__/test-helpers'
 import { TurnExecutor } from '../../runtime/turn/executor'
-import { captureTurnContext } from '../../runtime/context/turn-capture'
+import { captureTurnContext } from '../../runtime/turn/capture'
 import { createTemporaryWorkspace, removeTemporaryPaths } from '../../test-helpers'
 
 const executors: TurnExecutor[] = []
@@ -181,10 +180,12 @@ describe('ContextBuilder runtime projection integration', () => {
     const inflateExt = defineExtension({
       name: 'inflate-for-budget-test',
       setup(api) {
-        api.onTransformContext((event) => [
-          ...event.messages,
-          { role: 'user', parts: [{ type: 'text', text: 'B'.repeat(2_000) }] }
-        ])
+        api.onBeforeModelStep((event) => ({
+          messages: [
+            ...event.messages,
+            { role: 'user', parts: [{ type: 'text', text: 'B'.repeat(2_000) }] }
+          ]
+        }))
       }
     })
     const overflowProvider = createFauxChatProvider({ responses: [fauxResponse('Never sent')] })
@@ -234,10 +235,12 @@ describe('ContextBuilder runtime projection integration', () => {
     const customExt = defineExtension({
       name: 'custom-note-ext',
       setup(api) {
-        api.onTransformContext((event) => [
-          { role: 'user', parts: [{ type: 'text', text: 'Injected extension note' }] },
-          ...event.messages
-        ])
+        api.onBeforeModelStep((event) => ({
+          messages: [
+            { role: 'user', parts: [{ type: 'text', text: 'Injected extension note' }] },
+            ...event.messages
+          ]
+        }))
       }
     })
     const okRunner = await createExtensionRunner([

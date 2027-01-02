@@ -1,13 +1,13 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import { SEARCH_LANDMARK_TOOLS } from '@mico/protocol'
 import {
   BASH_NONZERO_EXIT_RE,
+  SEARCH_LANDMARK_TOOLS,
   VERIFY_SUITE_CMD_PATTERN
-} from '../../workspace/verification-patterns'
+} from '@mico/protocol'
 import { extractObservationHandles, formatLandmarkHandleTag } from '../observations/handle-codec'
 import { parseToolCallTargetArgs } from '../observations/tool-call-args'
-import { FileOperationCollector } from './file-operations'
 import {
+  FileOperationCollector,
   MAX_EVICTION_LANDMARKS,
   MAX_SINGLE_DEAD_END_CHARS,
   MAX_SINGLE_LANDMARK_CHARS,
@@ -19,16 +19,8 @@ import {
   type SerializedFileOperations
 } from './section-parsers'
 
-interface EvictionLandmarksResult {
-  landmarks: string[]
-  retainedHandles: string[]
-}
-
-interface HistoryExtractionOptions {
+interface CompactionHistoryEvidenceOptions {
   readonly skipCheckpointScan?: boolean
-}
-
-interface CompactionHistoryEvidenceOptions extends HistoryExtractionOptions {
   readonly priorFileOps?: SerializedFileOperations
   readonly priorLandmarks?: readonly string[]
   readonly priorDeadEnds?: readonly string[]
@@ -294,56 +286,5 @@ function extractCompactionHistoryEvidence(
   }
 }
 
-/**
- * QwenPaw Scroll eviction landmarks: deterministically indexes compacted tool executions
- * carrying archived `ReadToolResult` handles, large reads (>= 4 KiB), failing commands/tools,
- * and searches so the model can selectively pull back exact evidence after compaction without
- * re-reading the entire workspace.
- */
-function extractEvictionLandmarks(
-  messages: readonly ChatProviderMessage[],
-  maxLandmarks = MAX_EVICTION_LANDMARKS,
-  prior?: readonly string[],
-  options?: HistoryExtractionOptions
-): EvictionLandmarksResult {
-  const { evictionLandmarks, retainedObservationHandles } = extractCompactionHistoryEvidence(
-    messages,
-    {
-      priorLandmarks: prior,
-      maxLandmarks,
-      maxDeadEnds: 0,
-      skipCheckpointScan: options?.skipCheckpointScan
-    }
-  )
-  return {
-    landmarks: evictionLandmarks,
-    retainedHandles: retainedObservationHandles
-  }
-}
-
-/**
- * TypeCompact verified dead-ends: deterministically extracts confirmed failed tool
- * executions and command/test failures from compacted history so the model does not
- * waste steps retrying already-disproven approaches after compaction.
- */
-function extractVerifiedDeadEnds(
-  messages: readonly ChatProviderMessage[],
-  maxDeadEnds = MAX_VERIFIED_DEAD_ENDS,
-  prior?: readonly string[],
-  options?: HistoryExtractionOptions
-): string[] {
-  return extractCompactionHistoryEvidence(messages, {
-    priorDeadEnds: prior,
-    maxLandmarks: 0,
-    maxDeadEnds,
-    skipCheckpointScan: options?.skipCheckpointScan
-  }).verifiedDeadEnds
-}
-
-export type {
-  CompactionHistoryEvidence,
-  CompactionHistoryEvidenceOptions,
-  EvictionLandmarksResult,
-  HistoryExtractionOptions
-}
-export { extractCompactionHistoryEvidence, extractEvictionLandmarks, extractVerifiedDeadEnds }
+export type { CompactionHistoryEvidence, CompactionHistoryEvidenceOptions }
+export { extractCompactionHistoryEvidence }

@@ -4,7 +4,7 @@ import type {
   ChatProviderTool,
   ChatProviderToolResultPart
 } from '@mico/ai-providers'
-import { createToolArrayCache } from '../budget/tool-array-cache'
+import { createToolArrayCache } from './budget/tool-array-cache'
 
 const MAX_INVALIDATED_RESPONSE_IDS = 2_048
 
@@ -184,23 +184,6 @@ interface PreviousStepSnapshot {
   estimatedTokens?: number
 }
 
-interface MutableReplayAnchorReconcileResult {
-  hasPreviousStep: boolean
-  firstDivergenceIndex: number | null
-  toolsDigestChanged: boolean
-  strippedMessageIndices: readonly number[]
-  prefixCacheStableBlocks: number
-  currentDigests: readonly string[]
-  previousDigests?: readonly string[]
-  previousStepBlockCount: number
-  previousToolChoice?: string
-  previousThinkingEffort?: string
-  previousCacheRetention?: string
-  previousStepIndex?: number
-  previousEstimatedTokens?: number
-  divergenceReason?: string
-}
-
 interface StripOpenAIResponsesAnchorsOptions {
   readonly anchors?: ReplayAnchors
   readonly fromIndex?: number
@@ -351,23 +334,24 @@ class ReplayAnchors {
     if (meta?.estimatedTokens !== undefined) nextSnapshot.estimatedTokens = meta.estimatedTokens
     this.previous = nextSnapshot
 
-    const result: MutableReplayAnchorReconcileResult = {
+    return {
       hasPreviousStep,
       firstDivergenceIndex: hasPreviousStep ? (firstDivergence ?? null) : null,
       toolsDigestChanged,
       strippedMessageIndices,
       prefixCacheStableBlocks,
       currentDigests,
-      previousStepBlockCount: prevDigests?.length ?? 0
+      previousStepBlockCount: prevDigests?.length ?? 0,
+      ...(prevDigests !== undefined && { previousDigests: prevDigests }),
+      ...(prev?.toolChoice !== undefined && { previousToolChoice: prev.toolChoice }),
+      ...(prev?.thinkingEffort !== undefined && { previousThinkingEffort: prev.thinkingEffort }),
+      ...(prev?.cacheRetention !== undefined && { previousCacheRetention: prev.cacheRetention }),
+      ...(prev?.stepIndex !== undefined && { previousStepIndex: prev.stepIndex }),
+      ...(prev?.estimatedTokens !== undefined && {
+        previousEstimatedTokens: prev.estimatedTokens
+      }),
+      ...(divergenceReasons.length > 0 && { divergenceReason: divergenceReasons.join('; ') })
     }
-    if (prevDigests !== undefined) result.previousDigests = prevDigests
-    if (prev?.toolChoice !== undefined) result.previousToolChoice = prev.toolChoice
-    if (prev?.thinkingEffort !== undefined) result.previousThinkingEffort = prev.thinkingEffort
-    if (prev?.cacheRetention !== undefined) result.previousCacheRetention = prev.cacheRetention
-    if (prev?.stepIndex !== undefined) result.previousStepIndex = prev.stepIndex
-    if (prev?.estimatedTokens !== undefined) result.previousEstimatedTokens = prev.estimatedTokens
-    if (divergenceReasons.length > 0) result.divergenceReason = divergenceReasons.join('; ')
-    return result
   }
 }
 

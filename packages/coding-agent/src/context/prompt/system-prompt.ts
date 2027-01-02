@@ -1,5 +1,5 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import type { CodeModeLoadout } from '@mico/protocol'
+import { PROJECT_GUIDANCE_WRAPPER_PREFIX, type CodeModeLoadout } from '@mico/protocol'
 import {
   ASSISTANT_FALLBACK_POLICY,
   buildCodeModePolicy,
@@ -13,11 +13,10 @@ import {
   WORKING_METHOD_POLICY
 } from './policy-sections'
 
-type PromptSection = {
+type RawPromptSection = {
   id: string
   heading?: string
   content: string
-  priority?: number
 }
 
 type PromptPreset = 'minimal' | 'frontier' | 'standard'
@@ -50,8 +49,6 @@ type BuildSystemPromptOptions = {
   cwd?: string | null
   tools?: readonly ToolPromptInfo[]
   codeMode?: SystemPromptCodeModeContext
-  /** The extension runner resolves duplicate IDs and priority order before rendering. */
-  customSections?: readonly PromptSection[]
   appendText?: string
   overrideSystemPrompt?: string
 }
@@ -61,8 +58,7 @@ type AttributedContextInput = {
   mcpServerMap?: string | null
 }
 
-const PROJECT_GUIDANCE_CONTEXT_PREFIX =
-  'Context for the current user request; does not replace that request.\n\n'
+const PROJECT_GUIDANCE_CONTEXT_PREFIX = `${PROJECT_GUIDANCE_WRAPPER_PREFIX}\n\n`
 
 const KNOWN_TOOL_SNIPPETS: ReadonlyMap<string, string> = new Map([
   ['Read', 'Read UTF-8 file lines with optional 1-based offset and limit.'],
@@ -313,8 +309,8 @@ function buildMinimalBaseSections(
   cwd: string | null,
   tools: readonly ToolPromptInfo[],
   codeMode?: SystemPromptCodeModeContext
-): PromptSection[] {
-  const sections: PromptSection[] = [
+): RawPromptSection[] {
+  const sections: RawPromptSection[] = [
     {
       id: 'identity',
       heading: 'Identity',
@@ -351,8 +347,8 @@ function buildFrontierBaseSections(
   cwd: string | null,
   tools: readonly ToolPromptInfo[],
   codeMode?: SystemPromptCodeModeContext
-): PromptSection[] {
-  const sections: PromptSection[] = [
+): RawPromptSection[] {
+  const sections: RawPromptSection[] = [
     {
       id: 'identity',
       heading: 'Runtime contract',
@@ -438,8 +434,8 @@ function buildStandardBaseSections(
   cwd: string | null,
   tools: readonly ToolPromptInfo[],
   codeMode?: SystemPromptCodeModeContext
-): PromptSection[] {
-  const sections: PromptSection[] = []
+): RawPromptSection[] {
+  const sections: RawPromptSection[] = []
 
   if (cwd) {
     sections.push(
@@ -519,26 +515,18 @@ function buildStandardBaseSections(
   return sections
 }
 
-function buildSystemPromptSections(options: BuildSystemPromptOptions): PromptSection[] {
+function buildSystemPromptSections(options: BuildSystemPromptOptions): RawPromptSection[] {
   const preset = options.preset ?? 'standard'
   const cwd = options.cwd?.trim() || null
   const tools = options.tools ?? []
   const appendText = options.appendText?.trim() || ''
   const overrideText = options.overrideSystemPrompt?.trim() || ''
-  const customSections = options.customSections?.filter(({ content }) => content.trim()) ?? []
 
-  if (
-    preset === 'standard' &&
-    !overrideText &&
-    cwd === null &&
-    tools.length === 0 &&
-    customSections.length === 0 &&
-    !appendText
-  ) {
+  if (preset === 'standard' && !overrideText && cwd === null && tools.length === 0 && !appendText) {
     return []
   }
 
-  const sections: PromptSection[] = overrideText
+  const sections: RawPromptSection[] = overrideText
     ? [{ id: 'override', content: overrideText }]
     : preset === 'minimal'
       ? buildMinimalBaseSections(cwd, tools, options.codeMode)
@@ -558,9 +546,6 @@ function buildSystemPromptSections(options: BuildSystemPromptOptions): PromptSec
       heading: 'Subagent orchestration',
       content: delegationGuidance(tools, options.codeMode)
     })
-  }
-  if (customSections.length > 0) {
-    sections.push(...customSections)
   }
 
   if (appendText) {
@@ -610,7 +595,6 @@ export {
   buildAttributedContextMessages,
   buildSystemPrompt,
   type PromptPreset,
-  type PromptSection,
   type SystemPromptCodeModeContext,
   type ToolPromptInfo
 }

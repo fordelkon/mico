@@ -10,14 +10,10 @@ import {
   HOT_WINDOW_STEPS,
   type TurnObservations
 } from '../observations/projection-state'
-import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import type { ProjectionTraceCollector } from '../trace-collector'
 import { type ActiveContextFold, buildFoldByCallIdMap, projectCallIdFoldOutput } from './folding'
 import { computeToolBatchDistances, type ToolBatchDistances } from './snip'
-import {
-  isShrinkableObservationTool,
-  renderLatchedResearchPreview,
-  renderToolResultAtBudget
-} from './rendering/tool-shortener'
+import { renderToolResultAtBudget } from './rendering/tool-shortener'
 import { archiveSettledWrites, reapplyArchivedWrites } from './write-archival'
 
 const DEFAULT_TOOL_RESULT_HISTORY_BYTES = 64 * 1024
@@ -205,7 +201,7 @@ function projectToolHistory(
   }
 
   const seen = new Set<string>()
-  const { distances, totalToolBatches, lastToolMessageIndex } = batchInfo
+  const { distances, lastToolMessageIndex } = batchInfo
   for (let index = 0; index < history.length; index += 1) {
     const message = history[index]
     if (message.role !== 'tool') continue
@@ -268,7 +264,6 @@ function projectToolHistory(
         if (latchedEntry !== undefined) {
           budget = Math.min(budget, latchedEntry.budget)
         }
-        const allowLegacyTwoBatchSweep = stepIndex === undefined && totalToolBatches === 2
         if (handle && seen.has(handle)) {
           const dupBudget = Math.min(budget, MIN_OBSERVATION_PREVIEW_BYTES)
           isLatchedPrimary =
@@ -283,7 +278,7 @@ function projectToolHistory(
         } else if (
           idleTtlExpired &&
           !isNewestBatch &&
-          (ageSteps >= HOT_WINDOW_STEPS || allowLegacyTwoBatchSweep) &&
+          ageSteps >= HOT_WINDOW_STEPS &&
           Math.min(size, budget) > OLDER_OBSERVATION_PREVIEW_BYTES
         ) {
           const preSweepBudget = budget
@@ -329,30 +324,6 @@ function projectToolHistory(
             isLatchedPrimary = true
           } else {
             primaryTransform = 'ingest_cap'
-          }
-        }
-      } else if (isShrinkableObservationTool(result.toolName)) {
-        const latchedEntry = observations?.getLatchedBudgetEntry(result, occurrence)
-        if (latchedEntry !== undefined) {
-          const preview = renderLatchedResearchPreview(result, latchedEntry.budget, budget)
-          if (preview) {
-            if (trace && preview.part.output !== result.output) {
-              const rawTokens = estimateTextTokens(result.output)
-              const meta = {
-                rawBytes: size,
-                originalTokens: rawTokens,
-                latchedFromPriorStep: true,
-                crusherDetail: preview.detail
-              }
-              trace.recordPartTransform(
-                index,
-                partIndex,
-                LATCH_KIND_TO_TRANSFORM[latchedEntry.kind],
-                meta
-              )
-              trace.recordPartTransform(index, partIndex, preview.crusher, meta)
-            }
-            return getMemoizedOverlayPart(result, preview.part.output)
           }
         }
       }

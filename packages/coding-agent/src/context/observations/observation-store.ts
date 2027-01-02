@@ -7,7 +7,7 @@ import type {
   ObservationRegexMatch,
   ObservationSearchHit,
   ObservationStoreMeta
-} from '../../ports/observation-store'
+} from '../../ports/session-store'
 
 type Observation = ChatProviderToolCallPart | ChatProviderToolResultPart
 
@@ -36,6 +36,120 @@ const DEFAULT_SEARCH_LIMIT = 10
 const MAX_SEARCH_LIMIT = 100
 const MAX_SEARCH_SNIPPET_CHARS = 220
 const DEFAULT_REGEX_MAX_MATCHES = 50
+
+/** Searches observation `(handle, text, toolName)` entries by Unicode query tokens. */
+function searchObservationEntries(
+  entries: Iterable<readonly [string, string, string | null]>,
+  query: string,
+  options: { handle?: string; limit?: number } = {}
+): ObservationSearchHit[] {
+  const tokens = tokenizeSearchQuery(query)
+  if (tokens.length === 0) return []
+  const requestedLimit = options.limit ?? DEFAULT_SEARCH_LIMIT
+  const limit = Number.isFinite(requestedLimit)
+    ? Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.floor(requestedLimit)))
+    : DEFAULT_SEARCH_LIMIT
+
+  const hits: ObservationSearchHit[] = []
+  for (const [handle, text, toolName] of entries) {
+    if (options.handle !== undefined && handle !== options.handle) continue
+    const lines = splitObservationLines(text)
+    let matchedInObservation = false
+    for (let i = 0; i < lines.length; i += 1) {
+      const lower = lines[i].toLowerCase()
+      if (tokens.every((token) => lower.includes(token))) {
+        let score = 0
+        for (const token of tokens) {
+          let pos = lower.indexOf(token)
+          while (pos !== -1) {
+            score += 1
+            pos = lower.indexOf(token, pos + token.length)
+          }
+        }
+        hits.push({
+          handle,
+          toolName,
+          startLine: i + 1,
+          endLine: i + 1,
+          snippet: formatPreviewLine(lines[i], MAX_SEARCH_SNIPPET_CHARS),
+          score: score + 1
+        })
+        matchedInObservation = true
+      }
+    }
+    if (!matchedInObservation && tokens.length > 1) {
+      // Check a 4-line sliding window for multi-token matches spanning adjacent lines.
+      const windowSize = 4
+      for (let start = 0; start < lines.length; start += 1) {
+        const end = Math.min(lines.length, start + windowSize)
+        const joined = lines.slice(start, end).join('\n')
+        const lower = joined.toLowerCase()
+        if (tokens.every((token) => lower.includes(token))) {
+          hits.push({
+            handle,
+            toolName,
+            startLine: start + 1,
+            endLine: end,
+            snippet: formatPreviewLine(joined, MAX_SEARCH_SNIPPET_CHARS),
+            score: tokens.length * 0.5
+          })
+          break
+        }
+      }
+    }
+  }
+
+  hits.sort(
+    (a, b) => b.score - a.score || a.handle.localeCompare(b.handle) || a.startLine - b.startLine
+  )
+  return hits.slice(0, limit)
+}
+
+/** Reads a 1-based inclusive line slice from an observation's text. */
+function readObservationLines(
+  text: string,
+  startLine: number,
+  endLine: number
+): ObservationLineSlice {
+  const lines = splitObservationLines(text)
+  const totalLines = lines.length
+  const clampedStart = Math.max(1, Math.floor(startLine))
+  const clampedEnd = Math.min(totalLines, Math.floor(endLine))
+  if (totalLines === 0 || clampedStart > totalLines || clampedEnd < clampedStart) {
+    return {
+      text: '',
+      totalLines,
+      startLine: clampedStart,
+      endLine: clampedStart - 1
+    }
+  }
+  return {
+    text: lines.slice(clampedStart - 1, clampedEnd).join('\n'),
+    totalLines,
+    startLine: clampedStart,
+    endLine: clampedEnd
+  }
+}
+
+/** Runs a line-oriented regex search on an observation's text. */
+function searchObservationRegex(
+  text: string,
+  pattern: string,
+  maxMatches = DEFAULT_REGEX_MAX_MATCHES
+): ObservationRegexMatch[] {
+  const regex = new RegExp(pattern)
+  const limit = Number.isFinite(maxMatches)
+    ? Math.max(0, Math.floor(maxMatches))
+    : DEFAULT_REGEX_MAX_MATCHES
+  const lines = splitObservationLines(text)
+  const matches: ObservationRegexMatch[] = []
+  for (let i = 0; i < lines.length && matches.length < limit; i += 1) {
+    if (regex.test(lines[i])) {
+      matches.push({ line: i + 1, text: lines[i] })
+    }
+  }
+  return matches
+}
 
 /** Index original journal strings by content. Provider call IDs can repeat across steps. */
 class ObservationEvidenceStore {
@@ -176,76 +290,20 @@ class ObservationEvidenceStore {
     if (this.#backingStore?.search) {
       return this.#backingStore.search(query, options)
     }
-    const tokens = tokenizeSearchQuery(query)
-    if (tokens.length === 0) return []
-    const requestedLimit = options.limit ?? DEFAULT_SEARCH_LIMIT
-    const limit = Number.isFinite(requestedLimit)
-      ? Math.max(1, Math.min(MAX_SEARCH_LIMIT, Math.floor(requestedLimit)))
-      : DEFAULT_SEARCH_LIMIT
+    return searchObservationEntries(this.#searchEntries(options.handle), query, options)
+  }
 
-    const candidates: Array<readonly [string, string]> = []
-    if (options.handle !== undefined) {
-      const text = this.get(options.handle)
-      if (text !== undefined) candidates.push([options.handle, text])
-    } else {
-      for (const entry of this.#outputs.entries()) {
-        candidates.push(entry)
+  *#searchEntries(handle?: string): Iterable<readonly [string, string, string | null]> {
+    if (handle !== undefined) {
+      const text = this.get(handle)
+      if (text !== undefined) {
+        yield [handle, text, this.#meta.get(handle)?.toolName ?? null]
       }
+      return
     }
-
-    const hits: ObservationSearchHit[] = []
-    for (const [handle, text] of candidates) {
-      const lines = splitObservationLines(text)
-      const toolName = this.#meta.get(handle)?.toolName ?? null
-      let matchedInObservation = false
-      for (let i = 0; i < lines.length; i += 1) {
-        const lower = lines[i].toLowerCase()
-        if (tokens.every((token) => lower.includes(token))) {
-          let score = 0
-          for (const token of tokens) {
-            let pos = lower.indexOf(token)
-            while (pos !== -1) {
-              score += 1
-              pos = lower.indexOf(token, pos + token.length)
-            }
-          }
-          hits.push({
-            handle,
-            toolName,
-            startLine: i + 1,
-            endLine: i + 1,
-            snippet: formatPreviewLine(lines[i], MAX_SEARCH_SNIPPET_CHARS),
-            score: score + 1
-          })
-          matchedInObservation = true
-        }
-      }
-      if (!matchedInObservation && tokens.length > 1) {
-        // Check a 4-line sliding window for multi-token matches spanning adjacent lines.
-        const windowSize = 4
-        for (let start = 0; start < lines.length; start += 1) {
-          const end = Math.min(lines.length, start + windowSize)
-          const joined = lines.slice(start, end).join('\n')
-          const lower = joined.toLowerCase()
-          if (tokens.every((token) => lower.includes(token))) {
-            hits.push({
-              handle,
-              toolName,
-              startLine: start + 1,
-              endLine: end,
-              snippet: formatPreviewLine(joined, MAX_SEARCH_SNIPPET_CHARS),
-              score: tokens.length * 0.5
-            })
-            break
-          }
-        }
-      }
+    for (const [entryHandle, text] of this.#outputs.entries()) {
+      yield [entryHandle, text, this.#meta.get(entryHandle)?.toolName ?? null]
     }
-
-    hits.sort(
-      (a, b) => b.score - a.score || a.handle.localeCompare(b.handle) || a.startLine - b.startLine
-    )
-    return hits.slice(0, limit)
   }
 
   /** Reads a 1-based inclusive line slice via backing store or in-memory fallback. */
@@ -256,24 +314,7 @@ class ObservationEvidenceStore {
     }
     const text = this.get(handle)
     if (text === undefined) return undefined
-    const lines = splitObservationLines(text)
-    const totalLines = lines.length
-    const clampedStart = Math.max(1, Math.floor(startLine))
-    const clampedEnd = Math.min(totalLines, Math.floor(endLine))
-    if (totalLines === 0 || clampedStart > totalLines || clampedEnd < clampedStart) {
-      return {
-        text: '',
-        totalLines,
-        startLine: clampedStart,
-        endLine: clampedStart - 1
-      }
-    }
-    return {
-      text: lines.slice(clampedStart - 1, clampedEnd).join('\n'),
-      totalLines,
-      startLine: clampedStart,
-      endLine: clampedEnd
-    }
+    return readObservationLines(text, startLine, endLine)
   }
 
   /** Runs a line-oriented regex search on one observation via backing store or in-memory fallback. */
@@ -288,19 +329,13 @@ class ObservationEvidenceStore {
     }
     const text = this.get(handle)
     if (text === undefined) return undefined
-    const regex = new RegExp(pattern)
-    const limit = Number.isFinite(maxMatches)
-      ? Math.max(0, Math.floor(maxMatches))
-      : DEFAULT_REGEX_MAX_MATCHES
-    const lines = splitObservationLines(text)
-    const matches: ObservationRegexMatch[] = []
-    for (let i = 0; i < lines.length && matches.length < limit; i += 1) {
-      if (regex.test(lines[i])) {
-        matches.push({ line: i + 1, text: lines[i] })
-      }
-    }
-    return matches
+    return searchObservationRegex(text, pattern, maxMatches)
   }
 }
 
-export { ObservationEvidenceStore }
+export {
+  ObservationEvidenceStore,
+  readObservationLines,
+  searchObservationEntries,
+  searchObservationRegex
+}

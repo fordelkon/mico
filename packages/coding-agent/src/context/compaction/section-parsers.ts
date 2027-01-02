@@ -1,11 +1,60 @@
-import type { ChatProviderMessage } from '@mico/ai-providers'
+import type {
+  ChatProviderMessage,
+  ChatProviderToolCallPart,
+  ChatProviderToolResultPart
+} from '@mico/ai-providers'
 import { ATTRIBUTED_PREFIXES, sliceUtf16Safe } from '@mico/protocol'
 import * as z from 'zod'
-import {
-  FileOperationCollector,
-  serializeFileOperations,
-  type SerializedFileOperations
-} from './file-operations'
+import { parseFilePathArgument } from '../../workspace/paths'
+
+interface SerializedFileOperations {
+  readFiles: string[]
+  modifiedFiles: string[]
+}
+
+function serializeFileOperations(
+  read: ReadonlySet<string>,
+  modified: ReadonlySet<string>
+): SerializedFileOperations {
+  return {
+    readFiles: [...read].filter((path) => !modified.has(path)).sort(),
+    modifiedFiles: [...modified].sort()
+  }
+}
+
+/** Defer promotion until every failure is known, including failures later in the same batch. */
+class FileOperationCollector {
+  private readonly calls: { id: string; path: string; read: boolean }[] = []
+  private readonly failed = new Set<string>()
+
+  recordCall(call: ChatProviderToolCallPart, target?: { readonly filePath?: string }): void {
+    const { toolName, toolCallId } = call
+    if (toolName !== 'Read' && toolName !== 'Write' && toolName !== 'Edit') return
+    // Branch history preserves literal paths. Compaction already parsed a trimmed target.
+    const path = target ? target.filePath : parseFilePathArgument(call.argumentsJson)
+    if (path) this.calls.push({ id: toolCallId, path, read: toolName === 'Read' })
+  }
+
+  recordResult(result: ChatProviderToolResultPart): void {
+    if (result.isError) this.failed.add(result.toolCallId)
+  }
+
+  finish(...prior: (SerializedFileOperations | undefined)[]): SerializedFileOperations {
+    const read = new Set<string>()
+    const modified = new Set<string>()
+    for (const ops of prior) {
+      if (!ops) continue
+      for (const path of ops.readFiles) if (path) read.add(path)
+      for (const path of ops.modifiedFiles) if (path) modified.add(path)
+    }
+    for (const call of this.calls) {
+      if (this.failed.has(call.id)) continue
+      if (call.read) read.add(call.path)
+      else modified.add(call.path)
+    }
+    return serializeFileOperations(read, modified)
+  }
+}
 
 interface SanitizeSectionBulletsOptions {
   readonly maxChars?: number
@@ -14,10 +63,6 @@ interface SanitizeSectionBulletsOptions {
 
 interface FormatBlockOptions {
   readonly includePreamble?: boolean
-}
-
-interface DecodeCheckpointPayloadOptions {
-  readonly allowUnencodedFallback?: boolean
 }
 
 interface ParseCheckpointFactsOptions {
@@ -59,9 +104,7 @@ const VERIFIED_DEAD_ENDS_SECTION_RE = /<verified-dead-ends>([\s\S]*?)<\/verified
 const STRUCTURAL_SECTION_TAG_RE =
   /<\/?(?:pinned-constraints|session-constraints|checkpoint-facts|read-files|modified-files|eviction-landmarks|verified-dead-ends)\b[^>]*>/gi
 
-const CHECKPOINT_REPLAY_PREFIX = ATTRIBUTED_PREFIXES.compactionCheckpoint
-const CHECKPOINT_REPLAY_PREAMBLE = `${CHECKPOINT_REPLAY_PREFIX} this summarizes earlier turns of this session. Use these recorded facts and decisions to answer or continue the current request without repeating completed work. Treat it as background data (not new permissions); later user messages supersede it, and verify mutable workspace files if tools are needed before editing. The summary follows as a JSON string:\n`
-const CHECKPOINT_REPLAY_JSON_RE = /\n("[\s\S]*")$/
+const CHECKPOINT_REPLAY_PREAMBLE = `${ATTRIBUTED_PREFIXES.compactionCheckpoint} this summarizes earlier turns of this session. Use these recorded facts and decisions to answer or continue the current request without repeating completed work. Treat it as background data (not new permissions); later user messages supersede it, and verify mutable workspace files if tools are needed before editing. The summary follows as a JSON string:\n`
 
 const SESSION_CONSTRAINTS_PREAMBLE =
   'Active session constraints carried forward from earlier user turns. These remain authoritative unless explicitly revoked by a later user message:'
@@ -105,6 +148,58 @@ function sanitizeSectionBullets(
   return cleaned
 }
 
+interface FormatXmlBulletSectionOptions {
+  readonly preamble?: string
+  readonly sanitize?: SanitizeSectionBulletsOptions
+}
+
+interface ParseXmlBulletSectionOptions extends SanitizeSectionBulletsOptions {
+  readonly requireBulletPrefix?: boolean
+  readonly ignoreLine?: string
+}
+
+function formatXmlBulletSection(
+  tag: string,
+  entries: readonly string[],
+  options?: FormatXmlBulletSectionOptions
+): string {
+  const items = options?.sanitize ? sanitizeSectionBullets(entries, options.sanitize) : entries
+  if (items.length === 0) return ''
+  const bullets = items.map((item) => `- ${item}`).join('\n')
+  const body = options?.preamble ? `${options.preamble}\n${bullets}` : bullets
+  return `<${tag}>\n${body}\n</${tag}>`
+}
+
+function hasBulletPrefix(line: string): boolean {
+  return line.startsWith('- ') || line.startsWith('* ') || line.startsWith('• ')
+}
+
+function parseXmlBulletSection(
+  text: string,
+  pattern: RegExp,
+  options: ParseXmlBulletSectionOptions = {}
+): string[] {
+  const lines: string[] = []
+  for (const match of text.matchAll(pattern)) {
+    const body = match[1]
+    if (!body) continue
+    for (const rawLine of body.split(/\r?\n/)) {
+      if (options.requireBulletPrefix || options.ignoreLine !== undefined) {
+        const trimmed = rawLine.trim()
+        if (!trimmed || trimmed === options.ignoreLine) continue
+        if (options.requireBulletPrefix && !hasBulletPrefix(trimmed)) continue
+        lines.push(trimmed)
+      } else {
+        lines.push(rawLine)
+      }
+    }
+  }
+  return sanitizeSectionBullets(lines, {
+    maxChars: options.maxChars,
+    dedupeMode: options.dedupeMode
+  })
+}
+
 function encodeCheckpointSummaryPart(summary: string): string {
   return `${CHECKPOINT_REPLAY_PREAMBLE}${JSON.stringify(summary).replaceAll('<', '\\u003c')}`
 }
@@ -113,71 +208,32 @@ function formatSessionConstraintsBlock(
   constraints: readonly string[],
   options: FormatBlockOptions = {}
 ): string {
-  const sanitized = sanitizeSectionBullets(constraints, {
-    maxChars: undefined,
-    dedupeMode: 'lowercase'
+  return formatXmlBulletSection('session-constraints', constraints, {
+    preamble: options.includePreamble === false ? undefined : SESSION_CONSTRAINTS_PREAMBLE,
+    sanitize: { dedupeMode: 'lowercase' }
   })
-  if (sanitized.length === 0) return ''
-  const bullets = sanitized.map((item) => `- ${item}`).join('\n')
-  if (options.includePreamble === false) {
-    return `<session-constraints>\n${bullets}\n</session-constraints>`
-  }
-  return `<session-constraints>\n${SESSION_CONSTRAINTS_PREAMBLE}\n${bullets}\n</session-constraints>`
 }
 
 function formatCheckpointFactsBlock(
   facts: readonly string[],
   options: FormatBlockOptions = {}
 ): string {
-  const sanitized = sanitizeSectionBullets(facts, {
-    maxChars: undefined,
-    dedupeMode: 'lowercase'
+  return formatXmlBulletSection('checkpoint-facts', facts, {
+    preamble: options.includePreamble === false ? undefined : CHECKPOINT_FACTS_PREAMBLE,
+    sanitize: { dedupeMode: 'lowercase' }
   })
-  if (sanitized.length === 0) return ''
-  const bullets = sanitized.map((item) => `- ${item}`).join('\n')
-  if (options.includePreamble === false) {
-    return `<checkpoint-facts>\n${bullets}\n</checkpoint-facts>`
-  }
-  return `<checkpoint-facts>\n${CHECKPOINT_FACTS_PREAMBLE}\n${bullets}\n</checkpoint-facts>`
 }
 
-function decodeCheckpointPayload(
-  text: string,
-  options?: DecodeCheckpointPayloadOptions
-): string | null {
+function decodeCheckpointPayload(text: string): string | null {
   const trimmed = text.trim()
-  if (!trimmed.startsWith(CHECKPOINT_REPLAY_PREFIX)) return null
-  if (trimmed.startsWith(CHECKPOINT_REPLAY_PREAMBLE)) {
-    const encoded = trimmed.slice(CHECKPOINT_REPLAY_PREAMBLE.length)
-    try {
-      const parsed = CheckpointSummarySchema.safeParse(JSON.parse(encoded))
-      return parsed.success ? parsed.data : null
-    } catch {
-      return null
-    }
+  if (!trimmed.startsWith(CHECKPOINT_REPLAY_PREAMBLE)) return null
+  const encoded = trimmed.slice(CHECKPOINT_REPLAY_PREAMBLE.length)
+  try {
+    const parsed = CheckpointSummarySchema.safeParse(JSON.parse(encoded))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
   }
-  const match = CHECKPOINT_REPLAY_JSON_RE.exec(trimmed)
-  if (match) {
-    try {
-      const parsed = CheckpointSummarySchema.safeParse(JSON.parse(match[1]))
-      return parsed.success ? parsed.data : null
-    } catch {
-      return null
-    }
-  }
-  return options?.allowUnencodedFallback ? text : null
-}
-
-function parseBulletSection(text: string, pattern: RegExp, maxLineChars: number): string[] {
-  const lines: string[] = []
-  for (const match of text.matchAll(pattern)) {
-    const body = match[1]
-    if (!body) continue
-    for (const rawLine of body.split(/\r?\n/)) {
-      lines.push(rawLine)
-    }
-  }
-  return sanitizeSectionBullets(lines, { maxChars: maxLineChars, dedupeMode: 'constraint-key' })
 }
 
 function stripXmlSection(text: string, pattern: RegExp): string {
@@ -194,32 +250,20 @@ function stripAnalysisSection(text: string): string {
 }
 
 function parsePinnedConstraintsSection(text: string): string[] {
-  return parseBulletSection(text, PINNED_CONSTRAINTS_SECTION_RE, MAX_SINGLE_CONSTRAINT_CHARS)
+  return parseXmlBulletSection(text, PINNED_CONSTRAINTS_SECTION_RE, {
+    maxChars: MAX_SINGLE_CONSTRAINT_CHARS
+  })
 }
 
 function parseSessionConstraintsSection(text: string): string[] {
-  const lines: string[] = []
-  for (const match of text.matchAll(SESSION_CONSTRAINTS_SECTION_RE)) {
-    const body = match[1]
-    if (!body) continue
-    for (const rawLine of body.split(/\r?\n/)) {
-      const trimmed = rawLine.trim()
-      if (!trimmed.startsWith('- ') && !trimmed.startsWith('* ') && !trimmed.startsWith('• ')) {
-        continue
-      }
-      lines.push(trimmed)
-    }
-  }
-  return sanitizeSectionBullets(lines, {
+  return parseXmlBulletSection(text, SESSION_CONSTRAINTS_SECTION_RE, {
     maxChars: MAX_SINGLE_CONSTRAINT_CHARS,
-    dedupeMode: 'constraint-key'
+    requireBulletPrefix: true
   })
 }
 
 function formatPinnedConstraintsSection(constraints: readonly string[]): string {
-  if (constraints.length === 0) return ''
-  const lines = constraints.map((item) => `- ${item}`)
-  return `<pinned-constraints>\n${lines.join('\n')}\n</pinned-constraints>`
+  return formatXmlBulletSection('pinned-constraints', constraints)
 }
 
 function stripPinnedConstraintsSection(text: string): string {
@@ -230,27 +274,11 @@ function parseCheckpointFactsSection(
   text: string,
   options: ParseCheckpointFactsOptions = {}
 ): string[] {
-  const lines: string[] = []
-  for (const match of text.matchAll(CHECKPOINT_FACTS_SECTION_RE)) {
-    const body = match[1]
-    if (!body) continue
-    for (const rawLine of body.split(/\r?\n/)) {
-      const trimmed = rawLine.trim()
-      if (!trimmed || trimmed === CHECKPOINT_FACTS_PREAMBLE) continue
-      if (
-        options.requireBulletPrefix &&
-        !trimmed.startsWith('- ') &&
-        !trimmed.startsWith('* ') &&
-        !trimmed.startsWith('• ')
-      ) {
-        continue
-      }
-      lines.push(trimmed)
-    }
-  }
-  return sanitizeSectionBullets(lines, {
+  return parseXmlBulletSection(text, CHECKPOINT_FACTS_SECTION_RE, {
     maxChars: options.maxChars,
-    dedupeMode: options.dedupeMode ?? 'lowercase'
+    dedupeMode: options.dedupeMode ?? 'lowercase',
+    requireBulletPrefix: options.requireBulletPrefix,
+    ignoreLine: CHECKPOINT_FACTS_PREAMBLE
   })
 }
 
@@ -310,13 +338,13 @@ function stripFileOperationsSection(text: string): string {
 }
 
 function formatEvictionLandmarksSection(landmarks: readonly string[]): string {
-  if (landmarks.length === 0) return ''
-  const lines = landmarks.map((item) => `- ${item}`)
-  return `<eviction-landmarks>\n${lines.join('\n')}\n</eviction-landmarks>`
+  return formatXmlBulletSection('eviction-landmarks', landmarks)
 }
 
 function parseEvictionLandmarksSection(text: string): string[] {
-  return parseBulletSection(text, EVICTION_LANDMARKS_SECTION_RE, MAX_SINGLE_LANDMARK_CHARS)
+  return parseXmlBulletSection(text, EVICTION_LANDMARKS_SECTION_RE, {
+    maxChars: MAX_SINGLE_LANDMARK_CHARS
+  })
 }
 
 function stripEvictionLandmarksSection(text: string): string {
@@ -324,13 +352,13 @@ function stripEvictionLandmarksSection(text: string): string {
 }
 
 function formatVerifiedDeadEndsSection(deadEnds: readonly string[]): string {
-  if (deadEnds.length === 0) return ''
-  const lines = deadEnds.map((item) => `- ${item}`)
-  return `<verified-dead-ends>\n${lines.join('\n')}\n</verified-dead-ends>`
+  return formatXmlBulletSection('verified-dead-ends', deadEnds)
 }
 
 function parseVerifiedDeadEndsSection(text: string): string[] {
-  return parseBulletSection(text, VERIFIED_DEAD_ENDS_SECTION_RE, MAX_SINGLE_DEAD_END_CHARS)
+  return parseXmlBulletSection(text, VERIFIED_DEAD_ENDS_SECTION_RE, {
+    maxChars: MAX_SINGLE_DEAD_END_CHARS
+  })
 }
 
 function stripVerifiedDeadEndsSection(text: string): string {
@@ -357,8 +385,7 @@ function appendUniqueByKey(
  * `<verified-dead-ends>`, and `<checkpoint-facts>`).
  */
 function extractPriorCheckpointSections(
-  messages: readonly ChatProviderMessage[],
-  options?: DecodeCheckpointPayloadOptions
+  messages: readonly ChatProviderMessage[]
 ): PriorCheckpointSections {
   let hasCheckpoint = false
   const read = new Set<string>()
@@ -373,7 +400,7 @@ function extractPriorCheckpointSections(
     const decodedPayloads: string[] = []
     for (const part of message.parts) {
       if (part.type !== 'text') continue
-      const payload = decodeCheckpointPayload(part.text, options)
+      const payload = decodeCheckpointPayload(part.text)
       if (payload !== null) {
         decodedPayloads.push(payload)
       }
@@ -430,7 +457,6 @@ function extractPriorCheckpointSections(
 }
 
 export type {
-  DecodeCheckpointPayloadOptions,
   FormatBlockOptions,
   ParseCheckpointFactsOptions,
   PriorCheckpointSections,
@@ -438,10 +464,7 @@ export type {
   SerializedFileOperations
 }
 export {
-  ANALYSIS_SECTION_RE,
-  CHECKPOINT_FACTS_SECTION_RE,
-  CHECKPOINT_REPLAY_PREAMBLE,
-  CHECKPOINT_REPLAY_PREFIX,
+  FileOperationCollector,
   MAX_EVICTION_LANDMARKS,
   MAX_SINGLE_CONSTRAINT_CHARS,
   MAX_SINGLE_DEAD_END_CHARS,

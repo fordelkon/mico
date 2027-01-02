@@ -146,12 +146,14 @@ describe('estimatePreparedContextTokens', () => {
       ),
       userMessage('Scoped project instructions from packages/ui/AGENTS.md:\nKeep tokens semantic.'),
       userMessage('Design tokens from packages/ui/src/styles/theme.css:\n--brand'),
-      userMessage('Workspace context snapshot:\nsrc/index.ts'),
-      userMessage('Available skills:\n- tdd'),
-      userMessage('MCP tools are available:\n- search'),
-      userMessage('Remembered user and project context:\nPrefer concise diffs.'),
+      userMessage('Workspace snapshot (factual initial layout).\nsrc/index.ts'),
+      userMessage('Skill discovery data for this request.\n- tdd'),
+      userMessage('MCP server capability map for this request\n- search'),
+      userMessage('Saved memory reference for this request.\nPrefer concise diffs.'),
       userMessage('Historical conversation checkpoint:\n"Previous turn summary"'),
-      userMessage('Saved task handoff:\nNext step is verification.'),
+      userMessage(
+        'Historical task progress from before the conversation checkpoint.\nNext step is verification.'
+      ),
       userMessage('Please inspect src/index.ts.'),
       {
         role: 'assistant',
@@ -242,7 +244,7 @@ describe('estimatePreparedContextTokens', () => {
   it('user estimates repeated parts across calibration factors when measuring context, then bucket sums stay exact', () => {
     const sharedMessages: ChatProviderMessage[] = [
       { role: 'system', parts: [{ type: 'text', text: 'System instructions for coding agent.' }] },
-      userMessage('Available skills:\n- code-review\n- tdd'),
+      userMessage('Skill discovery data for this request.\n- code-review\n- tdd'),
       userMessage('Inspect packages/coding-agent/src/index.ts'),
       {
         role: 'assistant',
@@ -318,20 +320,18 @@ describe('estimatePreparedContextTokens', () => {
     expect(legacy.estimatedInputTokens).toBe(120)
   })
 
-  it('user includes branch summary, subagent checkpoint, and folded span when estimating context, then canonical registry buckets apply', () => {
+  it('user includes branch summary, compaction checkpoint, and folded span when estimating context, then canonical registry buckets apply', () => {
     const branchMsg = userMessage('[Branch summary]\nEarlier branch explored auth.')
-    const subagentMsg = userMessage(
-      '[Subagent compaction checkpoint — earlier steps summarized]\nVerified parser.'
-    )
+    const checkpointMsg = userMessage('Historical conversation checkpoint:\n"Verified parser."')
     const foldedMsg = userMessage('[Folded span explore-1: inspected 3 files]')
 
     const branchEst = estimatePreparedContextTokens([branchMsg])
     expect(branchEst.breakdown?.compactionCheckpoint).toBe(branchEst.estimatedInputTokens)
     expect(branchEst.breakdown?.conversationText).toBe(0)
 
-    const subagentEst = estimatePreparedContextTokens([subagentMsg])
-    expect(subagentEst.breakdown?.compactionCheckpoint).toBe(subagentEst.estimatedInputTokens)
-    expect(subagentEst.breakdown?.conversationText).toBe(0)
+    const checkpointEst = estimatePreparedContextTokens([checkpointMsg])
+    expect(checkpointEst.breakdown?.compactionCheckpoint).toBe(checkpointEst.estimatedInputTokens)
+    expect(checkpointEst.breakdown?.conversationText).toBe(0)
 
     const foldedEst = estimatePreparedContextTokens([foldedMsg])
     expect(foldedEst.breakdown?.toolObservations).toBe(foldedEst.estimatedInputTokens)

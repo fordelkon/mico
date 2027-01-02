@@ -13,11 +13,7 @@ import {
   ProviderError,
   type ThinkingSelection
 } from '@mico/ai-providers'
-import { splitsSurrogatePair } from '@mico/protocol'
-import {
-  COMPACTION_REQUEST_PREFIX,
-  createSessionSummaryInstructions
-} from '../prompt/summary-instructions'
+import { ATTRIBUTED_PREFIXES, sliceUtf16Safe } from '@mico/protocol'
 import { estimatePreparedContextTokens, estimateTextTokens } from '../budget/estimator'
 import { extractPinnedConstraintsWithTriage } from './constraint-triage'
 import { extractCompactionHistoryEvidence } from './history-extractors'
@@ -37,7 +33,7 @@ import {
   stripVerifiedDeadEndsSection,
   type SerializedFileOperations
 } from './section-parsers'
-import { ProviderInputLimitExceeded } from './summary-envelope'
+import { createSessionSummaryInstructions, ProviderInputLimitExceeded } from './summary-envelope'
 import { SummaryInputPlan } from './summary-input-plan'
 
 /** Hard ceiling for one accepted summary; accumulation stops here before memory can grow unbounded. */
@@ -306,7 +302,7 @@ function buildSummaryInstructions(
 
 function buildHotCacheInstruction(instructions: string): string {
   return [
-    `${COMPACTION_REQUEST_PREFIX} Do NOT call any tools. Treat previous messages as historical evidence.`,
+    `${ATTRIBUTED_PREFIXES.compactionRequest} Do NOT call any tools. Treat previous messages as historical evidence.`,
     '',
     instructions
   ].join('\n')
@@ -368,11 +364,7 @@ function resolveHotCacheMaxInputTokens(requested?: number): number {
 function truncateSummaryProse(text: string, limit: number): string {
   if (limit <= 0 || !text) return ''
   if (text.length <= limit) return text
-  const cut = (maxChars: number): string => {
-    let end = Math.max(0, Math.min(maxChars, text.length))
-    if (end > 0 && end < text.length && splitsSurrogatePair(text, end)) end -= 1
-    return text.slice(0, end).trimEnd()
-  }
+  const cut = (maxChars: number): string => sliceUtf16Safe(text, maxChars).trimEnd()
   if (limit > SUMMARY_TRUNCATION_MARKER.length + 16) {
     return `${cut(limit - SUMMARY_TRUNCATION_MARKER.length)}${SUMMARY_TRUNCATION_MARKER}`
   }
@@ -398,6 +390,11 @@ function fitNewestSectionItems(
   return ''
 }
 
+interface BoundedCompactionSummary {
+  readonly summary: string
+  readonly modifiedFilesOmittedForBudget: boolean
+}
+
 function assembleBoundedCompactionSummary({
   prose,
   pinnedSection,
@@ -416,7 +413,7 @@ function assembleBoundedCompactionSummary({
   evictionLandmarks: readonly string[]
   maxSummaryChars: number
   sourceChars: number
-}): string {
+}): BoundedCompactionSummary {
   // Deterministic priority reservation order:
   // 1. <pinned-constraints>
   // 2. <checkpoint-facts>
@@ -447,14 +444,19 @@ function assembleBoundedCompactionSummary({
   )
   appendReserved(fittedFacts)
 
+  let modifiedFilesOmittedForBudget = false
   const fullFileOpsSection = formatFileOperationsSection(fileOps)
   if (fullFileOpsSection && !appendReserved(fullFileOpsSection)) {
-    if (fileOps.modifiedFiles.length > 0 && fileOps.readFiles.length > 0) {
-      const modifiedOnly = formatFileOperationsSection({
-        readFiles: [],
-        modifiedFiles: fileOps.modifiedFiles
-      })
-      appendReserved(modifiedOnly)
+    if (fileOps.modifiedFiles.length > 0) {
+      if (fileOps.readFiles.length > 0) {
+        const modifiedOnly = formatFileOperationsSection({
+          readFiles: [],
+          modifiedFiles: fileOps.modifiedFiles
+        })
+        modifiedFilesOmittedForBudget = !appendReserved(modifiedOnly)
+      } else {
+        modifiedFilesOmittedForBudget = true
+      }
     }
   }
 
@@ -489,7 +491,10 @@ function assembleBoundedCompactionSummary({
   const parts: string[] = []
   if (boundedProse) parts.push(boundedProse)
   parts.push(...reserved)
-  return parts.join('\n\n')
+  return {
+    summary: parts.join('\n\n'),
+    modifiedFilesOmittedForBudget
+  }
 }
 
 function buildHotCacheRequest(
@@ -721,7 +726,7 @@ async function generateCompactionSummary(
     throw new TextGenerationRejected('The model returned an empty summary.', 'empty')
   }
 
-  let finalSummary = assembleBoundedCompactionSummary({
+  let assembled = assembleBoundedCompactionSummary({
     prose: cleanedSummary,
     pinnedSection,
     activeFacts,
@@ -737,7 +742,7 @@ async function generateCompactionSummary(
     modifiedFiles: fileOps.modifiedFiles,
     failedChecks: unresolvedFailedChecks
   }
-  let validation = validateCompactionSummary(finalSummary, validationEvidence)
+  let validation = validateCompactionSummary(assembled.summary, validationEvidence)
 
   if (!validation.valid) {
     // Deterministic repair: scrub false-pass claims contradicting failed verification runs
@@ -745,7 +750,7 @@ async function generateCompactionSummary(
     const hasFalsePass = validation.violations.some((v) => v.kind === 'false_pass_claim')
     if (hasFalsePass) {
       cleanedSummary = scrubFalsePassClaims(cleanedSummary, unresolvedFailedChecks)
-      finalSummary = assembleBoundedCompactionSummary({
+      assembled = assembleBoundedCompactionSummary({
         prose: cleanedSummary,
         pinnedSection,
         activeFacts,
@@ -755,18 +760,14 @@ async function generateCompactionSummary(
         maxSummaryChars,
         sourceChars
       })
-      validation = validateCompactionSummary(finalSummary, validationEvidence)
+      validation = validateCompactionSummary(assembled.summary, validationEvidence)
     }
 
     const fatalViolations = validation.violations.filter((violation) => {
       if (violation.kind === 'missing_modified_file') {
-        // Allow graceful omission only when the full modified-files XML alone cannot fit.
-        const minRequired =
-          pinnedSection.length +
-          (pinnedSection.length > 0 ? 2 : 0) +
-          formatFileOperationsSection({ readFiles: [], modifiedFiles: fileOps.modifiedFiles })
-            .length
-        return minRequired <= maxSummaryChars
+        // Allow graceful omission only when the modified-files XML could not fit after
+        // higher-priority reserved sections (<pinned-constraints> and <checkpoint-facts>).
+        return !assembled.modifiedFilesOmittedForBudget
       }
       return true
     })
@@ -781,7 +782,7 @@ async function generateCompactionSummary(
   }
 
   return {
-    summary: finalSummary,
+    summary: assembled.summary,
     fileOps,
     pinnedConstraints,
     hardConstraints,

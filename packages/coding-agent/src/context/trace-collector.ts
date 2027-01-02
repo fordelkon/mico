@@ -123,7 +123,7 @@ class ProjectionTraceCollector {
     if (meta?.latchedFromPriorStep !== true) {
       this.newlySnippedKeys.add(k)
     }
-    this.recordPartTransform(messageIndex, partIndex, 'stage3_snip', meta)
+    this.recordPartTransform(messageIndex, partIndex, 'superseded_snip', meta)
   }
 
   recordFold(messageIndex: number, partIndex: number, meta?: PartTransformMeta): void {
@@ -132,7 +132,7 @@ class ProjectionTraceCollector {
     if (meta?.latchedFromPriorStep !== true) {
       this.newlyFoldedKeys.add(k)
     }
-    this.recordPartTransform(messageIndex, partIndex, 'stage4_fold', meta)
+    this.recordPartTransform(messageIndex, partIndex, 'fold_context', meta)
   }
 
   recordAnchorStripped(messageIndex: number): void {

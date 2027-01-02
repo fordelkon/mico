@@ -28,9 +28,9 @@ import {
   buildProjectionStepDiff,
   computeResponsesChainInfo
 } from './projection-diff'
-import type { ReplayAnchorReconcileResult } from '../replay/replay-anchors'
+import type { ReplayAnchorReconcileResult } from '../replay-anchors'
 import type { ContextDraftEntry } from '../assembly/ring-taggers'
-import type { ProjectionTraceCollector } from './trace-collector'
+import type { ProjectionTraceCollector } from '../trace-collector'
 
 interface BuildContextProjectionInput {
   readonly stepIndex: number

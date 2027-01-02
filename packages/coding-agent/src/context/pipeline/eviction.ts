@@ -9,11 +9,7 @@ import {
   resolveObservationAgeSteps,
   type ToolHistoryProjection
 } from './ingest-projection'
-import {
-  isShrinkableObservationTool,
-  resolveResultPreviewStrategy,
-  type ShortenCrusherKind
-} from './rendering/tool-shortener'
+import { resolveResultPreviewStrategy, type ShortenCrusherKind } from './rendering/tool-shortener'
 
 const SAWTOOTH_EVICTION_TARGET_RATIO = 0.75
 /** @internal */
@@ -148,7 +144,7 @@ function fitObservations(
         if (measurement.estimatedInputTokens <= phase2TargetBudget) return
         if (isNewest && result.isError && !includeNewestBatchErrors) continue
         if (isNewest && !result.isError && includeNewestBatchErrors) continue
-        if (!isShrinkableObservationTool(result.toolName)) {
+        if (!OBSERVATION_TOOLS.has(result.toolName)) {
           continue
         }
         const size = Buffer.byteLength(result.output)
@@ -159,12 +155,8 @@ function fitObservations(
         const handle = original.type === 'tool-result' ? observations?.index(original) : undefined
         const strategy = resolveResultPreviewStrategy(result, {
           sourcePart,
-          handle,
-          allowResearch: true
+          handle
         })
-        const isObservationTool = OBSERVATION_TOOLS.has(result.toolName)
-        const isResearch = strategy.kind === 'research_preview'
-        if (!isResearch && !isObservationTool) continue
         let lastCrusher: ShortenCrusherKind | undefined
         let lastCrusherDetail: string | undefined
         const previewAt = (bytes: number): ChatProviderToolResultPart => {
@@ -202,22 +194,20 @@ function fitObservations(
         }
         retroactivelyMutatedIndices.add(messageIndex)
         if (trace) {
-          const ageSteps = isObservationTool
-            ? resolveObservationAgeSteps(
-                sourcePart,
-                occurrence,
-                batchDistance,
-                observations,
-                stepIndex
-              )
-            : undefined
+          const ageSteps = resolveObservationAgeSteps(
+            sourcePart,
+            occurrence,
+            batchDistance,
+            observations,
+            stepIndex
+          )
           const meta = {
             rawBytes: Buffer.byteLength(sourcePart.output, 'utf8'),
             originalTokens: estimateTextTokens(sourcePart.output),
             artifactHandle: handle,
             latchedFromPriorStep: false,
             observationAgeSteps: ageSteps,
-            inHotWindow: ageSteps !== undefined ? ageSteps < HOT_WINDOW_STEPS : undefined,
+            inHotWindow: ageSteps < HOT_WINDOW_STEPS,
             crusherDetail: lastCrusherDetail
           }
           trace.recordPartTransform(messageIndex, index, 'sawtooth_phase2', meta)

@@ -1,10 +1,10 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
 import type { ContextMeasurement } from '@mico/protocol'
-import { normalizeRelativePath } from '../../workspace/fs/tracked-path'
+import { normalizeRelativePath } from '../../workspace/paths'
 import { addContextMeasurementBucket, estimateTextTokens } from '../budget/estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
 import type { TurnObservations } from '../observations/projection-state'
-import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import type { ProjectionTraceCollector } from '../trace-collector'
 import {
   parseReadSliceArgs,
   parseSearchTarget,

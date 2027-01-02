@@ -1,6 +1,6 @@
 import { safeParseJsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
-import { normalizeRelativePath } from '../../workspace/fs/tracked-path'
+import { normalizeRelativePath } from '../../workspace/paths'
 
 const OptionalTrimmedStringSchema = z.string().trim().min(1).optional().catch(undefined)
 const OptionalNonBlankStringSchema = z

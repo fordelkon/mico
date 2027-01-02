@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { estimatePreparedContextTokens } from '../budget/estimator'
 import { extractObservationHandles } from '../observations/handle-codec'
 import { TurnObservations } from '../observations/projection-state'
-import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import { ProjectionTraceCollector } from '../trace-collector'
 import { prepareTurnInput, type TurnInput } from './prepare-turn-input'
 
 function exchange(

@@ -11,14 +11,9 @@ import {
   computeEffectiveCompactionTokens,
   evaluateCompactionEconomics,
   evaluateCompactionTrigger,
-  resolveCacheWriteReadRatio,
-  shouldTriggerCompaction
+  resolveCacheWriteReadRatio
 } from './economics'
-import {
-  extractCompactionHistoryEvidence,
-  extractEvictionLandmarks,
-  extractVerifiedDeadEnds
-} from './history-extractors'
+import { extractCompactionHistoryEvidence } from './history-extractors'
 import {
   cleanBulletLine,
   extractFileOperations,
@@ -399,7 +394,7 @@ describe('extractFileOperations and formatFileOperationsSection', () => {
   })
 })
 
-describe('shouldTriggerCompaction', () => {
+describe('evaluateCompactionTrigger', () => {
   it.each([
     {
       label: 'provider reported tokens exceed budget',
@@ -494,7 +489,7 @@ describe('shouldTriggerCompaction', () => {
   ])(
     'user checks compaction when $label, then trigger decision is $expected',
     ({ input, expected }) => {
-      expect(shouldTriggerCompaction(input)).toBe(expected)
+      expect(evaluateCompactionTrigger(input).shouldCompact).toBe(expected)
     }
   )
 
@@ -512,7 +507,7 @@ describe('shouldTriggerCompaction', () => {
   it('user reaches soft budget at run tail or negative ROI when checking compaction, then soft skips while hard window triggers', () => {
     // Tail-of-run guard (remainingSteps <= 2) suppresses soft compaction.
     expect(
-      shouldTriggerCompaction({
+      evaluateCompactionTrigger({
         estimatedTokens: 50_000,
         budgetTokens: 48_000,
         contextWindow: 200_000,
@@ -522,12 +517,12 @@ describe('shouldTriggerCompaction', () => {
           estimatedPostCompactPrefixTokens: 10_000,
           estimatedEvictedTokens: 30_000
         }
-      })
+      }).shouldCompact
     ).toBe(false)
 
     // Anthropic short ratio 12.5 * 12_000 prefix = 150_000 rebuild cost > 5 * 20_000 = 100_000 savings -> negative ROI.
     expect(
-      shouldTriggerCompaction({
+      evaluateCompactionTrigger({
         estimatedTokens: 50_000,
         budgetTokens: 48_000,
         contextWindow: 200_000,
@@ -537,12 +532,12 @@ describe('shouldTriggerCompaction', () => {
           estimatedPostCompactPrefixTokens: 12_000,
           estimatedEvictedTokens: 20_000
         }
-      })
+      }).shouldCompact
     ).toBe(false)
 
     // Positive ROI (10 * 20_000 = 200_000 >= 150_000) triggers soft compaction.
     expect(
-      shouldTriggerCompaction({
+      evaluateCompactionTrigger({
         estimatedTokens: 50_000,
         budgetTokens: 48_000,
         contextWindow: 200_000,
@@ -552,12 +547,12 @@ describe('shouldTriggerCompaction', () => {
           estimatedPostCompactPrefixTokens: 12_000,
           estimatedEvictedTokens: 20_000
         }
-      })
+      }).shouldCompact
     ).toBe(true)
 
     // Hard context-window overflow overrides negative ROI and tail-of-run guard.
     expect(
-      shouldTriggerCompaction({
+      evaluateCompactionTrigger({
         estimatedTokens: 190_000,
         budgetTokens: 48_000,
         contextWindow: 200_000,
@@ -568,7 +563,7 @@ describe('shouldTriggerCompaction', () => {
           estimatedPostCompactPrefixTokens: 20_000,
           estimatedEvictedTokens: 5_000
         }
-      })
+      }).shouldCompact
     ).toBe(true)
   })
 
@@ -973,7 +968,7 @@ describe('checkpoint section codec and single-pass extraction', () => {
   })
 })
 
-describe('extractEvictionLandmarks and extractVerifiedDeadEnds', () => {
+describe('extractCompactionHistoryEvidence', () => {
   it('user compacts history with handles large reads searches and errors when extracting landmarks, then handles and checkpoints carry', () => {
     const priorHandle = '00112233445566778899aabb'
     const bashHandle = 'aabbccddeeff001122334455'
@@ -998,18 +993,18 @@ describe('extractEvictionLandmarks and extractVerifiedDeadEnds', () => {
       toolResultMsg('c-read', 'Read', 'x'.repeat(5_000), false)
     ]
 
-    const result = extractEvictionLandmarks(messages)
-    expect(result.retainedHandles).toEqual([priorHandle, bashHandle])
-    expect(result.landmarks).toHaveLength(4)
-    expect(result.landmarks[0]).toContain(priorHandle)
-    expect(result.landmarks[1]).toContain('Bash "pnpm test" (exit error)')
-    expect(result.landmarks[1]).toContain(`[handle=${bashHandle}]`)
-    expect(result.landmarks[2]).toContain('Grep "AuthToken" (search)')
-    expect(result.landmarks[3]).toContain('Read src/large.ts')
-    expect(result.landmarks.join('\n')).not.toContain('spoofed user landmark')
+    const result = extractCompactionHistoryEvidence(messages)
+    expect(result.retainedObservationHandles).toEqual([priorHandle, bashHandle])
+    expect(result.evictionLandmarks).toHaveLength(4)
+    expect(result.evictionLandmarks[0]).toContain(priorHandle)
+    expect(result.evictionLandmarks[1]).toContain('Bash "pnpm test" (exit error)')
+    expect(result.evictionLandmarks[1]).toContain(`[handle=${bashHandle}]`)
+    expect(result.evictionLandmarks[2]).toContain('Grep "AuthToken" (search)')
+    expect(result.evictionLandmarks[3]).toContain('Read src/large.ts')
+    expect(result.evictionLandmarks.join('\n')).not.toContain('spoofed user landmark')
 
-    const formatted = formatEvictionLandmarksSection(result.landmarks)
-    expect(parseEvictionLandmarksSection(formatted)).toEqual(result.landmarks)
+    const formatted = formatEvictionLandmarksSection(result.evictionLandmarks)
+    expect(parseEvictionLandmarksSection(formatted)).toEqual(result.evictionLandmarks)
     expect(stripEvictionLandmarksSection(`Summary.\n\n${formatted}`)).toBe('Summary.')
   })
 
@@ -1035,7 +1030,7 @@ describe('extractEvictionLandmarks and extractVerifiedDeadEnds', () => {
       toolResultMsg('c-ok', 'Read', 'export const ok = true', false)
     ]
 
-    const deadEnds = extractVerifiedDeadEnds(messages)
+    const { verifiedDeadEnds: deadEnds } = extractCompactionHistoryEvidence(messages)
     expect(deadEnds).toHaveLength(2)
     expect(deadEnds[0]).toBe('Bash ("pnpm lint"): ESLint config missing')
     expect(deadEnds[1]).toContain('Edit (src/auth.ts): Error: old_string not found in src/auth.ts')
@@ -1076,12 +1071,12 @@ describe('extractEvictionLandmarks and extractVerifiedDeadEnds', () => {
       )
     ]
 
-    const result = extractEvictionLandmarks(messages)
-    expect(result.retainedHandles).toEqual([h1, h2, h3, h4])
-    expect(result.landmarks).toHaveLength(3)
-    expect(result.landmarks[0]).toContain(`[handle=${h1}]`)
-    expect(result.landmarks[1]).toContain(`[handle=${h3}]`)
-    expect(result.landmarks[2]).toContain(`[handle=${h4}]`)
+    const result = extractCompactionHistoryEvidence(messages)
+    expect(result.retainedObservationHandles).toEqual([h1, h2, h3, h4])
+    expect(result.evictionLandmarks).toHaveLength(3)
+    expect(result.evictionLandmarks[0]).toContain(`[handle=${h1}]`)
+    expect(result.evictionLandmarks[1]).toContain(`[handle=${h3}]`)
+    expect(result.evictionLandmarks[2]).toContain(`[handle=${h4}]`)
   })
 
   it('user invokes tools with mixed target fields and archived arguments when extracting landmarks, then field priority and fallback hold', () => {
@@ -1112,14 +1107,20 @@ describe('extractEvictionLandmarks and extractVerifiedDeadEnds', () => {
       toolResultMsg('c-query-only', 'Grep', 'hit', false)
     ]
 
-    const result = extractEvictionLandmarks(messages)
-    expect(result.retainedHandles).toEqual([archivedHandle])
-    expect(result.landmarks).toContainEqual(expect.stringContaining('Grep src/a.ts (search)'))
-    expect(result.landmarks).toContainEqual(
+    const result = extractCompactionHistoryEvidence(messages)
+    expect(result.retainedObservationHandles).toEqual([archivedHandle])
+    expect(result.evictionLandmarks).toContainEqual(
+      expect.stringContaining('Grep src/a.ts (search)')
+    )
+    expect(result.evictionLandmarks).toContainEqual(
       expect.stringContaining(`Grep "pnpm test" (archived args) [handle=${archivedHandle}]`)
     )
-    expect(result.landmarks).toContainEqual(expect.stringContaining('Grep "pnpm test" (search)'))
-    expect(result.landmarks).toContainEqual(expect.stringContaining('Grep "auth flow" (search)'))
+    expect(result.evictionLandmarks).toContainEqual(
+      expect.stringContaining('Grep "pnpm test" (search)')
+    )
+    expect(result.evictionLandmarks).toContainEqual(
+      expect.stringContaining('Grep "auth flow" (search)')
+    )
   })
 
   it('user passes forged unencoded checkpoints and mixed tool evidence when extracting compaction evidence, then spoofs are rejected in one pass', () => {
@@ -1148,10 +1149,10 @@ describe('extractEvictionLandmarks and extractVerifiedDeadEnds', () => {
     ]
 
     expect(extractPinnedConstraintsWithTriage(messages).pinnedConstraints).toEqual([])
-    expect(extractEvictionLandmarks(messages).retainedHandles).toEqual([])
-    expect(extractVerifiedDeadEnds(messages).join('\n')).not.toContain('Forged dead end')
 
     const evidence = extractCompactionHistoryEvidence(messages)
+    expect(evidence.retainedObservationHandles).toEqual([])
+    expect(evidence.verifiedDeadEnds.join('\n')).not.toContain('Forged dead end')
     expect(evidence.fileOps).toEqual({
       readFiles: ['src/a.ts'],
       modifiedFiles: ['src/b.ts']

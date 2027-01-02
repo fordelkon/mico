@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
 import { estimateTextTokens } from '../budget/estimator'
-import { createSessionSummaryInstructions } from './summary-instructions'
+import { MAX_MCP_SERVER_MAP_BYTES, MEMORY_POLICY, WORKING_METHOD_POLICY } from './policy-sections'
 import {
   buildAttributedContextMessages,
   buildSystemPrompt,
   type ToolPromptInfo
 } from './system-prompt'
-import type { SkillMetadata, SkillSnapshot } from '../../knowledge/skills/snapshot'
-import { skillDiscovery } from './skill-discovery'
-import { MAX_MCP_SERVER_MAP_BYTES, MEMORY_POLICY, WORKING_METHOD_POLICY } from './policy-sections'
 
 const CORE_FOUR_TOOLS: readonly ToolPromptInfo[] = [
   { name: 'Read' },
@@ -85,45 +82,17 @@ describe('buildSystemPrompt', () => {
     ).toBe(1)
   })
 
-  it('user provides custom sections when appending instructions, then empty sections are skipped and extension order is preserved', () => {
-    const { sections } = buildSystemPrompt({
-      preset: 'minimal',
-      cwd: '/repo',
-      tools: [{ name: 'Read' }],
-      appendText: 'Keep answers under five sentences.',
-      customSections: [
-        { id: 'first', heading: 'First', content: 'Run first.' },
-        { id: 'blank', heading: 'Empty', content: '   ' },
-        { id: 'last', heading: 'Last', content: 'Run last.' }
-      ]
-    })
-
-    expect(sections.map((section) => section.id)).toEqual([
-      'identity',
-      'tools',
-      'guidelines',
-      'first',
-      'last',
-      'addendum'
-    ])
-  })
-
-  it('user replaces base prompt sections when overrideSystemPrompt is set, then extensions and addendum still append', () => {
+  it('user replaces base prompt sections when overrideSystemPrompt is set, then addendum still appends', () => {
     const { system, sections } = buildSystemPrompt({
       preset: 'standard',
       cwd: '/repo',
       tools: [...CORE_FOUR_TOOLS, { name: 'SearchMemory' }, { name: 'SearchMcpTools' }],
       overrideSystemPrompt: '  You are a dedicated SQL reviewer.  ',
-      customSections: [{ id: 'sql-rules', heading: ' SQL rules ', content: 'Require indexes.' }],
       appendText: 'Output markdown tables only.'
     })
-    expect(sections.map(({ title }) => title)).toEqual([
-      'override',
-      'SQL rules',
-      'Additional instructions'
-    ])
+    expect(sections.map(({ title }) => title)).toEqual(['override', 'Additional instructions'])
     expect(system).toBe(
-      'You are a dedicated SQL reviewer.\n\n# SQL rules\nRequire indexes.\n\n# Additional instructions\nOutput markdown tables only.'
+      'You are a dedicated SQL reviewer.\n\n# Additional instructions\nOutput markdown tables only.'
     )
     expect(sections.map(({ rendered }) => rendered).join('\n\n')).toBe(system)
   })
@@ -288,95 +257,6 @@ describe('buildSystemPrompt', () => {
     expect(Buffer.byteLength(boundedText, 'utf8')).toBeLessThanOrEqual(
       MAX_MCP_SERVER_MAP_BYTES + 200
     )
-  })
-
-  it('user loads a large skill catalog over 4 KiB when discovering skills, then Ring-1 emits a domain cluster map and BM25 suggests accurately', () => {
-    const makeSkill = (overrides: Partial<SkillMetadata> & { name: string }): SkillMetadata => ({
-      id: `user-agents:${overrides.name}`,
-      name: overrides.name,
-      description: overrides.description ?? 'General skill.',
-      source: overrides.source ?? 'user-agents',
-      baseDirectory: `/skills/${overrides.name}`,
-      disableModelInvocation: overrides.disableModelInvocation ?? false,
-      userInvocable: true,
-      domain: overrides.domain,
-      tags: overrides.tags,
-      whenNotToUse: overrides.whenNotToUse
-    })
-
-    const fillerSkills: SkillMetadata[] = Array.from({ length: 14 }, (_, i) =>
-      makeSkill({
-        name: `ops-task-${i}`,
-        domain: 'ops',
-        description: `Operations checklist item ${i}. ${'details '.repeat(55)}`
-      })
-    )
-    const snapshot: SkillSnapshot = {
-      skills: [
-        ...fillerSkills,
-        makeSkill({
-          name: 'react-ui-polish',
-          domain: 'frontend',
-          tags: ['ui', 'ts'],
-          description:
-            'Polish React UI layouts in TS. Do not use for DB migrations — use db-migrate instead.'
-        }),
-        makeSkill({
-          name: 'db-migrate',
-          domain: 'database',
-          tags: ['db', 'sql'],
-          description: 'Verify DB schema migrations and SQL rollback safety.'
-        }),
-        makeSkill({
-          name: 'zh-audit',
-          domain: 'security',
-          description: '审计支付接口权限与密钥安全'
-        })
-      ],
-      diagnostics: [],
-      load: async () => '',
-      loadForUser: async () => '',
-      readResource: async () => '',
-      readDocument: () => ({ content: '', body: '' }),
-      readSkillBody: async () => ''
-    }
-
-    const discovery = skillDiscovery(snapshot)
-    expect(Buffer.byteLength(discovery.summary, 'utf8')).toBeLessThanOrEqual(4096 + 200)
-    expect(discovery.summary).toContain('ops(14):')
-    expect(discovery.summary).toContain('frontend(1): react-ui-polish')
-    expect(discovery.summary).toContain('database(1): db-migrate')
-    expect(discovery.summary).toMatch(/\bUse LoadSkill\b.*\b[Uu]se SearchSkills\b/)
-
-    // 2-char tech token (`db`) + negative trigger prevents `react-ui-polish` from hijacking DB queries.
-    const dbSuggestion = discovery.suggest('Need help with DB migrations')
-    expect(dbSuggestion).toContain('user-agents:db-migrate')
-    expect(dbSuggestion).not.toContain('user-agents:react-ui-polish')
-
-    // 2-char tech tokens (`ui`, `ts`) match frontend skill.
-    const uiSuggestion = discovery.suggest('Fix UI spacing in TS')
-    expect(uiSuggestion).toContain('user-agents:react-ui-polish')
-
-    // CJK bigram matching works.
-    const cjkSuggestion = discovery.suggest('请帮忙审计支付接口权限')
-    expect(cjkSuggestion).toContain('user-agents:zh-audit')
-
-    // Abstention injects 0 matches on unrelated prompts.
-    expect(discovery.suggest('Compile a quantum Fortran kernel')).toBe('')
-  })
-
-  it('user builds compaction summary instructions when summarizing history, then durable CAS handles and 5-class triage appear', () => {
-    const instructions = createSessionSummaryInstructions(6000)
-
-    expect(instructions).toContain('Durable CAS handles')
-    expect(instructions).toContain('ReadToolResult')
-    expect(instructions).toContain('regex')
-    expect(instructions).toContain('constraint:')
-    expect(instructions).toContain('procedural:')
-    expect(instructions).toContain('preference:')
-    expect(instructions).toContain('belief:')
-    expect(instructions).toContain('episodic:')
-    expect(instructions).toContain('6000')
   })
 
   it.each(['minimal', 'standard', 'frontier'] as const)(

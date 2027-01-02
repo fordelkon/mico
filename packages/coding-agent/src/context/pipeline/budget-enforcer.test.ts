@@ -13,16 +13,11 @@ import {
   SUMMARY_TASK_ANCHOR
 } from '../compaction/summary-envelope'
 import { TurnObservations } from '../observations/projection-state'
-import { computeMessageDigest, ReplayAnchors } from '../replay/replay-anchors'
-import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
-import { prepareTextRequest } from '../assembly/text-request'
+import { computeMessageDigest, ReplayAnchors } from '../replay-anchors'
+import { ProjectionTraceCollector } from '../trace-collector'
 import { prepareTurnInput } from './prepare-turn-input'
 import { computeToolBatchDistances } from './snip'
-import {
-  isShrinkableObservationTool,
-  renderLatchedResearchPreview
-} from './rendering/tool-shortener'
-import { archiveSettledWrites, settledWriteFilePath } from './write-archival'
+import { archiveSettledWrites, reapplyArchivedWrites, settledWriteFilePath } from './write-archival'
 
 describe('summary budget projection', () => {
   it('user prepares summary text input when compacting, then user message ends with plain-text task anchor outside the conversation block', () => {
@@ -48,19 +43,6 @@ describe('summary budget projection', () => {
     expect(sourcePart.text).toContain('Keep release ID R-729.')
     expect(anchorPart.text).toBe(SUMMARY_TASK_ANCHOR)
     expect(SUMMARY_TASK_ANCHOR).toBe('Write the continuation checkpoint now as plain text only.')
-  })
-
-  it('user prepares plain text input when not summarizing, then no summary task anchor is appended', () => {
-    const request = prepareTextRequest({
-      instructions: 'Write a short title.',
-      text: 'Fix parser bug',
-      signal: new AbortController().signal
-    })
-
-    expect(request.messages[1]).toEqual({
-      role: 'user',
-      parts: [{ type: 'text', text: 'Fix parser bug' }]
-    })
   })
 
   it('user nears the 1 MiB summary input cap when rendering, then anchor bytes are accounted for in the limit', () => {
@@ -331,33 +313,16 @@ describe('pipeline helpers and deduplicated passes', () => {
       argumentsJson: expect.stringContaining('archivedArguments')
     })
     expect(messages[2].parts[0]).toBe(latestWriteCall)
-  })
 
-  it('user renders latched DelegateResearch previews when checking shrinkable observation tools, then only valid bounded reports render', () => {
-    expect(isShrinkableObservationTool('Read')).toBe(true)
-    expect(isShrinkableObservationTool('DelegateResearch')).toBe(true)
-    expect(isShrinkableObservationTool('Write')).toBe(false)
+    const warmReplay: ChatProviderMessage[] = [{ role: 'assistant', parts: [writeCall] }]
+    expect(reapplyArchivedWrites(warmReplay, observations)).toBe(1)
+    expect(warmReplay[0].parts[0]).toBe(messages[0].parts[0])
 
-    const researchPart: ChatProviderToolResultPart = {
-      type: 'tool-result',
-      toolCallId: 'dr-1',
-      toolName: 'DelegateResearch',
-      output: JSON.stringify([
-        { task: 'Inspect', status: 'completed', report: `head-${'r'.repeat(4_000)}-tail` }
-      ]),
-      isError: false
-    }
-    const rendered = renderLatchedResearchPreview(researchPart, 200, 1_000)
-    expect(rendered).toBeDefined()
-    expect(rendered?.crusher).toBe('research_preview')
-    expect(Buffer.byteLength(rendered?.part.output ?? '')).toBeLessThanOrEqual(1_000)
-
-    expect(renderLatchedResearchPreview(researchPart, 200, 32)).toBeUndefined()
-    expect(
-      renderLatchedResearchPreview({ ...researchPart, isError: true }, 200, 1_000)
-    ).toBeUndefined()
-    expect(
-      renderLatchedResearchPreview({ ...researchPart, toolName: 'Read' }, 200, 1_000)
-    ).toBeUndefined()
+    const clonedReplay: ChatProviderMessage[] = [
+      { role: 'assistant', parts: [structuredClone(writeCall)] }
+    ]
+    expect(reapplyArchivedWrites(clonedReplay, observations)).toBe(1)
+    expect(clonedReplay[0].parts[0]).toEqual(messages[0].parts[0])
+    expect(clonedReplay[0].parts[0]).not.toBe(messages[0].parts[0])
   })
 })

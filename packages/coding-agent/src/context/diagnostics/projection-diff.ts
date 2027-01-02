@@ -21,9 +21,9 @@ import {
   parseRecalledMemorySlots,
   type RedactTextFn
 } from './part-preview'
-import { computeMessageDigest, type ReplayAnchorReconcileResult } from '../replay/replay-anchors'
+import { computeMessageDigest, type ReplayAnchorReconcileResult } from '../replay-anchors'
 import type { ContextDraftEntry } from '../assembly/ring-taggers'
-import type { ProjectionTraceCollector } from './trace-collector'
+import type { ProjectionTraceCollector } from '../trace-collector'
 
 const COMPRESSION_TRANSFORMS = new Set<ContextProjectionTransformKind>([
   'ingest_cap',
@@ -36,9 +36,8 @@ const COMPRESSION_TRANSFORMS = new Set<ContextProjectionTransformKind>([
   'head_tail_slice',
   'page_preview',
   'search_preview',
-  'research_preview',
-  'stage3_snip',
-  'stage4_fold',
+  'superseded_snip',
+  'fold_context',
   'write_archived'
 ])
 

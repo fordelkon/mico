@@ -7,8 +7,8 @@ import { formatObservationHandleRef } from '../../observations/handle-codec'
  *
  * Inspired by Headroom + NVlabs/SoL-Pi receipt compression:
  * - Zero LLM calls, sub-millisecond pure string processing.
- * - Every kept causal error, stack trace, diff header, or grep match line is verified
- *   verbatim against `text.includes(line)`.
+ * - Every kept causal error, stack trace, diff header, or grep match line is preserved
+ *   verbatim from `text.split(/\r?\n/)`.
  * - Guarantees `Buffer.byteLength(output, 'utf8') <= maxBytes` and valid UTF-16/UTF-8.
  */
 
@@ -100,7 +100,6 @@ function classifyObservation(
   if (
     options.toolName === 'Bash' ||
     options.toolName === 'RunCode' ||
-    options.toolName === 'RunToolProgram' ||
     options.isError === true ||
     noiseOrErrorSignals >= 2
   ) {
@@ -148,22 +147,20 @@ function crushUnifiedDiff(
 ): string | undefined {
   let fileCount = 0
   let hunkCount = 0
-  const fileHeaders: string[] = []
-  const hunkAndConflictLines: string[] = []
+  const structuralLines: string[] = []
   const changedLines: string[] = []
 
   for (const line of lines) {
-    if (!text.includes(line)) continue
     if (DIFF_GIT_RE.test(line)) {
       fileCount += 1
-      fileHeaders.push(line)
+      structuralLines.push(line)
     } else if (DIFF_HEADER_RE.test(line)) {
-      fileHeaders.push(line)
+      structuralLines.push(line)
     } else if (DIFF_HUNK_RE.test(line)) {
       hunkCount += 1
-      hunkAndConflictLines.push(line)
+      structuralLines.push(line)
     } else if (DIFF_CONFLICT_OR_ERROR_RE.test(line)) {
-      hunkAndConflictLines.push(line)
+      structuralLines.push(line)
     } else if (line.startsWith('+') || line.startsWith('-')) {
       changedLines.push(line)
     }
@@ -176,29 +173,16 @@ function crushUnifiedDiff(
 
   const maxContentBytes = maxBytes - footerBytes - 1
   const out: string[] = []
-  const usedBytes = { value: 0 }
+  let usedBytes = 0
 
   // Walk diff in original order, prioritizing file headers + hunk headers + conflicts first.
-  const structuralIndices = new Set<number>()
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]
-    if (
-      text.includes(line) &&
-      (DIFF_HEADER_RE.test(line) || DIFF_HUNK_RE.test(line) || DIFF_CONFLICT_OR_ERROR_RE.test(line))
-    ) {
-      structuralIndices.add(i)
-    }
-  }
-
   let omittedStructural = 0
-  for (let i = 0; i < lines.length; i += 1) {
-    if (!structuralIndices.has(i)) continue
-    const line = lines[i]
+  for (const line of structuralLines) {
     const sep = out.length > 0 ? 1 : 0
     const cost = sep + utf8Bytes(line)
-    if (usedBytes.value + cost <= maxContentBytes) {
+    if (usedBytes + cost <= maxContentBytes) {
       out.push(line)
-      usedBytes.value += cost
+      usedBytes += cost
     } else {
       omittedStructural += 1
     }
@@ -206,34 +190,33 @@ function crushUnifiedDiff(
 
   if (out.length === 0) return undefined
 
-  const remainingForBody = maxContentBytes - usedBytes.value
+  const remainingForBody = maxContentBytes - usedBytes
   if (omittedStructural === 0 && remainingForBody > 48 && changedLines.length > 0) {
     const omittedNoticeReserve = 42
     let keptBody = 0
     for (const line of changedLines) {
       const sep = out.length > 0 ? 1 : 0
       const cost = sep + utf8Bytes(line)
-      if (usedBytes.value + cost + omittedNoticeReserve > maxContentBytes) break
+      if (usedBytes + cost + omittedNoticeReserve > maxContentBytes) break
       out.push(line)
-      usedBytes.value += cost
+      usedBytes += cost
       keptBody += 1
     }
     const omittedBody = changedLines.length - keptBody
     if (omittedBody > 0) {
       const notice = `[... ${omittedBody} diff lines omitted]`
       const cost = 1 + utf8Bytes(notice)
-      if (usedBytes.value + cost <= maxContentBytes) {
+      if (usedBytes + cost <= maxContentBytes) {
         out.push(notice)
-        usedBytes.value += cost
       }
     }
   } else if (omittedStructural > 0) {
     const notice = `[... ${omittedStructural} additional diff headers/hunks omitted]`
-    while (out.length > 1 && usedBytes.value + 1 + utf8Bytes(notice) > maxContentBytes) {
+    while (out.length > 1 && usedBytes + 1 + utf8Bytes(notice) > maxContentBytes) {
       const removed = out.pop()
-      if (removed !== undefined) usedBytes.value -= utf8Bytes(removed) + (out.length > 0 ? 1 : 0)
+      if (removed !== undefined) usedBytes -= utf8Bytes(removed) + (out.length > 0 ? 1 : 0)
     }
-    if (usedBytes.value + 1 + utf8Bytes(notice) <= maxContentBytes) {
+    if (usedBytes + 1 + utf8Bytes(notice) <= maxContentBytes) {
       out.push(notice)
     }
   }
@@ -255,7 +238,7 @@ function crushGrepListing(
 
   for (const line of lines) {
     const match = GREP_LINE_RE.exec(line)
-    if (!match || !text.includes(line)) continue
+    if (!match) continue
     const file = match[1]
     totalMatches += 1
     const bucket = byFile.get(file)
@@ -336,7 +319,7 @@ function crushCommandLog(
   let exitHeader: string | undefined
   let firstErrorIndex = -1
 
-  if (lines.length > 0 && COMMAND_EXIT_HEADER_RE.test(lines[0]) && text.includes(lines[0])) {
+  if (lines.length > 0 && COMMAND_EXIT_HEADER_RE.test(lines[0])) {
     exitHeader = lines[0]
   }
 
@@ -354,8 +337,7 @@ function crushCommandLog(
     if (
       firstErrorIndex === -1 &&
       !(i === 0 && exitHeader !== undefined) &&
-      ERROR_START_RE.test(line) &&
-      text.includes(line)
+      ERROR_START_RE.test(line)
     ) {
       firstErrorIndex = i
     }
@@ -386,7 +368,7 @@ function crushCommandLog(
         ERROR_START_RE.test(line) ||
         causalBlock.length < 4
       ) {
-        if (text.includes(line)) causalBlock.push(line)
+        causalBlock.push(line)
       } else {
         break
       }
@@ -398,7 +380,7 @@ function crushCommandLog(
   const tailStart = Math.max(0, lines.length - SUMMARY_TAIL_SCAN_LINES)
   for (let i = tailStart; i < lines.length; i += 1) {
     const line = lines[i]
-    if (!line.trim() || !text.includes(line)) continue
+    if (!line.trim()) continue
     if (SUMMARY_TAIL_RE.test(line)) {
       summaryTail.push(line)
     }
@@ -406,7 +388,7 @@ function crushCommandLog(
   // Always keep the very last non-empty line if not already captured.
   for (let i = lines.length - 1; i >= tailStart; i -= 1) {
     const line = lines[i]
-    if (line.trim() && text.includes(line)) {
+    if (line.trim()) {
       if (!summaryTail.includes(line)) summaryTail.push(line)
       break
     }

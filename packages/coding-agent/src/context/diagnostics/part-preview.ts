@@ -270,10 +270,8 @@ function parseCheckpointSections(
   const rawTexts = message.parts.filter((part) => part.type === 'text').map((part) => part.text)
   if (rawTexts.length === 0) return undefined
 
-  const extracted = extractPriorCheckpointSections([message], { allowUnencodedFallback: true })
-  const decodedPayload = rawTexts
-    .map((text) => decodeCheckpointPayload(text, { allowUnencodedFallback: true }) ?? text)
-    .join('\n\n')
+  const extracted = extractPriorCheckpointSections([message])
+  const decodedPayload = rawTexts.map((text) => decodeCheckpointPayload(text) ?? text).join('\n\n')
   const retainedHandles = extractObservationHandles(decodedPayload)
 
   const sections: ContextProjectionCheckpointSections = {

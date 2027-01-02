@@ -92,11 +92,6 @@ function resolveAttributedDisplay(
         label: 'Branch summary',
         detail: 'Historical branch summary'
       }
-    case 'subagent_checkpoint':
-      return {
-        label: 'Subagent checkpoint',
-        detail: 'Subagent compaction summary'
-      }
     case 'checkpoint_facts':
       return {
         label: 'Checkpoint facts',
@@ -345,6 +340,5 @@ export {
   createAttributedDraftEntry,
   createTaggedDynamicEntry,
   createTaggedScopedGuidanceEntry,
-  createTaggedStaticEntry,
-  extractScopedGuidancePath
+  createTaggedStaticEntry
 }

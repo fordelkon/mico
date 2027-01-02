@@ -97,6 +97,15 @@ function getMessageText(message: ChatMessage): string {
     .trim()
 }
 
+/** Concatenates plain text parts from provider message parts in order. */
+function joinTextParts(parts: readonly ChatProviderMessage['parts'][number][]): string {
+  let text = ''
+  for (const part of parts) {
+    if (part.type === 'text') text += part.text
+  }
+  return text
+}
+
 interface CachedDeduplicatedCheckpoint {
   readonly coveredConstraints: readonly string[]
   readonly result: ChatProviderMessage
@@ -166,6 +175,7 @@ function deduplicateCheckpointConstraints(
 export {
   deduplicateCheckpointConstraints,
   getMessageText,
+  joinTextParts,
   toProviderCheckpointContext,
   toProviderReplayContext
 }

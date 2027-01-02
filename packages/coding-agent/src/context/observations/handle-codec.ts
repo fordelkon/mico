@@ -1,3 +1,4 @@
+/** @internal */
 const OBSERVATION_HANDLE_HEX_RE = /^[a-f0-9]{24}$/i
 
 const OBSERVATION_HANDLE_EXTRACT_RE =

@@ -3,11 +3,11 @@ import type {
   ChatProviderToolCallPart,
   ChatProviderToolResultPart
 } from '@mico/ai-providers'
-import { parseFilePathArgument } from '../../workspace/fs/tracked-path'
+import { parseFilePathArgument } from '../../workspace/paths'
 import { estimateTextTokens } from '../budget/estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'
 import type { TurnObservations } from '../observations/projection-state'
-import type { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import type { ProjectionTraceCollector } from '../trace-collector'
 
 interface ArchiveSettledWritesOptions {
   /** Skip archiving settled writes whose adjacent tool message is the last tool message. */
@@ -52,7 +52,17 @@ function getOrCreateArchivedCallPart(
   part: ChatProviderToolCallPart,
   handle: string,
   filePath: string
-): ChatProviderToolCallPart {
+): ChatProviderToolCallPart
+function getOrCreateArchivedCallPart(
+  part: ChatProviderToolCallPart,
+  handle: string,
+  filePath?: string
+): ChatProviderToolCallPart | undefined
+function getOrCreateArchivedCallPart(
+  part: ChatProviderToolCallPart,
+  handle: string,
+  filePath?: string
+): ChatProviderToolCallPart | undefined {
   const cached = archivedCallParts.get(part)
   if (
     cached !== undefined &&
@@ -63,8 +73,10 @@ function getOrCreateArchivedCallPart(
   ) {
     return cached.part
   }
+  const resolvedPath = filePath !== undefined ? filePath : parseFilePathArgument(part.argumentsJson)
+  if (!resolvedPath) return undefined
   const argumentsJson = JSON.stringify({
-    file_path: filePath,
+    file_path: resolvedPath,
     archivedArguments: formatObservationHandleRef(handle)
   })
   const archivedPart: ChatProviderToolCallPart = { ...part, argumentsJson }
@@ -97,21 +109,8 @@ function reapplyArchivedWrites(
       const handle = observations.getToolInputHandle(part)
       if (!observations.isWriteArchived(part.toolCallId, handle)) return part
 
-      let archivedPart: ChatProviderToolCallPart
-      const cached = archivedCallParts.get(part)
-      if (
-        cached !== undefined &&
-        cached.rawArgumentsJson === part.argumentsJson &&
-        cached.handle === handle &&
-        cached.part.toolCallId === part.toolCallId &&
-        cached.part.toolName === part.toolName
-      ) {
-        archivedPart = cached.part
-      } else {
-        const filePath = parseFilePathArgument(part.argumentsJson)
-        if (!filePath) return part
-        archivedPart = getOrCreateArchivedCallPart(part, handle, filePath)
-      }
+      const archivedPart = getOrCreateArchivedCallPart(part, handle)
+      if (!archivedPart) return part
 
       observations.storeToolInput(part)
       if (trace) {

@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { prepareSummaryRequest, ProviderInputLimitExceeded } from '../compaction/summary-envelope'
 import { estimatePreparedContextTokens } from '../budget/estimator'
 import { TurnObservations } from '../observations/projection-state'
-import { ReplayAnchors } from '../replay/replay-anchors'
-import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+import { ReplayAnchors } from '../replay-anchors'
+import { ProjectionTraceCollector } from '../trace-collector'
 import { prepareTurnInput } from './prepare-turn-input'
 import { PHASE2_SAWTOOTH_TARGET_RATIO } from './eviction'
 import { crushStructuredJsonObservation } from './rendering/smart-crusher'
@@ -181,42 +181,6 @@ describe('tool history projection', () => {
     expect(measurement.estimatedInputTokens).toBe(
       estimatePreparedContextTokens(request.messages).estimatedInputTokens
     )
-  })
-  it('user delegates when long reports exceed the budget, then reports shrink and worker errors stay intact', () => {
-    const failed = { task: 'Second', status: 'failed', error: 'Could not read file.' }
-    const report = 'start' + '界'.repeat(8000) + 'end'
-    const output = JSON.stringify([{ task: 'First', status: 'completed', report }, failed])
-    const { request, measurement } = prepareTurnInput({
-      history: [
-        {
-          role: 'tool',
-          parts: [
-            {
-              type: 'tool-result',
-              toolCallId: 'delegate',
-              toolName: 'DelegateResearch',
-              output,
-              isError: false
-            }
-          ]
-        }
-      ],
-      prepareMessages: (history) => [...history],
-      thinkingEffort: 'none',
-      signal: new AbortController().signal,
-      applicationInputBudgetTokens: 1000
-    })
-    expect(measurement.estimatedInputTokens).toBeLessThanOrEqual(1000)
-    const result = request.messages[0].parts[0]
-    if (result.type !== 'tool-result') throw new Error('Expected a research result')
-    expect(JSON.parse(result.output)).toEqual([
-      {
-        task: 'First',
-        status: 'completed',
-        report: expect.stringMatching(/^start.*shortened.*end$/s)
-      },
-      failed
-    ])
   })
   it('user reaches the input budget when reading files, then earlier observations shrink before recent evidence', () => {
     const read = (toolCallId: string, output: string): ChatProviderToolResultPart => ({
@@ -465,17 +429,33 @@ describe('tool history projection', () => {
       prepareMessages: (messages) => [...messages],
       toolContext,
       anchors,
+      stepIndex: 0,
       idleTtlExpired: false,
       thinkingEffort: 'none',
       signal: new AbortController().signal
     })
     expect(warm.request.messages).toEqual(history)
 
+    // Still inside the 2-turn hot window (ageSteps = 1 < HOT_WINDOW_STEPS): idle TTL leaves it intact.
+    const hotExpired = prepareTurnInput({
+      history,
+      prepareMessages: (messages) => [...messages],
+      toolContext,
+      anchors,
+      stepIndex: 1,
+      idleTtlExpired: true,
+      thinkingEffort: 'none',
+      signal: new AbortController().signal
+    })
+    expect(hotExpired.request.messages).toEqual(history)
+
+    // Once aged past HOT_WINDOW_STEPS (ageSteps = 2), idle TTL sweeps older non-newest observations.
     const expired = prepareTurnInput({
       history,
       prepareMessages: (messages) => [...messages],
       toolContext,
       anchors,
+      stepIndex: 2,
       idleTtlExpired: true,
       thinkingEffort: 'none',
       signal: new AbortController().signal
@@ -516,6 +496,7 @@ describe('tool history projection', () => {
       prepareMessages: (messages) => [...messages],
       toolContext,
       anchors,
+      stepIndex: 3,
       idleTtlExpired: false,
       thinkingEffort: 'none',
       signal: new AbortController().signal
@@ -621,49 +602,6 @@ describe('tool history projection', () => {
     const step4Copy2 = step4.request.messages[1]
     if (step4Copy2.role !== 'tool') throw new Error('Expected copy 2 tool result on step 4.')
     expect(Buffer.byteLength(step4Copy2.parts[0].output)).toBeLessThanOrEqual(128)
-  })
-
-  it('user shrinks DelegateResearch under budget when space later opens, then research preview stays latched across clones', () => {
-    const observations = new TurnObservations()
-    const toolContext = { definitions: [], historyBudgets: new Map<string, number>(), observations }
-    const output = JSON.stringify([
-      { task: 'Audit', status: 'completed', report: `begin-${'r'.repeat(8_000)}-finish` }
-    ])
-    const researchMsg: ChatProviderMessage = {
-      role: 'tool',
-      parts: [
-        {
-          type: 'tool-result',
-          toolCallId: 'delegate-1',
-          toolName: 'DelegateResearch',
-          output,
-          isError: false
-        }
-      ]
-    }
-
-    const tight = prepareTurnInput({
-      history: [researchMsg],
-      prepareMessages: (messages) => [...messages],
-      toolContext,
-      applicationInputBudgetTokens: 400,
-      thinkingEffort: 'none',
-      signal: new AbortController().signal
-    })
-    const tightResult = tight.request.messages[0]
-    if (tightResult.role !== 'tool') throw new Error('Expected DelegateResearch tool result.')
-    expect(Buffer.byteLength(tightResult.parts[0].output)).toBeLessThan(Buffer.byteLength(output))
-
-    // Later step with generous budget and cloned history must keep the latched research summary.
-    const later = prepareTurnInput({
-      history: [structuredClone(researchMsg)],
-      prepareMessages: (messages) => [...messages],
-      toolContext,
-      applicationInputBudgetTokens: 20_000,
-      thinkingEffort: 'none',
-      signal: new AbortController().signal
-    })
-    expect(later.request.messages[0]).toEqual(tight.request.messages[0])
   })
 
   it('user reads oversized outputs when using openai-responses, then ingest capping keeps responseId and eviction strips stale ones', () => {
@@ -1748,7 +1686,7 @@ describe('tool history projection', () => {
     expect(originalTool.parts[0].output).toBe(rawRead)
 
     // Multi-call coveredToolCallIds fold preserves assistant/tool pairing, strips prior
-    // Responses anchors on first application, records stage4_fold traces, and latches
+    // Responses anchors on first application, records fold_context traces, and latches
     // monotonically across subsequent warm replays.
     const multiObs = new TurnObservations()
     const multiAnchors = new ReplayAnchors()
@@ -1825,12 +1763,12 @@ describe('tool history projection', () => {
     expect(multiTrace1.foldedCount).toBe(2)
     expect(multiTrace1.newlyFoldedCount).toBe(2)
     expect(multiTrace1.getPartTrace(2, 0)).toMatchObject({
-      transforms: ['stage4_fold'],
+      transforms: ['fold_context'],
       foldSpanKey: 'multi-scan',
       latchedFromPriorStep: false
     })
     expect(multiTrace1.getPartTrace(4, 0)).toMatchObject({
-      transforms: ['stage4_fold'],
+      transforms: ['fold_context'],
       foldSpanKey: 'multi-scan',
       latchedFromPriorStep: false
     })

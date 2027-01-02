@@ -1,19 +1,28 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
-import type { ContextMeasurement, ContextProjectionSnapshot } from '@mico/protocol'
+import type { ContextMeasurement, ContextTokenBreakdown } from '@mico/protocol'
 import { scaleCalibratedTokenCount } from '../budget/calibration'
-import { addContextMeasurementBucket } from '../budget/estimator'
-import type { OptionalReferenceItem } from './optional-input'
-import {
-  type BuildContextProjectionInput,
-  buildContextProjectionSnapshot
-} from '../diagnostics/projection-snapshot'
+import { addContextMeasurementBucket, estimateInputTokens } from '../budget/estimator'
 import type {
   ReplayAnchorReconcileMeta,
   ReplayAnchorReconcileResult,
   ReplayAnchors
-} from '../replay/replay-anchors'
+} from '../replay-anchors'
+import type { ProjectionTraceCollector } from '../trace-collector'
 import type { ContextDraftEntry } from './ring-taggers'
-import { ProjectionTraceCollector } from '../diagnostics/trace-collector'
+
+interface OptionalReferenceItem {
+  readonly message: ChatProviderMessage
+  readonly bucket: keyof ContextTokenBreakdown
+  readonly cost: number
+}
+
+function optionalReference(
+  text: string,
+  bucket: keyof ContextTokenBreakdown
+): OptionalReferenceItem {
+  const message: ChatProviderMessage = { role: 'user', parts: [{ type: 'text', text }] }
+  return { message, bucket, cost: estimateInputTokens([message]) }
+}
 
 type ContextEntryMeta = Omit<ContextDraftEntry, 'message'>
 
@@ -47,6 +56,10 @@ class ContextBuilder {
 
   get trace(): ProjectionTraceCollector | undefined {
     return this._trace
+  }
+
+  get measurement(): ContextMeasurement | undefined {
+    return this.boundMeasurement
   }
 
   get length(): number {
@@ -190,29 +203,7 @@ class ContextBuilder {
   getEntries(): readonly ContextDraftEntry[] {
     return this.entries
   }
-
-  buildSnapshot(
-    input: Omit<BuildContextProjectionInput, 'entries' | 'messages' | 'measurement' | 'trace'> & {
-      readonly measurement?: ContextMeasurement
-      readonly trace?: ProjectionTraceCollector
-    }
-  ): ContextProjectionSnapshot {
-    const measurement = input.measurement ?? this.boundMeasurement
-    if (!measurement) {
-      throw new Error(
-        'ContextBuilder.buildSnapshot requires a bound measurement or explicit input.measurement.'
-      )
-    }
-    const trace = input.trace ?? this._trace ?? new ProjectionTraceCollector()
-    return buildContextProjectionSnapshot({
-      ...input,
-      entries: this.entries,
-      messages: this.getMessages(),
-      measurement,
-      trace
-    })
-  }
 }
 
-export { ContextBuilder }
-export type { ContextEntryMeta, OptionalAdmitSpec }
+export { ContextBuilder, optionalReference }
+export type { ContextEntryMeta, OptionalAdmitSpec, OptionalReferenceItem }

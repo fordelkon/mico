@@ -1,6 +1,5 @@
 import type { ChatProviderToolResultPart } from '@mico/ai-providers'
 import { OBSERVATION_TOOLS, sliceUtf8HeadTail, splitsSurrogatePair } from '@mico/protocol'
-import { ResearchResultsSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 import { formatObservationHandleRef } from '../../observations/handle-codec'
 import { crushLogOrDiffObservation } from './log-crusher'
@@ -8,7 +7,6 @@ import { crushStructuredJsonObservation } from './smart-crusher'
 
 const TOOL_RESULT_TRUNCATION_MARKER = '\n\n[Tool output shortened for model context.]\n\n'
 const MAX_BUDGET_CACHE_ENTRIES_PER_PART = 8
-const DELEGATE_RESEARCH_TOOL_NAME = 'DelegateResearch'
 
 const PageSchema = z.object({
   offset: z.number().int().nonnegative(),
@@ -17,12 +15,7 @@ const PageSchema = z.object({
 })
 
 type ShortenCrusherKind =
-  | 'smart_crusher'
-  | 'log_crusher'
-  | 'head_tail_slice'
-  | 'page_preview'
-  | 'search_preview'
-  | 'research_preview'
+  'smart_crusher' | 'log_crusher' | 'head_tail_slice' | 'page_preview' | 'search_preview'
 
 interface ShortenedToolResult {
   readonly part: ChatProviderToolResultPart
@@ -33,11 +26,10 @@ interface ShortenedToolResult {
 interface ResolvePreviewStrategyOptions {
   readonly sourcePart?: ChatProviderToolResultPart
   readonly handle?: string
-  readonly allowResearch?: boolean
 }
 
 interface ResultPreviewStrategy {
-  readonly kind: 'page_preview' | 'search_preview' | 'research_preview' | 'shortener'
+  readonly kind: 'page_preview' | 'search_preview' | 'shortener'
   readonly render: (budgetBytes: number) => ShortenedToolResult
 }
 
@@ -210,68 +202,6 @@ function shortenToolResultWithKind(
   }
 }
 
-function shortenToolResult(
-  result: ChatProviderToolResultPart,
-  budget: number,
-  handle?: string
-): ChatProviderToolResultPart {
-  return shortenToolResultWithKind(result, budget, handle).part
-}
-
-/** Keep assignment names and failures intact, even when only a few lines of each report fit. */
-function researchPreview(result: ChatProviderToolResultPart) {
-  try {
-    const tasks = ResearchResultsSchema.parse(JSON.parse(result.output))
-    return (reportBytes: number): ChatProviderToolResultPart => ({
-      ...result,
-      output: JSON.stringify(
-        tasks.map((task) => {
-          if (task.status === 'failed' || Buffer.byteLength(task.report) <= reportBytes) return task
-          return {
-            ...task,
-            report: shortenToolResult({ ...result, output: task.report }, reportBytes).output
-          }
-        })
-      )
-    })
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * Returns whether a tool result participates in Phase-2 budget shrinking
- * (`OBSERVATION_TOOLS` plus structured `DelegateResearch` reports).
- */
-function isShrinkableObservationTool(toolName: string): boolean {
-  return OBSERVATION_TOOLS.has(toolName) || toolName === DELEGATE_RESEARCH_TOOL_NAME
-}
-
-/**
- * Re-renders a previously latched `DelegateResearch` per-task report preview when
- * the part is a non-error `DelegateResearch` result and the rendered preview fits
- * within `maxBudget`. Returns `undefined` for other tools, errors, malformed payloads,
- * or previews exceeding `maxBudget`.
- */
-function renderLatchedResearchPreview(
-  result: ChatProviderToolResultPart,
-  latchedBudget: number,
-  maxBudget: number
-): ShortenedToolResult | undefined {
-  if (result.toolName !== DELEGATE_RESEARCH_TOOL_NAME || result.isError) {
-    return undefined
-  }
-  const preview = researchPreview(result)?.(latchedBudget)
-  if (!preview || Buffer.byteLength(preview.output) > maxBudget) {
-    return undefined
-  }
-  return {
-    part: preview,
-    crusher: 'research_preview',
-    detail: 'DelegateResearch latched report preview'
-  }
-}
-
 /**
  * Resolves the deterministic preview/crusher strategy for one tool result across
  * ingest capping and sawtooth eviction Phase 1 & Phase 2.
@@ -308,19 +238,6 @@ function resolveResultPreviewStrategy(
         }
       }
     }
-    if (options.allowResearch && result.toolName === DELEGATE_RESEARCH_TOOL_NAME) {
-      const research = researchPreview(sourcePart)
-      if (research) {
-        return {
-          kind: 'research_preview',
-          render: (bytes) => ({
-            part: research(bytes),
-            crusher: 'research_preview',
-            detail: 'DelegateResearch per-task report preview'
-          })
-        }
-      }
-    }
   }
   return {
     kind: 'shortener',
@@ -351,20 +268,8 @@ function renderToolResultAtBudget(
     return cached.part
   }
 
-  const strategy = resolveResultPreviewStrategy(result, {
-    handle,
-    allowResearch: true
-  })
-  let shortened: ShortenedToolResult
-  if (strategy.kind === 'research_preview') {
-    const candidate = strategy.render(Math.floor(budget / 8))
-    shortened =
-      Buffer.byteLength(candidate.part.output) <= budget
-        ? candidate
-        : shortenToolResultWithKind(result, budget, handle)
-  } else {
-    shortened = strategy.render(budget)
-  }
+  const strategy = resolveResultPreviewStrategy(result, { handle })
+  const shortened = strategy.render(budget)
 
   const changed = shortened.part !== result
   if (changed) {
@@ -397,9 +302,4 @@ export type {
   ShortenCrusherKind,
   ShortenedToolResult
 }
-export {
-  isShrinkableObservationTool,
-  renderLatchedResearchPreview,
-  renderToolResultAtBudget,
-  resolveResultPreviewStrategy
-}
+export { renderToolResultAtBudget, resolveResultPreviewStrategy }
