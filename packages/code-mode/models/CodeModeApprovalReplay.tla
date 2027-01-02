@@ -1,7 +1,7 @@
 ---- MODULE CodeModeApprovalReplay ----
-\* Maps to: packages/code-mode/src/sandbox/worker-host.ts (WorkerQuickJsCodeExecutor),
-\*          packages/code-mode/src/sandbox/replay-runner.ts (executeWithApprovalReplay),
-\*          packages/code-mode/src/sandbox/worker-pool.ts (QuickJsWarmWorkerPool)
+\* Maps to: packages/code-mode/src/worker/host.ts (executeWorkerLease),
+\*          packages/code-mode/src/replay/runner.ts (executeWithApprovalReplay),
+\*          packages/code-mode/src/worker/pool.ts (QuickJsWarmWorkerPool)
 \*
 \* Models stateless-per-epoch Worker QuickJS-WASM Code Mode execution with:
 \* - Durable append-only replay logging (`cm_log`) across fresh epochs,

@@ -12,7 +12,7 @@
 
 [工作区初始化](../.github/actions/setup-workspace/action.yml)安装 pnpm，按 [`.nvmrc`](../.nvmrc) 选择 Node 并执行 `pnpm install --frozen-lockfile`。启动或打包 Electron 的任务设置 `electron: 'true'`，缓存并检查运行时二进制文件。[`build:bundle`](../package.json) 只打包应用。CI 另有独立任务执行类型检查。
 
-[Electron 构建配置](../electron.vite.config.ts)在主进程之外声明了单独的 [Code Mode 工作线程入口](../packages/code-mode/src/sandbox/worker-entry.ts)。打包时需保留外部 QuickJS 运行时。Grep 冒烟场景未覆盖此工作线程。
+[Electron 构建配置](../electron.vite.config.ts)在主进程之外声明了单独的 [Code Mode 工作线程入口](../packages/code-mode/src/worker/entry.ts)。打包时需保留外部 QuickJS 运行时。Grep 冒烟场景未覆盖此工作线程。
 
 复用的 CI 保持只读，以便 Release 在相同权限下调用。需要更高权限或特殊触发权限的任务放入独立工作流。同一拉取请求或 `main` 上的新 CI 运行会取消旧运行。Release 按标签串行执行，不取消进行中的任务。
 

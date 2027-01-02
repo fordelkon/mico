@@ -1,5 +1,5 @@
 ---- MODULE CodeModeReplyOrder ----
-\* Maps to the replay bridge in packages/code-mode/src/sandbox/replay-runner.ts.
+\* Maps to the replay bridge in packages/code-mode/src/replay/runner.ts.
 \* After a pause, request IDs identify calls and deliverySeq orders their replies.
 \* Each call can depend on replies the program already observed when issuing it.
 EXTENDS Integers, Sequences

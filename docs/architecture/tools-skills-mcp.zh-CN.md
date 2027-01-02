@@ -143,14 +143,14 @@ RunCode 预检与直接调用共用模型审核逻辑。执行时仍重新核对
 
 [![父代理和子代理分别绑定工具注册表，嵌套调用受各自权限限制](../diagrams/mico-nested.zh-CN.svg)](../diagrams/mico-nested.zh-CN.html)
 
-[`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在基于[工作线程宿主](../../packages/code-mode/src/sandbox/worker-host.ts)和[缓存 SDK 目录](../../packages/code-mode/src/sandbox/sdk-catalog-cache.ts)的[预热 QuickJS-WASM 工作线程池](../../packages/code-mode/src/sandbox/worker-pool.ts)中执行 JavaScript 或可擦除类型的 TypeScript。每次运行分配全新隔离的 QuickJS 运行时与上下文，同时在正常结束和审批暂停重放间复用已编译的 WASM 模块。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
+[`RunCode`](../../packages/coding-agent/src/tools/code-mode/run-code-tool.ts) 在基于[工作线程宿主](../../packages/code-mode/src/worker/host.ts)和[缓存 SDK 目录](../../packages/code-mode/src/sdk/catalog-cache.ts)的[预热 QuickJS-WASM 工作线程池](../../packages/code-mode/src/worker/pool.ts)中执行 JavaScript 或可擦除类型的 TypeScript。每次运行分配全新隔离的 QuickJS 运行时与上下文，同时在正常结束和审批暂停重放间复用已编译的 WASM 模块。[代码模式配置](../../packages/protocol/src/types/code-mode.ts)影响模型看到的工具。内置执行器需要工作区、完整工具配置，且筛选条件允许注册 `RunCode`。
 
 父代理和子代理共用运行时的 [createCodeModeBinding](../../packages/coding-agent/src/tools/code-mode/binding.ts)，分别使用自己的工具注册表检查嵌套调用、处理审批并筛选 MCP 工具。如果无法为子代理绑定预检和执行能力，[子代理派发器](../../packages/coding-agent/src/agents/orchestration/execution/child-dispatch.ts)会移除 `RunCode`，防止沿用父代理的权限。
 
 - `off` 不挂载执行器。默认的 `hybrid` 同时提供执行器及符合条件的工具。使用 `code-only` 且执行器已注册时，外层只可出现 `RunCode`、`ReadToolResult` 和 `FoldContext`。
 - 在混合模式下，单次调用只返回少量结果时优先直接使用工具。过滤大结果、汇总多份数据或串联相互依赖的调用时使用程序。[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts)逐次检查权限，禁止递归调用 `RunCode`。[编辑计划](../../packages/coding-agent/src/tools/filesystem/edit-plan/edit-plan-tools.ts)将规划与提交改动分开。
-- [SDK 生成器](../../packages/code-mode/src/sandbox/sdk-generator.ts)在筛选和分页前分配可调用的路径。使用 `await searchTools('read', { page: true, readOnly: true })` 分页查找只读工具，默认每页最多五条。结果含 `results`、`total` 和可选的 `nextOffset`。按原筛选条件将其作为 `offset` 继续查询，每页上限 50 条。省略 `page: true` 时仍返回数组。把命中项的 `path` 传给 `describe()` 可区分重名工具。需要全部声明时再使用 `api()`。
-- [重放执行器](../../packages/code-mode/src/sandbox/replay-runner.ts)在等待审批前释放工作线程。宿主主动唤醒等待 RPC 的线程，保留强制终止兜底。重放按请求顺序校验参数，按原始结算顺序交付结果。请求不匹配或重放轮数耗尽时停止执行。`store` 缓冲变更只在成功完成后提交，已经发生的工具操作独立结算。
+- [SDK 生成器](../../packages/code-mode/src/sdk/render.ts)在筛选和分页前分配可调用的路径。使用 `await searchTools('read', { page: true, readOnly: true })` 分页查找只读工具，默认每页最多五条。结果含 `results`、`total` 和可选的 `nextOffset`。按原筛选条件将其作为 `offset` 继续查询，每页上限 50 条。省略 `page: true` 时仍返回数组。把命中项的 `path` 传给 `describe()` 可区分重名工具。需要全部声明时再使用 `api()`。
+- [重放执行器](../../packages/code-mode/src/replay/runner.ts)在等待审批前释放工作线程。宿主主动唤醒等待 RPC 的线程，保留强制终止兜底。重放按请求顺序校验参数，按原始结算顺序交付结果。请求不匹配或重放轮数耗尽时停止执行。`store` 缓冲变更只在成功完成后提交，已经发生的工具操作独立结算。
 - 内联结果上限 16 KiB。单独返回的对象或数组超限时，仍返回合法 JSON，包含 `truncated`、`originalBytes`、`preview` 和 `hint`。观察存储接收完整结果后还会提供 `handle`，可用 `ReadToolResult` 读取。包含控制台输出或附加提示时沿用文本处理方式。参见[桌面存储](storage-and-durability.zh-CN.md#会话日志与工具账本)。
 
 ### 子代理编排

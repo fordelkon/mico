@@ -93,7 +93,7 @@ const log = await tools.read({ file_path: index.content.trim(), offset: 1, limit
 return log.content.split('\n').filter(line => line.includes('AssertionError')).slice(0, 5)
 ```
 
-在完整工作区中，[工具配置](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)决定外层可见工具。`hybrid` 同时展示常规工具和 `RunCode`，`code-only` 展示 `RunCode` 和可用的 `ReadToolResult`、`FoldContext`，`off` 关闭 `RunCode`。[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts)逐次检查实际调用。需要审批时，[重放逻辑](../../packages/code-mode/src/sandbox/replay-runner.ts)会为匹配的先前调用复用已有结果。可通过[执行轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx)查看内部调用、输出和暂停。
+在完整工作区中，[工具配置](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts)决定外层可见工具。`hybrid` 同时展示常规工具和 `RunCode`，`code-only` 展示 `RunCode` 和可用的 `ReadToolResult`、`FoldContext`，`off` 关闭 `RunCode`。[嵌套执行器](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts)逐次检查实际调用。需要审批时，[重放逻辑](../../packages/code-mode/src/replay/runner.ts)会为匹配的先前调用复用已有结果。可通过[执行轨迹](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx)查看内部调用、输出和暂停。
 
 ### 委派独立调查
 

@@ -12,7 +12,7 @@
 
 [Workspace setup](../.github/actions/setup-workspace/action.yml) installs pnpm, selects Node from [`.nvmrc`](../.nvmrc) and runs `pnpm install --frozen-lockfile`. Jobs launching or packaging Electron set `electron: 'true'` to cache and check the runtime binary. [`build:bundle`](../package.json) bundles the app without type-checking it. CI runs type checking as a separate job.
 
-[Electron build configuration](../electron.vite.config.ts) declares a separate [Code Mode worker](../packages/code-mode/src/sandbox/worker-entry.ts) alongside the main process. Keep the external QuickJS runtime available when packaging. The Grep smoke scenario does not exercise this worker.
+[Electron build configuration](../electron.vite.config.ts) declares a separate [Code Mode worker](../packages/code-mode/src/worker/entry.ts) alongside the main process. Keep the external QuickJS runtime available when packaging. The Grep smoke scenario does not exercise this worker.
 
 Keep reusable CI read-only so Release can call it with the same permissions. Put jobs that need elevated permissions or privileged triggers in a separate workflow. CI cancels superseded runs on the same PR or on `main`. Release serializes runs per tag without cancelling a run in progress.
 

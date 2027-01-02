@@ -93,7 +93,7 @@ const log = await tools.read({ file_path: index.content.trim(), offset: 1, limit
 return log.content.split('\n').filter(line => line.includes('AssertionError')).slice(0, 5)
 ```
 
-In a full workspace, the [tool loadout](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) controls visibility. `hybrid` exposes direct tools and `RunCode`. `code-only` exposes `RunCode` with available `ReadToolResult` and `FoldContext`. `off` omits `RunCode`. The [nested runner](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) checks each resolved call. When approval is needed, [replay](../../packages/code-mode/src/sandbox/replay-runner.ts) reuses recorded results for matching prior calls. Inspect the [trace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) for inner calls, output and pauses.
+In a full workspace, the [tool loadout](../../packages/coding-agent/src/runtime/tools/workspace-tools.ts) controls visibility. `hybrid` exposes direct tools and `RunCode`. `code-only` exposes `RunCode` with available `ReadToolResult` and `FoldContext`. `off` omits `RunCode`. The [nested runner](../../packages/coding-agent/src/tools/code-mode/nested-runner.ts) checks each resolved call. When approval is needed, [replay](../../packages/code-mode/src/replay/runner.ts) reuses recorded results for matching prior calls. Inspect the [trace](../../src/renderer/components/chat/conversation/tools/code-mode-trace.tsx) for inner calls, output and pauses.
 
 ### A delegated investigation
 
