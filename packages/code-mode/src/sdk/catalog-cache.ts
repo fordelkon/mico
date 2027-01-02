@@ -2,48 +2,34 @@ import { createHash } from 'node:crypto'
 import type { JsonObject } from '@mico/ai-providers'
 import type { CodeModeLoadout } from '@mico/protocol'
 
-import type { CodeModeToolDescriptor } from '../ports/descriptor'
 import {
-  type AgentSdkOptions,
-  agentOptionsKey,
-  bindCodeModeDescriptors,
-  buildSyntheticSdkDescriptors,
+  type CodeModeWorkerManifest,
+  EMPTY_WORKER_MANIFEST,
+  projectValidatedWorkerManifest
+} from '../contracts/manifest'
+import { AGENT_OPS, type CodeModeAgentOp } from '../contracts/rpc'
+import type { CodeModeToolDescriptor } from '../ports/descriptor'
+import { type AgentSdkOptions, agentOptionsKey, buildSyntheticSdkDescriptors } from './builtins'
+import { bindCodeModeDescriptors } from './descriptors'
+import {
   type CodeModePromptSummary,
-  codeModeToolPath,
   type GenerateCodeModeSdkOptions,
   type GeneratedCodeModeSdk,
-  generateCodeModeSdk,
+  generateBoundCodeModeSdk,
   type RenderCompactSignatureOptions,
-  renderCodeModePromptSummary,
+  renderBoundCodeModePromptSummary,
   renderCompactToolSignature
-} from './sdk-generator'
-import type { CodeModeAgentOp, CodeModeSdkBindingManifest } from './types'
-import { type CodeModeWorkerManifest, CodeModeWorkerManifestSchema } from './worker-protocol'
+} from './render'
 
 const MAX_CACHED_SDK_CATALOGS = 16
-const AGENT_OPS_ALL: readonly CodeModeAgentOp[] = ['spawn', 'send', 'wait', 'stop', 'list']
 
 const schemaReferenceIds = new WeakMap<JsonObject, number>()
 let nextSchemaReferenceId = 1
-
-const projectedWorkerManifestCache = new WeakMap<
-  CodeModeSdkBindingManifest | CodeModeWorkerManifest,
-  CodeModeWorkerManifest
->()
-const preValidatedWorkerManifests = new WeakSet<CodeModeWorkerManifest>()
 
 interface PreparedCodeModeCatalogOptions extends AgentSdkOptions {
   readonly includeAgents?: boolean | readonly CodeModeAgentOp[]
   readonly includeStore?: boolean
   readonly includeDiscovery?: boolean
-}
-
-interface CodeModeSearchDocument {
-  readonly item: CodeModeToolDescriptor
-  readonly id: string
-  readonly name: string
-  readonly identifiers: readonly (string | undefined)[]
-  readonly description: string
 }
 
 interface PreparedCodeModeCatalog {
@@ -88,7 +74,7 @@ function getSchemaIdentityToken(schema: JsonObject | undefined): string {
 function normalizeAgentOpsList(
   includeAgents: boolean | readonly CodeModeAgentOp[] | undefined
 ): readonly CodeModeAgentOp[] {
-  if (includeAgents === true) return AGENT_OPS_ALL
+  if (includeAgents === true) return AGENT_OPS
   if (!includeAgents || includeAgents.length === 0) return []
   return includeAgents
 }
@@ -118,52 +104,6 @@ function computeCatalogCacheKey(
     )
   }
   return hash.digest('hex')
-}
-
-function toBm25DescriptorDocument(descriptor: CodeModeToolDescriptor): CodeModeSearchDocument {
-  return {
-    item: descriptor,
-    id: codeModeToolPath(descriptor),
-    name: descriptor.mcp?.toolName ?? descriptor.name,
-    identifiers: [
-      descriptor.namespace,
-      descriptor.method,
-      descriptor.mcp?.serverName,
-      descriptor.mcp?.serverSlug,
-      descriptor.name
-    ],
-    description: descriptor.description
-  }
-}
-
-/**
- * Projects a `CodeModeSdkBindingManifest` into a routing-only `CodeModeWorkerManifest`
- * without evaluating lazy `.inputTs`/`.outputTs` getters, caching the validated projection
- * via `WeakMap` so repeat executions and approval-replay epochs skip Zod re-parsing.
- */
-function projectValidatedWorkerManifest(
-  manifest: CodeModeSdkBindingManifest | CodeModeWorkerManifest
-): CodeModeWorkerManifest | null {
-  if (isPreValidatedWorkerManifest(manifest)) {
-    return manifest
-  }
-  const cached = projectedWorkerManifestCache.get(manifest)
-  if (cached !== undefined) return cached
-  const parsed = CodeModeWorkerManifestSchema.safeParse(manifest)
-  if (!parsed.success) return null
-  const frozen = Object.freeze(parsed.data)
-  projectedWorkerManifestCache.set(manifest, frozen)
-  preValidatedWorkerManifests.add(frozen)
-  return frozen
-}
-
-function isPreValidatedWorkerManifest(
-  manifest: CodeModeSdkBindingManifest | CodeModeWorkerManifest
-): manifest is CodeModeWorkerManifest {
-  // SAFETY: WeakSet.prototype.has accepts any object reference without mutating or narrowing unsafely; only frozen CodeModeWorkerManifest instances are added to preValidatedWorkerManifests.
-  return (
-    preValidatedWorkerManifests as WeakSet<CodeModeSdkBindingManifest | CodeModeWorkerManifest>
-  ).has(manifest)
 }
 
 /**
@@ -206,18 +146,8 @@ function resolvePreparedCodeModeCatalog(
     includeStore,
     includeDiscovery
   }
-  const sdk = generateCodeModeSdk(boundDescriptors, sdkOptions)
-  const workerManifest =
-    projectValidatedWorkerManifest(sdk.manifest) ??
-    Object.freeze({
-      version: 1 as const,
-      tools: [],
-      mcpServers: [],
-      agents: [],
-      store: [],
-      discovery: []
-    })
-  preValidatedWorkerManifests.add(workerManifest)
+  const sdk = generateBoundCodeModeSdk(boundDescriptors, sdkOptions)
+  const workerManifest = projectValidatedWorkerManifest(sdk.manifest) ?? EMPTY_WORKER_MANIFEST
 
   // Discovery should show the host's batch contract, including the permissions
   // and sharing fields available inside agents[]. The SDK also accepts a single task.
@@ -249,11 +179,10 @@ function resolvePreparedCodeModeCatalog(
     getPromptSummary(loadout: CodeModeLoadout): CodeModePromptSummary {
       const hit = promptSummaries.get(loadout)
       if (hit !== undefined) return hit
-      const rendered = renderCodeModePromptSummary(boundDescriptors, {
+      const rendered = renderBoundCodeModePromptSummary(boundDescriptors, {
         loadout,
         includeStore,
-        includeAgents: agentOps,
-        managedDelegation: agentOptions.managedDelegation
+        includeAgents: agentOps
       })
       promptSummaries.set(loadout, rendered)
       return rendered
@@ -303,13 +232,9 @@ function clearCodeModeCatalogCache(): void {
 
 export {
   type CatalogCacheStats,
-  type CodeModeSearchDocument,
   clearCodeModeCatalogCache,
   getCodeModeCatalogCacheStats,
-  isPreValidatedWorkerManifest,
   type PreparedCodeModeCatalog,
   type PreparedCodeModeCatalogOptions,
-  projectValidatedWorkerManifest,
-  resolvePreparedCodeModeCatalog,
-  toBm25DescriptorDocument
+  resolvePreparedCodeModeCatalog
 }

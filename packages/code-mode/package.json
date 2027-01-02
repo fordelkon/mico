@@ -6,7 +6,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./worker": "./src/sandbox/worker-entry.ts"
+    "./worker": "./src/worker/entry.ts"
   },
   "scripts": {
     "test": "vitest run",

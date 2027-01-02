@@ -97,9 +97,67 @@ function toolDomainGuard(folder) {
 
 const internalPackageGuards = [
   leafGuard('ai-providers', 'provider'),
+  {
+    source: /^packages\/code-mode\/src\//,
+    target: /^packages\/code-mode\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
+    reason: 'packages/code-mode/src modules must not import the package barrel index',
+    remediation:
+      'Import sibling modules directly inside packages/code-mode/src/ (e.g., ../ports/store, ../contracts/limits) to keep @mico/code-mode acyclic.'
+  },
   leafGuard('code-mode', 'ports'),
   leafGuard('code-mode', 'schema'),
   leafGuard('code-mode', 'timing'),
+  leafGuard('code-mode', 'contracts'),
+  // Strict internal directional layers inside packages/code-mode/src/
+  {
+    source: /^packages\/code-mode\/src\/runtime\//,
+    target: /^packages\/code-mode\/src\/(?!(?:runtime|contracts|timing)(?:\/|$))/,
+    reason:
+      'packages/code-mode/src/runtime must stay isolated from ports, schema, sdk, replay, and worker',
+    remediation:
+      'Depend only on sibling runtime/ modules, ../contracts/, or ../timing/ so QuickJS execution stays decoupled from host workers, SDK generation, and replay.'
+  },
+  {
+    source: /^packages\/code-mode\/src\/sdk\//,
+    target: /^packages\/code-mode\/src\/(?!(?:sdk|ports|schema|contracts)(?:\/|$))/,
+    reason:
+      'packages/code-mode/src/sdk must stay independent of timing, runtime, worker, and replay',
+    remediation:
+      'Depend only on sibling sdk/ modules, ../ports/, ../schema/, or ../contracts/ so SDK generation never pulls in QuickJS or worker threads.'
+  },
+  {
+    source: /^packages\/code-mode\/src\/replay\//,
+    target: /^packages\/code-mode\/src\/(?!(?:replay|ports|contracts)(?:\/|$))/,
+    reason:
+      'packages/code-mode/src/replay must stay independent of schema, timing, runtime, worker, and sdk',
+    remediation:
+      'Depend only on sibling replay/ modules, ../ports/store, or ../contracts/ so approval replay stays executor-agnostic and QuickJS-free.'
+  },
+  {
+    source: /^packages\/code-mode\/src\/worker\/protocol(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/code-mode\/src\/(?!contracts(?:\/|$))/,
+    reason: 'packages/code-mode/src/worker/protocol must stay a pure wire contract leaf',
+    remediation:
+      'Import only from ../contracts/ inside worker/protocol.ts so both worker/entry.ts and main-thread host modules share it acyclically.'
+  },
+  {
+    source: /^packages\/code-mode\/src\/worker\/entry(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/code-mode\/src\/(?!(?:worker\/protocol(?:\.[cm]?[jt]s)?$|runtime(?:\/|$)|contracts(?:\/|$)))/,
+    reason:
+      'packages/code-mode/src/worker/entry must stay a strip-only worker entrypoint independent of host orchestration, sdk, and replay',
+    remediation: 'Depend only on ./protocol, ../runtime/, and ../contracts/ inside worker/entry.ts.'
+  },
+  {
+    source:
+      /^packages\/code-mode\/src\/worker\/(?!protocol(?:\.[cm]?[jt]s)?$|entry(?:\.[cm]?[jt]s)?$)/,
+    target:
+      /^packages\/code-mode\/src\/(?!(?:worker\/(?:protocol|host)(?:\.[cm]?[jt]s)?$|contracts(?:\/|$)|timing(?:\/|$)))/,
+    reason:
+      'Main-thread worker host and pool must stay independent of QuickJS runtime, worker/entry, sdk, replay, ports, and schema',
+    remediation:
+      'Depend only on ./protocol, ./host, ../contracts/, and ../timing/ so the main thread never loads quickjs-emscripten or SDK codegen.'
+  },
   leafGuard('coding-agent', 'context/budget'),
   leafGuard('coding-agent', 'context/prompt'),
   leafGuard('coding-agent', 'governance/security'),
@@ -494,13 +552,6 @@ const internalPackageGuards = [
       'Import modules directly (e.g., ../execution/contracts or ../execution/telemetry from loop/) to keep @mico/agent-core acyclic.'
   },
   {
-    source: /^packages\/code-mode\/src\//,
-    target: /^packages\/code-mode\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
-    reason: 'packages/code-mode/src modules must not import the package barrel index',
-    remediation:
-      'Import sibling modules directly inside packages/code-mode/src/ (e.g., ../ports/store, ./types) to keep @mico/code-mode acyclic.'
-  },
-  {
     source: /^packages\/coding-agent\/src\//,
     target: /^packages\/coding-agent\/src(?:\/(?:index|knowledge|sandbox)(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/coding-agent/src modules must not import package entry barrels',
@@ -818,6 +869,37 @@ const processImports = {
           }
         })
         return
+      }
+      if (source === 'code-mode' && !isTest) {
+        if (
+          /^quickjs-emscripten(?:\/|$)/.test(specifier) &&
+          !path.startsWith('packages/code-mode/src/runtime/')
+        ) {
+          context.report({
+            node,
+            messageId: 'packageDirection',
+            data: {
+              reason: 'Only packages/code-mode/src/runtime/ may import quickjs-emscripten',
+              specifier,
+              remediation:
+                'Keep QuickJS-WASM bindings inside packages/code-mode/src/runtime/; share pure contracts, limits, and preludes via packages/code-mode/src/contracts/.'
+            }
+          })
+          return
+        }
+        if (/^zod(?:\/|$)/.test(specifier) && path.startsWith('packages/code-mode/src/schema/')) {
+          context.report({
+            node,
+            messageId: 'packageDirection',
+            data: {
+              reason: 'packages/code-mode/src/schema must remain Zod-free',
+              specifier,
+              remediation:
+                'Keep schema-to-ts.ts a pure JSON Schema compiler; place Zod-to-JSON-Schema helpers in packages/code-mode/src/sdk/builtins.ts.'
+            }
+          })
+          return
+        }
       }
       if (!targetPath) return
       if (!isTest) {

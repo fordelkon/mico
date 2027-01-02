@@ -33,6 +33,11 @@ type CodeModeStoredReplayEntry = {
   readonly isError: boolean
 }
 
+type CodeModeReplayTaint = {
+  readonly privateRead: boolean
+  readonly untrustedIngested: boolean
+}
+
 type CodeModeStoredReplayRecord = {
   readonly runId: string
   readonly phase: CodeModeEpochPhase
@@ -41,10 +46,7 @@ type CodeModeStoredReplayRecord = {
   readonly seed: number
   readonly baseEpochMs: number
   readonly entries: readonly CodeModeStoredReplayEntry[]
-  readonly taint: {
-    readonly privateRead: boolean
-    readonly untrustedIngested: boolean
-  }
+  readonly taint: CodeModeReplayTaint
   readonly updatedAt: number
 }
 
@@ -59,6 +61,7 @@ interface CodeModeReplayStorePort {
 
 export {
   type CodeModeReplayStorePort,
+  type CodeModeReplayTaint,
   type CodeModeStoredReplayEntry,
   type CodeModeStoredReplayRecord,
   type CodeModeStoreMutation,

@@ -1,67 +1,76 @@
-import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { MessageChannel, type MessagePort, Worker } from 'node:worker_threads'
+import { MessageChannel, Worker } from 'node:worker_threads'
 
-import { createPausableBudgetTimer } from '../timing/pausable-clock'
-
-import { createConsoleCaptureBuffer } from './execution-controls'
-import { isPreValidatedWorkerManifest, projectValidatedWorkerManifest } from './sdk-catalog-cache'
+import { createConsoleCaptureBuffer } from '../contracts/controls'
+import { CodeModeApprovalPauseError } from '../contracts/errors'
 import {
   type CodeModeErrorKind,
-  type CodeModeExecutionLimits,
   type CodeModeExecutionResult,
   type CodeModeHostBridge,
-  type CodeModeSandboxExecutor,
-  type CodeModeSdkBindingManifest,
-  type CodeModeUnifiedRpcRequest,
-  type NormalizedCodeModeLimits,
-  WORKER_RUNTIME_KIND
-} from './types'
-import { computeCodeModeRuntimeFingerprint, resolveNormalizedLimits } from './vm-runtime'
+  extractErrorMessage,
+  makeExecutionErrorResult,
+  type NormalizedCodeModeLimits
+} from '../contracts/limits'
 import {
+  type CodeModeSdkBindingManifest,
   type CodeModeWorkerManifest,
+  projectValidatedWorkerManifest
+} from '../contracts/manifest'
+import { createPausableBudgetTimer } from '../timing/pausable-clock'
+
+import {
   createWorkerControlBuffer,
   describeInterruptReason,
-  type HostToWorkerMessage,
+  type HostToWorkerPortMessage,
   INTERRUPT_ABORT,
   INTERRUPT_APPROVAL_PAUSE,
   INTERRUPT_CONSOLE_LIMIT,
   INTERRUPT_NONE,
   INTERRUPT_TIMEOUT,
-  type PooledCodeModeWorkerData,
+  type LeaseStartMessage,
+  type PooledWorkerInitData,
   readWorkerInterrupt,
   signalWorkerInterrupt,
   type WorkerInterruptReason,
   type WorkerToHostMessage,
   WorkerToHostMessageSchema
-} from './worker-protocol'
+} from './protocol'
 
 const DEFAULT_TERMINATE_GRACE_MS = 250
-
-const EMPTY_SDK_MANIFEST: CodeModeSdkBindingManifest = {
-  version: 1,
-  tools: [],
-  mcpServers: [],
-  agents: [],
-  store: [],
-  discovery: []
-}
 
 type CodeModeWorkerConsoleEvent = {
   readonly stream: 'stdout' | 'stderr'
   readonly line: string
 }
 
-type WorkerQuickJsCodeExecutorOptions = {
-  readonly manifest?: CodeModeSdkBindingManifest
-  readonly workerUrl?: URL | string
-  readonly terminateGraceMs?: number
-  readonly onConsole?: (event: CodeModeWorkerConsoleEvent) => void
-}
-
 type ResolvedWorkerEntry =
   { readonly kind: 'js'; readonly url: URL } | { readonly kind: 'ts'; readonly url: URL }
+
+type WorkerLeaseExecutionOutcome = {
+  readonly result: CodeModeExecutionResult
+  readonly receivedWorkerResult: boolean
+  readonly latchedInterrupt: number
+}
+
+type ExecuteWorkerLeaseInput = {
+  readonly leaseId: string
+  readonly worker: Worker
+  readonly code: string
+  readonly hostBridge: CodeModeHostBridge
+  readonly manifest: CodeModeSdkBindingManifest | CodeModeWorkerManifest
+  readonly normalized: NormalizedCodeModeLimits
+  readonly fingerprint: string
+  readonly startedAt: number
+  readonly terminateGraceMs: number
+  readonly signal: AbortSignal
+  readonly onConsole?: (event: CodeModeWorkerConsoleEvent) => void
+  readonly onHardTerminateFallback: () => void
+  readonly registerWorkerFaultHooks: (hooks: {
+    readonly onError: (error: Error) => void
+    readonly onExit: (exitCode: number) => void
+  }) => () => void
+}
 
 let cachedDefaultWorkerEntry: ResolvedWorkerEntry | undefined
 
@@ -77,7 +86,7 @@ function resolveWorkerEntry(explicitUrl?: URL | string): ResolvedWorkerEntry {
   const jsCandidates = [
     new URL('./code-mode-worker.js', import.meta.url),
     new URL('../code-mode-worker.js', import.meta.url),
-    new URL('./worker-entry.js', import.meta.url)
+    new URL('./entry.js', import.meta.url)
   ]
   for (const candidate of jsCandidates) {
     if (existsSync(fileURLToPath(candidate))) {
@@ -86,7 +95,7 @@ function resolveWorkerEntry(explicitUrl?: URL | string): ResolvedWorkerEntry {
     }
   }
 
-  const tsCandidate = new URL('./worker-entry.ts', import.meta.url)
+  const tsCandidate = new URL('./entry.ts', import.meta.url)
   if (existsSync(fileURLToPath(tsCandidate))) {
     cachedDefaultWorkerEntry = { kind: 'ts', url: tsCandidate }
     return cachedDefaultWorkerEntry
@@ -119,25 +128,9 @@ function buildTypeScriptWorkerBootstrap(entryUrl: URL): string {
   ].join('\n')
 }
 
-function spawnCodeModeWorker(
-  entry: ResolvedWorkerEntry,
-  controlBuffer: SharedArrayBuffer,
-  workerPort: MessagePort
-): Worker {
-  const workerData = { controlBuffer, rpcPort: workerPort }
-  const transferList = [workerPort]
-  if (entry.kind === 'ts') {
-    return new Worker(buildTypeScriptWorkerBootstrap(entry.url), {
-      eval: true,
-      workerData,
-      transferList
-    })
-  }
-  return new Worker(entry.url, { workerData, transferList })
-}
-
-function spawnPooledCodeModeWorker(entry: ResolvedWorkerEntry): Worker {
-  const workerData: PooledCodeModeWorkerData = { pooled: true }
+function spawnCodeModeWorker(workerId: number, workerUrl?: URL | string): Worker {
+  const entry = resolveWorkerEntry(workerUrl)
+  const workerData: PooledWorkerInitData = { mode: 'pool', workerId }
   if (entry.kind === 'ts') {
     return new Worker(buildTypeScriptWorkerBootstrap(entry.url), {
       eval: true,
@@ -147,76 +140,66 @@ function spawnPooledCodeModeWorker(entry: ResolvedWorkerEntry): Worker {
   return new Worker(entry.url, { workerData })
 }
 
-function resolveValidatedWorkerManifest(
-  candidate: CodeModeSdkBindingManifest | CodeModeWorkerManifest
-): CodeModeWorkerManifest | null {
-  if (isPreValidatedWorkerManifest(candidate)) {
-    return candidate
+async function terminateWorkerQuietly(worker: Worker): Promise<void> {
+  try {
+    await worker.terminate()
+  } catch {
+    // Worker already exited.
   }
-  return projectValidatedWorkerManifest(candidate)
-}
-
-type WorkerLeaseExecutionOutcome = {
-  readonly result: CodeModeExecutionResult
-  readonly receivedWorkerResult: boolean
-  readonly latchedInterrupt: number
-}
-
-interface ExecuteWorkerLeaseInput {
-  readonly code: string
-  readonly hostBridge: CodeModeHostBridge<CodeModeUnifiedRpcRequest>
-  readonly manifest: CodeModeWorkerManifest
-  readonly normalized: NormalizedCodeModeLimits
-  readonly fingerprint: string
-  readonly startedAt: number
-  readonly terminateGraceMs: number
-  readonly signal: AbortSignal
-  readonly hostPort: MessagePort
-  readonly ctrl: Int32Array
-  readonly onConsole?: (event: CodeModeWorkerConsoleEvent) => void
-  readonly onHardTerminateFallback: () => void
-  readonly registerWorkerFaultHooks: (hooks: {
-    readonly onError: (error: Error) => void
-    readonly onExit: (exitCode: number) => void
-  }) => () => void
 }
 
 async function executeWorkerLease(
   input: ExecuteWorkerLeaseInput
 ): Promise<WorkerLeaseExecutionOutcome> {
   const {
+    leaseId,
+    worker,
     code,
     hostBridge,
     manifest,
     normalized,
     fingerprint,
     startedAt,
-    terminateGraceMs,
     signal,
-    hostPort,
-    ctrl,
     onConsole,
     onHardTerminateFallback,
     registerWorkerFaultHooks
   } = input
+  const terminateGraceMs = Math.max(25, Math.trunc(input.terminateGraceMs))
 
-  const runId = randomUUID()
+  const validatedManifest = projectValidatedWorkerManifest(manifest)
+  if (validatedManifest === null) {
+    return {
+      result: makeExecutionErrorResult({
+        error: 'Invalid Code Mode worker binding manifest.',
+        errorKind: 'runtime',
+        durationMs: Date.now() - startedAt,
+        fingerprint
+      }),
+      receivedWorkerResult: false,
+      latchedInterrupt: INTERRUPT_NONE
+    }
+  }
+
+  const { buffer: controlBuffer, view: ctrl } = createWorkerControlBuffer()
+  const { port1: hostPort, port2: workerPort } = new MessageChannel()
   const execAbortController = new AbortController()
 
   let settled = false
   let portClosed = false
+  let workerPortTransferred = false
   let receivedWorkerResult = false
   let activeRpcCount = 0
   let rpcCalls = 0
   let terminateFallbackTimer: ReturnType<typeof setTimeout> | undefined
 
-  const hostConsoleBuffer = createConsoleCaptureBuffer(
-    normalized.maxConsoleBytes,
-    normalized.maxFatalConsoleBytes,
-    () => {
+  const hostConsoleBuffer = createConsoleCaptureBuffer({
+    maxConsoleBytes: normalized.maxConsoleBytes,
+    maxFatalConsoleBytes: normalized.maxFatalConsoleBytes,
+    onFatalCeiling: () => {
       interruptWorker(INTERRUPT_CONSOLE_LIMIT)
     }
-  )
+  })
 
   let resolveRun!: (result: CodeModeExecutionResult) => void
   const runPromise = new Promise<CodeModeExecutionResult>((resolve) => {
@@ -229,8 +212,7 @@ async function executeWorkerLease(
     fallbackKind: CodeModeErrorKind
   ): CodeModeExecutionResult => {
     const described = describeInterruptReason(reason, normalized)
-    return {
-      ok: false,
+    return makeExecutionErrorResult({
       error: described?.error ?? fallbackError,
       errorKind: described?.errorKind ?? fallbackKind,
       consoleOutput: hostConsoleBuffer.getOutput(),
@@ -238,7 +220,7 @@ async function executeWorkerLease(
       rpcCalls,
       durationMs: Date.now() - startedAt,
       fingerprint
-    }
+    })
   }
 
   const settle = (result: CodeModeExecutionResult): void => {
@@ -251,7 +233,7 @@ async function executeWorkerLease(
     resolveRun(result)
   }
 
-  const postToWorker = (message: HostToWorkerMessage): void => {
+  const postToWorker = (message: HostToWorkerPortMessage): void => {
     if (settled || portClosed) return
     try {
       hostPort.postMessage(message)
@@ -285,8 +267,7 @@ async function executeWorkerLease(
   })
 
   const onCallerAbort = (): void => {
-    const isApprovalPause =
-      signal.reason instanceof Error && signal.reason.name === 'CodeModeApprovalPauseError'
+    const isApprovalPause = signal.reason instanceof CodeModeApprovalPauseError
     interruptWorker(isApprovalPause ? INTERRUPT_APPROVAL_PAUSE : INTERRUPT_ABORT)
   }
   signal.addEventListener('abort', onCallerAbort, { once: true })
@@ -299,16 +280,17 @@ async function executeWorkerLease(
         settle(buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'))
         return
       }
-      settle({
-        ok: false,
-        error: error.message || 'QuickJS worker failed unexpectedly.',
-        errorKind: 'runtime',
-        consoleOutput: hostConsoleBuffer.getOutput(),
-        consoleTruncated: hostConsoleBuffer.isTruncated(),
-        rpcCalls,
-        durationMs: Date.now() - startedAt,
-        fingerprint
-      })
+      settle(
+        makeExecutionErrorResult({
+          error: error.message || 'QuickJS worker failed unexpectedly.',
+          errorKind: 'runtime',
+          consoleOutput: hostConsoleBuffer.getOutput(),
+          consoleTruncated: hostConsoleBuffer.isTruncated(),
+          rpcCalls,
+          durationMs: Date.now() - startedAt,
+          fingerprint
+        })
+      )
     },
     onExit: (exitCode) => {
       portClosed = true
@@ -318,16 +300,17 @@ async function executeWorkerLease(
         settle(buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'))
         return
       }
-      settle({
-        ok: false,
-        error: `QuickJS worker exited unexpectedly (code ${exitCode}).`,
-        errorKind: 'runtime',
-        consoleOutput: hostConsoleBuffer.getOutput(),
-        consoleTruncated: hostConsoleBuffer.isTruncated(),
-        rpcCalls,
-        durationMs: Date.now() - startedAt,
-        fingerprint
-      })
+      settle(
+        makeExecutionErrorResult({
+          error: `QuickJS worker exited unexpectedly (code ${exitCode}).`,
+          errorKind: 'runtime',
+          consoleOutput: hostConsoleBuffer.getOutput(),
+          consoleTruncated: hostConsoleBuffer.isTruncated(),
+          rpcCalls,
+          durationMs: Date.now() - startedAt,
+          fingerprint
+        })
+      )
     }
   })
 
@@ -338,43 +321,41 @@ async function executeWorkerLease(
       if (!parsed.success) return
       const msg = parsed.data
       const latched = readWorkerInterrupt(ctrl)
-      if (latched !== INTERRUPT_NONE && msg.type !== 'result') {
-        if (msg.type === 'ready') {
-          receivedWorkerResult = true
-          settle(buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'))
-        }
-        return
-      }
-
-      if (msg.type === 'ready') {
-        budgetTimer.start()
-        postToWorker({
-          type: 'run',
-          runId,
-          code,
-          manifest,
-          limits: normalized,
-          fingerprint
-        })
+      if (latched !== INTERRUPT_NONE && msg.type !== 'result' && msg.type !== 'fatal') {
         return
       }
 
       if (msg.type === 'console') {
-        hostConsoleBuffer.appendLine(msg.line)
-        onConsole?.({ stream: msg.stream, line: msg.line })
-        return
-      }
-
-      if (msg.type === 'console_batch') {
         for (const entry of msg.entries) {
           hostConsoleBuffer.appendLine(entry.line)
+          if (readWorkerInterrupt(ctrl) !== INTERRUPT_NONE) break
           onConsole?.({ stream: entry.stream, line: entry.line })
         }
         return
       }
 
+      if (msg.type === 'fatal') {
+        if (msg.leaseId !== leaseId) return
+        if (latched !== INTERRUPT_NONE) {
+          settle(buildInterruptedResult(latched, 'Code execution interrupted.', 'aborted'))
+          return
+        }
+        settle(
+          makeExecutionErrorResult({
+            error: msg.error,
+            errorKind: 'runtime',
+            consoleOutput: hostConsoleBuffer.getOutput(),
+            consoleTruncated: hostConsoleBuffer.isTruncated(),
+            rpcCalls,
+            durationMs: Date.now() - startedAt,
+            fingerprint
+          })
+        )
+        return
+      }
+
       if (msg.type === 'result') {
-        if (msg.runId !== runId) return
+        if (msg.leaseId !== leaseId) return
         receivedWorkerResult = true
         if (latched !== INTERRUPT_NONE) {
           settle({
@@ -388,7 +369,8 @@ async function executeWorkerLease(
         return
       }
 
-      // msg.type === 'rpc_call'
+      if (msg.type !== 'rpc_call') return
+
       rpcCalls += 1
       activeRpcCount += 1
       if (normalized.pauseTimeoutDuringRpc && activeRpcCount === 1) {
@@ -405,7 +387,7 @@ async function executeWorkerLease(
             }
           },
           (error) => {
-            if (error instanceof Error && error.name === 'CodeModeApprovalPauseError') {
+            if (error instanceof CodeModeApprovalPauseError) {
               interruptWorker(INTERRUPT_APPROVAL_PAUSE)
               return
             }
@@ -413,7 +395,7 @@ async function executeWorkerLease(
               interruptWorker(signal.aborted ? INTERRUPT_ABORT : INTERRUPT_APPROVAL_PAUSE)
               return
             }
-            const message = error instanceof Error ? error.message : 'Host RPC call failed.'
+            const message = extractErrorMessage(error, 'Host RPC call failed.')
             postToWorker({ type: 'rpc_reject', callId: msg.callId, error: message })
           }
         )
@@ -431,7 +413,53 @@ async function executeWorkerLease(
     })
 
     if (signal.aborted) {
-      interruptWorker(INTERRUPT_ABORT)
+      const isApprovalPause = signal.reason instanceof CodeModeApprovalPauseError
+      const latched = signalWorkerInterrupt(
+        ctrl,
+        isApprovalPause ? INTERRUPT_APPROVAL_PAUSE : INTERRUPT_ABORT
+      )
+      settle(buildInterruptedResult(latched, 'Code execution aborted.', 'aborted'))
+    } else if (!settled) {
+      const leaseMessage: LeaseStartMessage =
+        normalized.deterministic !== undefined
+          ? {
+              type: 'lease_start',
+              leaseId,
+              code,
+              manifest: validatedManifest,
+              limits: normalized,
+              deterministic: normalized.deterministic,
+              fingerprint,
+              controlBuffer,
+              port: workerPort
+            }
+          : {
+              type: 'lease_start',
+              leaseId,
+              code,
+              manifest: validatedManifest,
+              limits: normalized,
+              fingerprint,
+              controlBuffer,
+              port: workerPort
+            }
+      try {
+        budgetTimer.start()
+        worker.postMessage(leaseMessage, [workerPort])
+        workerPortTransferred = true
+      } catch (error) {
+        settle(
+          makeExecutionErrorResult({
+            error: extractErrorMessage(error, 'Failed to start QuickJS worker lease.'),
+            errorKind: 'runtime',
+            consoleOutput: hostConsoleBuffer.getOutput(),
+            consoleTruncated: hostConsoleBuffer.isTruncated(),
+            rpcCalls,
+            durationMs: Date.now() - startedAt,
+            fingerprint
+          })
+        )
+      }
     }
 
     const result = await runPromise
@@ -452,145 +480,21 @@ async function executeWorkerLease(
     portClosed = true
     hostPort.removeAllListeners('message')
     hostPort.close()
-  }
-}
-
-/**
- * Off-main-thread QuickJS-WASM sandbox executor backed by `node:worker_threads`.
- *
- * Isolation & liveness guarantees:
- * - Each invocation runs inside a fresh Worker thread with a brand-new `QuickJSRuntime` +
- *   `QuickJSContext` and is terminated unconditionally in `finally` (zero leaked threads).
- * - Uses `SharedArrayBuffer(8)` + `Atomics` for lock-free immediate interruption of
- *   synchronous infinite loops, abort signals, console-ceiling violations, and approval pauses.
- * - Falls back to hard `await worker.terminate()` within `terminateGraceMs` (default 250ms)
- *   if a pathological script fails to exit cleanly — zero main-thread freeze.
- */
-class WorkerQuickJsCodeExecutor implements CodeModeSandboxExecutor<CodeModeUnifiedRpcRequest> {
-  readonly runtimeKind = WORKER_RUNTIME_KIND
-  readonly #defaultManifest: CodeModeSdkBindingManifest
-  readonly #workerUrl?: URL | string
-  readonly #terminateGraceMs: number
-  readonly #onConsole?: (event: CodeModeWorkerConsoleEvent) => void
-
-  constructor(options: WorkerQuickJsCodeExecutorOptions = {}) {
-    this.#defaultManifest = options.manifest ?? EMPTY_SDK_MANIFEST
-    this.#workerUrl = options.workerUrl
-    this.#terminateGraceMs = Math.max(
-      25,
-      Math.trunc(options.terminateGraceMs ?? DEFAULT_TERMINATE_GRACE_MS)
-    )
-    this.#onConsole = options.onConsole
-  }
-
-  async execute(
-    code: string,
-    hostBridge: CodeModeHostBridge<CodeModeUnifiedRpcRequest>,
-    limits: CodeModeExecutionLimits,
-    signal: AbortSignal
-  ): Promise<CodeModeExecutionResult> {
-    const startedAt = Date.now()
-    const normalized = resolveNormalizedLimits(limits)
-    const fingerprint = computeCodeModeRuntimeFingerprint(limits, this.runtimeKind)
-
-    if (signal.aborted) {
-      return {
-        ok: false,
-        error: 'Code execution aborted.',
-        errorKind: 'aborted',
-        consoleOutput: '',
-        consoleTruncated: false,
-        rpcCalls: 0,
-        durationMs: Date.now() - startedAt,
-        fingerprint
-      }
-    }
-
-    const validatedManifest = resolveValidatedWorkerManifest(
-      limits.sdkManifest ?? this.#defaultManifest
-    )
-    if (validatedManifest === null) {
-      return {
-        ok: false,
-        error: 'Invalid Code Mode worker binding manifest.',
-        errorKind: 'runtime',
-        consoleOutput: '',
-        consoleTruncated: false,
-        rpcCalls: 0,
-        durationMs: Date.now() - startedAt,
-        fingerprint
-      }
-    }
-    const entry = resolveWorkerEntry(this.#workerUrl)
-    const { buffer: controlBuffer, view: ctrl } = createWorkerControlBuffer()
-    const { port1: hostPort, port2: workerPort } = new MessageChannel()
-
-    let workerExited = false
-    let worker: Worker | undefined
-
-    try {
-      worker = spawnCodeModeWorker(entry, controlBuffer, workerPort)
-      const activeWorker = worker
-
-      const outcome = await executeWorkerLease({
-        code,
-        hostBridge,
-        manifest: validatedManifest,
-        normalized,
-        fingerprint,
-        startedAt,
-        terminateGraceMs: this.#terminateGraceMs,
-        signal,
-        hostPort,
-        ctrl,
-        onConsole: this.#onConsole,
-        onHardTerminateFallback: () => {
-          if (!workerExited) {
-            void activeWorker.terminate().catch(() => undefined)
-          }
-        },
-        registerWorkerFaultHooks: ({ onError, onExit }) => {
-          const handleError = (err: Error): void => {
-            onError(err instanceof Error ? err : new Error('QuickJS worker failed unexpectedly.'))
-          }
-          const handleExit = (codeNum: number): void => {
-            workerExited = true
-            onExit(codeNum)
-          }
-          activeWorker.on('error', handleError)
-          activeWorker.on('exit', handleExit)
-          return () => {
-            activeWorker.off('error', handleError)
-            activeWorker.off('exit', handleExit)
-          }
-        }
-      })
-
-      return outcome.result
-    } finally {
-      if (worker !== undefined && !workerExited) {
-        try {
-          await worker.terminate()
-        } catch {
-          // Worker already exited.
-        }
-      }
+    if (!workerPortTransferred) {
+      workerPort.close()
     }
   }
 }
 
 export {
+  buildTypeScriptWorkerBootstrap,
   type CodeModeWorkerConsoleEvent,
   DEFAULT_TERMINATE_GRACE_MS,
-  EMPTY_SDK_MANIFEST,
   type ExecuteWorkerLeaseInput,
   executeWorkerLease,
   type ResolvedWorkerEntry,
-  resolveValidatedWorkerManifest,
   resolveWorkerEntry,
   spawnCodeModeWorker,
-  spawnPooledCodeModeWorker,
-  type WorkerLeaseExecutionOutcome,
-  WorkerQuickJsCodeExecutor,
-  type WorkerQuickJsCodeExecutorOptions
+  terminateWorkerQuietly,
+  type WorkerLeaseExecutionOutcome
 }

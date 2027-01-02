@@ -99,7 +99,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/main/main.ts'),
-          'code-mode-worker': resolve('packages/code-mode/src/sandbox/worker-entry.ts')
+          'code-mode-worker': resolve('packages/code-mode/src/worker/entry.ts')
         }
       }
     }

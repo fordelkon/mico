@@ -1,5 +1,5 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import type { CodeModeReplayResult, CodeModeUnifiedRpcRequest } from '@mico/code-mode'
+import type { CodeModeReplayResult } from '@mico/code-mode'
 import { type CodeModeMetrics, type IfcTaintFlags, sliceUtf8Start } from '@mico/protocol'
 import { MAX_CODE_PROGRAM_RESULT_BYTES } from '@mico/protocol/schemas'
 import * as z from 'zod'
@@ -133,7 +133,7 @@ function collectHints(
 }
 
 type RunCodeResultInput = {
-  readonly replayResult: CodeModeReplayResult<CodeModeUnifiedRpcRequest>
+  readonly replayResult: CodeModeReplayResult
   readonly runtimeKind: string
   readonly blockedRpcCalls: number
   readonly innerRawBytes: number

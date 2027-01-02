@@ -1,5 +1,4 @@
 import { stripTypeScriptTypes } from 'node:module'
-import * as z from 'zod'
 
 const WRAPPER_PREFIX = 'async function __micoMain() {\n'
 const WRAPPER_SUFFIX = '\n}'
@@ -7,11 +6,6 @@ const MAX_STRIP_CACHE_ENTRIES = 64
 const MAX_CACHEABLE_CODE_CHARS = 64 * 1024
 
 const stripResultCache = new Map<string, StripCodeModeTypeScriptResult>()
-
-const StripErrorSchema = z.object({
-  code: z.string().optional(),
-  message: z.string().optional()
-})
 
 type StripCodeModeTypeScriptResult =
   | {
@@ -93,9 +87,10 @@ function stripCodeModeTypeScript(code: string): StripCodeModeTypeScriptResult {
       wrappedJsCode: stripped
     })
   } catch (error) {
-    const parsed = StripErrorSchema.safeParse(error)
-    const errorCode = parsed.success ? parsed.data.code : undefined
     const errObj = error instanceof Error ? error : undefined
+    const rawCode = errObj !== undefined && 'code' in errObj ? errObj.code : undefined
+    const errorCode =
+      Object.prototype.toString.call(rawCode) === '[object String]' ? String(rawCode) : undefined
     const result: StripCodeModeTypeScriptResult = {
       ok: false,
       error: formatStripError(errObj, errorCode),

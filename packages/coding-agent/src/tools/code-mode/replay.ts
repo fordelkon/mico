@@ -3,7 +3,6 @@ import type { JsonObject } from '@mico/ai-providers'
 import {
   type CodeModeAgentOp,
   type CodeModePendingApprovalStep,
-  type CodeModePreApprovedDecision,
   type CodeModeReplayBridge,
   type CodeModeReplayInvokeContext,
   type CodeModeReplayLog,
@@ -24,7 +23,7 @@ import {
   observeIfcTaintUpdate
 } from '../../governance/information-flow/taint-policy'
 import type { SandboxPosture } from '../../governance/sandbox-posture'
-import type { ToolExecutionContext } from '../contract/contract'
+import type { CodeModePreApprovedDecision, ToolExecutionContext } from '../contract/contract'
 import type {
   CodeModeApprovalPreflight,
   CodeModeApprovalPromptHost,
@@ -36,7 +35,7 @@ const NonEmptyStringSchema = z.string().min(1)
 type RunCodeApprovalRequest = {
   readonly toolCallId: string
   readonly approvalWait?: ToolExecutionContext['approvalWait']
-  readonly step: CodeModePendingApprovalStep<CodeModeUnifiedRpcRequest>
+  readonly step: CodeModePendingApprovalStep
   readonly preflight?: Extract<CodeModeApprovalPreflight, { readonly status: 'needs_approval' }>
   readonly hardline?: boolean
 }
@@ -117,10 +116,7 @@ function getRpcNamespaceAndMethod(request: CodeModeUnifiedRpcRequest): RpcNamesp
   return { namespace: 'tools', method: request.op, toolName: request.op }
 }
 
-function toStoredReplayRecord(
-  runId: string,
-  log: CodeModeReplayLog<CodeModeUnifiedRpcRequest>
-): CodeModeStoredReplayRecord {
+function toStoredReplayRecord(runId: string, log: CodeModeReplayLog): CodeModeStoredReplayRecord {
   return {
     runId,
     phase: log.phase,
@@ -147,7 +143,7 @@ function toStoredReplayRecord(
 async function persistReplayRecordSafe(
   replayStore: CodeModeReplayStorePort | undefined,
   runId: string,
-  log: CodeModeReplayLog<CodeModeUnifiedRpcRequest>
+  log: CodeModeReplayLog
 ): Promise<void> {
   if (replayStore === undefined) return
   try {
@@ -192,7 +188,7 @@ function toolFacts(
   }
 }
 
-type ReplayBridge = CodeModeReplayBridge<CodeModeUnifiedRpcRequest>
+type ReplayBridge = CodeModeReplayBridge
 
 function createReplayPolicy(
   options: {

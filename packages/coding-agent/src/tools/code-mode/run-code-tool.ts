@@ -10,7 +10,6 @@ import {
   type CodeModeReplayStorePort,
   type CodeModeSandboxExecutor,
   type CodeModeStorePort,
-  type CodeModeUnifiedRpcRequest,
   type CodeModeWorkerConsoleEvent,
   codeModeToolPath,
   createCodeModeReplayLog,
@@ -70,7 +69,7 @@ type RunCodeInput = z.infer<typeof CodeModeInputSchema>
 
 type RunCodeToolOptions = {
   readonly runner: NestedToolCallRunner
-  readonly executor?: CodeModeSandboxExecutor<CodeModeUnifiedRpcRequest>
+  readonly executor?: CodeModeSandboxExecutor
   readonly store?: CodeModeStorePort
   readonly replayStore?: CodeModeReplayStorePort
   readonly agents?: AgentOrchestrationPort
@@ -83,7 +82,7 @@ type RunCodeToolOptions = {
   readonly limits?: CodeModeExecutionLimits
   readonly maxEpochs?: number
   readonly deterministic?: CodeModeDeterministicConfig
-  readonly replayLog?: CodeModeReplayLog<CodeModeUnifiedRpcRequest>
+  readonly replayLog?: CodeModeReplayLog
   readonly getInitialTaint?: () => Partial<IfcTaintFlags> | undefined
   readonly onTaintObserved?: (taint: IfcTaintFlags) => void
   readonly onSpillObservation?: SpillObservation
@@ -166,7 +165,7 @@ function buildRunCodeDescription(options: RunCodeToolOptions): string {
  * Unified `RunCode` Code Mode tool:
  * - Strips TypeScript annotations via Node's built-in `stripTypeScriptTypes` (zero deps).
  * - Generates 1:1 `.d.ts` + runtime manifest from `NestedToolCallRunner.listDescriptors()`.
- * - Executes inside an off-main-thread `WorkerQuickJsCodeExecutor` under `cm_log`
+ * - Executes inside an off-main-thread `QuickJsWarmWorkerPool` under `cm_log`
  *   Pause-Teardown-Replay with transactional `store` commit (`NoDirtyStoreOnPauseOrDeny`),
  *   sink-scoped IFC gating, `user_modified` approval replay, CAS 16 KiB spill, and live
  *   `CodeModeExecutionEvent` streaming.
@@ -264,7 +263,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
         stepId,
         reportProgress
       )
-      const bridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
+      const bridge: CodeModeReplayBridge = {
         needsApproval: policy.needsApproval,
         classifyTaint: policy.classifyTaint,
         async invoke(rpc, rpcSignal, invokeContext) {
@@ -412,7 +411,7 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
       }
       const replayLog =
         options.replayLog ??
-        createCodeModeReplayLog<CodeModeUnifiedRpcRequest>({
+        createCodeModeReplayLog({
           limits,
           runtimeKind: executor.runtimeKind,
           deterministic: options.deterministic,
@@ -420,90 +419,85 @@ function createRunCodeTool(options: RunCodeToolOptions): AgentTool<RunCodeInput,
           initialTaint
         })
 
-      const replayResult = await executeWithApprovalReplay<CodeModeUnifiedRpcRequest>(
-        stripped.jsCode,
-        executor,
-        bridge,
-        {
-          limits,
-          signal,
-          replayLog,
-          maxEpochs: options.maxEpochs,
-          deterministic: options.deterministic,
-          initialTaint,
-          store: options.store,
-          hooks: {
-            onEpochStart: (epoch, phase) => {
-              currentEpoch = epoch
-              pendingApproval = undefined
-              emitSafeCodeModeEvent(options.onCodeModeEvent, {
-                type: 'epoch_start',
-                toolCallId,
-                epoch,
-                phase,
-                timestamp: Date.now()
-              })
-            },
-            onApprovalPaused: (step, epoch) => {
-              const approvalId = randomUUID()
-              const meta = getRpcNamespaceAndMethod(step.request)
-              const timestamp = Date.now()
-              pendingApproval = {
-                ...meta,
-                seq: step.seq,
-                toolCallId: stepId(step.seq),
-                status: 'paused_approval',
-                approvalId,
-                startedAt: timestamp
-              }
-              emitSafeCodeModeEvent(options.onCodeModeEvent, {
-                type: 'approval_paused',
-                toolCallId,
-                epoch,
-                seq: step.seq,
-                approvalId,
-                toolName: meta.toolName,
-                timestamp,
-                reason: step.reason?.slice(0, 1000)
-              })
-            },
-            onRpcReplayed: (entry, epoch) => {
-              const meta = getRpcNamespaceAndMethod(entry.request)
-              emitSafeCodeModeEvent(options.onCodeModeEvent, {
-                type: 'inner_call',
-                toolCallId,
-                epoch,
-                call: {
-                  seq: entry.seq,
-                  toolCallId: stepId(entry.seq),
-                  ...meta,
-                  status: entry.isError ? 'failed' : 'replayed',
-                  replayed: true,
-                  startedAt: Date.now()
-                },
-                timestamp: Date.now()
-              })
-            }
+      const replayResult = await executeWithApprovalReplay(stripped.jsCode, executor, bridge, {
+        limits,
+        signal,
+        replayLog,
+        maxEpochs: options.maxEpochs,
+        deterministic: options.deterministic,
+        initialTaint,
+        store: options.store,
+        hooks: {
+          onEpochStart: (epoch, phase) => {
+            currentEpoch = epoch
+            pendingApproval = undefined
+            emitSafeCodeModeEvent(options.onCodeModeEvent, {
+              type: 'epoch_start',
+              toolCallId,
+              epoch,
+              phase,
+              timestamp: Date.now()
+            })
           },
-          requestStepApproval:
-            options.requestStepApproval !== undefined
-              ? async (step, approvalSignal) => {
-                  await persistReplayRecordSafe(options.replayStore, toolCallId, replayLog)
-                  const meta = policy.pendingApproval(step.seq)
-                  return options.requestStepApproval!(
-                    {
-                      toolCallId: stepId(step.seq),
-                      approvalWait: context.approvalWait,
-                      step: { ...step, request: resolveAgentAlias(step.request, agentOps) },
-                      preflight: meta?.preflight,
-                      hardline: meta?.hardline
-                    },
-                    approvalSignal
-                  )
-                }
-              : undefined
-        }
-      )
+          onApprovalPaused: (step, epoch) => {
+            const approvalId = randomUUID()
+            const meta = getRpcNamespaceAndMethod(step.request)
+            const timestamp = Date.now()
+            pendingApproval = {
+              ...meta,
+              seq: step.seq,
+              toolCallId: stepId(step.seq),
+              status: 'paused_approval',
+              approvalId,
+              startedAt: timestamp
+            }
+            emitSafeCodeModeEvent(options.onCodeModeEvent, {
+              type: 'approval_paused',
+              toolCallId,
+              epoch,
+              seq: step.seq,
+              approvalId,
+              toolName: meta.toolName,
+              timestamp,
+              reason: step.reason?.slice(0, 1000)
+            })
+          },
+          onRpcReplayed: (entry, epoch) => {
+            const meta = getRpcNamespaceAndMethod(entry.request)
+            emitSafeCodeModeEvent(options.onCodeModeEvent, {
+              type: 'inner_call',
+              toolCallId,
+              epoch,
+              call: {
+                seq: entry.seq,
+                toolCallId: stepId(entry.seq),
+                ...meta,
+                status: entry.isError ? 'failed' : 'replayed',
+                replayed: true,
+                startedAt: Date.now()
+              },
+              timestamp: Date.now()
+            })
+          }
+        },
+        requestStepApproval:
+          options.requestStepApproval !== undefined
+            ? async (step, approvalSignal) => {
+                await persistReplayRecordSafe(options.replayStore, toolCallId, replayLog)
+                const meta = policy.pendingApproval(step.seq)
+                return options.requestStepApproval!(
+                  {
+                    toolCallId: stepId(step.seq),
+                    approvalWait: context.approvalWait,
+                    step: { ...step, request: resolveAgentAlias(step.request, agentOps) },
+                    preflight: meta?.preflight,
+                    hardline: meta?.hardline
+                  },
+                  approvalSignal
+                )
+              }
+            : undefined
+      })
 
       await persistReplayRecordSafe(options.replayStore, toolCallId, replayResult.log)
 

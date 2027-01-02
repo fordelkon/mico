@@ -1,53 +1,129 @@
-import type { JsonValue } from '@mico/ai-providers'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
+import type { ApprovalGrantRequest, PermissionSessionRule } from '@mico/protocol'
 
-import type { CodeModeStoreMutation, CodeModeStorePort } from '../ports/store'
+import { CodeModeApprovalPauseError, CodeModeReplayDivergenceError } from '../contracts/errors'
 import {
-  type CodeModeApprovalCheckResult,
-  CodeModeApprovalPauseError,
-  type CodeModeApprovedStepRecord,
-  type CodeModePendingApprovalStep,
-  type CodeModeReplayBridge,
-  CodeModeReplayDivergenceError,
-  type CodeModeReplayEntry,
-  type CodeModeReplayErrorKind,
-  type CodeModeReplayInvokeContext,
-  type CodeModeReplayLifecycleHooks,
-  type CodeModeReplayLog,
-  type CodeModeReplayOptions,
-  type CodeModeReplayPhase,
-  type CodeModeReplayResult,
-  type CodeModeReplayTaint,
-  type CodeModeReplayTaintInput,
-  type CodeModeStepApprovalDecision,
-  type CodeModeStepApprovalOutcome,
-  type CreateReplayLogOptions,
-  computeRpcRequestDigest,
-  createCodeModeReplayLog,
-  DEFAULT_DETERMINISTIC_EPOCH_MS,
-  DEFAULT_DETERMINISTIC_SEED,
-  DEFAULT_MAX_REPLAY_EPOCHS,
-  defaultTaintForRequest,
-  deleteFromWorkingStore,
-  formatRpcRequestLabel,
-  isJsonString,
-  latchMonotonicTaint,
-  normalizeApprovalCheck,
-  normalizeReplayOrder,
-  normalizeRequestAsJson,
-  normalizeStepApprovalOutcome,
-  recoverCodeModeReplayLog,
-  validateAndStageStoreSet
-} from './replay-log'
-import {
-  type CodeModeAnyRpcRequest,
+  type CodeModeDeterministicConfig,
+  type CodeModeErrorKind,
   type CodeModeExecutionLimits,
   type CodeModeHostBridge,
-  type CodeModeRpcRequest,
   type CodeModeSandboxExecutor,
-  type CodeModeUnifiedRpcRequest,
-  isUnifiedCodeModeRpcRequest
-} from './types'
-import { computeCodeModeRuntimeFingerprint, resolveNormalizedLimits } from './vm-runtime'
+  isJsonString,
+  resolveNormalizedLimits
+} from '../contracts/limits'
+import { computeCodeModeRuntimeFingerprint } from '../contracts/preludes'
+import { type CodeModeUnifiedRpcRequest, formatRpcRequestLabel } from '../contracts/rpc'
+import type { CodeModeReplayTaint, CodeModeStorePort } from '../ports/store'
+import {
+  applyTaint,
+  type CodeModeApprovedStepRecord,
+  type CodeModePendingApprovalStep,
+  type CodeModeReplayEntry,
+  type CodeModeReplayLog,
+  type CodeModeReplayPhase,
+  type CodeModeReplayTaintInput,
+  computeRpcRequestDigest,
+  createCodeModeReplayLog,
+  defaultTaintForRequest,
+  normalizeReplayOrder
+} from './log'
+import {
+  createWorkingStoreOverlay,
+  executeTransactionalStoreOp,
+  type WorkingStoreOverlay
+} from './store-transaction'
+
+type NormalizedApprovalCheck = {
+  readonly needsApproval: boolean
+  readonly reason?: string
+}
+
+type CodeModeApprovalCheckResult = boolean | NormalizedApprovalCheck
+
+type CodeModeStepApprovalDecision =
+  | {
+      readonly approved: true
+      readonly modifiedInput?: JsonObject
+      readonly sessionRule?: PermissionSessionRule
+      readonly grant?: ApprovalGrantRequest
+    }
+  | {
+      readonly approved: false
+      readonly feedback?: string
+    }
+
+type CodeModeStepApprovalOutcome = boolean | CodeModeStepApprovalDecision
+
+type CodeModeReplayInvokeContext = {
+  readonly seq: number
+  readonly requestDigest: string
+  readonly preApproved?: CodeModeApprovedStepRecord
+}
+
+interface CodeModeReplayBridge extends CodeModeHostBridge {
+  invoke(
+    request: CodeModeUnifiedRpcRequest,
+    signal: AbortSignal,
+    context?: CodeModeReplayInvokeContext
+  ): Promise<JsonValue>
+  /**
+   * Optional pre-execution approval predicate. Returning `true` or `{ needsApproval: true, reason }`
+   * pauses and tears down the ephemeral QuickJS VM BEFORE invoking `invoke()`, upholding
+   * `NoSideEffectBeforeApproval`.
+   */
+  needsApproval?: (
+    request: CodeModeUnifiedRpcRequest,
+    context: {
+      readonly seq: number
+      readonly requestDigest: string
+      readonly taint: CodeModeReplayTaint
+    }
+  ) => CodeModeApprovalCheckResult | Promise<CodeModeApprovalCheckResult>
+  /**
+   * Optional taint classifier applied when a live RPC commits so monotonic taint
+   * latches durably into `cm_log`.
+   */
+  classifyTaint?: (request: CodeModeUnifiedRpcRequest) => CodeModeReplayTaintInput | undefined
+}
+
+type CodeModeReplayLifecycleHooks = {
+  readonly onEpochStart?: (epoch: number, phase: CodeModeReplayPhase) => void
+  readonly onApprovalPaused?: (step: CodeModePendingApprovalStep, epoch: number) => void
+  readonly onRpcReplayed?: (entry: CodeModeReplayEntry, epoch: number) => void
+}
+
+type CodeModeReplayOptions = {
+  readonly limits?: CodeModeExecutionLimits
+  readonly signal: AbortSignal
+  readonly replayLog?: CodeModeReplayLog
+  readonly maxEpochs?: number
+  readonly deterministic?: CodeModeDeterministicConfig
+  readonly initialTaint?: CodeModeReplayTaintInput
+  readonly store?: CodeModeStorePort
+  readonly hooks?: CodeModeReplayLifecycleHooks
+  readonly requestStepApproval?: (
+    step: CodeModePendingApprovalStep,
+    signal: AbortSignal
+  ) => Promise<CodeModeStepApprovalOutcome>
+}
+
+type CodeModeReplayErrorKind = CodeModeErrorKind | 'denied' | 'divergence'
+
+type CodeModeReplayResult = {
+  readonly ok: boolean
+  readonly phase: CodeModeReplayPhase
+  readonly value?: JsonValue
+  readonly error?: string
+  readonly errorKind?: CodeModeReplayErrorKind
+  readonly consoleOutput: string
+  readonly consoleTruncated: boolean
+  readonly rpcCalls: number
+  readonly liveRpcCalls: number
+  readonly replayedRpcCalls: number
+  readonly epochsRun: number
+  readonly durationMs: number
+  readonly log: CodeModeReplayLog
+}
 
 type MutableApprovedStepRecord = {
   requestDigest: string
@@ -56,70 +132,37 @@ type MutableApprovedStepRecord = {
   grant?: CodeModeApprovedStepRecord['grant']
 }
 
-function applyModifiedInputToRequest<TReq extends CodeModeAnyRpcRequest>(
-  request: TReq,
+function normalizeApprovalCheck(result: CodeModeApprovalCheckResult): NormalizedApprovalCheck {
+  if (result === true) return { needsApproval: true }
+  if (result === false) return { needsApproval: false }
+  return result
+}
+
+function normalizeStepApprovalOutcome(
+  outcome: CodeModeStepApprovalOutcome
+): CodeModeStepApprovalDecision {
+  if (outcome === true) return { approved: true }
+  if (outcome === false) return { approved: false }
+  return outcome
+}
+
+function applyModifiedInputToRequest(
+  request: CodeModeUnifiedRpcRequest,
   approved: CodeModeApprovedStepRecord | undefined
-): TReq {
+): CodeModeUnifiedRpcRequest {
   if (approved?.modifiedInput === undefined) return request
-  if (isUnifiedCodeModeRpcRequest(request) && request.kind === 'tool') {
-    const rewritten: CodeModeUnifiedRpcRequest = {
+  if (request.kind === 'tool') {
+    return {
       ...request,
       args: approved.modifiedInput
     }
-    // SAFETY: `request` is narrowed to the `'tool'` variant of `TReq`, preserving its exact variant type.
-    return rewritten as TReq
   }
   return request
 }
 
-async function createWorkingStoreOverlay(
-  store: CodeModeStorePort,
-  existingMutations: readonly CodeModeStoreMutation[]
-): Promise<Map<string, JsonValue>> {
-  const base = await store.snapshot()
-  const working = new Map<string, JsonValue>(Object.entries(base))
-  for (const mutation of existingMutations) {
-    if (mutation.op === 'set') {
-      working.set(mutation.key, mutation.value)
-    } else {
-      working.delete(mutation.key)
-    }
-  }
-  return working
-}
-
-function executeTransactionalStoreOp(
-  request: Extract<CodeModeUnifiedRpcRequest, { readonly kind: 'store' }>,
-  workingStore: Map<string, JsonValue>,
-  storeBuffer: CodeModeStoreMutation[]
-): JsonValue {
-  if (request.op === 'get') {
-    if (request.key === undefined) throw new Error('store.get requires a string key.')
-    const value = workingStore.get(request.key)
-    return value === undefined ? null : value
-  }
-  if (request.op === 'keys') {
-    const prefix = request.prefix
-    const allKeys = [...workingStore.keys()].sort((left, right) => left.localeCompare(right))
-    return prefix !== undefined ? allKeys.filter((key) => key.startsWith(prefix)) : allKeys
-  }
-  if (request.op === 'set') {
-    if (request.key === undefined || request.value === undefined) {
-      throw new Error('store.set requires both key and JSON value.')
-    }
-    validateAndStageStoreSet(workingStore, request.key, request.value)
-    storeBuffer.push({ op: 'set', key: request.key, value: request.value })
-    return null
-  }
-  if (request.key === undefined) throw new Error('store.delete requires a string key.')
-  const existed = deleteFromWorkingStore(workingStore, request.key)
-  storeBuffer.push({ op: 'delete', key: request.key })
-  return existed
-}
-
 /**
  * Executes a Code-Mode program under the `cm_log` Pause-Teardown-Replay state machine
- * verified by `models/CodeModeApprovalReplay.tla`:
+ * verified by `models/CodeModeApprovalReplay.tla` and `models/CodeModeReplyOrder.tla`:
  *
  * 1. Runs each epoch inside a fresh stateless deterministic QuickJS VM (Worker or embedded).
  * 2. When a live RPC requires approval, immediately aborts and tears down the ephemeral VM
@@ -134,18 +177,18 @@ function executeTransactionalStoreOp(
  * 6. Preserves monotonic IFC taint (`privateRead`, `untrustedIngested`) across all epochs
  *    and crash recovery boundaries.
  */
-async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = CodeModeRpcRequest>(
+async function executeWithApprovalReplay(
   code: string,
-  executor: CodeModeSandboxExecutor<TReq>,
-  bridge: CodeModeReplayBridge<TReq>,
-  options: CodeModeReplayOptions<TReq>
-): Promise<CodeModeReplayResult<TReq>> {
+  executor: CodeModeSandboxExecutor,
+  bridge: CodeModeReplayBridge,
+  options: CodeModeReplayOptions
+): Promise<CodeModeReplayResult> {
   const startedAt = Date.now()
   const { signal } = options
 
-  const log: CodeModeReplayLog<TReq> =
+  const log: CodeModeReplayLog =
     options.replayLog ??
-    createCodeModeReplayLog<TReq>({
+    createCodeModeReplayLog({
       limits: options.limits,
       runtimeKind: executor.runtimeKind,
       deterministic: options.deterministic,
@@ -154,7 +197,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
     })
 
   // Monotonic taint merge: incoming initialTaint can only latch false -> true, never downgrade.
-  latchMonotonicTaint(log.taint, options.initialTaint)
+  applyTaint(log, options.initialTaint)
 
   const deterministicLimits: CodeModeExecutionLimits = {
     ...options.limits,
@@ -173,9 +216,9 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
   let lastConsoleOutput = ''
   let lastConsoleTruncated = false
   let lastEpochRpcCalls = 0
-  let workingStore: Map<string, JsonValue> | undefined
+  let workingStore: WorkingStoreOverlay | undefined
 
-  const ensureWorkingStore = async (): Promise<Map<string, JsonValue> | undefined> => {
+  const ensureWorkingStore = async (): Promise<WorkingStoreOverlay | undefined> => {
     if (options.store === undefined) return undefined
     if (workingStore === undefined) {
       workingStore = await createWorkingStoreOverlay(options.store, log.storeBuffer)
@@ -187,7 +230,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
     phase: CodeModeReplayPhase,
     error: string,
     errorKind: CodeModeReplayErrorKind
-  ): CodeModeReplayResult<TReq> => {
+  ): CodeModeReplayResult => {
     log.pendingStep = undefined
     log.phase = phase
     if (phase === 'denied' || phase === 'failed') {
@@ -215,8 +258,8 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
    * returns a terminal failure result or advances the log to the next replay epoch.
    */
   const resolveApprovalAndAdvance = async (
-    stepToDecide: CodeModePendingApprovalStep<TReq>
-  ): Promise<CodeModeReplayResult<TReq> | null> => {
+    stepToDecide: CodeModePendingApprovalStep
+  ): Promise<CodeModeReplayResult | null> => {
     if (log.epoch >= log.maxEpochs) {
       return makeFailure('failed', `Maximum replay epochs (${log.maxEpochs}) exceeded.`, 'runtime')
     }
@@ -336,12 +379,12 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
       },
       { once: true }
     )
-    let pausedStep: CodeModePendingApprovalStep<TReq> | undefined
+    let pausedStep: CodeModePendingApprovalStep | undefined
     let deniedStepError: string | undefined
     let divergenceError: CodeModeReplayDivergenceError | undefined
 
     // Buffer live completions so cm_log commits strictly in contiguous ascending seq order.
-    const pendingLiveCommits = new Map<number, CodeModeReplayEntry<TReq>>()
+    const pendingLiveCommits = new Map<number, CodeModeReplayEntry>()
     const inFlightLiveCommits: Promise<void>[] = []
     let preDispatchGate: Promise<void> = Promise.resolve()
 
@@ -364,7 +407,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
       return next
     }
 
-    const triggerPause = (step: CodeModePendingApprovalStep<TReq>): never => {
+    const triggerPause = (step: CodeModePendingApprovalStep): never => {
       const pauseError = new CodeModeApprovalPauseError(step.request, step.reason)
       if (pausedStep === undefined) {
         pausedStep = step
@@ -419,8 +462,8 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
       }
     }
 
-    const replayBridge: CodeModeHostBridge<TReq> = {
-      async invoke(request: TReq): Promise<JsonValue> {
+    const replayBridge: CodeModeHostBridge = {
+      async invoke(request: CodeModeUnifiedRpcRequest): Promise<JsonValue> {
         const seq = epochRpcSeq + 1
         epochRpcSeq = seq
         const requestDigest = computeRpcRequestDigest(request)
@@ -484,10 +527,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
             )
           }
 
-          const isManagedStoreRequest =
-            options.store !== undefined &&
-            isUnifiedCodeModeRpcRequest(request) &&
-            request.kind === 'store'
+          const isManagedStoreRequest = options.store !== undefined && request.kind === 'store'
 
           if (
             !isManagedStoreRequest &&
@@ -503,7 +543,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
             )
             epochAbortController.signal.throwIfAborted()
             if (check.needsApproval) {
-              const step: CodeModePendingApprovalStep<TReq> =
+              const step: CodeModePendingApprovalStep =
                 check.reason !== undefined
                   ? { seq, requestDigest, request, reason: check.reason }
                   : { seq, requestDigest, request }
@@ -511,18 +551,17 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
             }
           }
 
-          if (
-            isManagedStoreRequest &&
-            isUnifiedCodeModeRpcRequest(request) &&
-            request.kind === 'store'
-          ) {
+          if (options.store !== undefined && request.kind === 'store') {
             const storeOverlay = await ensureWorkingStore()
             epochAbortController.signal.throwIfAborted()
+            if (storeOverlay === undefined) {
+              throw new Error('Branch store overlay is unavailable.')
+            }
             totalLiveRpcCalls += 1
             return {
               kind: 'store' as const,
               request,
-              storeOverlay: storeOverlay!
+              storeOverlay
             }
           }
 
@@ -531,7 +570,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
             bridge.classifyTaint !== undefined
               ? bridge.classifyTaint(request)
               : defaultTaintForRequest(request)
-          latchMonotonicTaint(log.taint, taintUpdate)
+          applyTaint(log, taintUpdate)
           totalLiveRpcCalls += 1
           return { kind: 'live' as const, approvedRecord }
         }).catch((cause) => {
@@ -561,20 +600,14 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
         }
 
         const record = (value: JsonValue, isError: boolean): void => {
-          const modifiedInput =
-            decision.kind === 'live' ? decision.approvedRecord?.modifiedInput : undefined
-          const entry = {
+          pendingLiveCommits.set(seq, {
             seq,
             deliverySeq: ++lastDeliverySeq,
             requestDigest,
             request,
             value,
             isError
-          }
-          pendingLiveCommits.set(
-            seq,
-            modifiedInput === undefined ? entry : { ...entry, modifiedInput }
-          )
+          })
           flushCommittedPrefix()
         }
 
@@ -586,11 +619,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
         try {
           if (decision.kind === 'rejected') throw decision.error
           if (decision.kind === 'store') {
-            const value = executeTransactionalStoreOp(
-              decision.request,
-              decision.storeOverlay,
-              log.storeBuffer
-            )
+            const value = executeTransactionalStoreOp(decision.storeOverlay, decision.request)
             record(value, false)
             return value
           }
@@ -606,7 +635,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
           if (error instanceof CodeModeApprovalPauseError) {
             // Undo live call counter because the host bridge paused BEFORE executing the side effect.
             if (decision.kind === 'live') totalLiveRpcCalls -= 1
-            const step: CodeModePendingApprovalStep<TReq> =
+            const step: CodeModePendingApprovalStep =
               error.reason !== undefined
                 ? { seq, requestDigest, request, reason: error.reason }
                 : { seq, requestDigest, request }
@@ -708,7 +737,7 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
 
     log.pendingStep = undefined
     log.phase = 'completed'
-    const successResult: CodeModeReplayResult<TReq> = {
+    const successResult: CodeModeReplayResult = {
       ok: true,
       phase: 'completed',
       consoleOutput: execResult.consoleOutput,
@@ -729,31 +758,13 @@ async function executeWithApprovalReplay<TReq extends CodeModeAnyRpcRequest = Co
 
 export {
   type CodeModeApprovalCheckResult,
-  CodeModeApprovalPauseError,
-  type CodeModeApprovedStepRecord,
-  type CodeModePendingApprovalStep,
   type CodeModeReplayBridge,
-  CodeModeReplayDivergenceError,
-  type CodeModeReplayEntry,
   type CodeModeReplayErrorKind,
   type CodeModeReplayInvokeContext,
   type CodeModeReplayLifecycleHooks,
-  type CodeModeReplayLog,
   type CodeModeReplayOptions,
-  type CodeModeReplayPhase,
   type CodeModeReplayResult,
-  type CodeModeReplayTaint,
-  type CodeModeReplayTaintInput,
   type CodeModeStepApprovalDecision,
   type CodeModeStepApprovalOutcome,
-  type CreateReplayLogOptions,
-  computeRpcRequestDigest,
-  createCodeModeReplayLog,
-  DEFAULT_DETERMINISTIC_EPOCH_MS,
-  DEFAULT_DETERMINISTIC_SEED,
-  DEFAULT_MAX_REPLAY_EPOCHS,
-  executeWithApprovalReplay,
-  formatRpcRequestLabel,
-  normalizeRequestAsJson,
-  recoverCodeModeReplayLog
+  executeWithApprovalReplay
 }

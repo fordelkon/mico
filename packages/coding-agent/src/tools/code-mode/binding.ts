@@ -1,11 +1,11 @@
 import type { TelemetryContext } from '@mico/agent-core'
-import { buildMcpCodeModeDescriptors, type McpCodeModeToolInput } from '@mico/code-mode'
+import { buildMcpCodeModeDescriptors, type McpStubToolDescriptor } from '@mico/code-mode'
 import type { ToolRegistry } from '../registry/registry'
 import { createNestedToolCallRunner } from './nested-runner'
 import { createStepApprovalBridge } from './run-code-tool'
 
 interface CodeModeBindingOptions {
-  readonly mcpTools?: readonly McpCodeModeToolInput[]
+  readonly mcpTools?: readonly McpStubToolDescriptor[]
   readonly mcpGate?: (serverId: string, toolName: string) => boolean
   readonly dontAsk?: boolean
   readonly telemetry?: TelemetryContext

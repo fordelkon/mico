@@ -1,4 +1,4 @@
-import { sliceUtf8Prefix } from './vm-runtime'
+import { sliceUtf8Prefix } from './limits'
 
 interface WakeupLatch {
   notify(): void
@@ -32,17 +32,45 @@ function createWakeupLatch(): WakeupLatch {
   }
 }
 
+type ConsoleCaptureOptions = {
+  readonly maxConsoleBytes: number
+  readonly maxFatalConsoleBytes: number
+  readonly onFatalCeiling: (ceilingBytes: number) => void
+}
+
 interface ConsoleCaptureBuffer {
   appendLine(line: string): void
   getOutput(): string
   isTruncated(): boolean
 }
 
+function isConsoleCaptureOptions(
+  value: number | ConsoleCaptureOptions
+): value is ConsoleCaptureOptions {
+  return Object.prototype.toString.call(value) === '[object Object]'
+}
+
+function createConsoleCaptureBuffer(options: ConsoleCaptureOptions): ConsoleCaptureBuffer
 function createConsoleCaptureBuffer(
   maxConsoleBytes: number,
   maxFatalConsoleBytes: number,
   onFatalCeiling: (ceilingBytes: number) => void
+): ConsoleCaptureBuffer
+function createConsoleCaptureBuffer(
+  maxConsoleBytesOrOptions: number | ConsoleCaptureOptions,
+  maxFatalConsoleBytesArg?: number,
+  onFatalCeilingArg?: (ceilingBytes: number) => void
 ): ConsoleCaptureBuffer {
+  const maxConsoleBytes = isConsoleCaptureOptions(maxConsoleBytesOrOptions)
+    ? maxConsoleBytesOrOptions.maxConsoleBytes
+    : maxConsoleBytesOrOptions
+  const maxFatalConsoleBytes = isConsoleCaptureOptions(maxConsoleBytesOrOptions)
+    ? maxConsoleBytesOrOptions.maxFatalConsoleBytes
+    : (maxFatalConsoleBytesArg ?? maxConsoleBytes)
+  const onFatalCeiling = isConsoleCaptureOptions(maxConsoleBytesOrOptions)
+    ? maxConsoleBytesOrOptions.onFatalCeiling
+    : (onFatalCeilingArg ?? (() => undefined))
+
   let consoleBytes = 0
   let totalConsoleBytes = 0
   let consoleTruncated = false
@@ -78,6 +106,7 @@ function createConsoleCaptureBuffer(
 
 export {
   type ConsoleCaptureBuffer,
+  type ConsoleCaptureOptions,
   createConsoleCaptureBuffer,
   createWakeupLatch,
   type WakeupLatch

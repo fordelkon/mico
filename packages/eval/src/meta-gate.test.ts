@@ -101,7 +101,7 @@ describe('meta-harness three-way separation write-scope gate', () => {
       'packages/coding-agent/src/context/provider-input.ts',
       'packages/coding-agent/src/extensions/builtin/verification-gate.ts',
       'packages/coding-agent/src/knowledge/skills/snapshot.ts',
-      'packages/code-mode/src/sandbox/worker-host.ts'
+      'packages/code-mode/src/worker/host.ts'
     ]
 
     expect(evaluateMetaWriteScope(allowedChanges)).toEqual({

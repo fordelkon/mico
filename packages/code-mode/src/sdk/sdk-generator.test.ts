@@ -1,5 +1,6 @@
 import type { JsonObject } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
+import * as z from 'zod'
 
 import type { CodeModeToolDescriptor } from '../ports/descriptor'
 import {
@@ -7,17 +8,16 @@ import {
   DEFAULT_MAX_SCHEMA_NODES,
   jsonSchemaToTypeScript
 } from '../schema/schema-to-ts'
+import { buildSyntheticSdkDescriptors, toZodJsonSchema } from './builtins'
+import { buildMcpCodeModeDescriptors, codeModeToolPath, mcpToolDescriptor } from './descriptors'
 import {
-  buildMcpCodeModeDescriptors,
-  buildSyntheticSdkDescriptors,
-  codeModeToolPath,
   generateCodeModeSdk,
   renderCodeModePromptSummary,
   renderCompactToolSignature,
   renderFilteredSdkDeclarations,
-  renderMcpStubDeclarations,
+  renderMcpCatalogPage,
   renderSingleToolDeclaration
-} from './sdk-generator'
+} from './render'
 
 const SAMPLE_DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
   {
@@ -172,29 +172,32 @@ describe('1:1 Code Mode SDK generator', () => {
   })
 
   it('user renders MCP discovery stubs when multiple servers share names, then slugs disambiguate cleanly', () => {
-    const stubs = renderMcpStubDeclarations([
-      {
-        serverId: '11111111-1111-4111-8111-111111111111',
-        serverName: 'Docs',
-        name: 'search',
-        description: 'Search primary docs.',
-        inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
-        annotations: {
-          readOnlyHint: true,
-          destructiveHint: false,
-          idempotentHint: true,
-          openWorldHint: true
+    const stubs = renderMcpCatalogPage(
+      [
+        {
+          serverId: '11111111-1111-4111-8111-111111111111',
+          serverName: 'Docs',
+          name: 'search',
+          description: 'Search primary docs.',
+          inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] },
+          annotations: {
+            readOnlyHint: true,
+            destructiveHint: false,
+            idempotentHint: true,
+            openWorldHint: true
+          }
+        },
+        {
+          serverId: '22222222-2222-4222-8222-222222222222',
+          serverName: 'Docs',
+          name: 'search',
+          description: 'Search secondary docs.',
+          inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] }
         }
-      },
-      {
-        serverId: '22222222-2222-4222-8222-222222222222',
-        serverName: 'Docs',
-        name: 'search',
-        description: 'Search secondary docs.',
-        inputSchema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] }
-      }
-    ])
+      ].map(mcpToolDescriptor)
+    )
 
+    expect(stubs).toContain('type McpToolResult =')
     expect(stubs).toContain('namespace docs {')
     expect(stubs).toContain('namespace docs_2 {')
     expect(stubs).toContain('@readOnly @idempotent @openWorld')
@@ -262,6 +265,29 @@ describe('1:1 Code Mode SDK generator', () => {
     const wideRendered = jsonSchemaToTypeScript({ type: 'object', properties: wideProps })
     expect(wideRendered).toContain('field_0?: string')
     expect(wideRendered).toContain(`field_${DEFAULT_MAX_SCHEMA_NODES + 10}?: unknown`)
+  })
+
+  it('user converts a Zod schema when calling toZodJsonSchema, then cached frozen schema identity is reused per IO mode', () => {
+    const zodContract = z.object({
+      ok: z.boolean().default(true),
+      items: z.array(z.string())
+    })
+
+    const outputFirst = toZodJsonSchema(zodContract, 'output')
+    const outputSecond = toZodJsonSchema(zodContract, 'output')
+    expect(outputFirst).toBeDefined()
+    expect(outputSecond).toBe(outputFirst)
+    expect(Object.isFrozen(outputFirst)).toBe(true)
+    expect(Object.isFrozen(outputFirst.properties)).toBe(true)
+
+    const inputFirst = toZodJsonSchema(zodContract, 'input')
+    const inputSecond = toZodJsonSchema(zodContract, 'input')
+    expect(inputSecond).toBe(inputFirst)
+    expect(inputFirst).not.toBe(outputFirst)
+    expect(Object.isFrozen(inputFirst)).toBe(true)
+    expect(Object.isFrozen(inputFirst.properties)).toBe(true)
+    expect(outputFirst.required).toEqual(['ok', 'items'])
+    expect(inputFirst.required).toEqual(['items'])
   })
 
   it('user generates store and agent descriptors when rendering summaries, then signatures and prompt blocks match', () => {

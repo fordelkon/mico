@@ -1,34 +1,37 @@
 import { randomUUID } from 'node:crypto'
-import { MessageChannel, type Worker } from 'node:worker_threads'
+import type { Worker } from 'node:worker_threads'
 
 import {
   type CodeModeExecutionLimits,
   type CodeModeExecutionResult,
   type CodeModeHostBridge,
   type CodeModeSandboxExecutor,
-  type CodeModeSdkBindingManifest,
-  type CodeModeUnifiedRpcRequest,
+  extractErrorMessage,
+  makeExecutionErrorResult,
+  resolveNormalizedLimits,
   WORKER_RUNTIME_KIND
-} from './types'
-import { computeCodeModeRuntimeFingerprint, resolveNormalizedLimits } from './vm-runtime'
+} from '../contracts/limits'
+import {
+  type CodeModeSdkBindingManifest,
+  type CodeModeWorkerManifest,
+  EMPTY_SDK_MANIFEST,
+  projectValidatedWorkerManifest
+} from '../contracts/manifest'
+import { computeCodeModeRuntimeFingerprint } from '../contracts/preludes'
+
 import {
   type CodeModeWorkerConsoleEvent,
   DEFAULT_TERMINATE_GRACE_MS,
-  EMPTY_SDK_MANIFEST,
   executeWorkerLease,
-  resolveValidatedWorkerManifest,
-  resolveWorkerEntry,
-  spawnPooledCodeModeWorker
-} from './worker-host'
+  spawnCodeModeWorker,
+  terminateWorkerQuietly
+} from './host'
 import {
-  type CodeModeWorkerManifest,
-  createWorkerControlBuffer,
   INTERRUPT_APPROVAL_PAUSE,
   INTERRUPT_NONE,
-  type PoolHostToWorkerMessage,
-  type PoolWorkerToHostMessage,
-  PoolWorkerToHostMessageSchema
-} from './worker-protocol'
+  type WorkerToHostMessage,
+  WorkerToHostMessageSchema
+} from './protocol'
 
 // Capture native timers at module evaluation time so background pool idle-grace cleanup
 // never pollutes Vitest `vi.useFakeTimers()` timer assertions (`expect(vi.getTimerCount()).toBe(0)`).
@@ -54,7 +57,6 @@ type QuickJsWorkerPoolOptions = {
   readonly workerUrl?: URL | string
   readonly manifest?: CodeModeSdkBindingManifest | CodeModeWorkerManifest
   readonly onConsole?: (event: CodeModeWorkerConsoleEvent) => void
-  readonly eagerWarmup?: boolean
 }
 
 type QuickJsWorkerPoolStats = {
@@ -105,28 +107,20 @@ interface QueuedWaiter {
   cleanupAbort?: () => void
 }
 
-async function terminateWorkerQuietly(worker: Worker): Promise<void> {
-  try {
-    await worker.terminate()
-  } catch {
-    // Worker already exited.
-  }
-}
-
 /**
  * Reusable off-main-thread QuickJS-WASM worker pool keeping the compiled QuickJS
  * Emscripten WebAssembly module resident across `RunCode` calls and `cm_log` approval
  * replay epochs while enforcing strict per-run realm isolation:
  *
  * - Every execution receives a brand-new `QuickJSRuntime` + `QuickJSContext`, a fresh
- *   `MessageChannel` RPC port, and a fresh zeroed `SharedArrayBuffer(8)` interrupt latch.
+ *   `MessageChannel` RPC port, and a fresh zeroed `SharedArrayBuffer(4)` interrupt latch.
  * - Idle workers are `.unref()`ed so CLI and Vitest processes exit cleanly without hanging.
  * - Workers recycle ONLY on verified clean realm teardown (normal completion, clean JS
  *   exception, RPC call cap, or clean `INTERRUPT_APPROVAL_PAUSE` exit within `terminateGraceMs`).
  * - Any timeout, caller abort, memory-limit breach, fatal console ceiling, crash, or hung
  *   grace timer triggers immediate `worker.terminate()` and background pool replenishment.
  */
-class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRpcRequest> {
+class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor {
   readonly runtimeKind = WORKER_RUNTIME_KIND
 
   readonly #maxWorkers: number
@@ -174,10 +168,6 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
     this.#workerUrl = options.workerUrl
     this.#defaultManifest = options.manifest ?? EMPTY_SDK_MANIFEST
     this.#defaultOnConsole = options.onConsole
-
-    if (options.eagerWarmup === true) {
-      this.warmup()
-    }
   }
 
   stats(): QuickJsWorkerPoolStats {
@@ -195,21 +185,11 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
    * Returns a lightweight per-invocation executor view bound to call-specific `manifest`
    * and `onConsole` observers while sharing this warm worker pool.
    */
-  withRunContext(
-    context: QuickJsWorkerPoolRunContext
-  ): CodeModeSandboxExecutor<CodeModeUnifiedRpcRequest> {
+  withRunContext(context: QuickJsWorkerPoolRunContext): CodeModeSandboxExecutor {
     return {
       runtimeKind: this.runtimeKind,
       execute: (code, hostBridge, limits, signal) =>
         this.#executeWithContext(code, hostBridge, limits, signal, context)
-    }
-  }
-
-  warmup(): void {
-    if (this.#admissionClosed || this.#disposed) return
-    const target = Math.min(this.#maxWorkers, Math.max(1, this.#minIdleWorkers))
-    while (this.#allWorkers.size + this.#spawning.size < target) {
-      this.#replenishInBackground()
     }
   }
 
@@ -270,7 +250,7 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
 
   async execute(
     code: string,
-    hostBridge: CodeModeHostBridge<CodeModeUnifiedRpcRequest>,
+    hostBridge: CodeModeHostBridge,
     limits: CodeModeExecutionLimits,
     signal: AbortSignal
   ): Promise<CodeModeExecutionResult> {
@@ -279,7 +259,7 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
 
   #executeWithContext(
     code: string,
-    hostBridge: CodeModeHostBridge<CodeModeUnifiedRpcRequest>,
+    hostBridge: CodeModeHostBridge,
     limits: CodeModeExecutionLimits,
     signal: AbortSignal,
     context?: QuickJsWorkerPoolRunContext
@@ -295,7 +275,7 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
 
   async #runLease(
     code: string,
-    hostBridge: CodeModeHostBridge<CodeModeUnifiedRpcRequest>,
+    hostBridge: CodeModeHostBridge,
     limits: CodeModeExecutionLimits,
     signal: AbortSignal,
     context?: QuickJsWorkerPoolRunContext
@@ -305,44 +285,32 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
     const fingerprint = computeCodeModeRuntimeFingerprint(limits, this.runtimeKind)
 
     if (signal.aborted) {
-      return {
-        ok: false,
+      return makeExecutionErrorResult({
         error: 'Code execution aborted.',
         errorKind: 'aborted',
-        consoleOutput: '',
-        consoleTruncated: false,
-        rpcCalls: 0,
         durationMs: Date.now() - startedAt,
         fingerprint
-      }
+      })
     }
 
     if (this.#disposed || this.#admissionClosed) {
-      return {
-        ok: false,
+      return makeExecutionErrorResult({
         error: 'Code Mode worker pool is closed.',
         errorKind: 'aborted',
-        consoleOutput: '',
-        consoleTruncated: false,
-        rpcCalls: 0,
         durationMs: Date.now() - startedAt,
         fingerprint
-      }
+      })
     }
 
     const manifestCandidate = limits.sdkManifest ?? context?.manifest ?? this.#defaultManifest
-    const validatedManifest = resolveValidatedWorkerManifest(manifestCandidate)
+    const validatedManifest = projectValidatedWorkerManifest(manifestCandidate)
     if (validatedManifest === null) {
-      return {
-        ok: false,
+      return makeExecutionErrorResult({
         error: 'Invalid Code Mode worker binding manifest.',
         errorKind: 'runtime',
-        consoleOutput: '',
-        consoleTruncated: false,
-        rpcCalls: 0,
         durationMs: Date.now() - startedAt,
         fingerprint
-      }
+      })
     }
 
     this.#clearIdleTimer()
@@ -352,27 +320,19 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
       slot = await this.#acquireWorker(signal)
     } catch (error) {
       if (signal.aborted) {
-        return {
-          ok: false,
+        return makeExecutionErrorResult({
           error: 'Code execution aborted.',
           errorKind: 'aborted',
-          consoleOutput: '',
-          consoleTruncated: false,
-          rpcCalls: 0,
           durationMs: Date.now() - startedAt,
           fingerprint
-        }
+        })
       }
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'Failed to initialize QuickJS worker.',
+      return makeExecutionErrorResult({
+        error: extractErrorMessage(error, 'Failed to initialize QuickJS worker.'),
         errorKind: 'runtime',
-        consoleOutput: '',
-        consoleTruncated: false,
-        rpcCalls: 0,
         durationMs: Date.now() - startedAt,
         fingerprint
-      }
+      })
     }
 
     this.#activeLeases += 1
@@ -381,22 +341,13 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
     slot.leaseSettledWaiter = undefined
 
     const leaseId = randomUUID()
-    const { buffer: controlBuffer, view: ctrl } = createWorkerControlBuffer()
-    const { port1: hostPort, port2: workerPort } = new MessageChannel()
     const onConsole = context?.onConsole ?? this.#defaultOnConsole
-
     let hardTerminated = false
 
     try {
-      const leaseMessage: PoolHostToWorkerMessage = {
-        type: 'lease',
-        leaseId,
-        controlBuffer,
-        rpcPort: workerPort
-      }
-      slot.worker.postMessage(leaseMessage, [workerPort])
-
       const outcome = await executeWorkerLease({
+        leaseId,
+        worker: slot.worker,
         code,
         hostBridge,
         manifest: validatedManifest,
@@ -405,13 +356,11 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
         startedAt,
         terminateGraceMs: this.#terminateGraceMs,
         signal,
-        hostPort,
-        ctrl,
         onConsole,
         onHardTerminateFallback: () => {
           hardTerminated = true
           if (!slot.exited) {
-            void slot.worker.terminate().catch(() => undefined)
+            void terminateWorkerQuietly(slot.worker)
           }
         },
         registerWorkerFaultHooks: (hooks) => {
@@ -474,16 +423,12 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
       return result
     } catch (error) {
       await this.#retireSlot(slot, true)
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : 'QuickJS worker execution failed.',
+      return makeExecutionErrorResult({
+        error: extractErrorMessage(error, 'QuickJS worker execution failed.'),
         errorKind: 'runtime',
-        consoleOutput: '',
-        consoleTruncated: false,
-        rpcCalls: 0,
         durationMs: Date.now() - startedAt,
         fingerprint
-      }
+      })
     } finally {
       this.#activeLeases = Math.max(0, this.#activeLeases - 1)
       if (this.#activeLeases === 0 && this.#idleWorkers.length > 0) {
@@ -529,14 +474,13 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
   }
 
   #spawnWorkerSlot(): Promise<PooledWorkerSlot> {
-    const entry = resolveWorkerEntry(this.#workerUrl)
     this.#coldSpawns += 1
     const slotId = this.#nextSlotId
     this.#nextSlotId += 1
 
     const spawnPromise = new Promise<PooledWorkerSlot>((resolve, reject) => {
       let readySettled = false
-      const worker = spawnPooledCodeModeWorker(entry)
+      const worker = spawnCodeModeWorker(slotId, this.#workerUrl)
       worker.unref()
 
       const slot: PooledWorkerSlot = {
@@ -552,11 +496,11 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
         earlyLeaseSettled: undefined
       }
 
-      worker.on('message', (raw: PoolWorkerToHostMessage) => {
-        const parsed = PoolWorkerToHostMessageSchema.safeParse(raw)
+      worker.on('message', (raw: WorkerToHostMessage) => {
+        const parsed = WorkerToHostMessageSchema.safeParse(raw)
         if (!parsed.success) return
         const msg = parsed.data
-        if (msg.type === 'worker_ready') {
+        if (msg.type === 'ready') {
           if (readySettled) return
           readySettled = true
           if (this.#disposed) {
@@ -568,7 +512,7 @@ class QuickJsWarmWorkerPool implements CodeModeSandboxExecutor<CodeModeUnifiedRp
           resolve(slot)
           return
         }
-        // msg.type === 'lease_settled'
+        if (msg.type !== 'lease_settled') return
         if (
           slot.leaseSettledWaiter !== undefined &&
           slot.leaseSettledWaiter.leaseId === msg.leaseId
@@ -772,20 +716,7 @@ function getSharedQuickJsWarmWorkerPool(): QuickJsWarmWorkerPool {
   return sharedFallbackPool
 }
 
-async function disposeSharedQuickJsWarmWorkerPool(): Promise<void> {
-  const existing = sharedFallbackPool
-  sharedFallbackPool = undefined
-  if (existing !== undefined) {
-    await existing.dispose()
-  }
-}
-
 export {
-  DEFAULT_MAX_RUNS_PER_WORKER,
-  DEFAULT_POOL_IDLE_GRACE_MS,
-  DEFAULT_POOL_MAX_WORKERS,
-  DEFAULT_POOL_MIN_IDLE_WORKERS,
-  disposeSharedQuickJsWarmWorkerPool,
   getSharedQuickJsWarmWorkerPool,
   QuickJsWarmWorkerPool,
   type QuickJsWorkerPoolOptions,

@@ -146,24 +146,24 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/tools/example.js', "import '@shared/data/types'"],
     ['packages/coding-agent/src/tools/example.js', "import '@main/ai/memory'"],
     [
-      'packages/code-mode/src/sandbox/executor.ts',
+      'packages/code-mode/src/runtime/realm-runner.ts',
       "import 'electron'",
       ['code-mode', 'electron', 'host port interfaces', 'src/main/']
     ],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '@shared/data/types'"],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '@main/ai/memory'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '@shared/data/types'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '@main/ai/memory'"],
     [
-      'packages/code-mode/src/sandbox/executor.ts',
+      'packages/code-mode/src/runtime/realm-runner.ts',
       "import '@mico/coding-agent'",
       ['code-mode', '@mico/coding-agent', 'pure QuickJS sandbox substrate']
     ],
     [
-      'packages/code-mode/src/sandbox/executor.ts',
+      'packages/code-mode/src/runtime/realm-runner.ts',
       "import '@mico/agent-core'",
       ['code-mode', '@mico/agent-core', 'pure QuickJS sandbox substrate']
     ],
-    ['packages/code-mode/src/sandbox/executor.ts', "import 'ai'"],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '@ai-sdk/react'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import 'ai'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '@ai-sdk/react'"],
     [
       'packages/agent-core/src/example.js',
       "import '@mico/coding-agent'",
@@ -189,8 +189,8 @@ describe('Process imports', () => {
     ],
     [
       'src/main/example.js',
-      "import '@mico/code-mode/sandbox/executor'",
-      ['@mico/code-mode/sandbox/executor', '@mico/code-mode', 'packages/code-mode/src/index.ts']
+      "import '@mico/code-mode/runtime/realm-runner'",
+      ['@mico/code-mode/runtime/realm-runner', '@mico/code-mode', 'packages/code-mode/src/index.ts']
     ],
     [
       'src/renderer/example.js',
@@ -220,7 +220,7 @@ describe('Process imports', () => {
       ['@mico/eval', 'Production packages']
     ],
     [
-      'packages/code-mode/src/sandbox/executor.ts',
+      'packages/code-mode/src/runtime/realm-runner.ts',
       "import '@mico/eval'",
       ['@mico/eval', 'Production packages']
     ],
@@ -295,21 +295,73 @@ describe('Process imports', () => {
     ],
     ['src/main/ai/mcp/example.js', "import '../session'"],
     ['src/main/ai/models/example.js', "import '../mcp'"],
-    // @mico/code-mode pure leaf & barrel guards
+    // @mico/code-mode pure leaf, domain directional & barrel guards
     [
       'packages/code-mode/src/ports/store.ts',
-      "import '../sandbox/replay-runner'",
-      ['code-mode/src/ports', 'independent of its consumers', '../sandbox/replay-runner']
+      "import '../replay/runner'",
+      ['code-mode/src/ports', 'independent of its consumers', '../replay/runner']
     ],
-    ['packages/code-mode/src/schema/schema-to-ts.ts', "import '../sandbox/sdk-generator'"],
-    ['packages/code-mode/src/timing/pausable-clock.ts', "import '../sandbox/executor'"],
+    ['packages/code-mode/src/schema/schema-to-ts.ts', "import '../sdk/render'"],
     [
-      'packages/code-mode/src/sandbox/executor.ts',
+      'packages/code-mode/src/schema/schema-to-ts.ts',
+      "import 'zod'",
+      ['code-mode/src/schema', 'Zod-free']
+    ],
+    ['packages/code-mode/src/timing/pausable-clock.ts', "import '../runtime/realm-runner'"],
+    [
+      'packages/code-mode/src/contracts/limits.ts',
+      "import '../ports/store'",
+      ['code-mode/src/contracts', 'independent of its consumers']
+    ],
+    [
+      'packages/code-mode/src/contracts/preludes.ts',
+      "import 'quickjs-emscripten'",
+      ['Only packages/code-mode/src/runtime/', 'quickjs-emscripten']
+    ],
+    [
+      'packages/code-mode/src/runtime/realm-runner.ts',
+      "import '../worker/host'",
+      ['code-mode/src/runtime', 'isolated from ports, schema, sdk, replay, and worker']
+    ],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '../sdk/render'"],
+    [
+      'packages/code-mode/src/sdk/catalog-cache.ts',
+      "import '../worker/protocol'",
+      ['code-mode/src/sdk', 'independent of timing, runtime, worker, and replay']
+    ],
+    ['packages/code-mode/src/sdk/render.ts', "import '../replay/log'"],
+    [
+      'packages/code-mode/src/replay/runner.ts',
+      "import '../runtime/realm-runner'",
+      ['code-mode/src/replay', 'independent of schema, timing, runtime, worker, and sdk']
+    ],
+    ['packages/code-mode/src/replay/log.ts', "import 'quickjs-emscripten'"],
+    [
+      'packages/code-mode/src/worker/protocol.ts',
+      "import './entry'",
+      ['worker/protocol', 'pure wire contract leaf']
+    ],
+    [
+      'packages/code-mode/src/worker/entry.ts',
+      "import './host'",
+      ['worker/entry', 'strip-only worker entrypoint']
+    ],
+    [
+      'packages/code-mode/src/worker/host.ts',
+      "import '../sdk/catalog-cache'",
+      ['Main-thread worker host and pool', 'never loads quickjs-emscripten or SDK codegen']
+    ],
+    ['packages/code-mode/src/worker/host.ts', "import '../runtime/realm-runner'"],
+    ['packages/code-mode/src/worker/host.ts', "import './entry'"],
+    ['packages/code-mode/src/worker/host.ts', "import 'quickjs-emscripten'"],
+    ['packages/code-mode/src/worker/pool.ts', "import '../replay/runner'"],
+    [
+      'packages/code-mode/src/runtime/realm-runner.ts',
       "import '../index'",
       ['../index', 'package barrel index']
     ],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '..'"],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/code-mode'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '..'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '@mico/code-mode'"],
     // @mico/coding-agent strict internal directional layer guards
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import 'ai'"],
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import '@ai-sdk/react'"],
@@ -957,13 +1009,17 @@ describe('Process imports', () => {
     ['src/main/desktop/system-settings.ts', "import '@mico/coding-agent/sandbox'"],
     ['src/main/ipc/handlers/agents.ts', "import '@mico/coding-agent/sandbox'"],
     ['src/main/ai/session/example.js', "import '../memory'"],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/ai-providers'"],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/protocol'"],
-    ['packages/code-mode/src/sandbox/executor.ts', "import '@mico/protocol/schemas'"],
-    ['packages/code-mode/src/sandbox/executor.ts', "import 'node:worker_threads'"],
-    ['packages/code-mode/src/sandbox/executor.test.ts', "import '../index'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '@mico/ai-providers'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import '@mico/protocol'"],
+    ['packages/code-mode/src/runtime/realm-runner.ts', "import 'quickjs-emscripten'"],
+    ['packages/code-mode/src/worker/host.ts', "import 'node:worker_threads'"],
+    ['packages/code-mode/src/worker/host.ts', "import '../contracts/manifest'"],
+    ['packages/code-mode/src/worker/host.ts', "import '../timing/pausable-clock'"],
+    ['packages/code-mode/src/worker/entry.ts', "import '../runtime/realm-runner'"],
+    ['packages/code-mode/src/runtime/realm-runner.test.ts', "import '../index'"],
     ['packages/code-mode/src/ports/store.ts', "import '@mico/protocol'"],
-    ['packages/code-mode/src/sandbox/replay-runner.ts', "import '../ports/store'"],
+    ['packages/code-mode/src/replay/runner.ts', "import '../ports/store'"],
+    ['packages/code-mode/src/sdk/builtins.ts', "import '@mico/protocol/schemas'"],
     ['packages/coding-agent/src/tools/example.js', "export * from '@mico/agent-core'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/ai-providers'"],
     ['packages/coding-agent/src/tools/example.js', "import '@mico/code-mode'"],

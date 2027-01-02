@@ -1,21 +1,84 @@
 import type { JsonValue } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as z from 'zod'
 
-import {
-  type CodeModeHostBridge,
-  type CodeModeRpcRequest,
-  computeCodeModeRuntimeFingerprint,
-  QuickJsWasmCodeExecutor
-} from './executor'
+import type { CodeModeHostBridge } from '../contracts/limits'
+import type { CodeModeSdkBindingManifest } from '../contracts/manifest'
+import { computeCodeModeRuntimeFingerprint } from '../contracts/preludes'
+import type { CodeModeUnifiedRpcRequest } from '../contracts/rpc'
+
+import { InProcessQuickJsExecutor } from './in-process-executor'
+
+const TEST_MANIFEST: CodeModeSdkBindingManifest = {
+  version: 1,
+  tools: [
+    {
+      namespace: 'tools',
+      method: 'read',
+      toolName: 'Read',
+      description: 'Read a file.',
+      inputTs: '{ file_path: string }',
+      outputTs: 'unknown',
+      requiredArgs: true,
+      readOnly: true
+    },
+    {
+      namespace: 'tools',
+      method: 'glob',
+      toolName: 'Glob',
+      description: 'Find files by glob.',
+      inputTs: '{ pattern: string }',
+      outputTs: 'unknown',
+      requiredArgs: true,
+      readOnly: true
+    },
+    {
+      namespace: 'tools',
+      method: 'grep',
+      toolName: 'Grep',
+      description: 'Search file contents.',
+      inputTs: '{ pattern: string }',
+      outputTs: 'unknown',
+      requiredArgs: true,
+      readOnly: true
+    }
+  ],
+  mcpServers: [
+    {
+      serverSlug: 'github',
+      serverId: 'srv-1',
+      serverName: 'GitHub',
+      methods: [
+        {
+          namespace: 'mcp',
+          serverSlug: 'github',
+          serverId: 'srv-1',
+          serverName: 'GitHub',
+          method: 'get_issue',
+          toolName: 'get_issue',
+          callToolName: 'CallMcpTool',
+          description: 'Fetch a GitHub issue.',
+          inputTs: '{ id: number }',
+          outputTs: 'unknown',
+          requiredArgs: true,
+          readOnly: true
+        }
+      ]
+    }
+  ],
+  agents: ['spawn', 'send', 'wait', 'stop', 'list'],
+  store: ['get', 'set', 'delete', 'keys'],
+  discovery: ['api', 'searchTools', 'describe']
+}
 
 function createBridge(
-  handler: (request: CodeModeRpcRequest, signal: AbortSignal) => Promise<JsonValue>
+  handler: (request: CodeModeUnifiedRpcRequest, signal: AbortSignal) => Promise<JsonValue>
 ): CodeModeHostBridge {
   return { invoke: handler }
 }
 
-describe('QuickJS-WASM code-mode executor', () => {
-  const executor = new QuickJsWasmCodeExecutor()
+describe('QuickJS-WASM realm runner and in-process executor', () => {
+  const executor = new InProcessQuickJsExecutor({ manifest: TEST_MANIFEST })
 
   afterEach(() => {
     vi.useRealTimers()
@@ -59,38 +122,46 @@ describe('QuickJS-WASM code-mode executor', () => {
   })
 
   it('user invokes all async host RPC namespaces when executing code, then sequential and parallel calls resolve cleanly', async () => {
-    const seen: CodeModeRpcRequest[] = []
+    const seen: CodeModeUnifiedRpcRequest[] = []
     const bridge = createBridge(async (request): Promise<JsonValue> => {
       seen.push(request)
-      if (request.namespace === 'ws') return `${request.method}:${JSON.stringify(request.args)}`
-      if (request.namespace === 'obs') {
-        if (request.method === 'search')
-          return { hits: [{ handle: 'h1', query: request.query, limit: request.limit ?? null }] }
-        if (request.method === 'readLines') return { text: `lines ${request.start}-${request.end}` }
-        return { matches: [{ line: 2, text: request.pattern }] }
+      if (request.kind === 'tool') {
+        if (request.namespace === 'tools') {
+          return `${request.method}:${JSON.stringify(request.args)}`
+        }
+        return {
+          called: `${z.string().parse(request.args.serverId)}:${z.string().parse(request.args.tool)}`,
+          args: request.args.arguments ?? null
+        }
       }
-      if (request.namespace === 'mem') return { records: ['m1'] }
-      if (request.namespace === 'skills') return { skills: ['s1'] }
-      if (request.method === 'search') return { tools: ['t1'] }
-      return { called: `${request.serverId}:${request.tool}`, args: request.args }
+      if (request.kind === 'agent') return { op: request.op, agents: ['a1'] }
+      if (request.kind === 'store') {
+        if (request.op === 'set') return null
+        if (request.op === 'get') return { key: request.key ?? null, stored: true }
+        return ['k1']
+      }
+      if (request.op === 'api') return 'declare namespace tools {}'
+      if (request.op === 'searchTools') return { tools: ['Read'] }
+      return { described: request.args }
     })
 
     const result = await executor.execute(
       `
       const [r, g, p] = await Promise.all([
-        ws.read({ file_path: 'a.txt' }),
-        ws.glob({ pattern: '*.ts' }),
-        ws.grep({ pattern: 'export' })
+        tools.read({ file_path: 'a.txt' }),
+        tools.glob({ pattern: '*.ts' }),
+        tools.grep({ pattern: 'export' })
       ]);
-      const o1 = await obs.search('err', 3);
-      const o2 = await obs.readLines('0123456789abcdef01234567', 1, 5);
-      const o3 = await obs.regex('0123456789abcdef01234567', 'FAIL');
-      const m = await mem.search({ query: 'arch' });
-      const s = await skills.search({ query: 'test' });
-      const ms = await mcp.search({ query: 'issue' });
-      const mc = await mcp.call('srv-1', 'get_issue', { id: 7 });
-      console.log('rpc-done', 10);
-      return { r, g, p, o1, o2, o3, m, s, ms, mc };
+      const mc = await mcp.github.get_issue({ id: 7 });
+      const ag = await agents.list();
+      await store.set('k1', { v: 1 });
+      const sg = await store.get('k1');
+      const sk = await store.keys();
+      const doc = await api('tools');
+      const found = await searchTools('read');
+      const desc = await describe('tools.read');
+      console.log('rpc-done', 11);
+      return { r, g, p, mc, ag, sg, sk, doc, found, desc };
       `,
       bridge,
       {},
@@ -98,16 +169,21 @@ describe('QuickJS-WASM code-mode executor', () => {
     )
 
     expect(result.ok).toBe(true)
-    expect(result.rpcCalls).toBe(10)
-    expect(result.consoleOutput).toBe('rpc-done 10')
+    expect(result.rpcCalls).toBe(11)
+    expect(result.consoleOutput).toBe('rpc-done 11')
     expect(result.consoleTruncated).toBe(false)
-    expect(seen).toHaveLength(10)
+    expect(seen).toHaveLength(11)
     expect(result.value).toMatchObject({
       r: 'read:{"file_path":"a.txt"}',
-      o1: { hits: [{ handle: 'h1', query: 'err', limit: 3 }] },
-      o2: { text: 'lines 1-5' },
-      o3: { matches: [{ line: 2, text: 'FAIL' }] },
-      mc: { called: 'srv-1:get_issue', args: { id: 7 } }
+      g: 'glob:{"pattern":"*.ts"}',
+      p: 'grep:{"pattern":"export"}',
+      mc: { called: 'srv-1:get_issue', args: { id: 7 } },
+      ag: { op: 'list', agents: ['a1'] },
+      sg: { key: 'k1', stored: true },
+      sk: ['k1'],
+      doc: 'declare namespace tools {}',
+      found: { tools: ['Read'] },
+      desc: { described: { name: 'tools.read' } }
     })
   })
 
@@ -128,7 +204,7 @@ describe('QuickJS-WASM code-mode executor', () => {
     const bridge = createBridge(async () => 'done')
     const result = await executor.execute(
       `
-      await ws.read({ file_path: 'x.txt' });
+      await tools.read({ file_path: 'x.txt' });
       while (true) {}
       `,
       bridge,
@@ -152,7 +228,7 @@ describe('QuickJS-WASM code-mode executor', () => {
         })
     )
     const result = await executor.execute(
-      `return await ws.read({ file_path: 'slow.txt' });`,
+      `return await tools.read({ file_path: 'slow.txt' });`,
       bridge,
       { timeoutMs: 5_000 },
       controller.signal
@@ -198,7 +274,7 @@ describe('QuickJS-WASM code-mode executor', () => {
     const rpcLimited = await executor.execute(
       `
       for (let i = 0; i < 5; i += 1) {
-        await ws.read({ file_path: 'f' + i });
+        await tools.read({ file_path: 'f' + i });
       }
       return 'never';
       `,
@@ -243,7 +319,7 @@ describe('QuickJS-WASM code-mode executor', () => {
 
     const hungAfterRpc = await executor.execute(
       `
-      await mem.search({ query: 'before-stall' });
+      await tools.read({ file_path: 'before-stall' });
       await new Promise(() => {});
       `,
       bridge,
@@ -262,7 +338,7 @@ describe('QuickJS-WASM code-mode executor', () => {
       try { JSON.parse = () => 'hacked'; } catch { parseBlocked = true; }
       try { JSON.stringify = () => '"hacked"'; } catch { stringifyBlocked = true; }
       globalThis.JSON = { parse: () => 'hacked', stringify: () => '"hacked"' };
-      const data = await mem.search({ query: 'x' });
+      const data = await tools.read({ file_path: 'x' });
       return { parseBlocked, stringifyBlocked, preserved: data.ok === true };
       `,
       bridge,
@@ -426,10 +502,10 @@ describe('QuickJS-WASM code-mode executor', () => {
       const d0 = new Date().getTime();
       const explicitIso = new Date('2025-01-02T03:04:05.000Z').toISOString();
       const isDateInstance = new Date() instanceof Date;
-      await ws.read({ file_path: 'a.txt' });
+      await tools.read({ file_path: 'a.txt' });
       const t1 = Date.now();
       const d1 = new Date().getTime();
-      await ws.read({ file_path: 'b.txt' });
+      await tools.read({ file_path: 'b.txt' });
       const t2 = Date.now();
       const r2 = Math.random();
       return {
@@ -477,9 +553,10 @@ describe('QuickJS-WASM code-mode executor', () => {
     expect(first.fingerprint).toBe(second.fingerprint)
     expect(first.fingerprint).toMatch(/^fnv1a64:[0-9a-f]{16}$/)
     expect(
-      computeCodeModeRuntimeFingerprint({
-        deterministic: { seed: 99, baseEpochMs: 1_710_000_000_000 }
-      })
+      computeCodeModeRuntimeFingerprint(
+        { deterministic: { seed: 99, baseEpochMs: 1_710_000_000_000 } },
+        executor.runtimeKind
+      )
     ).not.toBe(first.fingerprint)
   })
 
@@ -508,7 +585,7 @@ describe('QuickJS-WASM code-mode executor', () => {
     )
 
     const pausedRun = executor.execute(
-      `const data = await ws.read({ file_path: 'gated.txt' }); return { data };`,
+      `const data = await tools.read({ file_path: 'gated.txt' }); return { data };`,
       slowBridge,
       { timeoutMs: 120, pauseTimeoutDuringRpc: true },
       new AbortController().signal
@@ -529,7 +606,7 @@ describe('QuickJS-WASM code-mode executor', () => {
       unpausedStartedResolve = resolve
     })
     const unpausedRun = executor.execute(
-      `return await ws.read({ file_path: 'slow.txt' });`,
+      `return await tools.read({ file_path: 'slow.txt' });`,
       createBridge(
         (_req, rpcSignal) =>
           new Promise<JsonValue>((_resolve, reject) => {

@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
+import { isPreValidatedWorkerManifest } from '../contracts/manifest'
 import type { CodeModeToolDescriptor } from '../ports/descriptor'
 import {
   clearCodeModeCatalogCache,
   getCodeModeCatalogCacheStats,
-  isPreValidatedWorkerManifest,
-  resolvePreparedCodeModeCatalog,
-  toBm25DescriptorDocument
-} from './sdk-catalog-cache'
+  resolvePreparedCodeModeCatalog
+} from './catalog-cache'
+import { codeModeToolPath } from './descriptors'
 import { stripCodeModeTypeScript } from './ts-stripper'
 
 const BASE_DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
@@ -44,7 +44,7 @@ const BASE_DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
   }
 ]
 
-describe('SharedCodeModeSdkCatalog and search document projection', () => {
+describe('SharedCodeModeSdkCatalog', () => {
   beforeEach(() => {
     clearCodeModeCatalogCache()
   })
@@ -174,20 +174,15 @@ describe('SharedCodeModeSdkCatalog and search document projection', () => {
     expect(catalog.getCompactSignature(wait)).not.toContain('timeoutMs')
   })
 
-  it('user projects search documents and strips repeated scripts when catalog resolves, then projection and TS cache remain stable', () => {
+  it('user resolves discovery catalog and strips repeated scripts when catalog resolves, then paths and TS cache remain stable', () => {
     const catalog = resolvePreparedCodeModeCatalog(BASE_DESCRIPTORS, {
       includeStore: true,
       includeDiscovery: true
     })
-    const docs = catalog.discoveryCatalog.map(toBm25DescriptorDocument)
-    expect(docs.find((doc) => doc.id === 'tools.read')).toMatchObject({
-      name: 'Read',
-      description: 'Read a file from the workspace.'
-    })
-    expect(docs.find((doc) => doc.id === 'mcp.github.list_issues')).toMatchObject({
-      name: 'list_issues',
-      identifiers: ['mcp', 'list_issues', 'GitHub', 'github', 'github:list_issues']
-    })
+    const paths = catalog.discoveryCatalog.map((descriptor) => codeModeToolPath(descriptor))
+    expect(paths).toContain('tools.read')
+    expect(paths).toContain('mcp.github.list_issues')
+    expect(paths).toContain('store.get')
 
     const tsSource = 'const items: Array<{ id: number }> = [{ id: 1 }]; return items[0].id;'
     const strippedFirst = stripCodeModeTypeScript(tsSource)

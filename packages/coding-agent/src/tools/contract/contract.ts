@@ -1,6 +1,11 @@
 import type { ToolErrorKind } from '@mico/agent-core'
 import type { ChatProviderTool, JsonObject, JsonValue } from '@mico/ai-providers'
-import type { CodeModeNamespace, ToolOutputDeltaData } from '@mico/protocol'
+import type {
+  ApprovalGrantRequest,
+  CodeModeNamespace,
+  PermissionSessionRule,
+  ToolOutputDeltaData
+} from '@mico/protocol'
 
 import * as z from 'zod'
 import {
@@ -48,6 +53,16 @@ type ToolExecutionResult = {
   output: string
   details?: JsonValue
   structuredContent?: JsonValue
+}
+
+type CodeModePreApprovedDecision = {
+  readonly approved: true
+  /** Input shown to the user after preflight hooks, or their replacement if edited. */
+  readonly expectedInput?: JsonObject
+  readonly modifiedInput?: JsonObject
+  readonly sessionRule?: PermissionSessionRule
+  readonly grant?: ApprovalGrantRequest
+  readonly reason?: string
 }
 
 type CodeModeToolMetadata = {
@@ -334,6 +349,7 @@ export {
   type BashCommandIntentResult,
   type BashGitAccessSummary,
   type BashNetworkDirection,
+  type CodeModePreApprovedDecision,
   type CodeModeToolMetadata,
   defineAgentTool,
   emitToolOutputDelta,

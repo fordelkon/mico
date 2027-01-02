@@ -13,7 +13,6 @@ import {
 import type { JsonValue } from '@mico/ai-providers'
 import {
   bindCodeModeDescriptors,
-  type CodeModePreApprovedDecision,
   type CodeModeToolDescriptor,
   codeModeToolPath,
   normalizeLooseIdentifier
@@ -27,7 +26,7 @@ import {
   type PreparedBm25Index,
   searchHybridBm25
 } from '../../knowledge/search/hybrid-bm25'
-import type { ToolExecutionContext } from '../contract/contract'
+import type { CodeModePreApprovedDecision, ToolExecutionContext } from '../contract/contract'
 
 /** Structural host interface matching `ToolRegistry.promptApproval`. */
 interface CodeModeApprovalPromptHost {

@@ -1,14 +1,9 @@
 import type { JsonObject } from '@mico/ai-providers'
 import { describe, expect, it } from 'vitest'
-import * as z from 'zod'
 
-import {
-  DEFAULT_MAX_TOTAL_REF_EXPANSIONS,
-  jsonSchemaToTypeScript,
-  toToolOutputJsonSchema
-} from './schema-to-ts'
+import { DEFAULT_MAX_TOTAL_REF_EXPANSIONS, jsonSchemaToTypeScript } from './schema-to-ts'
 
-describe('jsonSchemaToTypeScript bounded rendering and output schema memoization', () => {
+describe('jsonSchemaToTypeScript bounded rendering', () => {
   it('user converts a DAG schema when $ref expansions exceed budget, then excess branches degrade to unknown', () => {
     // Build a 4-level 3-ary DAG where L0 -> { a, b, c: L1 }, ..., L3 -> { leaf: string } (1 + 3 + 9 + 27 = 40 > 32 expansions, depth = 8 <= 10).
     const defs: JsonObject = {}
@@ -67,19 +62,5 @@ describe('jsonSchemaToTypeScript bounded rendering and output schema memoization
     )
     expect(tightBudgetRendered).toContain('property_with_long_identifier_0?: "alpha_option"')
     expect(tightBudgetRendered).toContain('unknown')
-  })
-
-  it('user converts a Zod output schema when calling toToolOutputJsonSchema, then cached frozen schema identity is reused', () => {
-    const zodOutput = z.object({
-      ok: z.boolean(),
-      items: z.array(z.string())
-    })
-
-    const first = toToolOutputJsonSchema(zodOutput)
-    const second = toToolOutputJsonSchema(zodOutput)
-    expect(first).toBeDefined()
-    expect(second).toBe(first)
-    expect(Object.isFrozen(first)).toBe(true)
-    expect(Object.isFrozen(first.properties)).toBe(true)
   })
 })

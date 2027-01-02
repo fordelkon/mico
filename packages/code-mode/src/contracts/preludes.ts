@@ -1,34 +1,13 @@
-import type { JsonValue } from '@mico/ai-providers'
-import {
-  getQuickJS,
-  type QuickJSContext,
-  type QuickJSHandle,
-  type QuickJSRuntime,
-  type QuickJSWASMModule
-} from 'quickjs-emscripten'
-import * as z from 'zod'
-
 import {
   type CodeModeExecutionLimits,
-  DEFAULT_CODE_MODE_FATAL_CONSOLE_MULTIPLIER,
-  DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES,
-  DEFAULT_CODE_MODE_MAX_RPC_CALLS,
-  DEFAULT_CODE_MODE_MEMORY_BYTES,
-  DEFAULT_CODE_MODE_STACK_BYTES,
-  DEFAULT_CODE_MODE_TIMEOUT_MS,
   JOBS_PER_POLL,
-  MAX_CODE_MODE_TIMEOUT_MS,
-  MIN_CODE_MODE_FATAL_CONSOLE_BYTES,
-  type NormalizedCodeModeLimits,
-  type PristineIntrinsics,
-  RUNTIME_KIND
-} from './types'
+  resolveNormalizedLimits,
+  WORKER_RUNTIME_KIND
+} from './limits'
 
 const FNV1A_64_OFFSET_BASIS = 0xcbf29ce484222325n
 const FNV1A_64_PRIME = 0x100000001b3n
 const FNV1A_64_MASK = 0xffffffffffffffffn
-
-const JsonValueSchema = z.json()
 
 /**
  * Deterministic prelude installing mulberry32 PRNG (`Math.random`), a monotonic
@@ -245,17 +224,153 @@ const PROTOTYPE_LOCKDOWN_PRELUDE_SOURCE = `(function __micoLockdown() {
   }
 })();`
 
-let cachedQuickJsModule: Promise<QuickJSWASMModule> | undefined
-
-function loadQuickJsModule(): Promise<QuickJSWASMModule> {
-  if (cachedQuickJsModule === undefined) {
-    cachedQuickJsModule = getQuickJS().catch((error) => {
-      cachedQuickJsModule = undefined
-      throw error
-    })
+const NAMESPACE_PROXY_GUARD_FACTORY_SOURCE = `(function __micoWrapNamespace(namespacePath, rawEntries, isServerContainer) {
+  "use strict";
+  const hasOwn = Object.prototype.hasOwnProperty;
+  const normalize = (value) => String(value).toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const keys = Object.keys(rawEntries);
+  const methods = Object.create(null);
+  const target = () => {};
+  try { delete target.name; } catch {}
+  try { delete target.length; } catch {}
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    methods[key] = rawEntries[key];
+    Object.defineProperty(target, key, {
+      value: rawEntries[key],
+      writable: false,
+      enumerable: true,
+      configurable: false
+    });
   }
-  return cachedQuickJsModule
-}
+  Object.freeze(target);
+
+  const aliasMap = Object.create(null);
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i];
+    const norm = normalize(key);
+    if (!norm) continue;
+    if (!hasOwn.call(aliasMap, norm)) {
+      aliasMap[norm] = key;
+    } else if (aliasMap[norm] !== key) {
+      aliasMap[norm] = null;
+    }
+  }
+
+  const editDistance = (a, b) => {
+    const m = a.length;
+    const n = b.length;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    const prev = new Array(n + 1);
+    const curr = new Array(n + 1);
+    for (let j = 0; j <= n; j += 1) prev[j] = j;
+    for (let i = 1; i <= m; i += 1) {
+      curr[0] = i;
+      const ca = a.charCodeAt(i - 1);
+      for (let j = 1; j <= n; j += 1) {
+        const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+        const del = prev[j] + 1;
+        const ins = curr[j - 1] + 1;
+        const sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      for (let j = 0; j <= n; j += 1) prev[j] = curr[j];
+    }
+    return prev[n];
+  };
+
+  const closestMatches = (prop) => {
+    const needle = normalize(prop);
+    if (keys.length === 0) return [];
+    const scored = [];
+    for (let i = 0; i < keys.length; i += 1) {
+      const candidate = keys[i];
+      const norm = normalize(candidate);
+      let score = 1000;
+      if (needle && (norm.includes(needle) || needle.includes(norm))) {
+        score = Math.abs(norm.length - needle.length);
+      } else if (needle) {
+        score = 100 + editDistance(needle, norm);
+      } else {
+        score = 100 + i;
+      }
+      scored.push({ candidate, score });
+    }
+    scored.sort((left, right) =>
+      left.score !== right.score
+        ? left.score - right.score
+        : left.candidate < right.candidate
+          ? -1
+          : left.candidate > right.candidate
+            ? 1
+            : 0
+    );
+    return scored.slice(0, 5).map((entry) => entry.candidate);
+  };
+
+  const exampleCall = keys.length > 0
+    ? namespacePath + '.' + keys[0] + (isServerContainer ? '.<tool>(...)' : '(...)')
+    : namespacePath + '.<method>(...)';
+
+  return new Proxy(target, {
+    get(_t, prop) {
+      if (typeof prop === 'symbol') {
+        if (prop === Symbol.toStringTag) return namespacePath;
+        return Reflect.get(_t, prop);
+      }
+      if (hasOwn.call(methods, prop)) {
+        return methods[prop];
+      }
+      if (prop === 'then' || prop === 'toJSON') return undefined;
+      if (prop === 'toString') return Object.prototype.toString;
+      if (prop === 'valueOf') return Object.prototype.valueOf;
+      if (prop === 'constructor') return Object;
+
+      const norm = normalize(prop);
+      if (norm && hasOwn.call(aliasMap, norm) && aliasMap[norm] !== null) {
+        return methods[aliasMap[norm]];
+      }
+
+      const kind = isServerContainer ? 'MCP server' : 'method';
+      const matches = closestMatches(prop);
+      const suggestion = matches.length > 0
+        ? ' Closest matches: ' + matches.map((m) => namespacePath + '.' + m).join(', ') + '.'
+        : ' (' + namespacePath + ' has no registered ' + (isServerContainer ? 'servers' : 'methods') + '.)';
+      throw new TypeError(
+        'Unknown ' + kind + ' "' + prop + '" on ' + namespacePath + '.' + suggestion +
+        ' Call api("' + prop + '") or api("' + namespacePath + '") to inspect available declarations.'
+      );
+    },
+    apply() {
+      throw new TypeError(
+        namespacePath + ' is a namespace, not a callable function. Call a ' +
+        (isServerContainer ? 'server method such as ' : 'method such as ') +
+        exampleCall + ', or call api("' + namespacePath + '") to inspect declarations.'
+      );
+    },
+    construct() {
+      throw new TypeError(
+        namespacePath + ' is a namespace, not a constructor. Call api("' + namespacePath + '") to inspect declarations.'
+      );
+    },
+    has(_t, prop) {
+      if (typeof prop === 'string') {
+        if (hasOwn.call(methods, prop)) return true;
+        const norm = normalize(prop);
+        if (norm && hasOwn.call(aliasMap, norm) && aliasMap[norm] !== null) return true;
+        const desc = Object.getOwnPropertyDescriptor(_t, prop);
+        if (desc && !desc.configurable) return true;
+        return false;
+      }
+      return Reflect.has(_t, prop);
+    },
+    set() { return false; },
+    defineProperty() { return false; },
+    deleteProperty() { return false; },
+    setPrototypeOf() { return false; }
+  });
+})`
 
 function fnv1a64Hex(input: string): string {
   const bytes = Buffer.from(input, 'utf8')
@@ -267,59 +382,13 @@ function fnv1a64Hex(input: string): string {
   return hash.toString(16).padStart(16, '0')
 }
 
-function resolveNormalizedLimits(limits: CodeModeExecutionLimits): NormalizedCodeModeLimits {
-  const timeoutMs = Math.max(
-    100,
-    Math.min(MAX_CODE_MODE_TIMEOUT_MS, Math.trunc(limits.timeoutMs ?? DEFAULT_CODE_MODE_TIMEOUT_MS))
-  )
-  const maxMemoryBytes = Math.max(
-    1024 * 1024,
-    Math.trunc(limits.maxMemoryBytes ?? DEFAULT_CODE_MODE_MEMORY_BYTES)
-  )
-  const maxStackBytes = Math.max(
-    64 * 1024,
-    Math.trunc(limits.maxStackBytes ?? DEFAULT_CODE_MODE_STACK_BYTES)
-  )
-  const maxRpcCalls = Math.max(1, Math.trunc(limits.maxRpcCalls ?? DEFAULT_CODE_MODE_MAX_RPC_CALLS))
-  const maxConsoleBytes = Math.max(
-    1024,
-    Math.trunc(limits.maxConsoleBytes ?? DEFAULT_CODE_MODE_MAX_CONSOLE_BYTES)
-  )
-  const defaultFatalConsoleBytes = Math.max(
-    MIN_CODE_MODE_FATAL_CONSOLE_BYTES,
-    maxConsoleBytes * DEFAULT_CODE_MODE_FATAL_CONSOLE_MULTIPLIER
-  )
-  const maxFatalConsoleBytes =
-    limits.maxFatalConsoleBytes !== undefined
-      ? Math.max(maxConsoleBytes, Math.trunc(limits.maxFatalConsoleBytes))
-      : defaultFatalConsoleBytes
-  const pauseTimeoutDuringRpc = limits.pauseTimeoutDuringRpc !== false
-  const deterministic =
-    limits.deterministic !== undefined
-      ? {
-          seed: Math.trunc(limits.deterministic.seed) >>> 0,
-          baseEpochMs: Math.trunc(limits.deterministic.baseEpochMs)
-        }
-      : undefined
-  return {
-    timeoutMs,
-    maxMemoryBytes,
-    maxStackBytes,
-    maxRpcCalls,
-    maxConsoleBytes,
-    maxFatalConsoleBytes,
-    pauseTimeoutDuringRpc,
-    deterministic
-  }
-}
-
 /**
  * Computes a deterministic FNV-1a 64-bit runtime fingerprint covering runtime kind,
  * normalized configuration, prelude sources, and deterministic VM seed/clock settings.
  */
 function computeCodeModeRuntimeFingerprint(
   limits: CodeModeExecutionLimits,
-  runtimeKind = RUNTIME_KIND
+  runtimeKind = WORKER_RUNTIME_KIND
 ): string {
   const normalized = resolveNormalizedLimits(limits)
   const payload = JSON.stringify({
@@ -338,174 +407,9 @@ function computeCodeModeRuntimeFingerprint(
   return `fnv1a64:${fnv1a64Hex(payload)}`
 }
 
-function yieldToEventLoop(): Promise<void> {
-  return new Promise<void>((resolve) => {
-    setImmediate(resolve)
-  })
-}
-
-function sliceUtf8Prefix(text: string, maxBytes: number): string {
-  if (maxBytes <= 0) return ''
-  const prefix = Buffer.from(text, 'utf8').subarray(0, maxBytes)
-  return new TextDecoder().decode(prefix, { stream: true })
-}
-
-function isMemoryLimitMessage(message: string): boolean {
-  return /out of memory|memory limit/i.test(message)
-}
-
-function safeDispose(handle: QuickJSHandle | undefined): void {
-  if (handle !== undefined && handle.alive) {
-    handle.dispose()
-  }
-}
-
-function capturePristineIntrinsics(context: QuickJSContext): PristineIntrinsics {
-  const jsonObj = context.getProp(context.global, 'JSON')
-  const jsonParseFn = context.getProp(jsonObj, 'parse')
-  const jsonStringifyFn = context.getProp(jsonObj, 'stringify')
-  const promiseCtor = context.getProp(context.global, 'Promise')
-  const promiseProto = context.getProp(promiseCtor, 'prototype')
-  const promiseThenFn = context.getProp(promiseProto, 'then')
-  promiseProto.dispose()
-  promiseCtor.dispose()
-  return { jsonObj, jsonParseFn, jsonStringifyFn, promiseThenFn }
-}
-
-function disposePristineIntrinsics(intrinsics: PristineIntrinsics | undefined): void {
-  if (intrinsics === undefined) return
-  safeDispose(intrinsics.promiseThenFn)
-  safeDispose(intrinsics.jsonStringifyFn)
-  safeDispose(intrinsics.jsonParseFn)
-  safeDispose(intrinsics.jsonObj)
-}
-
-function isJsonString(value: JsonValue): value is string {
-  return Object.prototype.toString.call(value) === '[object String]'
-}
-
-function getRuntimeMemoryUsedBytes(runtime: QuickJSRuntime, context: QuickJSContext): number {
-  try {
-    const usageHandle = runtime.computeMemoryUsage()
-    try {
-      const usedHandle = context.getProp(usageHandle, 'memory_used_size')
-      try {
-        const used = context.getNumber(usedHandle)
-        return Number.isFinite(used) ? used : 0
-      } finally {
-        usedHandle.dispose()
-      }
-    } finally {
-      usageHandle.dispose()
-    }
-  } catch {
-    return Number.MAX_SAFE_INTEGER
-  }
-}
-
-function extractErrorMessage(
-  context: QuickJSContext,
-  errHandle: QuickJSHandle | undefined
-): string {
-  if (errHandle === undefined) return 'Unknown QuickJS execution error.'
-  try {
-    const kind = context.typeof(errHandle)
-    if (kind === 'string') return context.getString(errHandle)
-    if (kind === 'object') {
-      const nameHandle = context.getProp(errHandle, 'name')
-      const messageHandle = context.getProp(errHandle, 'message')
-      try {
-        const name = context.typeof(nameHandle) === 'string' ? context.getString(nameHandle) : ''
-        const message =
-          context.typeof(messageHandle) === 'string' ? context.getString(messageHandle) : ''
-        if (name && message) return `${name}: ${message}`
-        if (message) return message
-        if (name) return name
-      } finally {
-        nameHandle.dispose()
-        messageHandle.dispose()
-      }
-    }
-    const dumped = JsonValueSchema.safeParse(context.dump(errHandle))
-    if (dumped.success) {
-      return isJsonString(dumped.data) ? dumped.data : JSON.stringify(dumped.data)
-    }
-    return 'QuickJS runtime error.'
-  } catch {
-    return 'QuickJS runtime error (out of memory or unprintable exception).'
-  }
-}
-
-function installDeterministicPrelude(
-  context: QuickJSContext,
-  seed: number,
-  getVirtualNow: () => number
-): string | null {
-  const factoryEval = context.evalCode(
-    DETERMINISTIC_PRELUDE_FACTORY_SOURCE,
-    'code-mode-deterministic-prelude.js',
-    { type: 'global' }
-  )
-  if (factoryEval.error) {
-    const msg = extractErrorMessage(context, factoryEval.error)
-    factoryEval.error.dispose()
-    return `Deterministic prelude initialization failed: ${msg}`
-  }
-  const factoryHandle = factoryEval.value
-  const getNowHandle = context.newFunction('__micoGetVirtualNow', () =>
-    context.newNumber(getVirtualNow())
-  )
-  const seedHandle = context.newNumber(seed)
-  try {
-    const invokeResult = context.callFunction(
-      factoryHandle,
-      context.undefined,
-      getNowHandle,
-      seedHandle
-    )
-    if (invokeResult.error) {
-      const msg = extractErrorMessage(context, invokeResult.error)
-      invokeResult.error.dispose()
-      return `Deterministic prelude activation failed: ${msg}`
-    }
-    invokeResult.value.dispose()
-    return null
-  } finally {
-    seedHandle.dispose()
-    getNowHandle.dispose()
-    factoryHandle.dispose()
-  }
-}
-
-function installPrototypeLockdownPrelude(context: QuickJSContext): string | null {
-  const evalResult = context.evalCode(
-    PROTOTYPE_LOCKDOWN_PRELUDE_SOURCE,
-    'code-mode-lockdown-prelude.js',
-    { type: 'global' }
-  )
-  if (evalResult.error) {
-    const msg = extractErrorMessage(context, evalResult.error)
-    evalResult.error.dispose()
-    return `Prototype lockdown initialization failed: ${msg}`
-  }
-  evalResult.value.dispose()
-  return null
-}
-
 export {
-  capturePristineIntrinsics,
   computeCodeModeRuntimeFingerprint,
-  disposePristineIntrinsics,
-  extractErrorMessage,
-  getRuntimeMemoryUsedBytes,
-  installDeterministicPrelude,
-  installPrototypeLockdownPrelude,
-  isJsonString,
-  isMemoryLimitMessage,
-  JsonValueSchema,
-  loadQuickJsModule,
-  resolveNormalizedLimits,
-  safeDispose,
-  sliceUtf8Prefix,
-  yieldToEventLoop
+  DETERMINISTIC_PRELUDE_FACTORY_SOURCE,
+  NAMESPACE_PROXY_GUARD_FACTORY_SOURCE,
+  PROTOTYPE_LOCKDOWN_PRELUDE_SOURCE
 }

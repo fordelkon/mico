@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 
 import type { CodeModeToolDescriptor } from '../ports/descriptor'
-import { type CodeModeReplayBridge, executeWithApprovalReplay } from './replay-runner'
-import { resolvePreparedCodeModeCatalog } from './sdk-catalog-cache'
-import type { CodeModeUnifiedRpcRequest } from './types'
-import { QuickJsWarmWorkerPool } from './worker-pool'
+import { type CodeModeReplayBridge, executeWithApprovalReplay } from '../replay/runner'
+import { resolvePreparedCodeModeCatalog } from '../sdk/catalog-cache'
+
+import { QuickJsWarmWorkerPool } from './pool'
 
 const POOL_TEST_DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
   {
@@ -115,7 +115,7 @@ describe('QuickJsWarmWorkerPool', () => {
     const executor = pool.withRunContext({ manifest: prepared.workerManifest })
 
     const liveWriteCalls: string[] = []
-    const bridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
+    const bridge: CodeModeReplayBridge = {
       async needsApproval(request) {
         if (request.kind === 'tool' && request.toolName === 'Write') {
           const path = z.string().parse(request.args.file_path)

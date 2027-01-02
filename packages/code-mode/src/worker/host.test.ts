@@ -1,17 +1,180 @@
+import { randomUUID } from 'node:crypto'
 import { serialize } from 'node:v8'
 import type { JsonValue } from '@mico/ai-providers'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 
+import {
+  type CodeModeSandboxExecutor,
+  makeExecutionErrorResult,
+  resolveNormalizedLimits,
+  WORKER_RUNTIME_KIND
+} from '../contracts/limits'
+import {
+  type CodeModeSdkBindingManifest,
+  type CodeModeWorkerManifest,
+  EMPTY_SDK_MANIFEST,
+  projectValidatedWorkerManifest
+} from '../contracts/manifest'
+import { computeCodeModeRuntimeFingerprint } from '../contracts/preludes'
+import type { CodeModeUnifiedRpcRequest } from '../contracts/rpc'
 import type { CodeModeToolDescriptor } from '../ports/descriptor'
 import type { CodeModeStoreMutation, CodeModeStorePort } from '../ports/store'
-import { type CodeModeReplayBridge, executeWithApprovalReplay } from './replay-runner'
-import { generateCodeModeSdk } from './sdk-generator'
-import { stripCodeModeTypeScript } from './ts-stripper'
-import type { CodeModeUnifiedRpcRequest } from './types'
-import { resolveNormalizedLimits } from './vm-runtime'
-import { WorkerQuickJsCodeExecutor } from './worker-host'
-import { HostToWorkerMessageSchema } from './worker-protocol'
+import { type CodeModeReplayBridge, executeWithApprovalReplay } from '../replay/runner'
+import { generateCodeModeSdk } from '../sdk/render'
+import { stripCodeModeTypeScript } from '../sdk/ts-stripper'
+
+import {
+  type CodeModeWorkerConsoleEvent,
+  DEFAULT_TERMINATE_GRACE_MS,
+  executeWorkerLease,
+  spawnCodeModeWorker,
+  terminateWorkerQuietly
+} from './host'
+import {
+  LeaseStartPayloadSchema,
+  type WorkerToHostMessage,
+  WorkerToHostMessageSchema
+} from './protocol'
+
+type SingleRunWorkerExecutorOptions = {
+  readonly manifest?: CodeModeSdkBindingManifest | CodeModeWorkerManifest
+  readonly terminateGraceMs?: number
+  readonly onConsole?: (event: CodeModeWorkerConsoleEvent) => void
+}
+
+function createSingleRunWorkerExecutor(
+  options: SingleRunWorkerExecutorOptions = {}
+): CodeModeSandboxExecutor {
+  const defaultManifest = options.manifest ?? EMPTY_SDK_MANIFEST
+  const terminateGraceMs = Math.max(
+    25,
+    Math.trunc(options.terminateGraceMs ?? DEFAULT_TERMINATE_GRACE_MS)
+  )
+  let nextWorkerId = 1
+
+  return {
+    runtimeKind: WORKER_RUNTIME_KIND,
+    async execute(code, hostBridge, limits, signal) {
+      const startedAt = Date.now()
+      const normalized = resolveNormalizedLimits(limits)
+      const fingerprint = computeCodeModeRuntimeFingerprint(limits, WORKER_RUNTIME_KIND)
+      if (signal.aborted) {
+        return makeExecutionErrorResult({
+          error: 'Code execution aborted.',
+          errorKind: 'aborted',
+          durationMs: Date.now() - startedAt,
+          fingerprint
+        })
+      }
+
+      const validatedManifest = projectValidatedWorkerManifest(
+        limits.sdkManifest ?? defaultManifest
+      )
+      if (validatedManifest === null) {
+        return makeExecutionErrorResult({
+          error: 'Invalid Code Mode worker binding manifest.',
+          errorKind: 'runtime',
+          durationMs: Date.now() - startedAt,
+          fingerprint
+        })
+      }
+
+      const worker = spawnCodeModeWorker(nextWorkerId)
+      nextWorkerId += 1
+      let workerExited = false
+
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const cleanup = (): void => {
+            worker.off('message', onMessage)
+            worker.off('error', onError)
+            worker.off('exit', onExit)
+            signal.removeEventListener('abort', onAbort)
+          }
+          const onMessage = (raw: WorkerToHostMessage): void => {
+            const parsed = WorkerToHostMessageSchema.safeParse(raw)
+            if (parsed.success && parsed.data.type === 'ready') {
+              cleanup()
+              resolve()
+            }
+          }
+          const onError = (error: Error): void => {
+            cleanup()
+            reject(error)
+          }
+          const onExit = (exitCode: number): void => {
+            workerExited = true
+            cleanup()
+            reject(new Error(`QuickJS worker exited during startup (code ${exitCode}).`))
+          }
+          const onAbort = (): void => {
+            cleanup()
+            reject(new Error('Code execution aborted.'))
+          }
+          worker.on('message', onMessage)
+          worker.on('error', onError)
+          worker.on('exit', onExit)
+          signal.addEventListener('abort', onAbort, { once: true })
+        })
+
+        const outcome = await executeWorkerLease({
+          leaseId: randomUUID(),
+          worker,
+          code,
+          hostBridge,
+          manifest: validatedManifest,
+          normalized,
+          fingerprint,
+          startedAt,
+          terminateGraceMs,
+          signal,
+          onConsole: options.onConsole,
+          onHardTerminateFallback: () => {
+            if (!workerExited) {
+              void terminateWorkerQuietly(worker)
+            }
+          },
+          registerWorkerFaultHooks: ({ onError, onExit }) => {
+            const handleError = (err: Error): void => {
+              onError(err instanceof Error ? err : new Error('QuickJS worker failed unexpectedly.'))
+            }
+            const handleExit = (exitCode: number): void => {
+              workerExited = true
+              onExit(exitCode)
+            }
+            worker.on('error', handleError)
+            worker.on('exit', handleExit)
+            return () => {
+              worker.off('error', handleError)
+              worker.off('exit', handleExit)
+            }
+          }
+        })
+        return outcome.result
+      } catch (error) {
+        if (signal.aborted) {
+          return makeExecutionErrorResult({
+            error: 'Code execution aborted.',
+            errorKind: 'aborted',
+            durationMs: Date.now() - startedAt,
+            fingerprint
+          })
+        }
+        return makeExecutionErrorResult({
+          error: error instanceof Error ? error.message : 'QuickJS worker failed unexpectedly.',
+          errorKind: 'runtime',
+          durationMs: Date.now() - startedAt,
+          fingerprint
+        })
+      } finally {
+        if (!workerExited) {
+          await terminateWorkerQuietly(worker)
+        }
+      }
+    }
+  }
+}
 
 const TEST_DESCRIPTORS: readonly CodeModeToolDescriptor[] = [
   {
@@ -172,7 +335,7 @@ function createInMemoryCodeModeStore(initial: Record<string, JsonValue> = {}): C
   }
 }
 
-describe('WorkerQuickJsCodeExecutor', () => {
+describe('Code Mode worker host lease execution', () => {
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -191,7 +354,7 @@ describe('WorkerQuickJsCodeExecutor', () => {
     }))
     const sdk = generateCodeModeSdk([...catalog, ...TEST_DESCRIPTORS.filter((tool) => tool.mcp)])
     const code = 'return [typeof tools.read, typeof mcp.github.get_issue];'
-    const executor = new WorkerQuickJsCodeExecutor({ manifest: sdk.manifest })
+    const executor = createSingleRunWorkerExecutor({ manifest: sdk.manifest })
     const result = await executor.execute(
       code,
       { invoke: async () => null },
@@ -201,15 +364,14 @@ describe('WorkerQuickJsCodeExecutor', () => {
     expect(result.value).toEqual(['function', 'function'])
     expect(schemaReads).toEqual([])
 
-    const message = HostToWorkerMessageSchema.parse({
-      type: 'run',
-      runId: 'workspace',
+    const message = LeaseStartPayloadSchema.parse({
+      type: 'lease_start',
+      leaseId: 'workspace',
       code,
       manifest: sdk.manifest,
       limits: resolveNormalizedLimits({}),
       fingerprint: 'workspace'
     })
-    if (message.type !== 'run') throw new Error('Expected a worker run message.')
     const sentBytes = serialize(message.manifest).byteLength
     const hostBytes = serialize(sdk.manifest).byteLength
     expect(sentBytes).toBeLessThan(hostBytes / 2)
@@ -228,7 +390,7 @@ describe('WorkerQuickJsCodeExecutor', () => {
       includeDiscovery: true
     })
     const consoleLines: string[] = []
-    const executor = new WorkerQuickJsCodeExecutor({
+    const executor = createSingleRunWorkerExecutor({
       manifest: sdk.manifest,
       onConsole: (event) => consoleLines.push(`${event.stream}:${event.line}`)
     })
@@ -317,11 +479,11 @@ describe('WorkerQuickJsCodeExecutor', () => {
     // Approval must wake the worker without advancing the hard termination timer.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const sdk = generateCodeModeSdk(TEST_DESCRIPTORS)
-    const executor = new WorkerQuickJsCodeExecutor({ manifest: sdk.manifest })
+    const executor = createSingleRunWorkerExecutor({ manifest: sdk.manifest })
     const slow = Promise.withResolvers<string>()
     const effects: string[] = []
     const approvals: number[] = []
-    const bridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
+    const bridge: CodeModeReplayBridge = {
       needsApproval(request) {
         if (request.kind !== 'tool' || request.toolName !== 'Bash') return false
         // Keep the first call in flight until the winner and its dependent read reach the gate.
@@ -379,7 +541,7 @@ describe('WorkerQuickJsCodeExecutor', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const sdk = generateCodeModeSdk(TEST_DESCRIPTORS)
     const lines: string[] = []
-    const executor = new WorkerQuickJsCodeExecutor({
+    const executor = createSingleRunWorkerExecutor({
       manifest: sdk.manifest,
       onConsole: (event) => lines.push(event.line)
     })
@@ -410,7 +572,7 @@ describe('WorkerQuickJsCodeExecutor', () => {
   })
 
   it('user runs a synchronous infinite loop in Worker when timeoutMs expires, then main thread stays responsive and Worker terminates cleanly', async () => {
-    const executor = new WorkerQuickJsCodeExecutor({ terminateGraceMs: 250 })
+    const executor = createSingleRunWorkerExecutor({ terminateGraceMs: 250 })
     let mainThreadTicks = 0
     const heartbeat = setInterval(() => {
       mainThreadTicks += 1
@@ -436,15 +598,15 @@ describe('WorkerQuickJsCodeExecutor', () => {
 
   it('user buffers store writes before a gated step when replaying in Worker, then denial drops writes and approval commits', async () => {
     const sdk = generateCodeModeSdk(TEST_DESCRIPTORS, { includeStore: true })
-    const executor = new WorkerQuickJsCodeExecutor({ manifest: sdk.manifest })
+    const executor = createSingleRunWorkerExecutor({ manifest: sdk.manifest })
 
     // Case 1: Denial discards store buffer (NoDirtyStoreOnPauseOrDeny).
     const deniedStore = createInMemoryCodeModeStore({ existing: 'keep' })
-    const deniedBridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
+    const deniedBridge: CodeModeReplayBridge = {
       needsApproval: (request) => request.kind === 'tool' && request.toolName === 'Bash',
       invoke: async () => 'should-not-run'
     }
-    const deniedRun = await executeWithApprovalReplay<CodeModeUnifiedRpcRequest>(
+    const deniedRun = await executeWithApprovalReplay(
       `
       await store.set('draft', { step: 1 });
       const seen = await store.get('draft');
@@ -469,7 +631,7 @@ describe('WorkerQuickJsCodeExecutor', () => {
     // Case 2: ApproveWithModification runs modified command, replays cleanly, and commits store atomically on completion.
     const approvedStore = createInMemoryCodeModeStore()
     const executedCommands: string[] = []
-    const approvedBridge: CodeModeReplayBridge<CodeModeUnifiedRpcRequest> = {
+    const approvedBridge: CodeModeReplayBridge = {
       needsApproval: (request) => request.kind === 'tool' && request.toolName === 'Bash',
       async invoke(request) {
         if (request.kind === 'tool' && request.toolName === 'Bash') {
@@ -481,7 +643,7 @@ describe('WorkerQuickJsCodeExecutor', () => {
       }
     }
 
-    const approvedRun = await executeWithApprovalReplay<CodeModeUnifiedRpcRequest>(
+    const approvedRun = await executeWithApprovalReplay(
       `
       await store.set('phase', 'before-bash');
       const mid = await store.get('phase');
@@ -536,7 +698,7 @@ describe('WorkerQuickJsCodeExecutor', () => {
       includeStore: true,
       includeDiscovery: true
     })
-    const executor = new WorkerQuickJsCodeExecutor({ manifest: sdk.manifest })
+    const executor = createSingleRunWorkerExecutor({ manifest: sdk.manifest })
     const observedRpcs: CodeModeUnifiedRpcRequest[] = []
 
     const result = await executor.execute(

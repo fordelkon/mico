@@ -1,24 +1,16 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import * as z from 'zod'
 
 const DEFAULT_MAX_SCHEMA_DEPTH = 10
 const DEFAULT_MAX_SCHEMA_NODES = 256
 const DEFAULT_MAX_TOTAL_REF_EXPANSIONS = 32
 const DEFAULT_MAX_RENDER_WORK_BYTES = 64 * 1024
-const MAX_PROP_DOC_CHARS = 96
 
 const VALID_IDENT_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/
-
-const JsonSchemaObjectValidator = z.record(z.string(), z.json())
-const toolOutputSchemaCache = new WeakMap<z.ZodType, JsonObject>()
 
 type JsonSchemaToTsOptions = {
   readonly maxDepth?: number
   readonly maxNodes?: number
-  readonly maxTotalRefExpansions?: number
   readonly maxRenderBytes?: number
-  readonly rootSchema?: JsonObject
-  readonly includePropertyDescriptions?: boolean
 }
 
 type ConversionState = {
@@ -26,7 +18,6 @@ type ConversionState = {
   readonly maxDepth: number
   readonly maxNodes: number
   readonly maxTotalRefExpansions: number
-  readonly includePropertyDescriptions: boolean
   nodes: number
   totalRefExpansions: number
   remainingRenderBytes: number
@@ -42,35 +33,6 @@ function isBoolean(value: JsonValue | undefined): value is boolean {
 
 function isJsonObject(value: JsonValue | undefined): value is JsonObject {
   return value !== undefined && value !== null && !Array.isArray(value) && Object(value) === value
-}
-
-function deepFreezeJsonValue(value: JsonValue): void {
-  if (Array.isArray(value)) {
-    if (Object.isFrozen(value)) return
-    for (const item of value) {
-      deepFreezeJsonValue(item)
-    }
-    Object.freeze(value)
-    return
-  }
-  if (isJsonObject(value)) {
-    if (Object.isFrozen(value)) return
-    for (const child of Object.values(value)) {
-      deepFreezeJsonValue(child)
-    }
-    Object.freeze(value)
-  }
-}
-
-/** Projects a registered output contract onto a deep-frozen, WeakMap-cached JSON Schema. */
-function toToolOutputJsonSchema<Output>(schema: z.ZodType<Output>): JsonObject {
-  const cached = toolOutputSchemaCache.get(schema)
-  if (cached !== undefined) return cached
-  const { $schema: _omitted, ...jsonSchema } = z.toJSONSchema(schema, { io: 'output' })
-  const parsed = JsonSchemaObjectValidator.parse(jsonSchema)
-  deepFreezeJsonValue(parsed)
-  toolOutputSchemaCache.set(schema, parsed)
-  return parsed
 }
 
 function sanitizeDocText(raw: string, maxChars: number): string {
@@ -262,24 +224,14 @@ function convertObjectSchema(
       }
       state.remainingRenderBytes -= framingBytes
       let propType: string
-      let propDoc = ''
       if (isJsonObject(propValue)) {
         propType = convertSchema(propValue, state, depth + 1, visitingRefs)
-        if (state.includePropertyDescriptions && isString(propValue.description)) {
-          const summary = sanitizeDocText(propValue.description, MAX_PROP_DOC_CHARS)
-          if (summary.length > 0) {
-            const candidateDoc = `/** ${summary} */ `
-            if (chargeRenderWork(state, candidateDoc.length)) {
-              propDoc = candidateDoc
-            }
-          }
-        }
       } else if (propValue === false) {
         propType = 'never'
       } else {
         propType = degradeToUnknown(state)
       }
-      members.push(`${propDoc}${propKey}${optionalFlag}: ${propType}`)
+      members.push(`${propKey}${optionalFlag}: ${propType}`)
     }
   }
 
@@ -495,19 +447,16 @@ function convertSchema(
 function jsonSchemaToTypeScript(schema: JsonObject, options?: JsonSchemaToTsOptions): string {
   const requestedDepth = options?.maxDepth ?? DEFAULT_MAX_SCHEMA_DEPTH
   const requestedNodes = options?.maxNodes ?? DEFAULT_MAX_SCHEMA_NODES
-  const requestedRefExpansions = options?.maxTotalRefExpansions ?? DEFAULT_MAX_TOTAL_REF_EXPANSIONS
   const requestedRenderBytes = options?.maxRenderBytes ?? DEFAULT_MAX_RENDER_WORK_BYTES
   const maxDepth = Math.max(1, Math.min(DEFAULT_MAX_SCHEMA_DEPTH, Math.trunc(requestedDepth)))
   const maxNodes = Math.max(1, Math.min(DEFAULT_MAX_SCHEMA_NODES, Math.trunc(requestedNodes)))
-  const maxTotalRefExpansions = Math.max(1, Math.trunc(requestedRefExpansions))
   const maxRenderBytes = Math.max(64, Math.trunc(requestedRenderBytes))
 
   const state: ConversionState = {
-    rootSchema: options?.rootSchema ?? schema,
+    rootSchema: schema,
     maxDepth,
     maxNodes,
-    maxTotalRefExpansions,
-    includePropertyDescriptions: options?.includePropertyDescriptions === true,
+    maxTotalRefExpansions: DEFAULT_MAX_TOTAL_REF_EXPANSIONS,
     nodes: 0,
     totalRefExpansions: 0,
     remainingRenderBytes: maxRenderBytes
@@ -520,11 +469,10 @@ function jsonSchemaToTypeScript(schema: JsonObject, options?: JsonSchemaToTsOpti
 }
 
 export {
-  DEFAULT_MAX_RENDER_WORK_BYTES,
   DEFAULT_MAX_SCHEMA_DEPTH,
   DEFAULT_MAX_SCHEMA_NODES,
   DEFAULT_MAX_TOTAL_REF_EXPANSIONS,
   type JsonSchemaToTsOptions,
   jsonSchemaToTypeScript,
-  toToolOutputJsonSchema
+  sanitizeDocText
 }
