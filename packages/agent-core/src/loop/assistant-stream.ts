@@ -3,35 +3,23 @@ import type {
   ChatProviderAssistantMessage,
   ChatProviderReasoningPart,
   ChatProviderStreamInput,
-  ChatProviderToolResultPart,
-  JsonObject,
-  ProviderStreamPart,
+  ProviderMetadata,
   ProviderUsage
 } from '@mico/ai-providers'
 import { isProviderFinish, ProviderError } from '@mico/ai-providers'
-import type { AgentEvent, ToolCall, ToolErrorKind } from '../execution/contracts'
-import type { ModelStepRetry } from '../execution/model-step-retry'
+import type { AgentEvent } from '../contracts/events'
+import type { ToolCall } from '../contracts/tools'
+import type { ModelStepRetry } from '../retry/model-step-retry'
+import { classifySpanFailure, startModelStepSpan } from '../telemetry/spans'
 import {
-  startModelStepSpan,
   type TelemetryContext,
   type TelemetryFinishReason,
   type TelemetrySpanEnd,
-  type TelemetrySpanStatus
-} from '../execution/telemetry'
-
-interface InvalidToolEntry {
-  result: ChatProviderToolResultPart
-  input: JsonObject
-  errorKind: ToolErrorKind
-}
-
-interface AssistantResponse {
-  assistant: ChatProviderAssistantMessage
-  toolEntries: (ToolCall | InvalidToolEntry)[]
-  finishReason?: TelemetryFinishReason
-  usage?: ProviderUsage
-  toolTelemetry?: TelemetryContext
-}
+  type TelemetrySpanStatus,
+  toTelemetryFinishReason
+} from '../telemetry/types'
+import { StepToolCallIds } from './tool-call-ids'
+import type { AssistantResponse } from './types'
 
 interface AssistantStreamInput {
   provider: ChatProvider
@@ -40,6 +28,29 @@ interface AssistantStreamInput {
   stepNumber: number
   onEvent?: (event: AgentEvent) => void
   telemetry?: TelemetryContext
+}
+
+type StreamPartEvent = Extract<
+  AgentEvent,
+  {
+    type:
+      | 'text_start'
+      | 'text_delta'
+      | 'text_end'
+      | 'thinking_start'
+      | 'thinking_delta'
+      | 'thinking_end'
+  }
+>
+
+function withProviderMetadata<T extends StreamPartEvent>(
+  event: T,
+  providerMetadata: ProviderMetadata | undefined
+): T {
+  if (providerMetadata !== undefined) {
+    event.providerMetadata = providerMetadata
+  }
+  return event
 }
 
 function shouldKeepReasoningPart(part: ChatProviderReasoningPart): boolean {
@@ -53,48 +64,6 @@ function appendTextPart(parts: ChatProviderAssistantMessage['parts'], delta: str
     return
   }
   parts.push({ type: 'text', text: delta })
-}
-
-/** Assign the same step-local ID to a call's preview, journal entry, execution and replay. */
-class StepToolCallIds {
-  readonly originals: Record<string, string> = {}
-  private readonly used = new Set<string>()
-  private readonly open = new Map<string, { id: string; name: string }>()
-  private serial = 0
-
-  constructor(private readonly step: number) {}
-
-  normalize(chunk: ProviderStreamPart): ProviderStreamPart | undefined {
-    if (chunk.type === 'tool-input-delta') {
-      // Some adapters suppress a second start for a reused ID. Drop unowned
-      // previews. Dispatch uses the complete arguments on the terminal chunk.
-      const active = this.open.get(chunk.toolCallId)
-      if (!active) return undefined
-      return active.id === chunk.toolCallId ? chunk : { ...chunk, toolCallId: active.id }
-    }
-    if (
-      chunk.type !== 'tool-input-start' &&
-      chunk.type !== 'tool-input-available' &&
-      chunk.type !== 'tool-input-error'
-    )
-      return chunk
-
-    const raw = chunk.toolCallId
-    const active = this.open.get(raw)
-    if (active && (chunk.type === 'tool-input-start' || active.name !== chunk.toolName)) {
-      // Overlapping streams with the same ID have no unambiguous owner.
-      throw new ProviderError('provider')
-    }
-    let id = active?.id ?? raw
-    if (!active) {
-      while (this.used.has(id)) id = `call_mico_${this.step}_${++this.serial}`
-      this.used.add(id)
-      if (id !== raw) this.originals[id] = raw
-    }
-    if (chunk.type === 'tool-input-start') this.open.set(raw, { id, name: chunk.toolName })
-    else this.open.delete(raw)
-    return id === raw ? chunk : { ...chunk, toolCallId: id }
-  }
 }
 
 /** Consume one logical request and retain its replay facts separately from live output. */
@@ -134,51 +103,33 @@ async function readAssistantStream({
           throw new ProviderError('provider')
         continuation = chunk.continuation
         usage = chunk.usage
-        finishReason =
-          chunk.reason === 'length'
-            ? 'length'
-            : chunk.reason === 'tool-calls'
-              ? 'tool-calls'
-              : 'stop'
+        finishReason = toTelemetryFinishReason(chunk.reason)
         continue
       }
       switch (chunk.type) {
         case 'text-start':
           onEvent?.(
-            chunk.providerMetadata !== undefined
-              ? {
-                  type: 'text_start',
-                  step: stepNumber,
-                  id: chunk.id,
-                  providerMetadata: chunk.providerMetadata
-                }
-              : { type: 'text_start', step: stepNumber, id: chunk.id }
+            withProviderMetadata(
+              { type: 'text_start', step: stepNumber, id: chunk.id },
+              chunk.providerMetadata
+            )
           )
           break
         case 'text-delta':
           appendTextPart(parts, chunk.delta)
           onEvent?.(
-            chunk.providerMetadata !== undefined
-              ? {
-                  type: 'text_delta',
-                  step: stepNumber,
-                  id: chunk.id,
-                  delta: chunk.delta,
-                  providerMetadata: chunk.providerMetadata
-                }
-              : { type: 'text_delta', step: stepNumber, id: chunk.id, delta: chunk.delta }
+            withProviderMetadata(
+              { type: 'text_delta', step: stepNumber, id: chunk.id, delta: chunk.delta },
+              chunk.providerMetadata
+            )
           )
           break
         case 'text-end':
           onEvent?.(
-            chunk.providerMetadata !== undefined
-              ? {
-                  type: 'text_end',
-                  step: stepNumber,
-                  id: chunk.id,
-                  providerMetadata: chunk.providerMetadata
-                }
-              : { type: 'text_end', step: stepNumber, id: chunk.id }
+            withProviderMetadata(
+              { type: 'text_end', step: stepNumber, id: chunk.id },
+              chunk.providerMetadata
+            )
           )
           break
         case 'reasoning-start': {
@@ -187,14 +138,10 @@ async function readAssistantStream({
           reasoningParts.set(chunk.id, part)
           parts.push(part)
           onEvent?.(
-            chunk.providerMetadata !== undefined
-              ? {
-                  type: 'thinking_start',
-                  step: stepNumber,
-                  id: chunk.id,
-                  providerMetadata: chunk.providerMetadata
-                }
-              : { type: 'thinking_start', step: stepNumber, id: chunk.id }
+            withProviderMetadata(
+              { type: 'thinking_start', step: stepNumber, id: chunk.id },
+              chunk.providerMetadata
+            )
           )
           break
         }
@@ -202,15 +149,10 @@ async function readAssistantStream({
           const part = reasoningParts.get(chunk.id)
           if (part) part.text += chunk.delta
           onEvent?.(
-            chunk.providerMetadata !== undefined
-              ? {
-                  type: 'thinking_delta',
-                  step: stepNumber,
-                  id: chunk.id,
-                  delta: chunk.delta,
-                  providerMetadata: chunk.providerMetadata
-                }
-              : { type: 'thinking_delta', step: stepNumber, id: chunk.id, delta: chunk.delta }
+            withProviderMetadata(
+              { type: 'thinking_delta', step: stepNumber, id: chunk.id, delta: chunk.delta },
+              chunk.providerMetadata
+            )
           )
           break
         }
@@ -218,14 +160,10 @@ async function readAssistantStream({
           const part = reasoningParts.get(chunk.id)
           if (part && chunk.providerMetadata) part.providerMetadata = chunk.providerMetadata
           onEvent?.(
-            chunk.providerMetadata !== undefined
-              ? {
-                  type: 'thinking_end',
-                  step: stepNumber,
-                  id: chunk.id,
-                  providerMetadata: chunk.providerMetadata
-                }
-              : { type: 'thinking_end', step: stepNumber, id: chunk.id }
+            withProviderMetadata(
+              { type: 'thinking_end', step: stepNumber, id: chunk.id },
+              chunk.providerMetadata
+            )
           )
           break
         }
@@ -293,13 +231,15 @@ async function readAssistantStream({
       }
     }
   } catch (error) {
-    const aborted = request.signal?.aborted ?? false
-    status = aborted ? 'aborted' : 'error'
-    errorKind = error instanceof ProviderError ? 'provider' : aborted ? 'aborted' : 'execution'
+    const failure = classifySpanFailure(error, request.signal?.aborted ?? false)
+    status = failure.status
+    errorKind = failure.errorKind
     throw error
   } finally {
     span?.end({
       status,
+      providerId: provider.provider,
+      modelId: provider.modelId,
       errorKind,
       finishReason,
       usage,
@@ -327,4 +267,4 @@ async function readAssistantStream({
   return { assistant, toolEntries, finishReason, usage, toolTelemetry: span?.children }
 }
 
-export { readAssistantStream, type AssistantResponse, type InvalidToolEntry }
+export { readAssistantStream }

@@ -920,11 +920,93 @@ describe('Process imports', () => {
     ['packages/ai-providers/src/replay/transform-messages.ts', "import '../adapters/ollama'"],
     ['packages/ai-providers/src/transport/provider-error.ts', "import '../provider-registry'"],
     ['packages/ai-providers/src/adapters/ollama.ts', "import '../create-provider'"],
-    ['packages/agent-core/src/loop/assistant-stream.ts', "import '../text-generation'"],
-    ['packages/agent-core/src/execution/telemetry.ts', "import '../loop/model-loop'"],
-    ['packages/agent-core/src/execution/model-step-retry.ts', "import '../text-generation'"],
-    ['packages/agent-core/src/execution/contracts.ts', "export * from '../loop/tool-batch'"],
-    ['packages/agent-core/src/text-generation.ts', "import './loop/model-loop'"],
+    // @mico/agent-core strict internal directional layer guards
+    [
+      'packages/agent-core/src/usage/provider-usage.ts',
+      "import '../contracts/events'",
+      ['agent-core/src/usage', 'independent of its consumers']
+    ],
+    [
+      'packages/agent-core/src/timing/turn-clock.ts',
+      "import '../telemetry/spans'",
+      ['agent-core/src/timing', 'independent of its consumers']
+    ],
+    [
+      'packages/agent-core/src/contracts/errors.ts',
+      "import '../usage/provider-usage'",
+      ['contracts/{errors,tools}', 'pure leaves']
+    ],
+    [
+      'packages/agent-core/src/contracts/tools.ts',
+      "import './events'",
+      ['contracts/{errors,tools}', 'pure leaves']
+    ],
+    [
+      'packages/agent-core/src/contracts/events.ts',
+      "import '../loop/tool-batch'",
+      ['agent-core/src/contracts', 'pure leaf over usage/']
+    ],
+    [
+      'packages/agent-core/src/telemetry/spans.ts',
+      "import '../loop/model-loop'",
+      ['agent-core/src/telemetry', 'timing, retry, guards, loop, and text-generation']
+    ],
+    ['packages/agent-core/src/telemetry/collector.ts', "import '../retry/model-step-retry'"],
+    [
+      'packages/agent-core/src/retry/model-step-retry.ts',
+      "import '../text-generation/text-generation'",
+      ['agent-core/src/retry', 'usage, telemetry, guards, loop, and text-generation']
+    ],
+    ['packages/agent-core/src/retry/stall-watchdog.ts', "import '../telemetry/spans'"],
+    [
+      'packages/agent-core/src/guards/tool-request-key.ts',
+      "import '../contracts/tools'",
+      ['guards/tool-request-key', 'pure leaf']
+    ],
+    [
+      'packages/agent-core/src/guards/repeated-tool-failures.ts',
+      "import '../loop/model-loop'",
+      ['agent-core/src/guards', 'usage, timing, telemetry, retry, loop, and text-generation']
+    ],
+    [
+      'packages/agent-core/src/text-generation/text-generation.ts',
+      "import '../loop/model-loop'",
+      ['agent-core/src/text-generation', 'loop, guards, and usage']
+    ],
+    [
+      'packages/agent-core/src/text-generation/text-generation.ts',
+      "import '../guards/tool-request-key'"
+    ],
+    [
+      'packages/agent-core/src/loop/assistant-stream.ts',
+      "import '../text-generation/text-generation'",
+      ['agent-core/src/loop', 'independent of text-generation']
+    ],
+    [
+      'packages/agent-core/src/loop/tool-call-ids.ts',
+      "import './types'",
+      ['loop/tool-call-ids', 'pure leaf']
+    ],
+    [
+      'packages/agent-core/src/loop/types.ts',
+      "import './assistant-stream'",
+      ['loop/types', 'leaf inside loop/']
+    ],
+    [
+      'packages/agent-core/src/loop/assistant-stream.ts',
+      "import './tool-batch'",
+      ['loop/assistant-stream', 'tool-batch and model-loop']
+    ],
+    [
+      'packages/agent-core/src/loop/tool-batch.ts',
+      "import './assistant-stream'",
+      ['loop/tool-batch', 'assistant-stream, tool-call-ids, and model-loop']
+    ],
+    [
+      'packages/agent-core/src/loop/model-loop.ts',
+      "import '../__tests__/test-helpers'",
+      ['production modules must not import test fixtures']
+    ],
     [
       'packages/ai-providers/src/adapters/openai.js',
       "import '../index'",
@@ -935,7 +1017,7 @@ describe('Process imports', () => {
     [
       'packages/agent-core/src/loop/model-loop.js',
       "import '../index'",
-      ['../index', '../execution/contracts', '@mico/agent-core']
+      ['../index', '../contracts/events', '@mico/agent-core']
     ],
     ['packages/agent-core/src/loop/model-loop.js', "import '..'"],
     ['packages/agent-core/src/loop/model-loop.js', "import '@mico/agent-core'"],
@@ -1224,10 +1306,20 @@ describe('Process imports', () => {
     ['packages/eval/src/runner.js', "import '@mico/code-mode'"],
     ['packages/eval/src/runner.js', "import '@mico/ai-providers/testing'"],
     ['packages/eval/src/runner.js', "import '@mico/protocol/schemas'"],
-    ['packages/agent-core/src/execution/telemetry.ts', "import './contracts'"],
-    ['packages/agent-core/src/text-generation.ts', "import './execution/model-step-retry'"],
+    ['packages/agent-core/src/contracts/events.ts', "import '../usage/provider-usage'"],
+    ['packages/agent-core/src/telemetry/spans.ts', "import '../contracts/errors'"],
+    ['packages/agent-core/src/telemetry/collector.ts', "import '../usage/provider-usage'"],
+    ['packages/agent-core/src/retry/model-step-retry.ts', "import '../timing/abort'"],
+    ['packages/agent-core/src/guards/repeated-tool-failures.ts', "import '../contracts/tools'"],
+    [
+      'packages/agent-core/src/text-generation/text-generation.ts',
+      "import '../retry/model-step-retry'"
+    ],
+    ['packages/agent-core/src/loop/tool-batch.ts', "import './types'"],
+    ['packages/agent-core/src/loop/model-loop.ts', "import '../telemetry/spans'"],
     ['packages/agent-core/src/example.js', "import '@mico/ai-providers'"],
     ['packages/agent-core/src/loop/model-loop.test.js', "import '../index'"],
+    ['packages/agent-core/src/loop/model-loop.test.js', "import '../__tests__/test-helpers'"],
     ['src/main/ai/models/example.test.js', "import '../session'"],
     ['packages/agent-core/src/example.test.js', "import 'node:fs/promises'"],
     ['src/renderer/App.js', "import './hooks/chat'"],
@@ -1254,7 +1346,6 @@ describe('Process imports', () => {
     ['packages/eval/src/scenarios/fault-injection.ts', "import '../types/core'"],
     ['packages/eval/src/types/index.ts', "import './telemetry'"],
     ['src/renderer/components/settings/more/about-settings.tsx', "import '../settings-navigation'"],
-    ['packages/agent-core/src/loop/model-loop.ts', "import '../execution/telemetry'"],
     ['packages/ai-providers/src/adapters/openai.js', "import '../types'"],
     ['packages/ai-providers/src/adapters/openai.test.js', "import '../index'"],
     ['packages/ai-providers/src/__tests__/test-helpers.js', "import '../index'"]

@@ -186,18 +186,104 @@ const internalPackageGuards = [
     reason: 'Provider implementations cannot import provider composition',
     remediation: 'Use the provider contracts and inject configuration through createChatProvider.'
   },
+  // Strict internal directional layers inside packages/agent-core/src/
+  leafGuard('agent-core', 'usage'),
+  leafGuard('agent-core', 'timing'),
   {
-    source: /^packages\/agent-core\/src\/(?:loop|execution)\//,
-    target: /^packages\/agent-core\/src\/text-generation(?:\.[cm]?[jt]s)?$/,
-    reason: 'The model loop and shared execution primitives cannot depend on text-generation',
+    source: /^packages\/agent-core\/src\/contracts\/(?:errors|tools)(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/agent-core\/src\//,
+    reason: 'packages/agent-core/src/contracts/{errors,tools} must stay pure leaves',
     remediation:
-      'Keep shared contracts, retries and telemetry in packages/agent-core/src/execution/.'
+      'Keep domain error classes and tool dispatch contracts independent of sibling agent-core modules.'
   },
   {
-    source: /^packages\/agent-core\/src\/(?:execution\/|text-generation\.)/,
-    target: /^packages\/agent-core\/src\/loop(?=\/|$)/,
-    reason: 'Shared execution logic and bounded generation must stay independent of the model loop',
-    remediation: 'Share types, model timing and retries through packages/agent-core/src/execution/.'
+    source: /^packages\/agent-core\/src\/contracts\//,
+    target: /^packages\/agent-core\/src\/(?!(?:contracts|usage)(?:\/|$))/,
+    reason: 'packages/agent-core/src/contracts must stay a pure leaf over usage/',
+    remediation:
+      'Depend only on sibling contracts/ modules or ../usage/ inside packages/agent-core/src/contracts/.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/telemetry\//,
+    target: /^packages\/agent-core\/src\/(?!(?:telemetry|contracts|usage)(?:\/|$))/,
+    reason:
+      'packages/agent-core/src/telemetry must stay independent of timing, retry, guards, loop, and text-generation',
+    remediation:
+      'Depend only on sibling telemetry/ modules, ../contracts/, or ../usage/ inside packages/agent-core/src/telemetry/.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/retry\//,
+    target: /^packages\/agent-core\/src\/(?!(?:retry|contracts|timing)(?:\/|$))/,
+    reason:
+      'packages/agent-core/src/retry must stay independent of usage, telemetry, guards, loop, and text-generation',
+    remediation:
+      'Depend only on sibling retry/ modules, ../contracts/, or ../timing/ inside packages/agent-core/src/retry/.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/guards\/tool-request-key(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/agent-core\/src\//,
+    reason: 'packages/agent-core/src/guards/tool-request-key must stay a pure leaf',
+    remediation: 'Keep canonical tool request keying independent of sibling agent-core modules.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/guards\//,
+    target: /^packages\/agent-core\/src\/(?!(?:guards|contracts)(?:\/|$))/,
+    reason:
+      'packages/agent-core/src/guards must stay independent of usage, timing, telemetry, retry, loop, and text-generation',
+    remediation:
+      'Depend only on sibling guards/ modules or ../contracts/ inside packages/agent-core/src/guards/.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/text-generation\//,
+    target:
+      /^packages\/agent-core\/src\/(?!(?:text-generation|contracts|timing|telemetry|retry)(?:\/|$))/,
+    reason:
+      'packages/agent-core/src/text-generation must stay independent of loop, guards, and usage',
+    remediation:
+      'Share contracts, timing, telemetry, and retries through ../contracts/, ../timing/, ../telemetry/, and ../retry/.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/loop\//,
+    target: /^packages\/agent-core\/src\/text-generation(?:\/|$)/,
+    reason: 'packages/agent-core/src/loop must stay independent of text-generation',
+    remediation:
+      'Share contracts, timing, telemetry, and retries through ../contracts/, ../timing/, ../telemetry/, and ../retry/.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/loop\/tool-call-ids(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/agent-core\/src\//,
+    reason: 'packages/agent-core/src/loop/tool-call-ids must stay a pure leaf',
+    remediation: 'Keep StepToolCallIds independent of sibling agent-core modules.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/loop\/types(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/agent-core\/src\/loop\//,
+    reason: 'packages/agent-core/src/loop/types must stay a leaf inside loop/',
+    remediation:
+      'Keep loop input and step-boundary contracts independent of assistant-stream, tool-batch, tool-call-ids, and model-loop.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/loop\/assistant-stream(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/agent-core\/src\/loop\/(?:tool-batch|model-loop)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/agent-core/src/loop/assistant-stream must stay independent of tool-batch and model-loop',
+    remediation:
+      'Share step-boundary types through ./types and call-ID normalization via ./tool-call-ids.'
+  },
+  {
+    source: /^packages\/agent-core\/src\/loop\/tool-batch(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/agent-core\/src\/loop\/(?:assistant-stream|tool-call-ids|model-loop)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/agent-core/src/loop/tool-batch must stay independent of assistant-stream, tool-call-ids, and model-loop',
+    remediation: 'Consume AssistantResponse and step entry contracts from ./types.'
+  },
+  {
+    source: /^packages\/agent-core\/src\//,
+    target: /^packages\/agent-core\/src\/__tests__(?:\/|$)/,
+    reason:
+      'packages/agent-core/src production modules must not import test fixtures from __tests__/',
+    remediation: 'Keep test helpers scoped to *.test.ts files.'
   },
   // Strict internal directional layers inside packages/coding-agent/src/
   {
@@ -549,7 +635,7 @@ const internalPackageGuards = [
     target: /^packages\/agent-core\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/agent-core/src modules must not import the package barrel index',
     remediation:
-      'Import modules directly (e.g., ../execution/contracts or ../execution/telemetry from loop/) to keep @mico/agent-core acyclic.'
+      'Import sibling modules directly (e.g., ../contracts/events, ../telemetry/spans, ../usage/provider-usage) to keep @mico/agent-core acyclic.'
   },
   {
     source: /^packages\/coding-agent\/src\//,

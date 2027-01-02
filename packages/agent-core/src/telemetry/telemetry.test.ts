@@ -1,8 +1,8 @@
 import {
   ProviderError,
-  providerFinish,
   type ProviderStreamPart,
-  type ProviderUsage
+  type ProviderUsage,
+  providerFinish
 } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
@@ -11,15 +11,25 @@ import {
   fauxToolCall
 } from '@mico/ai-providers/testing'
 import { describe, expect, it, vi } from 'vitest'
-import type { ToolExecutionPort } from './contracts'
-import { runModelLoop, StepLimitError } from '../loop/model-loop'
+import { createToolPort, deferred, makeToolExecution, providerOf } from '../__tests__/test-helpers'
 import {
+  OutputTokenLimitError,
+  StepLimitError,
+  TextGenerationRejected,
+  ToolLoopError
+} from '../contracts/errors'
+import type { RetryEvent } from '../contracts/events'
+import type { ToolExecutionPort } from '../contracts/tools'
+import { runModelLoop } from '../loop/model-loop'
+import { summarizeStepUsages } from '../usage/provider-usage'
+import { createTelemetryCollector } from './collector'
+import {
+  classifySpanFailure,
   createChildTelemetryContext,
-  createTelemetryCollector,
-  summarizeStepUsages,
-  type TelemetrySpanStart
-} from './telemetry'
-import { createToolPort, deferred, makeToolExecution, providerOf } from '../test-helpers'
+  createToolSpanTracker,
+  emitRetry
+} from './spans'
+import { type TelemetrySpanStart, toTelemetryFinishReason } from './types'
 
 describe('zero-ALS telemetry and loop guards', () => {
   it('user summarizes step usage when counters are absent or zero, then missing stays null and zero stays zero', () => {
@@ -356,5 +366,147 @@ describe('zero-ALS telemetry and loop guards', () => {
     expect(toolStart?.parentSpanId).toBe(toolEnd?.parentSpanId)
     expect(toolStart?.startedAtMs).toBe(toolEnd?.startedAtMs)
     expect(toolStart?.toolName).toBe('Read')
+  })
+
+  it('user emits a retry event when the telemetry observer throws or is absent, then execution is not disrupted', () => {
+    const event: RetryEvent = { attempt: 2, maxAttempts: 3, retryDelayMs: 500 }
+    const observed: RetryEvent[] = []
+
+    expect(() => emitRetry(undefined, event)).not.toThrow()
+    expect(() => emitRetry({ traceId: 'trace-no-retry', sink: {} }, event)).not.toThrow()
+
+    emitRetry(
+      {
+        traceId: 'trace-retry-ok',
+        sink: {
+          onRetry: (retryEvent) => {
+            observed.push(retryEvent)
+          }
+        }
+      },
+      event
+    )
+    expect(observed).toEqual([event])
+
+    expect(() =>
+      emitRetry(
+        {
+          traceId: 'trace-retry-throw',
+          sink: {
+            onRetry: () => {
+              throw new Error('sink exploded')
+            }
+          }
+        },
+        event
+      )
+    ).not.toThrow()
+  })
+
+  it('user classifies span failures when aborted or domain and provider errors occur, then aborted always wins before domain classification', () => {
+    const providerError = new ProviderError('transport')
+    const stepLimitError = new StepLimitError('limit reached')
+    const toolLoopError = new ToolLoopError('tool loop detected')
+    const outputLimitError = new OutputTokenLimitError('output limit reached')
+    const textOutputLimitError = new TextGenerationRejected('too long', 'output-limit')
+    const textEmptyError = new TextGenerationRejected('empty', 'empty')
+
+    expect(classifySpanFailure(providerError, true)).toEqual({
+      status: 'aborted',
+      errorKind: 'aborted'
+    })
+    expect(classifySpanFailure(stepLimitError, true)).toEqual({
+      status: 'aborted',
+      errorKind: 'aborted'
+    })
+    expect(classifySpanFailure(toolLoopError, true)).toEqual({
+      status: 'aborted',
+      errorKind: 'aborted'
+    })
+    expect(classifySpanFailure(outputLimitError, true)).toEqual({
+      status: 'aborted',
+      errorKind: 'aborted'
+    })
+    expect(classifySpanFailure(textOutputLimitError, true)).toEqual({
+      status: 'aborted',
+      errorKind: 'aborted'
+    })
+
+    expect(classifySpanFailure(stepLimitError, false)).toEqual({
+      status: 'error',
+      errorKind: 'step_limit'
+    })
+    expect(classifySpanFailure(toolLoopError, false)).toEqual({
+      status: 'error',
+      errorKind: 'tool_loop'
+    })
+    expect(classifySpanFailure(outputLimitError, false)).toEqual({
+      status: 'error',
+      errorKind: 'output_limit'
+    })
+    expect(classifySpanFailure(textOutputLimitError, false)).toEqual({
+      status: 'error',
+      errorKind: 'output_limit'
+    })
+    expect(classifySpanFailure(textEmptyError, false)).toEqual({
+      status: 'error',
+      errorKind: 'execution'
+    })
+    expect(classifySpanFailure(providerError, false)).toEqual({
+      status: 'error',
+      errorKind: 'provider'
+    })
+    expect(classifySpanFailure(new Error('unexpected'), false)).toEqual({
+      status: 'error',
+      errorKind: 'execution'
+    })
+    expect(classifySpanFailure('non-error rejection', false)).toEqual({
+      status: 'error',
+      errorKind: 'execution'
+    })
+  })
+
+  it('user maps provider finish reasons when recording telemetry, then non-standard reasons normalize to unknown', () => {
+    expect(toTelemetryFinishReason('stop')).toBe('stop')
+    expect(toTelemetryFinishReason('length')).toBe('length')
+    expect(toTelemetryFinishReason('tool-calls')).toBe('tool-calls')
+    expect(toTelemetryFinishReason('content-filter')).toBe('unknown')
+    expect(toTelemetryFinishReason('cancelled')).toBe('unknown')
+    expect(toTelemetryFinishReason('unknown')).toBe('unknown')
+  })
+
+  it('user closes pending tool spans after a batch failure when tools have started, then orphan spans end once with error or aborted status', () => {
+    const errorCollector = createTelemetryCollector({ traceId: 'trace-orphan-err' })
+    const errorTracker = createToolSpanTracker(errorCollector.context, 2)
+    errorTracker.start({ toolCallId: 'c1', toolName: 'Bash' })
+    errorTracker.closePendingOnError(false)
+    errorTracker.closePendingOnError(false)
+
+    expect(errorCollector.snapshot().spans).toMatchObject([
+      {
+        kind: 'tool_execution',
+        name: 'tool:Bash',
+        step: 2,
+        toolName: 'Bash',
+        status: 'error',
+        errorKind: 'execution'
+      }
+    ])
+
+    const abortCollector = createTelemetryCollector({ traceId: 'trace-orphan-abort' })
+    const abortTracker = createToolSpanTracker(abortCollector.context, 3)
+    abortTracker.start({ toolCallId: 'c2', toolName: 'Read' })
+    abortTracker.closePendingOnError(true)
+
+    expect(abortCollector.snapshot().spans).toMatchObject([
+      {
+        kind: 'tool_execution',
+        name: 'tool:Read',
+        step: 3,
+        toolName: 'Read',
+        status: 'aborted',
+        errorKind: 'aborted'
+      }
+    ])
   })
 })

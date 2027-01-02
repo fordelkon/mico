@@ -1,65 +1,65 @@
 export {
-  runModelLoop,
   OutputTokenLimitError,
   StepLimitError,
-  type AfterStepContext,
-  type AfterStepDecision,
-  type LoopProgress,
-  type ModelLoopInput,
-  type ModelLoopPrepareStepContext,
-  type PreparedStepInput,
-  type SteeringSnapshot,
-  type StepLimitKind
-} from './loop/model-loop'
-export { ToolLoopError, toolRequestKey } from './loop/repeated-tool-failures'
-export {
-  generateText,
-  TextGeneration,
+  type StepLimitKind,
   TextGenerationRejected,
   type TextGenerationRejection,
-  type TextGenerationRequest
-} from './text-generation'
+  ToolLoopError
+} from './contracts/errors'
+export type {
+  AgentEvent,
+  AgentRunResult,
+  AgentStep,
+  AgentStopReason,
+  Continuation,
+  ContinuationSource,
+  ExecutionJournal,
+  ModelStepAccepted,
+  RetryEvent,
+  ToolExecutionSettled,
+  ToolExecutionStarted
+} from './contracts/events'
+export type {
+  ToolBatchRequest,
+  ToolCall,
+  ToolErrorKind,
+  ToolExecution,
+  ToolExecutionCallbacks,
+  ToolExecutionPort,
+  ToolExecutionTrace,
+  ToolOutputDelta
+} from './contracts/tools'
+export type { FailureGuardOptions } from './guards/repeated-tool-failures'
+export { toolRequestKey } from './guards/tool-request-key'
+export { runModelLoop } from './loop/model-loop'
+export type {
+  AfterStepContext,
+  AfterStepDecision,
+  LoopProgress,
+  ModelLoopInput,
+  ModelLoopPrepareStepContext,
+  PreparedStepInput,
+  SteeringSnapshot
+} from './loop/types'
+export { createTelemetryCollector } from './telemetry/collector'
+export { createChildTelemetryContext, createTelemetryId, telemetryNowMs } from './telemetry/spans'
+export type {
+  TelemetryCollector,
+  TelemetryContext,
+  TelemetryFinishReason,
+  TelemetryRunSummary,
+  TelemetrySink,
+  TelemetrySpanEnd,
+  TelemetrySpanKind,
+  TelemetrySpanStart,
+  TelemetrySpanStatus
+} from './telemetry/types'
+export { TextGeneration, type TextGenerationRequest } from './text-generation/text-generation'
 export {
   addProviderUsage,
-  emptyAggregatedUsage,
-  type AgentEvent,
-  type AgentRunResult,
-  type AgentStep,
-  type AgentStopReason,
   type AggregatedUsage,
-  type Continuation,
-  type ContinuationSource,
-  type ExecutionJournal,
-  type FailureGuardOptions,
-  type ModelStepAccepted,
-  type RetryEvent,
-  type ToolCall,
-  type ToolBatchRequest,
-  type ToolErrorKind,
-  type ToolExecution,
-  type ToolExecutionCallbacks,
-  type ToolExecutionPort,
-  type ToolExecutionSettled,
-  type ToolExecutionStarted,
-  type ToolExecutionTrace,
-  type ToolOutputDelta,
-  type ToolOutputNestedCall
-} from './execution/contracts'
-export {
-  createChildTelemetryContext,
-  createTelemetryCollector,
-  createTelemetryId,
-  summarizeStepUsages,
-  telemetryNowMs,
+  emptyAggregatedUsage,
   type NullableUsageSummary,
-  type TelemetryCollector,
-  type TelemetryContext,
-  type TelemetryFinishReason,
-  type TelemetryRunSummary,
-  type TelemetrySink,
-  type TelemetrySpanEnd,
-  type TelemetrySpanKind,
-  type TelemetrySpanStart,
-  type TelemetrySpanStatus,
+  summarizeStepUsages,
   type UsageCoverageStatus
-} from './execution/telemetry'
+} from './usage/provider-usage'

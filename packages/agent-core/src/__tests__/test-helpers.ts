@@ -1,5 +1,5 @@
 import type { ChatProvider, JsonObject } from '@mico/ai-providers'
-import type { ToolCall, ToolExecution, ToolExecutionPort } from './execution/contracts'
+import type { ToolCall, ToolExecution, ToolExecutionPort } from '../contracts/tools'
 
 interface Deferred<T> {
   promise: Promise<T>
@@ -58,5 +58,5 @@ function providerOf(stream: ChatProvider['stream']): ChatProvider {
   return { getModelCapabilities: async () => null, stream }
 }
 
-export { createToolPort, deferred, makeToolExecution, providerOf }
 export type { Deferred, ToolExecutionOptions }
+export { createToolPort, deferred, makeToolExecution, providerOf }

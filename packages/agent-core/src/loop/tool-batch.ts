@@ -1,8 +1,7 @@
 import type { ChatProviderToolResultPart } from '@mico/ai-providers'
 import { decodeToolOutputDeltaData } from '@mico/protocol'
+import type { AgentEvent, ExecutionJournal } from '../contracts/events'
 import type {
-  AgentEvent,
-  ExecutionJournal,
   ToolBatchRequest,
   ToolCall,
   ToolExecution,
@@ -10,18 +9,10 @@ import type {
   ToolExecutionPort,
   ToolExecutionTrace,
   ToolOutputDelta
-} from '../execution/contracts'
-import {
-  createTelemetryId,
-  emitSpanEnd,
-  emitSpanStart,
-  telemetryNowMs,
-  type TelemetryContext,
-  type TelemetrySpanEnd,
-  type TelemetrySpanStart,
-  type TelemetrySpanStatus
-} from '../execution/telemetry'
-import type { AssistantResponse, InvalidToolEntry } from './assistant-stream'
+} from '../contracts/tools'
+import { createToolSpanTracker } from '../telemetry/spans'
+import type { TelemetryContext } from '../telemetry/types'
+import type { AssistantResponse, InvalidToolEntry, StepToolEntry } from './types'
 
 const TRUNCATED_TOOL_CALL_MESSAGE =
   'This tool call was truncated by the model output token limit and was not executed. Retry with concise arguments.'
@@ -52,7 +43,7 @@ function prepareToolBatch(
 ): ToolBatch | undefined {
   if (!response.toolEntries.length) return undefined
   const blocked = !toolsAllowed || response.finishReason === 'length'
-  const entries = response.toolEntries.map((entry): ToolCall | InvalidToolEntry => {
+  const entries = response.toolEntries.map((entry): StepToolEntry => {
     if ('result' in entry || !blocked) return entry
     return {
       result: {
@@ -99,43 +90,6 @@ function invalidExecution(entry: InvalidToolEntry): ToolExecution {
   }
 }
 
-function recordToolSpan(
-  telemetry: TelemetryContext,
-  step: number,
-  trace: ToolExecutionTrace,
-  started?: TelemetrySpanStart
-): void {
-  const spanId = started?.spanId ?? createTelemetryId('tool')
-  const finishedAtMs = telemetryNowMs()
-  const durationMs =
-    trace.durationMs !== undefined
-      ? Math.max(0, Math.round(trace.durationMs))
-      : started !== undefined
-        ? Math.max(0, Math.round(finishedAtMs - started.startedAtMs))
-        : Math.max(0, trace.finishedAt - trace.startedAt)
-  const status: TelemetrySpanStatus = trace.isError
-    ? trace.errorKind === 'aborted'
-      ? 'aborted'
-      : 'error'
-    : 'ok'
-  const startedAtMs = started?.startedAtMs ?? Math.max(0, finishedAtMs - durationMs)
-  const spanEnd: TelemetrySpanEnd = {
-    traceId: telemetry.traceId,
-    spanId,
-    kind: 'tool_execution',
-    name: `tool:${trace.toolName}`,
-    startedAtMs,
-    finishedAtMs,
-    durationMs,
-    status,
-    step,
-    toolName: trace.toolName
-  }
-  if (telemetry.parentSpanId !== undefined) spanEnd.parentSpanId = telemetry.parentSpanId
-  if (trace.errorKind !== undefined) spanEnd.errorKind = trace.errorKind
-  emitSpanEnd(telemetry, spanEnd)
-}
-
 /** Publish each fact as soon as known. Only replay waits for assistant submission order. */
 async function executeToolBatch(
   { step, signal, journal, onEvent, pauseTimer }: BatchContext,
@@ -144,26 +98,13 @@ async function executeToolBatch(
   entries: AssistantResponse['toolEntries'],
   registry: ToolExecutionPort | undefined
 ): Promise<ToolBatchResult> {
-  const started = new Map<string, TelemetrySpanStart>()
+  const toolSpans = createToolSpanTracker(telemetry, step)
   const published = new Set<string>()
   const traces: ToolExecutionTrace[] = []
 
   const start = (call: ToolCall, startedAt: number): void => {
     journal?.recordToolExecutionStarted({ index: step, toolCallId: call.toolCallId, startedAt })
-    if (telemetry) {
-      const span: TelemetrySpanStart = {
-        traceId: telemetry.traceId,
-        spanId: createTelemetryId('tool'),
-        kind: 'tool_execution',
-        name: `tool:${call.toolName}`,
-        startedAtMs: telemetryNowMs(),
-        step,
-        toolName: call.toolName
-      }
-      if (telemetry.parentSpanId !== undefined) span.parentSpanId = telemetry.parentSpanId
-      started.set(call.toolCallId, span)
-      emitSpanStart(telemetry, { ...span })
-    }
+    toolSpans.start(call)
     onEvent?.({ type: 'tool_execution_start', step, call, startedAt })
   }
 
@@ -172,10 +113,7 @@ async function executeToolBatch(
     if (published.has(id)) return
     journal?.recordToolExecutionSettled({ index: step, ...execution })
     published.add(id)
-    if (telemetry) {
-      recordToolSpan(telemetry, step, execution.trace, started.get(id))
-      started.delete(id)
-    }
+    toolSpans.settle(execution.trace, id)
     traces.push(execution.trace)
     onEvent?.({ type: 'tool_execution_end', step, execution })
   }
@@ -202,18 +140,7 @@ async function executeToolBatch(
       executions = await registry.executeBatch(batchRequest)
     } catch (error) {
       // Close outstanding spans without fabricating results for unknown outcomes.
-      if (telemetry && started.size) {
-        const finishedAtMs = telemetryNowMs()
-        for (const span of started.values()) {
-          emitSpanEnd(telemetry, {
-            ...span,
-            finishedAtMs,
-            durationMs: Math.max(0, Math.round(finishedAtMs - span.startedAtMs)),
-            status: signal.aborted ? 'aborted' : 'error',
-            errorKind: signal.aborted ? 'aborted' : 'execution'
-          })
-        }
-      }
+      toolSpans.closePendingOnError(signal.aborted)
       throw error
     }
   }

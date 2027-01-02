@@ -1,158 +1,36 @@
 import type {
-  ChatProvider,
   ChatProviderMessage,
   ChatProviderStreamInput,
-  ProviderUsage,
-  ThinkingSelection
+  ProviderUsage
 } from '@mico/ai-providers'
-import { ProviderError } from '@mico/ai-providers'
-import {
-  addProviderUsage,
-  emptyAggregatedUsage,
-  type AgentEvent,
-  type AgentRunResult,
-  type AgentStep,
-  type AgentStopReason,
-  type AggregatedUsage,
-  type Continuation,
-  type ExecutionJournal,
-  type FailureGuardOptions,
-  type ToolExecutionPort,
-  type ToolExecutionTrace
-} from '../execution/contracts'
-import { ModelStepRetry } from '../execution/model-step-retry'
-import {
-  createChildTelemetryContext,
-  createTelemetryId,
-  emitSpanEnd,
-  emitSpanStart,
-  telemetryNowMs,
-  type TelemetryContext,
-  type TelemetrySpanEnd,
-  type TelemetrySpanStart,
-  type TelemetrySpanStatus
-} from '../execution/telemetry'
+import { OutputTokenLimitError, StepLimitError, ToolLoopError } from '../contracts/errors'
+import type {
+  AgentEvent,
+  AgentRunResult,
+  AgentStep,
+  AgentStopReason,
+  Continuation
+} from '../contracts/events'
+import type { ToolExecutionTrace } from '../contracts/tools'
+import { RepeatedToolFailures } from '../guards/repeated-tool-failures'
+import { ModelStepRetry } from '../retry/model-step-retry'
+import { emitRetry, startTurnSpan, telemetryNowMs } from '../telemetry/spans'
+import { resolveAbortSignal } from '../timing/abort'
+import { createTurnClock } from '../timing/turn-clock'
+import { addProviderUsage, emptyAggregatedUsage } from '../usage/provider-usage'
 import { readAssistantStream } from './assistant-stream'
-import { RepeatedToolFailures, ToolLoopError } from './repeated-tool-failures'
 import { prepareToolBatch } from './tool-batch'
+import type {
+  AfterStepContext,
+  AfterStepDecision,
+  LoopProgress,
+  ModelLoopInput,
+  ModelLoopPrepareStepContext
+} from './types'
 
 const MAX_OUTPUT_TOKEN_RECOVERIES = 1
 const OUTPUT_TOKEN_RECOVERY_MESSAGE =
   'Output token limit hit. Resume directly from where you stopped. Do not apologize or recap.'
-
-class OutputTokenLimitError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'OutputTokenLimitError'
-  }
-}
-
-type StepLimitKind = 'steps' | 'time'
-
-class StepLimitError extends Error {
-  readonly limit: StepLimitKind
-
-  constructor(message: string, limit: StepLimitKind = 'steps') {
-    super(message)
-    this.name = 'StepLimitError'
-    this.limit = limit
-  }
-}
-
-type PreparedStepInput = Pick<
-  ChatProviderStreamInput,
-  | 'messages'
-  | 'tools'
-  | 'toolChoice'
-  | 'cacheRetention'
-  | 'sessionId'
-  | 'maxTokens'
-  | 'temperature'
-  | 'collectPerformanceMetrics'
-> & {
-  thinkingEffort?: ThinkingSelection
-  readonly replaceHistory?: readonly ChatProviderMessage[]
-}
-
-interface LoopProgress {
-  readonly elapsedMs: number
-  readonly pausedMs: number
-  readonly totalUsage: AggregatedUsage
-  readonly toolCallsCount: number
-  readonly maxSteps?: number
-  readonly remainingSteps?: number
-}
-
-interface ModelLoopPrepareStepContext extends LoopProgress {
-  readonly history: readonly ChatProviderMessage[]
-  readonly step: number
-  readonly toolsAllowed: boolean
-  readonly lastStep?: AgentStep
-}
-
-interface AfterStepContext extends LoopProgress {
-  readonly history: readonly ChatProviderMessage[]
-  readonly usage?: ProviderUsage
-  readonly pendingContinuations: readonly Continuation[]
-}
-
-type AfterStepDecision =
-  | { readonly action: 'stop' }
-  | {
-      readonly action: 'continue'
-      /** Optional user-role guidance appended to history. */
-      readonly continuationPrompt?: string
-    }
-  | {
-      /** Withdraw tools and run one final synthesis step before closing with `wrapped_up`. */
-      readonly action: 'wrap_up'
-      /** Non-blank user-role wrap-up guidance appended to history. */
-      readonly continuationPrompt: string
-      /** Opt into one grace step beyond `maxSteps` for this final synthesis step (default `false`). Does not exempt `maxDurationMs`. */
-      readonly allowStepOverrun?: boolean
-    }
-
-interface SteeringSnapshot {
-  texts: readonly string[]
-  apply(): void
-}
-
-interface ModelLoopInput {
-  provider: ChatProvider
-  messages: readonly ChatProviderMessage[]
-  /** Optional batch executor port for tool dispatch. */
-  registry?: ToolExecutionPort
-  thinkingEffort?: ThinkingSelection
-  signal?: AbortSignal
-  onEvent?: (event: AgentEvent) => void
-  journal?: ExecutionJournal
-  /** Snapshot updates after the preceding step settles. Commit after request admission, once per logical step. */
-  getSteering?: () => SteeringSnapshot | undefined
-  /** Prepare the model request for each logical step (Step 1..N). May be synchronous or asynchronous. */
-  prepareStep?: (
-    context: ModelLoopPrepareStepContext
-  ) => Promise<PreparedStepInput> | PreparedStepInput
-  /**
-   * Post-step hook invoked after each step settles. On a wrap-up step, it still runs as an
-   * observer (throws and aborts propagate), while its return value is ignored and the loop
-   * finishes with `stopReason: 'wrapped_up'`.
-   */
-  onAfterStep?: (
-    step: AgentStep,
-    context: AfterStepContext,
-    pauseTimer: (reason: string) => () => void
-  ) => Promise<AfterStepDecision | void> | AfterStepDecision | void
-  /** Configure or disable the repeated-tool-failure loop breaker. */
-  failureGuard?: false | FailureGuardOptions
-  maxSteps?: number
-  maxDurationMs?: number
-  maxAttempts?: number
-  retryDelayMs?: number
-  maxRetryAfterMs?: number
-  /** Optional per-attempt idle/stall watchdog in ms; resets on every received chunk. */
-  stepStallTimeoutMs?: number
-  telemetry?: TelemetryContext
-}
 
 function buildStepEndEvent(step: AgentStep, usage: ProviderUsage | undefined): AgentEvent {
   return usage === undefined ? { type: 'step_end', step } : { type: 'step_end', step, usage }
@@ -187,130 +65,6 @@ function mergeContinuations(
   return merged
 }
 
-interface TurnClock {
-  readonly startedAtMs: number
-  elapsedMs(now?: number): number
-  pausedMs(now?: number): number
-  pauseTimerFor(step: number): (reason: string) => () => void
-}
-
-function createTurnClock(onEvent?: (event: AgentEvent) => void): TurnClock {
-  const startedAtMs = telemetryNowMs()
-  let activePauseCount = 0
-  let pauseStartedAtMs: number | undefined
-  let activePauseReason: string | undefined
-  let accumulatedPausedMs = 0
-
-  const rawPausedMs = (now: number): number =>
-    accumulatedPausedMs + (pauseStartedAtMs !== undefined ? Math.max(0, now - pauseStartedAtMs) : 0)
-  const elapsedMs = (now: number = telemetryNowMs()): number =>
-    Math.max(0, Math.round(now - startedAtMs - rawPausedMs(now)))
-  const pausedMs = (now: number = telemetryNowMs()): number =>
-    Math.max(0, Math.round(rawPausedMs(now)))
-
-  const pauseTimerFor =
-    (step: number) =>
-    (reason: string): (() => void) => {
-      let resumed = false
-      activePauseCount += 1
-      if (activePauseCount === 1) {
-        pauseStartedAtMs = telemetryNowMs()
-        activePauseReason = reason
-        onEvent?.({ type: 'loop_paused', step, reason })
-      }
-      return () => {
-        if (resumed) return
-        resumed = true
-        if (activePauseCount <= 0) return
-        activePauseCount -= 1
-        if (activePauseCount === 0) {
-          const now = telemetryNowMs()
-          const intervalMs =
-            pauseStartedAtMs !== undefined ? Math.max(0, now - pauseStartedAtMs) : 0
-          accumulatedPausedMs += intervalMs
-          const resumedReason = activePauseReason ?? reason
-          pauseStartedAtMs = undefined
-          activePauseReason = undefined
-          onEvent?.({
-            type: 'loop_resumed',
-            step,
-            reason: resumedReason,
-            pausedMs: Math.max(0, Math.round(intervalMs))
-          })
-        }
-      }
-    }
-
-  return { startedAtMs, elapsedMs, pausedMs, pauseTimerFor }
-}
-
-interface TurnTelemetry {
-  readonly childContext?: TelemetryContext
-  recordError(error: Error | undefined, aborted: boolean): void
-  end(completedSteps: number): void
-}
-
-function classifyTurnError(error: Error | undefined): TelemetrySpanEnd['errorKind'] {
-  if (error instanceof StepLimitError) return 'step_limit'
-  if (error instanceof ToolLoopError) return 'tool_loop'
-  if (error instanceof OutputTokenLimitError) return 'output_limit'
-  if (error instanceof ProviderError) return 'provider'
-  return 'execution'
-}
-
-function createTurnTelemetry(
-  telemetry: TelemetryContext | undefined,
-  clock: TurnClock
-): TurnTelemetry {
-  if (!telemetry) {
-    return { recordError() {}, end() {} }
-  }
-  const spanId = createTelemetryId('turn')
-  const startSpan: TelemetrySpanStart = {
-    traceId: telemetry.traceId,
-    spanId,
-    kind: 'turn',
-    name: 'model_loop',
-    startedAtMs: clock.startedAtMs
-  }
-  if (telemetry.parentSpanId !== undefined) startSpan.parentSpanId = telemetry.parentSpanId
-  emitSpanStart(telemetry, startSpan)
-
-  let status: TelemetrySpanStatus = 'ok'
-  let errorKind: TelemetrySpanEnd['errorKind']
-  return {
-    childContext: createChildTelemetryContext(telemetry, spanId),
-    recordError(error: Error | undefined, aborted: boolean): void {
-      if (aborted) {
-        status = 'aborted'
-        errorKind = 'aborted'
-      } else {
-        status = 'error'
-        errorKind = classifyTurnError(error)
-      }
-    },
-    end(completedSteps: number): void {
-      const finishedAtMs = telemetryNowMs()
-      const totalPausedMs = clock.pausedMs(finishedAtMs)
-      const endSpan: TelemetrySpanEnd = {
-        traceId: telemetry.traceId,
-        spanId,
-        kind: 'turn',
-        name: 'model_loop',
-        startedAtMs: clock.startedAtMs,
-        finishedAtMs,
-        durationMs: Math.max(0, Math.round(finishedAtMs - clock.startedAtMs)),
-        status,
-        step: completedSteps
-      }
-      if (totalPausedMs > 0) endSpan.pausedMs = totalPausedMs
-      if (telemetry.parentSpanId !== undefined) endSpan.parentSpanId = telemetry.parentSpanId
-      if (errorKind !== undefined) endSpan.errorKind = errorKind
-      emitSpanEnd(telemetry, endSpan)
-    }
-  }
-}
-
 function extractAssistantText(step: AgentStep | undefined): string {
   if (!step) return ''
   return step.assistant.parts
@@ -324,7 +78,7 @@ async function runModelLoop({
   messages,
   registry,
   thinkingEffort = 'none',
-  signal = new AbortController().signal,
+  signal = resolveAbortSignal(),
   onEvent,
   journal,
   getSteering,
@@ -357,11 +111,7 @@ async function runModelLoop({
     maxRetryAfterMs,
     stepStallTimeoutMs,
     onRetry: (event) => {
-      try {
-        telemetry?.sink.onRetry?.(event)
-      } catch {
-        // Observers must never disrupt retries.
-      }
+      emitRetry(telemetry, event)
       onEvent?.({ type: 'retry', ...event })
     }
   })
@@ -405,8 +155,13 @@ async function runModelLoop({
     }
   }
 
-  const clock = createTurnClock(onEvent)
-  const turnTelemetry = createTurnTelemetry(telemetry, clock)
+  const clock = createTurnClock({
+    nowMs: telemetryNowMs,
+    onPause: (step, reason) => onEvent?.({ type: 'loop_paused', step, reason }),
+    onResume: (step, reason, pausedMs) =>
+      onEvent?.({ type: 'loop_resumed', step, reason, pausedMs })
+  })
+  const turnSpan = startTurnSpan(telemetry, clock.startedAtMs, (now) => clock.pausedMs(now))
 
   const assertBudget = (allowOverrun: boolean): void => {
     if (maxSteps !== undefined && completedSteps >= maxSteps && !allowOverrun) {
@@ -497,7 +252,7 @@ async function runModelLoop({
         retry,
         stepNumber,
         onEvent,
-        telemetry: turnTelemetry.childContext
+        telemetry: turnSpan.childContext
       })
       const { assistant, usage, finishReason } = response
       journal?.recordModelStep(
@@ -592,21 +347,11 @@ async function runModelLoop({
       }
     }
   } catch (error) {
-    turnTelemetry.recordError(error instanceof Error ? error : undefined, signal.aborted)
+    turnSpan.recordError(error, signal.aborted)
     throw error
   } finally {
-    turnTelemetry.end(completedSteps)
+    turnSpan.end(completedSteps)
   }
 }
 
-export { runModelLoop, OutputTokenLimitError, StepLimitError }
-export type {
-  AfterStepContext,
-  AfterStepDecision,
-  LoopProgress,
-  ModelLoopInput,
-  ModelLoopPrepareStepContext,
-  PreparedStepInput,
-  SteeringSnapshot,
-  StepLimitKind
-}
+export { runModelLoop }

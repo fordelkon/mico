@@ -1,6 +1,6 @@
 import { type ChatProvider, ProviderError, type ProviderStreamPart } from '@mico/ai-providers'
 import { describe, expect, it, vi } from 'vitest'
-import { deferred, providerOf } from '../test-helpers'
+import { deferred, providerOf } from '../__tests__/test-helpers'
 import { ModelStepRetry } from './model-step-retry'
 
 const request = {
@@ -213,6 +213,53 @@ describe('ModelStepRetry', () => {
       }
     }
   )
+
+  it('user cancels while opening a stream when no stall watchdog is configured, then late stream cleanup is awaited before rejecting', async () => {
+    const controller = new AbortController()
+    const cancelReason = new Error('user cancelled during stream open')
+    const pendingStream = deferred<AsyncIterable<ProviderStreamPart>>()
+    const closeGate = deferred<void>()
+    let returnStarted = false
+    let returnFinished = false
+
+    const stream = vi.fn<ChatProvider['stream']>(() => pendingStream.promise)
+    const retry = new ModelStepRetry({ maxAttempts: 2, retryDelayMs: 0 })
+
+    let settled = false
+    const rejected = consume(
+      retry.stream(providerOf(stream), { ...request, signal: controller.signal })
+    )
+      .catch((error) => error)
+      .finally(() => {
+        settled = true
+      })
+
+    controller.abort(cancelReason)
+    pendingStream.resolve({
+      [Symbol.asyncIterator](): AsyncIterator<ProviderStreamPart> {
+        return {
+          next: async () => ({ value: undefined, done: true }),
+          return: async () => {
+            returnStarted = true
+            await closeGate.promise
+            returnFinished = true
+            return { value: undefined, done: true }
+          }
+        }
+      }
+    })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(returnStarted).toBe(true)
+    expect(returnFinished).toBe(false)
+    expect(settled).toBe(false)
+
+    closeGate.resolve()
+    expect(await rejected).toBe(cancelReason)
+    expect(returnFinished).toBe(true)
+    expect(stream).toHaveBeenCalledTimes(1)
+  })
 
   it.each([
     { stage: 'opening the stream', mode: 'hang-open' as const },

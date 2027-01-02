@@ -1,11 +1,11 @@
 import {
-  ProviderError,
-  providerFinish,
-  transformMessages,
   type ChatProvider,
   type ChatProviderMessage,
   type ChatProviderStreamInput,
-  type ProviderStreamPart
+  ProviderError,
+  type ProviderStreamPart,
+  providerFinish,
+  transformMessages
 } from '@mico/ai-providers'
 import {
   createFauxChatProvider,
@@ -16,30 +16,30 @@ import {
   fauxToolCall
 } from '@mico/ai-providers/testing'
 import { describe, expect, it, vi } from 'vitest'
+import { createToolPort, deferred, makeToolExecution, providerOf } from '../__tests__/test-helpers'
+import { RepeatedToolFailures } from '../guards/repeated-tool-failures'
 import {
-  addProviderUsage,
-  createTelemetryCollector,
-  emptyAggregatedUsage,
-  OutputTokenLimitError,
-  runModelLoop,
-  StepLimitError,
-  ToolLoopError,
   type AfterStepContext,
   type AgentEvent,
   type AgentStep,
+  addProviderUsage,
   type Continuation,
   type ContinuationSource,
+  createTelemetryCollector,
   type ExecutionJournal,
+  emptyAggregatedUsage,
   type ModelLoopInput,
   type ModelLoopPrepareStepContext,
+  OutputTokenLimitError,
+  runModelLoop,
+  StepLimitError,
   type ToolCall,
   type ToolExecution,
   type ToolExecutionPort,
   type ToolExecutionSettled,
+  ToolLoopError,
   type ToolOutputDelta
 } from '../index'
-import { createToolPort, deferred, makeToolExecution, providerOf } from '../test-helpers'
-import { RepeatedToolFailures } from './repeated-tool-failures'
 
 function scriptedInput(
   turns: ProviderStreamPart[][],

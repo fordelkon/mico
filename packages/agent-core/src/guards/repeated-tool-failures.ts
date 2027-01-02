@@ -1,5 +1,6 @@
 import type { ChatProviderToolResultPart, JsonObject, JsonValue } from '@mico/ai-providers'
-import type { FailureGuardOptions, ToolCall } from '../execution/contracts'
+import type { ToolCall } from '../contracts/tools'
+import { toolRequestKey } from './tool-request-key'
 
 const DEFAULT_WARN_AFTER = 3
 const DEFAULT_SUMMARIZE_AFTER = 5
@@ -9,6 +10,14 @@ const CONSECUTIVE_DISABLE_PROMPT =
   'The same tool requests failed repeatedly. Tools are disabled for the rest of this response. Summarize verified work, explain what remains blocked and suggest a next step.'
 const CONSECUTIVE_WARN_PROMPT =
   'The same tool requests failed repeatedly. Check the errors and try a different approach within the existing permissions, or explain the blocker.'
+
+interface FailureGuardOptions {
+  readonly warnAfter?: number
+  readonly disableAfter?: number
+  readonly windowSize?: number
+  /** Extracts a logical resource target key to clear prior failures on success. */
+  readonly targetKey?: (toolName: string, input: JsonObject) => string | null
+}
 
 type ToolFailureObservation =
   | { readonly kind: 'ok' }
@@ -30,32 +39,6 @@ interface PairedToolResult {
   readonly result: ChatProviderToolResultPart
   readonly key: string
   readonly targetKey: string | null
-}
-
-function isJsonObject(value: JsonValue): value is JsonObject {
-  return value !== null && !Array.isArray(value) && Object(value) === value
-}
-
-function stableStringify(value: JsonValue): string {
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => stableStringify(item)).join(',')}]`
-  }
-  if (!isJsonObject(value)) {
-    return JSON.stringify(value)
-  }
-  const keys = Object.keys(value).sort()
-  const entries: string[] = []
-  for (const key of keys) {
-    const entryValue = value[key]
-    if (entryValue === undefined) continue
-    entries.push(`${JSON.stringify(key)}:${stableStringify(entryValue)}`)
-  }
-  return `{${entries.join(',')}}`
-}
-
-/** Compare the requested operation independently of the provider's call ID and object key order. */
-function toolRequestKey(toolName: string, input: ToolCall['input'] | null): string {
-  return `[${JSON.stringify(toolName)},${stableStringify(input)}]`
 }
 
 function isNonEmptyString(value: JsonValue | undefined): value is string {
@@ -276,12 +259,5 @@ class RepeatedToolFailures {
   }
 }
 
-class ToolLoopError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'ToolLoopError'
-  }
-}
-
-export { RepeatedToolFailures, ToolLoopError, toolRequestKey }
-export type { ToolFailureObservation }
+export type { FailureGuardOptions, ToolFailureObservation }
+export { RepeatedToolFailures }

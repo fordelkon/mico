@@ -1,19 +1,21 @@
-import {
-  type ChatProvider,
-  type ChatProviderStreamInput,
-  ProviderError,
-  type ProviderFinishReason,
-  type ProviderUsage
+import type {
+  ChatProvider,
+  ChatProviderStreamInput,
+  ProviderFinishReason,
+  ProviderUsage
 } from '@mico/ai-providers'
-import type { RetryEvent } from './execution/contracts'
-import { ModelStepRetry } from './execution/model-step-retry'
+import { TextGenerationRejected } from '../contracts/errors'
+import type { RetryEvent } from '../contracts/events'
+import { ModelStepRetry } from '../retry/model-step-retry'
+import { classifySpanFailure, emitRetry, startModelStepSpan } from '../telemetry/spans'
 import {
-  startModelStepSpan,
   type TelemetryContext,
   type TelemetryFinishReason,
   type TelemetrySpanEnd,
-  type TelemetrySpanStatus
-} from './execution/telemetry'
+  type TelemetrySpanStatus,
+  toTelemetryFinishReason
+} from '../telemetry/types'
+import { linkAbortSignal, resolveAbortSignal, resolveNonNegativeFinite } from '../timing/abort'
 
 const MAX_STREAM_PARTS = 100_000
 const DEFAULT_MIN_REASONING_CHARS = 32_000
@@ -40,33 +42,11 @@ interface TextGenerationExecution {
   settled: Promise<void>
 }
 
-/** The model response cannot be accepted as bounded, tool-free text. */
-type TextGenerationRejection =
-  'stream-limit' | 'output-limit' | 'tools' | 'finish' | 'incomplete' | 'empty'
-class TextGenerationRejected extends Error {
-  constructor(
-    message: string,
-    readonly reason: TextGenerationRejection
-  ) {
-    super(message)
-    this.name = 'TextGenerationRejected'
-  }
-}
-
-function toTelemetryFinishReason(reason: ProviderFinishReason): TelemetryFinishReason {
-  if (reason === 'stop' || reason === 'length' || reason === 'tool-calls') return reason
-  return 'unknown'
-}
-
 function resolveMaxReasoningChars(maxOutputChars: number, maxReasoningChars?: number): number {
-  if (
-    maxReasoningChars !== undefined &&
-    Number.isFinite(maxReasoningChars) &&
-    maxReasoningChars >= 0
-  ) {
-    return maxReasoningChars
-  }
-  return Math.max(maxOutputChars * 2, DEFAULT_MIN_REASONING_CHARS)
+  return resolveNonNegativeFinite(
+    maxReasoningChars,
+    Math.max(maxOutputChars * 2, DEFAULT_MIN_REASONING_CHARS)
+  )
 }
 
 /** Owns bounded text requests and their actual provider lifetime, including acquisition. */
@@ -78,11 +58,7 @@ class TextGeneration {
     if (this.#isDisposed)
       throw new Error('Text generation has been disposed. New requests cannot start.')
     const { request } = input
-    const parentSignal = request.signal ?? new AbortController().signal
-    const controller = new AbortController()
-    const abort = (): void => controller.abort(parentSignal.reason)
-    parentSignal.addEventListener('abort', abort, { once: true })
-    if (parentSignal.aborted) abort()
+    const { controller, dispose } = linkAbortSignal(resolveAbortSignal(request.signal))
     let settle = (): void => {}
     const settled = new Promise<void>((resolve) => {
       settle = resolve
@@ -96,7 +72,7 @@ class TextGeneration {
         request: { ...request, signal: controller.signal }
       })
     } finally {
-      parentSignal.removeEventListener('abort', abort)
+      dispose()
       this.#executions.delete(execution)
       settle()
     }
@@ -126,7 +102,7 @@ class TextGeneration {
     telemetrySpanName,
     onUsage
   }: TextGenerationRequest): Promise<string> {
-    const signal = request.signal ?? new AbortController().signal
+    const signal = resolveAbortSignal(request.signal)
     signal.throwIfAborted()
 
     const effectiveMaxReasoningChars = resolveMaxReasoningChars(maxOutputChars, maxReasoningChars)
@@ -158,32 +134,19 @@ class TextGeneration {
         ? { ...request, collectPerformanceMetrics: true }
         : request
 
-    const useRetry = maxAttempts > 1 || stepStallTimeoutMs !== undefined
-    const retry = useRetry
-      ? new ModelStepRetry({
-          maxAttempts,
-          retryDelayMs,
-          maxRetryAfterMs,
-          stepStallTimeoutMs,
-          onRetry: (event) => {
-            try {
-              telemetry?.sink.onRetry?.(event)
-            } catch {
-              // Observers must never disrupt retries.
-            }
-            onRetry?.(event)
-          }
-        })
-      : undefined
+    const retry = new ModelStepRetry({
+      maxAttempts,
+      retryDelayMs,
+      maxRetryAfterMs,
+      stepStallTimeoutMs,
+      onRetry: (event) => {
+        emitRetry(telemetry, event)
+        onRetry?.(event)
+      }
+    })
 
     try {
-      const stream = retry
-        ? retry.stream(provider, streamRequest, span?.startAttempt)
-        : await provider.stream(streamRequest)
-      if (signal.aborted) {
-        await stream[Symbol.asyncIterator]().return?.()
-        signal.throwIfAborted()
-      }
+      const stream = retry.stream(provider, streamRequest, span?.startAttempt)
       let text = ''
       let finishReason: ProviderFinishReason | null = null
       let partCount = 0
@@ -247,19 +210,9 @@ class TextGeneration {
       return generated
     } catch (error) {
       reportUsage(true)
-      if (signal.aborted) {
-        spanStatus = 'aborted'
-        spanErrorKind = 'aborted'
-      } else {
-        spanStatus = 'error'
-        if (error instanceof TextGenerationRejected && error.reason === 'output-limit') {
-          spanErrorKind = 'output_limit'
-        } else if (error instanceof ProviderError) {
-          spanErrorKind = 'provider'
-        } else {
-          spanErrorKind = 'execution'
-        }
-      }
+      const failure = classifySpanFailure(error, signal.aborted)
+      spanStatus = failure.status
+      spanErrorKind = failure.errorKind
       throw error
     } finally {
       span?.end({
@@ -276,11 +229,5 @@ class TextGeneration {
   }
 }
 
-/** One-shot bounded tool-free text generation convenience helper. */
-async function generateText(input: TextGenerationRequest): Promise<string> {
-  const generator = new TextGeneration()
-  return generator.generate(input)
-}
-
-export type { TextGenerationRejection, TextGenerationRequest }
-export { generateText, TextGeneration, TextGenerationRejected }
+export type { TextGenerationRequest }
+export { TextGeneration }
