@@ -127,6 +127,34 @@ function sessionDomainGuard(folder) {
   }
 }
 
+const desktopRootLeaves = ['env', 'paths', 'lifecycle']
+const desktopDomains = ['window', 'settings', 'tasks', 'attachments', 'external-apps', 'terminal']
+
+function desktopDomainGuard(domain) {
+  return {
+    source: new RegExp(`^src/main/desktop/${domain}/`),
+    target: new RegExp(
+      `^src/main/desktop/(?!(?:${domain}(?:/|$)|(?:${desktopRootLeaves.join('|')})(?:\\.[cm]?[jt]s)?$))`
+    ),
+    reason: `src/main/desktop/${domain} (D1) must stay independent of sibling desktop domains`,
+    remediation: `Depend only on sibling ${domain}/ modules or D0 root leaves (../env, ../paths, ../lifecycle) inside src/main/desktop/${domain}/.`
+  }
+}
+
+const dataRootLeaves = ['sqlite-database', 'atomic-json', 'canonical-json']
+const dataDomains = ['catalog', 'memory', 'providers', 'sessions']
+
+function dataDomainGuard(domain) {
+  return {
+    source: new RegExp(`^src/main/data/${domain}/`),
+    target: new RegExp(
+      `^src/main/data/(?!(?:${domain}(?:/|$)|(?:${dataRootLeaves.join('|')})(?:\\.[cm]?[jt]s)?$))`
+    ),
+    reason: `src/main/data/${domain} (D1) must stay independent of sibling data domains`,
+    remediation: `Depend only on sibling ${domain}/ modules or D0 root leaves (../sqlite-database, ../atomic-json, ../canonical-json) inside src/main/data/${domain}/.`
+  }
+}
+
 const aiProviderSubstrateFolders = ['faux', 'replay', 'streaming', 'transport']
 
 function aiProviderSubstrateGuard(folder) {
@@ -1024,7 +1052,7 @@ const internalPackageGuards = [
   },
   // Desktop non-session adapter isolation
   {
-    source: /^src\/main\/(?:ai\/(?:workspace|memory|mcp)|desktop|ipc\/handlers)\//,
+    source: /^src\/main\/(?:ai\/(?:workspace|memory|mcp)|desktop|ipc)\//,
     target:
       /^(?:packages\/coding-agent\/src\/(?!knowledge(?:\.[cm]?[jt]s)?$|sandbox(?:\.[cm]?[jt]s)?$)|packages\/code-mode\/)/,
     reason: 'Desktop adapters must stay independent of the assembled coding-agent runtime',
@@ -1332,12 +1360,269 @@ const internalPackageGuards = [
     reason: 'src/main/ai/mcp/revalidation (T2b) must stay independent of servers and marketplace',
     remediation: 'Keep revalidation and schema digest computation beneath servers.ts.'
   },
+  // Cross-domain src/main/ boundaries
+  {
+    source: /^src\/main\/ai\//,
+    target: /^src\/main\/security\/secret-vault(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/ai must not import src/main/security/secret-vault directly',
+    remediation:
+      'Depend on the narrow contract interface from @main/security/contracts and inject the vault implementation from src/main/main.ts.'
+  },
   {
     source: /^src\/main\/desktop\//,
-    target: /^src\/main\/ipc\/(?!event-emitter(?:\.[cm]?[jt]s)?$)/,
-    reason: 'src/main/desktop must not import IPC registration or channel handlers',
+    target: /^src\/main\/ipc(?:\/|$)/,
+    reason: 'src/main/desktop must not import src/main/ipc',
     remediation:
-      'Import sendIpcEvent from @main/ipc/event-emitter or inject callbacks from src/main/main.ts to keep desktop independent of IPC wiring.'
+      'Inject callbacks or Electron primitives from src/main/main.ts or src/main/ipc/ so desktop stays independent of IPC transport, handlers, and registration.'
+  },
+  {
+    source: /^src\/main\/desktop\//,
+    target: /^src\/main\/(?:ai|security)(?:\/|$)/,
+    reason: 'src/main/desktop must stay independent of src/main/ai and src/main/security',
+    remediation:
+      'Compose desktop services with ai/ and security/ in src/main/main.ts or src/main/ipc/, sharing contracts via src/shared/ or @mico/protocol.'
+  },
+  // src/main/ipc/ 3-tier acyclic DAG (I2 register -> I1 handlers -> I0 transport)
+  {
+    source: /^src\/main\/ipc\/transport\//,
+    target: /^src\/main\/(?!ipc\/transport(?:\/|$))/,
+    reason: 'src/main/ipc/transport (I0) must stay a pure IPC transport leaf',
+    remediation:
+      'Keep channel wrappers, event emission, sender gates, and stream coalescers independent of handlers/, register.ts, desktop/, ai/, security/, data/, and main.ts.'
+  },
+  {
+    source: /^src\/main\/ipc\/transport\/(?:define-channel|event-emitter)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ipc\/transport\//,
+    reason:
+      'src/main/ipc/transport/{define-channel,event-emitter} must stay pure transport leaves independent of stream-coalescer and renderer-sender-gate',
+    remediation:
+      'Keep channel definition and IPC event emission below renderer-sender-gate and stream-coalescer.'
+  },
+  {
+    source: /^src\/main\/ipc\/handlers\//,
+    target: /^src\/main\/(?:ipc\/register(?:\.[cm]?[jt]s)?$|data(?:\/|$))/,
+    reason: 'src/main/ipc/handlers (I1) must not import ipc/register or src/main/data',
+    remediation:
+      'Wire handler registration in src/main/ipc/register.ts and access persistence through domain services injected via HandlerDeps in ./types.'
+  },
+  {
+    source: /^src\/main\/ipc\/handlers\/(?:types|subagent-stream)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ipc\/handlers\//,
+    reason:
+      'src/main/ipc/handlers/{types,subagent-stream} must stay leaf helpers independent of domain handlers',
+    remediation:
+      'Keep shared HandlerDeps and subagent stream reducers below domain handler modules.'
+  },
+  {
+    source: /^src\/main\/ipc\/handlers\/agents(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/ipc\/handlers\/(?!(?:types|subagent-stream)(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/ipc/handlers/agents must stay independent of sibling domain handlers',
+    remediation:
+      'Share dependencies through ./types (HandlerDeps) or ./subagent-stream instead of importing sibling handler modules.'
+  },
+  {
+    source: /^src\/main\/ipc\/handlers\/(?!(?:types|subagent-stream|agents)(?:\.[cm]?[jt]s)?$)/,
+    target: /^src\/main\/ipc\/handlers\/(?!types(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/ipc/handlers domain modules must stay independent of sibling handlers',
+    remediation:
+      'Depend only on ./types (HandlerDeps) and ../transport/ inside domain IPC handlers; compose cross-domain wiring in src/main/ipc/register.ts.'
+  },
+  // src/main/desktop/ acyclic tiers (D0 root leaves, D1 domain isolation, internal sub-DAGs)
+  {
+    source: /^src\/main\/desktop\/[^/]+\.[cm]?[jt]s$/,
+    target: /^src\/main\/desktop(?:\/|$)/,
+    reason: 'src/main/desktop root leaves (D0) must stay independent of desktop/ modules',
+    remediation:
+      'Keep env.ts, paths.ts, and lifecycle.ts as pure root leaves without importing sibling or nested desktop/ files.'
+  },
+  ...desktopDomains.map(desktopDomainGuard),
+  {
+    source: /^src\/main\/desktop\/external-apps\//,
+    target: /^src\/main\/desktop\/external-apps(?:\/index(?:\.[cm]?[jt]s)?)?$/,
+    reason: 'src/main/desktop/external-apps modules must not import external-apps/index',
+    remediation:
+      'Import sibling external-apps modules directly (e.g., ./types, ./probes) to keep the domain acyclic.'
+  },
+  {
+    source: /^src\/main\/desktop\/external-apps\/types(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/external-apps\//,
+    reason: 'src/main/desktop/external-apps/types must stay a pure leaf inside external-apps/',
+    remediation:
+      'Keep external app descriptor types independent of probes, platform detectors, opener, and index.'
+  },
+  {
+    source: /^src\/main\/desktop\/external-apps\/probes(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/external-apps\/(?!types(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/desktop/external-apps/probes must depend only on ./types inside external-apps/',
+    remediation: 'Keep binary/filesystem probes below platform detectors, opener, and index.'
+  },
+  {
+    source: /^src\/main\/desktop\/external-apps\/detect-(?:macos|win32|linux)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/external-apps\/(?!(?:types|probes)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/desktop/external-apps/detect-{macos,win32,linux} must stay isolated from sibling detectors, opener, and index',
+    remediation: 'Depend only on ./types, ./probes, and ../env inside platform detectors.'
+  },
+  {
+    source: /^src\/main\/desktop\/terminal\//,
+    target: /^src\/main\/desktop\/terminal(?:\/index(?:\.[cm]?[jt]s)?)?$/,
+    reason: 'src/main/desktop/terminal modules must not import terminal/index',
+    remediation:
+      'Import sibling terminal modules directly (e.g., ./types, ./shell-env, ./pty-session) to keep the domain acyclic.'
+  },
+  {
+    source: /^src\/main\/desktop\/terminal\/(?:types|posix-pty-bridge)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/terminal\//,
+    reason:
+      'src/main/desktop/terminal/{types,posix-pty-bridge} must stay pure leaves inside terminal/',
+    remediation:
+      'Keep terminal contracts and the POSIX PTY bridge independent of shell-env, pty-session, manager, and index.'
+  },
+  {
+    source: /^src\/main\/desktop\/terminal\/shell-env(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/terminal\/(?!types(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/desktop/terminal/shell-env must depend only on ./types inside terminal/',
+    remediation:
+      'Keep shell environment resolution below posix-pty-bridge, pty-session, manager, and index.'
+  },
+  {
+    source: /^src\/main\/desktop\/terminal\/pty-session(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/terminal\/(?:manager|index)(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/desktop/terminal/pty-session must stay below manager and index',
+    remediation:
+      'Depend only on ./types, ./shell-env, and ./posix-pty-bridge inside pty-session.ts.'
+  },
+  {
+    source: /^src\/main\/desktop\/window\/closing(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/window\//,
+    reason: 'src/main/desktop/window/closing must stay a leaf below main-window',
+    remediation:
+      'Keep window-closing and quit coordination decoupled from main-window, tray, and activity via structural interfaces.'
+  },
+  {
+    source: /^src\/main\/desktop\/window\/(?:tray|activity)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/desktop\/window\//,
+    reason:
+      'src/main/desktop/window/{tray,activity} must stay independent of main-window, closing, and sibling window modules',
+    remediation:
+      'Depend on structural window interfaces (e.g., MainWindowPresenter) or Electron BrowserWindow instead of importing ./main-window or ./closing.'
+  },
+  // src/main/security/ boundary & leaf contracts
+  {
+    source: /^src\/main\/security\/contracts(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\//,
+    reason: 'src/main/security/contracts must stay a pure leaf inside src/main/',
+    remediation:
+      'Keep SecretVaultPort and secret contract types free of src/main/ dependencies so ai/, ipc/, and security/ can share them acyclically.'
+  },
+  {
+    source: /^src\/main\/security\//,
+    target: /^src\/main\/(?!(?:security(?:\/|$)|data\/atomic-json(?:\.[cm]?[jt]s)?$))/,
+    reason:
+      'src/main/security may only import sibling security/ modules or src/main/data/atomic-json inside src/main/',
+    remediation:
+      'Keep secret storage decoupled from ai/, desktop/, ipc/, main.ts, and SQLite databases; inject host hooks from src/main/main.ts.'
+  },
+  // src/main/data/ acyclic tiers & protocol-only isolation
+  {
+    source: /^src\/main\/data\//,
+    target: /^src\/main\/(?!data(?:\/|$))/,
+    reason: 'src/main/data must stay isolated from other src/main/ layers',
+    remediation:
+      'Keep SQLite and JSON storage modules below ai/, desktop/, ipc/, security/, and main.ts; share contracts via src/shared/ or @mico/protocol.'
+  },
+  {
+    source: /^src\/main\/data\//,
+    target: /^packages\/(?!protocol(?:\/|$))/,
+    reason: 'src/main/data may only import @mico/protocol workspace packages',
+    remediation:
+      'Keep data persistence decoupled from @mico/ai-providers, @mico/agent-core, @mico/code-mode, and @mico/coding-agent; share data types via @mico/protocol or @mico/protocol/schemas.'
+  },
+  {
+    source: /^src\/main\/data\/[^/]+\.[cm]?[jt]s$/,
+    target: /^src\/main\/data(?:\/|$)/,
+    reason: 'src/main/data root leaves (D0) must stay independent of data/ modules',
+    remediation:
+      'Keep sqlite-database.ts, atomic-json.ts, and canonical-json.ts as pure root leaves without importing sibling or domain data/ files.'
+  },
+  ...dataDomains.map(dataDomainGuard),
+  // src/main/data/sessions/ 5-tier DAG (S4 database -> S3 migrations, artifact-handle-store -> S2 cas-blobs -> S1 mvcc -> S0 branch-history, artifact-chunker)
+  {
+    source: /^src\/main\/data\/sessions\/(?:branch-history|artifact-chunker)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\//,
+    reason:
+      'src/main/data/sessions/{branch-history,artifact-chunker} (S0) must stay pure leaves without src/main/data/ imports',
+    remediation:
+      'Keep branch-history traversal and artifact chunking pure without importing SQLite or sibling data/ modules.'
+  },
+  {
+    source: /^src\/main\/data\/sessions\/mvcc(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/sessions\//,
+    reason: 'src/main/data/sessions/mvcc (S1) must stay independent of sibling sessions/ modules',
+    remediation:
+      'Depend only on ../sqlite-database inside mvcc.ts so cas-blobs, migrations, and stores layer cleanly above it.'
+  },
+  {
+    source: /^src\/main\/data\/sessions\/cas-blobs(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/sessions\/(?!mvcc(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/data/sessions/cas-blobs (S2) may only import ./mvcc inside data/sessions/',
+    remediation: 'Keep CAS blob storage below migrations, artifact-handle-store, and database.'
+  },
+  {
+    source: /^src\/main\/data\/sessions\/artifact-handle-store(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/sessions\/(?:migrations|database)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'src/main/data/sessions/artifact-handle-store (S3) must stay independent of migrations and database',
+    remediation:
+      'Depend only on ./cas-blobs, ./mvcc, ./branch-history, ./artifact-chunker, and ../sqlite-database inside artifact-handle-store.ts.'
+  },
+  {
+    source: /^src\/main\/data\/sessions\/migrations(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/sessions\/(?!cas-blobs(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/data/sessions/migrations (S3) may only import ./cas-blobs inside data/sessions/',
+    remediation:
+      'Keep session schema migrations below database.ts and independent of artifact-handle-store, mvcc, branch-history, and artifact-chunker.'
+  },
+  // src/main/data/catalog/ 5-tier DAG (C4 index -> C3 catalog-store -> C2 mcp-index, skills-index -> C1 database -> C0 migrations, catalog-fts)
+  {
+    source: /^src\/main\/data\/catalog\//,
+    target: /^src\/main\/data\/catalog(?:\/index(?:\.[cm]?[jt]s)?)?$/,
+    reason: 'src/main/data/catalog modules must not import data/catalog/index',
+    remediation:
+      'Import sibling catalog modules directly (e.g., ./database, ./catalog-fts, ./mcp-index) to keep the domain acyclic.'
+  },
+  {
+    source: /^src\/main\/data\/catalog\/(?:migrations|catalog-fts)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/catalog\//,
+    reason:
+      'src/main/data/catalog/{migrations,catalog-fts} (C0) must stay pure leaves inside data/catalog/',
+    remediation:
+      'Keep catalog migrations and FTS query helpers independent of database, indexes, catalog-store, and index.'
+  },
+  {
+    source: /^src\/main\/data\/catalog\/database(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/catalog\/(?!migrations(?:\.[cm]?[jt]s)?$)/,
+    reason: 'src/main/data/catalog/database (C1) may only import ./migrations inside data/catalog/',
+    remediation:
+      'Keep CatalogDatabase below catalog-fts, mcp-index, skills-index, catalog-store, and index.'
+  },
+  {
+    source: /^src\/main\/data\/catalog\/(?:mcp-index|skills-index)(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/catalog\/(?!(?:catalog-fts|database)(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'src/main/data/catalog/{mcp-index,skills-index} (C2) may only import ./catalog-fts and ./database inside data/catalog/',
+    remediation:
+      'Keep MCP and skills indexes isolated from each other, migrations, catalog-store, and index.'
+  },
+  // src/main/data/{memory,providers}/
+  {
+    source: /^src\/main\/data\/(?:memory|providers)\/migrations(?:\.[cm]?[jt]s)?$/,
+    target: /^src\/main\/data\/(?:memory|providers)\/database(?:\.[cm]?[jt]s)?$/,
+    reason: 'src/main/data/{memory,providers}/migrations must not import sibling database',
+    remediation:
+      'Keep schema migrations independent of database facades; depend only on ../sqlite-database.'
   },
   {
     source: /^src\/renderer\/components\/settings\//,
@@ -1529,10 +1814,14 @@ const processImports = {
         'src/main/data must not import "{{specifier}}". Fix: Keep src/main/data/ pure Node by injecting paths/callbacks (e.g., getUserDataPath) from src/main/main.ts.',
       mainAiElectron:
         'src/main/ai must not import "{{specifier}}". Fix: Keep src/main/ai/ pure Node by injecting Electron-derived paths or callbacks (e.g., getUserDataPath) from src/main/main.ts.',
+      mainDesktopElectron:
+        'src/main/desktop modules outside window/ must not import "{{specifier}}". Fix: Keep non-window desktop modules pure Node by isolating Electron APIs in src/main/desktop/window/ and injecting paths or callbacks from src/main/main.ts.',
+      mainSecurityElectron:
+        'src/main/security must not import "{{specifier}}". Fix: Keep src/main/security/ pure Node by injecting Electron safeStorage or path callbacks from src/main/main.ts.',
       directWindowApi:
         'Renderer modules outside src/renderer/api/ must not access window.api directly. Fix: Route desktop IPC calls through @renderer/api (desktopApi, getDesktopApi, isMacPlatform, useIpcEvent) or @renderer/stores.',
       directAppQuit:
-        'Main modules outside lifecycle entrypoints must not call app.{{method}}() directly. Fix: Coordinate termination through src/main/desktop/lifecycle.ts and src/main/main.ts.'
+        'Main modules outside lifecycle entrypoints must not call app.{{method}}() directly. Fix: Coordinate termination through src/main/desktop/window/closing.ts and src/main/main.ts.'
     }
   },
   create(context) {
@@ -1547,12 +1836,15 @@ const processImports = {
       /^src\/renderer\/services\/ai-transport\/[^/]+\.test\.[jt]s$/.test(path)
     const isMainData = path.startsWith('src/main/data/')
     const isMainAi = path.startsWith('src/main/ai/')
+    const isMainDesktopNonWindow =
+      path.startsWith('src/main/desktop/') && !path.startsWith('src/main/desktop/window/')
+    const isMainSecurity = path.startsWith('src/main/security/')
     const allowsDirectWindowApi =
       source !== 'renderer' || isTest || path.startsWith('src/renderer/api/')
     const allowsDirectAppQuit =
       source !== 'main' ||
       isTest ||
-      /^src\/main\/(?:main\.ts|desktop\/(?:lifecycle|tray)\.ts)$/.test(path)
+      /^src\/main\/(?:main\.ts|desktop\/window\/(?:closing|tray)\.ts)$/.test(path)
 
     function check(node) {
       const specifier = node?.value
@@ -1594,6 +1886,14 @@ const processImports = {
       }
       if (isMainAi && !isTest && electron) {
         context.report({ node, messageId: 'mainAiElectron', data: { specifier } })
+        return
+      }
+      if (isMainDesktopNonWindow && !isTest && electron) {
+        context.report({ node, messageId: 'mainDesktopElectron', data: { specifier } })
+        return
+      }
+      if (isMainSecurity && electron) {
+        context.report({ node, messageId: 'mainSecurityElectron', data: { specifier } })
         return
       }
       const isUiSdk = sdk || /^react(?:-dom)?(?:\/|$)/.test(specifier)
@@ -1679,6 +1979,23 @@ const processImports = {
           })
           return
         }
+      }
+      if (
+        !isTest &&
+        /^zod(?:\/|$)/.test(specifier) &&
+        /^src\/main\/security\/contracts(?:\.[cm]?[jt]s)?$/.test(path)
+      ) {
+        context.report({
+          node,
+          messageId: 'packageDirection',
+          data: {
+            reason: 'src/main/security/contracts must remain Zod-free',
+            specifier,
+            remediation:
+              'Keep secret vault contract interfaces pure TypeScript without runtime validation dependencies.'
+          }
+        })
+        return
       }
       if (!targetPath) return
       if (!isTest) {

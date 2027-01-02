@@ -118,9 +118,13 @@ describe('Process imports', () => {
       "import type { MemoryRecord } from '@mico/coding-agent'"
     ],
     ['src/main/ai/mcp/connection.ts', "export { redactSecrets } from '@mico/coding-agent'"],
-    ['src/main/desktop/system-settings.ts', "import('@mico/coding-agent')"],
+    ['src/main/desktop/settings/system-settings.ts', "import('@mico/coding-agent')"],
     ['src/main/ipc/handlers/agents.ts', "require('@mico/coding-agent')"],
-    ['src/main/desktop/system-settings.ts', "import '@mico/code-mode'"],
+    ['src/main/ipc/register.ts', "import '@mico/coding-agent'"],
+    ['src/main/ipc/register.ts', "import '@mico/code-mode'"],
+    ['src/main/ipc/transport/define-channel.ts', "import '@mico/coding-agent'"],
+    ['src/main/ipc/transport/event-emitter.ts', "import '@mico/code-mode'"],
+    ['src/main/desktop/settings/system-settings.ts', "import '@mico/code-mode'"],
     ['src/main/ai/workspace/example.js', "import '@mico/code-mode'"],
     [
       'src/main/ai/session/example.js',
@@ -1564,7 +1568,294 @@ describe('Process imports', () => {
       "import './servers'",
       ['mcp/revalidation (T2b)', 'independent of servers']
     ],
-    ['src/main/desktop/main-window.ts', "import '../ipc/register'", ['event-emitter']],
+    // Cross-domain src/main/ boundaries
+    [
+      'src/main/ai/models/models.ts',
+      "import '@main/security/secret-vault'",
+      ['src/main/ai', '@main/security/contracts']
+    ],
+    ['src/main/ai/mcp/servers.ts', "import '../../security/secret-vault'"],
+    [
+      'src/main/desktop/window/main-window.ts',
+      "import '../../ipc/register'",
+      ['src/main/desktop must not import src/main/ipc']
+    ],
+    [
+      'src/main/desktop/window/main-window.ts',
+      "import '@main/ipc/transport/event-emitter'",
+      ['src/main/desktop must not import src/main/ipc']
+    ],
+    ['src/main/desktop/settings/preferences.ts', "import '@main/ipc/handlers/desktop'"],
+    [
+      'src/main/desktop/settings/system-settings.ts',
+      "import '@main/ai/models'",
+      ['src/main/desktop must stay independent of src/main/ai and src/main/security']
+    ],
+    [
+      'src/main/desktop/tasks/scheduler.ts',
+      "import '@main/security/contracts'",
+      ['src/main/desktop must stay independent of src/main/ai and src/main/security']
+    ],
+    // src/main/ipc/ 3-tier acyclic DAG (I2 register -> I1 handlers -> I0 transport)
+    [
+      'src/main/ipc/transport/define-channel.ts',
+      "import '../handlers/types'",
+      ['src/main/ipc/transport (I0)', 'pure IPC transport leaf']
+    ],
+    ['src/main/ipc/transport/event-emitter.ts', "import '../register'"],
+    ['src/main/ipc/transport/renderer-sender-gate.ts', "import '@main/desktop/window/main-window'"],
+    ['src/main/ipc/transport/stream-coalescer.ts', "import '@main/data/sessions/database'"],
+    [
+      'src/main/ipc/transport/define-channel.ts',
+      "import './stream-coalescer'",
+      ['transport/{define-channel,event-emitter}', 'stream-coalescer and renderer-sender-gate']
+    ],
+    ['src/main/ipc/transport/define-channel.ts', "import './renderer-sender-gate'"],
+    ['src/main/ipc/transport/event-emitter.ts', "import './renderer-sender-gate'"],
+    ['src/main/ipc/transport/event-emitter.ts', "import './stream-coalescer'"],
+    [
+      'src/main/ipc/handlers/chat.ts',
+      "import '../register'",
+      ['src/main/ipc/handlers (I1)', 'ipc/register or src/main/data']
+    ],
+    [
+      'src/main/ipc/handlers/sessions.ts',
+      "import '@main/data/sessions/database'",
+      ['src/main/ipc/handlers (I1)', 'ipc/register or src/main/data']
+    ],
+    [
+      'src/main/ipc/handlers/types.ts',
+      "import './chat'",
+      ['handlers/{types,subagent-stream}', 'leaf helpers']
+    ],
+    ['src/main/ipc/handlers/subagent-stream.ts', "import './agents'"],
+    ['src/main/ipc/handlers/subagent-stream.ts', "import './types'"],
+    [
+      'src/main/ipc/handlers/agents.ts',
+      "import './chat'",
+      ['handlers/agents', 'sibling domain handlers']
+    ],
+    [
+      'src/main/ipc/handlers/chat.ts',
+      "import './sessions'",
+      ['handlers domain modules', 'sibling handlers']
+    ],
+    ['src/main/ipc/handlers/chat.ts', "import './subagent-stream'"],
+    // src/main/desktop/ Electron isolation, D0/D1 tiers, and internal sub-DAGs
+    [
+      'src/main/desktop/settings/system-settings.ts',
+      "import { app } from 'electron'",
+      ['src/main/desktop modules outside window/', 'pure Node']
+    ],
+    [
+      'src/main/desktop/terminal/manager.ts',
+      "import '@electron-toolkit/utils'",
+      ['src/main/desktop modules outside window/', 'pure Node']
+    ],
+    ['src/main/desktop/paths.ts', "import { app } from 'electron'"],
+    [
+      'src/main/desktop/env.ts',
+      "import './paths'",
+      ['src/main/desktop root leaves (D0)', 'independent of desktop/ modules']
+    ],
+    ['src/main/desktop/paths.ts', "import './settings/system-settings'"],
+    ['src/main/desktop/lifecycle.ts', "import './window/closing'"],
+    [
+      'src/main/desktop/settings/system-settings.ts',
+      "import '../terminal'",
+      ['src/main/desktop/settings (D1)', 'sibling desktop domains']
+    ],
+    ['src/main/desktop/settings/preferences.ts', "import '../tasks/scheduler'"],
+    ['src/main/desktop/tasks/scheduler.ts', "import '../window/activity'"],
+    [
+      'src/main/desktop/attachments/code-document-picker.ts',
+      "import '../settings/system-settings'"
+    ],
+    ['src/main/desktop/external-apps/probes.ts', "import '../terminal/shell-env'"],
+    ['src/main/desktop/window/main-window.ts', "import '../external-apps'"],
+    [
+      'src/main/desktop/external-apps/opener.ts',
+      "import './index'",
+      ['external-apps modules must not import external-apps/index']
+    ],
+    ['src/main/desktop/external-apps/opener.ts', "import '.'"],
+    [
+      'src/main/desktop/external-apps/types.ts',
+      "import './probes'",
+      ['external-apps/types', 'pure leaf']
+    ],
+    [
+      'src/main/desktop/external-apps/probes.ts',
+      "import './detect-macos'",
+      ['external-apps/probes', './types']
+    ],
+    [
+      'src/main/desktop/external-apps/detect-macos.ts',
+      "import './detect-linux'",
+      ['detect-{macos,win32,linux}', 'sibling detectors, opener, and index']
+    ],
+    ['src/main/desktop/external-apps/detect-win32.ts', "import './opener'"],
+    ['src/main/desktop/external-apps/detect-linux.ts', "import './index'"],
+    [
+      'src/main/desktop/terminal/manager.ts',
+      "import './index'",
+      ['terminal modules must not import terminal/index']
+    ],
+    [
+      'src/main/desktop/terminal/types.ts',
+      "import './shell-env'",
+      ['terminal/{types,posix-pty-bridge}', 'pure leaves']
+    ],
+    ['src/main/desktop/terminal/posix-pty-bridge.ts', "import './types'"],
+    [
+      'src/main/desktop/terminal/shell-env.ts',
+      "import './pty-session'",
+      ['terminal/shell-env', './types']
+    ],
+    ['src/main/desktop/terminal/shell-env.ts', "import './posix-pty-bridge'"],
+    [
+      'src/main/desktop/terminal/pty-session.ts',
+      "import './manager'",
+      ['terminal/pty-session', 'below manager and index']
+    ],
+    ['src/main/desktop/terminal/pty-session.ts', "import './index'"],
+    [
+      'src/main/desktop/window/closing.ts',
+      "import './main-window'",
+      ['window/closing', 'leaf below main-window']
+    ],
+    [
+      'src/main/desktop/window/tray.ts',
+      "import './main-window'",
+      ['window/{tray,activity}', 'independent of main-window, closing']
+    ],
+    ['src/main/desktop/window/tray.ts', "import './closing'"],
+    ['src/main/desktop/window/activity.ts', "import './main-window'"],
+    ['src/main/desktop/window/activity.ts', "import './closing'"],
+    // src/main/security/ Electron isolation, leaf contracts, and outbound bound
+    [
+      'src/main/security/secret-vault.ts',
+      "import { safeStorage } from 'electron'",
+      ['src/main/security', 'pure Node']
+    ],
+    [
+      'src/main/security/secret-vault.test.ts',
+      "import { safeStorage } from 'electron'",
+      ['src/main/security', 'pure Node']
+    ],
+    ['src/main/security/contracts.ts', "import '@electron-toolkit/utils'"],
+    [
+      'src/main/security/contracts.ts',
+      "import * as z from 'zod'",
+      ['src/main/security/contracts', 'Zod-free']
+    ],
+    [
+      'src/main/security/contracts.ts',
+      "import './secret-vault'",
+      ['src/main/security/contracts', 'pure leaf inside src/main/']
+    ],
+    ['src/main/security/contracts.ts', "import '@main/data/atomic-json'"],
+    [
+      'src/main/security/secret-vault.ts',
+      "import '@main/data/sqlite-database'",
+      ['src/main/security', 'src/main/data/atomic-json']
+    ],
+    ['src/main/security/secret-vault.ts', "import '@main/ai/models'"],
+    ['src/main/security/secret-vault.ts', "import '@main/desktop/paths'"],
+    ['src/main/security/secret-vault.ts', "import '@main/ipc/register'"],
+    // src/main/data/ outer isolation, protocol-only isolation, D0/D1 tiers, and internal sub-DAGs
+    [
+      'src/main/data/sessions/database.ts',
+      "import '@main/ai/session'",
+      ['src/main/data must stay isolated from other src/main/ layers']
+    ],
+    ['src/main/data/catalog/catalog-store.ts', "import '@main/desktop/paths'"],
+    ['src/main/data/atomic-json.ts', "import '@main/security/contracts'"],
+    [
+      'src/main/data/catalog/mcp-index.ts',
+      "import '@mico/coding-agent'",
+      ['src/main/data may only import @mico/protocol workspace packages']
+    ],
+    ['src/main/data/catalog/skills-index.ts', "import '@mico/coding-agent/knowledge'"],
+    ['src/main/data/sessions/database.ts', "import '@mico/ai-providers'"],
+    ['src/main/data/memory/database.ts', "import '@mico/agent-core'"],
+    ['src/main/data/providers/database.ts', "import '@mico/code-mode'"],
+    [
+      'src/main/data/sqlite-database.ts',
+      "import './atomic-json'",
+      ['src/main/data root leaves (D0)', 'independent of data/ modules']
+    ],
+    ['src/main/data/atomic-json.ts', "import './canonical-json'"],
+    ['src/main/data/canonical-json.ts', "import './sessions/database'"],
+    [
+      'src/main/data/sessions/database.ts',
+      "import '../catalog'",
+      ['src/main/data/sessions (D1)', 'sibling data domains']
+    ],
+    ['src/main/data/sessions/database.ts', "import '../memory/database'"],
+    ['src/main/data/catalog/database.ts', "import '../providers/database'"],
+    ['src/main/data/memory/database.ts', "import '../sessions/mvcc'"],
+    ['src/main/data/providers/database.ts', "import '../catalog/catalog-store'"],
+    [
+      'src/main/data/sessions/branch-history.ts',
+      "import '../sqlite-database'",
+      ['sessions/{branch-history,artifact-chunker} (S0)', 'pure leaves']
+    ],
+    ['src/main/data/sessions/artifact-chunker.ts', "import './mvcc'"],
+    [
+      'src/main/data/sessions/mvcc.ts',
+      "import './cas-blobs'",
+      ['sessions/mvcc (S1)', 'sibling sessions/ modules']
+    ],
+    ['src/main/data/sessions/mvcc.ts', "import './branch-history'"],
+    [
+      'src/main/data/sessions/cas-blobs.ts',
+      "import './migrations'",
+      ['sessions/cas-blobs (S2)', './mvcc']
+    ],
+    ['src/main/data/sessions/cas-blobs.ts', "import './artifact-handle-store'"],
+    [
+      'src/main/data/sessions/artifact-handle-store.ts',
+      "import './migrations'",
+      ['sessions/artifact-handle-store (S3)', 'migrations and database']
+    ],
+    ['src/main/data/sessions/artifact-handle-store.ts', "import './database'"],
+    [
+      'src/main/data/sessions/migrations.ts',
+      "import './database'",
+      ['sessions/migrations (S3)', './cas-blobs']
+    ],
+    ['src/main/data/sessions/migrations.ts', "import './mvcc'"],
+    [
+      'src/main/data/catalog/catalog-store.ts',
+      "import './index'",
+      ['data/catalog modules must not import data/catalog/index']
+    ],
+    ['src/main/data/catalog/database.ts', "import '.'"],
+    [
+      'src/main/data/catalog/migrations.ts',
+      "import './database'",
+      ['catalog/{migrations,catalog-fts} (C0)', 'pure leaves']
+    ],
+    ['src/main/data/catalog/catalog-fts.ts', "import './mcp-index'"],
+    [
+      'src/main/data/catalog/database.ts',
+      "import './catalog-fts'",
+      ['catalog/database (C1)', './migrations']
+    ],
+    [
+      'src/main/data/catalog/mcp-index.ts',
+      "import './skills-index'",
+      ['catalog/{mcp-index,skills-index} (C2)', './catalog-fts and ./database']
+    ],
+    ['src/main/data/catalog/skills-index.ts', "import './catalog-store'"],
+    ['src/main/data/catalog/skills-index.ts', "import './migrations'"],
+    [
+      'src/main/data/memory/migrations.ts',
+      "import './database'",
+      ['data/{memory,providers}/migrations', 'sibling database']
+    ],
+    ['src/main/data/providers/migrations.ts', "import './database'"],
     [
       'src/renderer/stores/workspace-store.ts',
       "import '../components/sidebar/app-sidebar'",
@@ -1577,8 +1868,8 @@ describe('Process imports', () => {
       'export const x = window.api.chat',
       ['@renderer/api', 'window.api']
     ],
-    ['src/main/ai/session/example.ts', 'app.quit()', ['lifecycle.ts', 'app.quit()']],
-    ['src/main/ipc/handlers/desktop.ts', 'app.exit(1)', ['lifecycle.ts', 'app.exit()']]
+    ['src/main/ai/session/example.ts', 'app.quit()', ['closing.ts', 'app.quit()']],
+    ['src/main/ipc/handlers/desktop.ts', 'app.exit(1)', ['closing.ts', 'app.exit()']]
   ])(
     'user checks %s when importing %s, then lint rejects it',
     (file, code, expectedSnippets = []) => {
@@ -1635,8 +1926,9 @@ describe('Process imports', () => {
     ['src/main/ai/mcp/connection.ts', "import './errors'"],
     ['src/main/ai/mcp/revalidation.ts', "import './pool'"],
     ['src/main/ai/mcp/marketplace/service.ts', "import './runtimes'"],
-    ['src/main/desktop/system-settings.ts', "import '@mico/coding-agent/sandbox'"],
+    ['src/main/desktop/settings/system-settings.ts', "import '@mico/coding-agent/sandbox'"],
     ['src/main/ipc/handlers/agents.ts', "import '@mico/coding-agent/sandbox'"],
+    ['src/main/ipc/handlers/subagent-stream.ts', "import '@mico/coding-agent/sandbox'"],
     ['src/main/ai/session/example.js', "import '../memory'"],
     ['packages/code-mode/src/runtime/realm-runner.ts', "import '@mico/ai-providers'"],
     ['packages/code-mode/src/runtime/realm-runner.ts', "import '@mico/protocol'"],
@@ -1891,10 +2183,57 @@ describe('Process imports', () => {
     ['src/renderer/components/chat/example.test.ts', 'export const x = window.api.chat'],
     ['src/renderer/stores/workspace-store.ts', "import '../api/desktop-client'"],
     ['src/renderer/stores/workspace-store.ts', "import '../lib/dom'"],
-    ['src/main/desktop/main-window.ts', "import '@main/ipc/event-emitter'"],
-    ['src/main/desktop/lifecycle.ts', 'app.quit()'],
+    ['src/main/ipc/transport/renderer-sender-gate.ts', "import './event-emitter'"],
+    ['src/main/ipc/transport/stream-coalescer.ts', "import './event-emitter'"],
+    ['src/main/ipc/handlers/types.ts', "import '../transport/define-channel'"],
+    ['src/main/ipc/handlers/agents.ts', "import './types'"],
+    ['src/main/ipc/handlers/agents.ts', "import './subagent-stream'"],
+    ['src/main/ipc/handlers/agents.ts', "import '../transport/stream-coalescer'"],
+    ['src/main/ipc/handlers/chat.ts', "import './types'"],
+    ['src/main/ipc/register.ts', "import './handlers/chat'"],
+    ['src/main/ipc/register.ts', "import './transport/define-channel'"],
+    ['src/main/ipc/register.ts', "import '@mico/protocol'"],
+    ['src/main/desktop/window/main-window.ts', "import { BrowserWindow } from 'electron'"],
+    ['src/main/desktop/window/main-window.ts', "import './closing'"],
+    ['src/main/desktop/window/tray.ts', "import { Tray } from 'electron'"],
+    ['src/main/desktop/window/activity.ts', "import { Notification } from 'electron'"],
+    ['src/main/desktop/settings/system-settings.test.ts', "import { app } from 'electron'"],
+    ['src/main/desktop/settings/system-settings.ts', "import '../paths'"],
+    ['src/main/desktop/settings/system-settings.ts', "import '@main/data/atomic-json'"],
+    ['src/main/desktop/external-apps/probes.ts', "import '../env'"],
+    ['src/main/desktop/external-apps/probes.ts', "import './types'"],
+    ['src/main/desktop/external-apps/detect-macos.ts', "import './probes'"],
+    ['src/main/desktop/external-apps/opener.ts', "import './detect-macos'"],
+    ['src/main/desktop/external-apps/index.ts', "import './opener'"],
+    ['src/main/desktop/terminal/shell-env.ts', "import '../env'"],
+    ['src/main/desktop/terminal/shell-env.ts', "import './types'"],
+    ['src/main/desktop/terminal/pty-session.ts', "import './posix-pty-bridge'"],
+    ['src/main/desktop/terminal/manager.ts', "import './pty-session'"],
+    ['src/main/desktop/terminal/index.ts', "import './manager'"],
+    ['src/main/security/secret-vault.ts', "import './contracts'"],
+    ['src/main/security/secret-vault.ts', "import '@main/data/atomic-json'"],
+    ['src/main/ai/models/models.ts', "import '@main/security/contracts'"],
+    ['src/main/ai/mcp/catalog.ts', "import '@main/security/contracts'"],
+    ['src/main/data/catalog/mcp-index.ts', "import '@mico/protocol'"],
+    ['src/main/data/catalog/skills-index.ts', "import '@mico/protocol/schemas'"],
+    ['src/main/data/sessions/mvcc.ts', "import '../sqlite-database'"],
+    ['src/main/data/sessions/cas-blobs.ts', "import '../canonical-json'"],
+    ['src/main/data/sessions/cas-blobs.ts', "import './mvcc'"],
+    ['src/main/data/sessions/artifact-handle-store.ts', "import './cas-blobs'"],
+    ['src/main/data/sessions/artifact-handle-store.ts', "import './branch-history'"],
+    ['src/main/data/sessions/artifact-handle-store.ts', "import './artifact-chunker'"],
+    ['src/main/data/sessions/migrations.ts', "import './cas-blobs'"],
+    ['src/main/data/sessions/database.ts', "import './migrations'"],
+    ['src/main/data/catalog/database.ts', "import './migrations'"],
+    ['src/main/data/catalog/mcp-index.ts', "import './catalog-fts'"],
+    ['src/main/data/catalog/mcp-index.ts', "import './database'"],
+    ['src/main/data/catalog/catalog-store.ts', "import './mcp-index'"],
+    ['src/main/data/catalog/index.ts', "import './catalog-store'"],
+    ['src/main/data/memory/database.ts', "import './migrations'"],
+    ['src/main/data/providers/database.ts', "import './migrations'"],
+    ['src/main/desktop/window/closing.ts', 'app.quit()'],
     ['src/main/main.ts', 'app.exit(1)'],
-    ['src/main/desktop/tray.ts', 'app.quit()'],
+    ['src/main/desktop/window/tray.ts', 'app.quit()'],
     ['src/renderer/components/chat/example.js', "import '@renderer/hooks/chat/index'"],
     ['src/renderer/hooks/chat/example.js', "import './use-chat-sessions'"],
     ['src/renderer/hooks/chat/example.test.js', "import '@ai-sdk/react'"],
