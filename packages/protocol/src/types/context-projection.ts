@@ -52,9 +52,8 @@ const CONTEXT_PROJECTION_TRANSFORM_KINDS = [
   'head_tail_slice',
   'page_preview',
   'search_preview',
-  'research_preview',
-  'stage3_snip',
-  'stage4_fold',
+  'superseded_snip',
+  'fold_context',
   'write_archived',
   'anchor_stripped'
 ] as const

@@ -65,16 +65,6 @@ const BUILTIN_TOOL_CAPABILITIES = {
     workspaceRead: true,
     privateLocalRead: true
   },
-  RunToolProgram: {
-    localObservation: true,
-    indexableObservation: true,
-    observationTool: true,
-    foldableExploration: true,
-    readOnly: true,
-    searchLandmark: false,
-    workspaceRead: false,
-    privateLocalRead: false
-  },
   CallMcpTool: {
     localObservation: false,
     indexableObservation: true,

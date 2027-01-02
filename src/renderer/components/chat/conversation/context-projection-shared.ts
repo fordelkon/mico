@@ -116,9 +116,8 @@ const TRANSFORM_LABEL = {
   head_tail_slice: 'Head/Tail',
   page_preview: 'Page preview',
   search_preview: 'Search preview',
-  research_preview: 'Research preview',
-  stage3_snip: 'Stage-3 Snip',
-  stage4_fold: 'FoldContext',
+  superseded_snip: 'Superseded snip',
+  fold_context: 'FoldContext',
   write_archived: 'Write archived',
   anchor_stripped: 'Anchor stripped'
 } as const satisfies Record<ContextProjectionTransformKind, string>

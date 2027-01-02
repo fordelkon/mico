@@ -9,10 +9,10 @@ import {
 } from './attributed-context'
 
 describe('attributed-context registry', () => {
-  it('user checks the registry when enumerating producers, then all 32 attributed kinds have unique IDs', () => {
-    expect(ATTRIBUTED_CONTEXT_REGISTRY).toHaveLength(32)
+  it('user checks the registry when enumerating producers, then all 31 canonical attributed kinds have unique IDs', () => {
+    expect(ATTRIBUTED_CONTEXT_REGISTRY).toHaveLength(31)
     const ids = new Set(ATTRIBUTED_CONTEXT_REGISTRY.map((entry) => entry.id))
-    expect(ids.size).toBe(32)
+    expect(ids.size).toBe(31)
   })
 
   it('user unwraps a guidance envelope when stripping wrapper, then inner payload and flag are returned', () => {
@@ -140,15 +140,6 @@ describe('attributed-context registry', () => {
       'branch summary',
       '[Branch summary]\nAbandoned approach failed due to missing dependency.',
       'branch_summary',
-      'compactionCheckpoint',
-      'checkpoint',
-      'compaction_checkpoint',
-      'compactionCheckpoint'
-    ],
-    [
-      'subagent compaction checkpoint',
-      '[Subagent compaction checkpoint — earlier steps summarized]\nSummary text.',
-      'subagent_checkpoint',
       'compactionCheckpoint',
       'checkpoint',
       'compaction_checkpoint',
@@ -353,45 +344,6 @@ describe('attributed-context registry', () => {
       expect(matched?.defaultRing).toBe(defaultRing)
       expect(matched?.projectionSource).toBe(projectionSource)
       expect(matched?.projectionBucket).toBe(projectionBucket)
-      expect(isAttributedOrSyntheticUserText(text)).toBe(true)
-    }
-  )
-
-  it.each([
-    [
-      'legacy workspace context snapshot',
-      'Workspace context snapshot:\nsrc/index.ts',
-      'workspace_snapshot'
-    ],
-    ['legacy available skills', 'Available skills:\n- tdd', 'skill_discovery'],
-    ['legacy skill instructions', 'Skill instructions:\nFollow TDD', 'skill_discovery'],
-    ['legacy MCP tools available', 'MCP tools are available:\n- search', 'mcp_server_map'],
-    [
-      'legacy MCP servers unavailable',
-      'MCP servers are unavailable right now.',
-      'mcp_tools_unavailable'
-    ],
-    ['legacy available MCP', 'Available MCP servers:\n- github', 'mcp_server_map'],
-    [
-      'legacy remembered memory',
-      'Remembered user and project context:\nPrefer pnpm.',
-      'recalled_memory'
-    ],
-    [
-      'legacy saved task handoff',
-      'Saved task handoff:\nNext step is verification.',
-      'task_handoff'
-    ],
-    [
-      'legacy checkpoint without colon',
-      'Historical conversation checkpoint\nSummary',
-      'compaction_checkpoint'
-    ]
-  ])(
-    'user replays %s when matching historical messages, then backward-compatible legacy prefix matches',
-    (_label, text, expectedId) => {
-      const matched = matchAttributedUserText(text)
-      expect(matched?.id).toBe(expectedId)
       expect(isAttributedOrSyntheticUserText(text)).toBe(true)
     }
   )

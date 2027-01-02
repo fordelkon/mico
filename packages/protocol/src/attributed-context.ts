@@ -27,8 +27,6 @@ const ATTRIBUTED_PREFIXES = {
   taskHandoff: 'Historical task progress from before the conversation checkpoint.',
   compactionCheckpoint: 'Historical conversation checkpoint:',
   branchSummary: '[Branch summary]',
-  /** Legacy read-compatibility prefix for older persisted subagent checkpoints; new subagent compactions use canonical `toProviderCheckpointContext`. */
-  subagentCheckpoint: '[Subagent compaction checkpoint — earlier steps summarized]',
   sessionConstraints: '<session-constraints>',
   checkpointFacts: '<checkpoint-facts>',
   foldedSpan: '[Folded span ',
@@ -77,7 +75,6 @@ type AttributedMessageId =
   | 'task_handoff'
   | 'compaction_checkpoint'
   | 'branch_summary'
-  | 'subagent_checkpoint'
   | 'session_constraints'
   | 'checkpoint_facts'
   | 'folded_span'
@@ -100,7 +97,6 @@ type AttributedMessageId =
 interface AttributedMessageDescriptor {
   readonly id: AttributedMessageId
   readonly prefixes: readonly string[]
-  readonly legacyPrefixes?: readonly string[]
   readonly patterns?: readonly RegExp[]
   readonly estimatorBucket: keyof ContextTokenBreakdown | null
   readonly defaultRing: ContextProjectionRing
@@ -127,7 +123,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'root_guidance_diagnostic',
     prefixes: [ATTRIBUTED_PREFIXES.rootGuidanceDiagnostic],
-    legacyPrefixes: ['Project instruction diagnostic'],
     estimatorBucket: 'workspaceGuidance',
     defaultRing: 'ring1_static',
     projectionSource: 'root_guidance',
@@ -155,7 +150,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'workspace_snapshot',
     prefixes: [ATTRIBUTED_PREFIXES.workspaceSnapshot],
-    legacyPrefixes: ['Workspace context snapshot'],
     estimatorBucket: 'workspaceGuidance',
     defaultRing: 'extension',
     projectionSource: 'workspace_snapshot',
@@ -165,12 +159,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'skill_discovery',
     prefixes: [ATTRIBUTED_PREFIXES.skillDiscovery],
-    legacyPrefixes: [
-      'Skill discovery data',
-      'Skill discovery',
-      'Available skills',
-      'Skill instructions'
-    ],
     estimatorBucket: 'skillsAndMcpCatalog',
     defaultRing: 'ring1_static',
     projectionSource: 'skill_catalog',
@@ -189,7 +177,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'mcp_server_map',
     prefixes: [ATTRIBUTED_PREFIXES.mcpServerMap],
-    legacyPrefixes: ['MCP server capability map', 'MCP tools are available', 'Available MCP'],
     estimatorBucket: 'skillsAndMcpCatalog',
     defaultRing: 'ring1_static',
     projectionSource: 'mcp_server_map',
@@ -199,7 +186,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'mcp_tools_unavailable',
     prefixes: [ATTRIBUTED_PREFIXES.mcpToolsUnavailable],
-    legacyPrefixes: ['MCP servers are unavailable'],
     estimatorBucket: 'skillsAndMcpCatalog',
     defaultRing: 'dynamic',
     projectionSource: 'runtime_warning',
@@ -209,7 +195,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'recalled_memory',
     prefixes: [ATTRIBUTED_PREFIXES.recalledMemory],
-    legacyPrefixes: ['Saved memory reference', 'Remembered user and project context'],
     estimatorBucket: 'recalledMemory',
     defaultRing: 'dynamic',
     projectionSource: 'recalled_memory',
@@ -219,7 +204,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'task_handoff',
     prefixes: [ATTRIBUTED_PREFIXES.taskHandoff],
-    legacyPrefixes: ['Saved task handoff'],
     estimatorBucket: 'recalledMemory',
     defaultRing: 'dynamic',
     projectionSource: 'task_handoff',
@@ -229,7 +213,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'compaction_checkpoint',
     prefixes: [ATTRIBUTED_PREFIXES.compactionCheckpoint],
-    legacyPrefixes: ['Historical conversation checkpoint'],
     estimatorBucket: 'compactionCheckpoint',
     defaultRing: 'checkpoint',
     projectionSource: 'compaction_checkpoint',
@@ -239,18 +222,6 @@ const ATTRIBUTED_CONTEXT_REGISTRY: readonly AttributedMessageDescriptor[] = [
   {
     id: 'branch_summary',
     prefixes: [ATTRIBUTED_PREFIXES.branchSummary],
-    estimatorBucket: 'compactionCheckpoint',
-    defaultRing: 'checkpoint',
-    projectionSource: 'compaction_checkpoint',
-    projectionBucket: 'compactionCheckpoint',
-    excludeFromUserConstraintTriage: true
-  },
-  // Legacy read-compatibility entry for older persisted subagent checkpoints;
-  // new subagent compactions emit canonical `toProviderCheckpointContext` (`compaction_checkpoint`).
-  {
-    id: 'subagent_checkpoint',
-    prefixes: [ATTRIBUTED_PREFIXES.subagentCheckpoint],
-    legacyPrefixes: ['[Subagent compaction checkpoint'],
     estimatorBucket: 'compactionCheckpoint',
     defaultRing: 'checkpoint',
     projectionSource: 'compaction_checkpoint',
@@ -441,11 +412,6 @@ function stripGuidanceWrapper(text: string): StrippedGuidanceWrapper {
 function matchesDescriptor(candidate: string, descriptor: AttributedMessageDescriptor): boolean {
   for (const prefix of descriptor.prefixes) {
     if (candidate.startsWith(prefix)) return true
-  }
-  if (descriptor.legacyPrefixes) {
-    for (const prefix of descriptor.legacyPrefixes) {
-      if (candidate.startsWith(prefix)) return true
-    }
   }
   if (descriptor.patterns) {
     for (const pattern of descriptor.patterns) {
