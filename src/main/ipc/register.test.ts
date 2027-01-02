@@ -175,7 +175,7 @@ function createHarness(
     compact: vi.fn<SessionHost['agent']['compact']>(),
     cancel: vi.fn<SessionHost['agent']['cancelCompaction']>().mockResolvedValue(undefined)
   }
-  const workspace = Object.assign(new Workspaces(), {
+  const workspace = Object.assign(new Workspaces({ getUserDataPath: () => '/tmp/mico-test' }), {
     addProject: vi.fn<Workspaces['addProject']>(),
     archiveProject: vi.fn<Workspaces['archiveProject']>(),
     getActiveProjectContext: vi.fn<Workspaces['getActiveProjectContext']>(),

@@ -2,9 +2,9 @@ import { redactSecrets } from '@mico/coding-agent/knowledge'
 
 import type { WorkspaceGitFileDiff } from '@shared/ipc/schemas/workspace-inspector'
 
-import { readWorkspaceFilePreview } from './file-tree'
+import { resolveContainedPath } from '../paths'
+import { decodeUtf8Clean, readWorkspaceFilePreview } from './file-tree'
 import { execGit, probeGitWorkspace, spawnGitBounded } from './git-runner'
-import { decodeUtf8Clean, resolveContainedPath } from './path-containment'
 
 export const MAX_DIFF_BYTES = 128 * 1024
 

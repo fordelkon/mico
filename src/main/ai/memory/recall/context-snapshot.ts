@@ -28,15 +28,15 @@ import {
   MemoryRememberInputSchema,
   MemorySearchInputSchema
 } from '@mico/protocol/schemas'
-import type { RecallSettings } from './ipc-mappers'
-import type { CommittedMutation, MemoryMutationCommand } from './mutations'
-import type { MemoryRepository } from './repository'
-import type { SnapshotVisibility } from './schema'
+import { packMemoryRecall } from './pack'
+import type { RecallSettings, SnapshotVisibility } from '../contracts/schema'
+import type { CommittedMutation, MemoryMutationCommand } from '../store/mutations'
+import type { MemoryRepository } from '../store/repository'
 
 const MAX_FILE_PATH_MEMORIES = 3
 const FTS_PREFILTER_THRESHOLD = 64
 
-export interface ContextSnapshotDeps {
+interface ContextSnapshotDeps {
   initialize: () => Promise<void>
   readSettings: () => Promise<RecallSettings>
   repository: MemoryRepository
@@ -168,23 +168,16 @@ export function createMemoryContextSnapshot(
       const activeScopes = settings.project ? scopes : [user]
       const visibility = await resolveVisibility(options?.snapshotCommitSeq)
       const taskPhase: MemoryTaskPhase = options?.taskPhase ?? 'planning_or_qa'
-      const { output, records: recalledRecords } = await deps.repository.packRecall(
-        activeScopes,
+      const { output } = await packMemoryRecall({
+        repository: deps.repository,
+        scopes: activeScopes,
         visibility,
         requestText,
-        options?.cwd ?? cwd,
+        cwd: options?.cwd ?? cwd,
         taskPhase,
-        settings.topics
-      )
-      if (!options?.dryRun) {
-        deps.repository.recordRecallAudit(
-          normalizedSessionId ?? null,
-          visibility.pinnedCommitSeq,
-          taskPhase,
-          output,
-          recalledRecords
-        )
-      }
+        topics: settings.topics,
+        audit: options?.dryRun ? undefined : { sessionId: normalizedSessionId ?? null }
+      })
       return output
     },
     search: async (input, options?: MemoryQueryOptions) => {

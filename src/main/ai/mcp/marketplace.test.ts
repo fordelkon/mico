@@ -4,14 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BUILTIN_MCP_PRESETS } from '@shared/data/mcp-presets'
 import {
+  isEndpoint,
+  isExecutable,
   McpMarketplaceServerSchema,
   McpSafeEnvVarSchema,
-  McpSafeHeaderNameSchema,
-  isEndpoint,
-  isExecutable
+  McpSafeHeaderNameSchema
 } from '@shared/ipc/schemas/mcp'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { McpMarketplaceService, detectAvailableRuntimes } from './marketplace'
+import { detectAvailableRuntimes } from './marketplace/runtimes'
+import { McpMarketplaceService } from './marketplace/service'
 
 const cleanup: Array<() => Promise<void>> = []
 let root: string

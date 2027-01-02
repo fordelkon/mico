@@ -23,7 +23,6 @@ import type {
   WorkspaceGitChanges,
   WorkspaceGitFileDiff
 } from '@shared/ipc/schemas/workspace-inspector'
-import { app } from 'electron'
 import * as z from 'zod'
 
 import {
@@ -31,10 +30,10 @@ import {
   getWorkspaceGitFileDiff,
   type ListWorkspaceFilesOptions,
   listWorkspaceFiles,
-  readWorkspaceFilePreview,
-  resolveContainedPath
+  readWorkspaceFilePreview
 } from './inspector'
-import { WorkspaceSkillManager } from './skill-manager'
+import { resolveContainedPath } from './paths'
+import { WorkspaceSkillManager } from './skills/manager'
 
 type StoredWorkspaceProject = {
   id: string
@@ -61,14 +60,15 @@ type StoredWorkspaceCatalog = {
   version: 1
 }
 type WorkspacesDependencies = {
+  getUserDataPath: () => string
   skillPreferences?: () => SkillSettings
   createId?: () => string
-  getUserDataPath?: () => string
   getUserHome?: () => string
   now?: () => number
   catalogStore?: CatalogStore
 }
 type RequiredWorkspacesDependencies = Required<Omit<WorkspacesDependencies, 'catalogStore'>>
+type DefaultWorkspacesDependencies = Omit<RequiredWorkspacesDependencies, 'getUserDataPath'>
 
 const PersistedWorkspaceProjectSchema = WorkspaceProjectSchema.extend({
   archivedAt: z.number().int().nonnegative().nullable()
@@ -78,7 +78,7 @@ const StoredWorkspaceCatalogSchema = z.object({
   projects: z.array(PersistedWorkspaceProjectSchema),
   version: z.literal(1)
 })
-const defaults: RequiredWorkspacesDependencies = {
+const defaults: DefaultWorkspacesDependencies = {
   skillPreferences: () => ({
     trustPolicy: 'reject-only',
     disabledSources: [],
@@ -86,7 +86,6 @@ const defaults: RequiredWorkspacesDependencies = {
     favorites: []
   }),
   createId: randomUUID,
-  getUserDataPath: () => app.getPath('userData'),
   getUserHome: homedir,
   now: Date.now
 }
@@ -97,9 +96,15 @@ class Workspaces {
   private readonly skills: WorkspaceSkillManager
   private document: JsonDocument<StoredWorkspaceCatalog> | undefined
 
-  constructor(dependencies: WorkspacesDependencies = {}) {
-    const { catalogStore, ...rest } = dependencies
-    this.dependencies = { ...defaults, ...rest }
+  constructor(dependencies: WorkspacesDependencies) {
+    const { catalogStore } = dependencies
+    this.dependencies = {
+      getUserDataPath: dependencies.getUserDataPath,
+      skillPreferences: dependencies.skillPreferences ?? defaults.skillPreferences,
+      createId: dependencies.createId ?? defaults.createId,
+      getUserHome: dependencies.getUserHome ?? defaults.getUserHome,
+      now: dependencies.now ?? defaults.now
+    }
     this.skills = new WorkspaceSkillManager({
       skillPreferences: () => this.dependencies.skillPreferences(),
       getUserDataPath: () => this.dependencies.getUserDataPath(),

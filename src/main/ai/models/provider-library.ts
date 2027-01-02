@@ -1,5 +1,5 @@
 import type { ProviderDatabase } from '@main/data/providers/database'
-import type { SecretCodec } from '@main/security/secret-vault'
+import { ENCRYPTED_PREFIX, type SecretCodec } from '@main/security/secret-vault'
 import {
   type ModelEntry,
   type ProviderLibrary,
@@ -12,6 +12,7 @@ import type Database from 'better-sqlite3'
 import {
   buildDiscoveredParameters,
   type EnabledModelRow,
+  type FastModelCandidateRow,
   type ProviderLibraryStateRow,
   type ProviderModelRow,
   type ProviderRow,
@@ -72,6 +73,28 @@ const ENABLED_MODEL_SELECT_SQL = `
   INNER JOIN providers p ON m.provider_id = p.id
 `
 
+const ENABLED_FAST_MODEL_CANDIDATES_SQL = `
+  SELECT
+    m.id AS model_entry_id,
+    m.model_id AS model_id,
+    p.id AS provider_id,
+    p.kind AS provider_kind,
+    p.api_format AS provider_api_format,
+    p.base_url AS provider_base_url
+  FROM provider_models m
+  INNER JOIN providers p ON m.provider_id = p.id
+  WHERE m.enabled = 1 AND p.enabled = 1
+  ORDER BY COALESCE(m.enabled_order, 2147483647) ASC, m.discovery_order ASC, m.id ASC
+`
+
+type FastModelCandidate = {
+  modelEntryId: string
+  modelId: string
+  providerId: string
+  protocol: string | null
+  baseUrl: string
+}
+
 function readState(connection: Database.Database): ProviderLibraryStateRow | undefined {
   return connection
     .prepare<[], ProviderLibraryStateRow>(
@@ -87,7 +110,7 @@ function encryptStoredApiKeys(database: ProviderDatabase, codec?: SecretCodec): 
       'SELECT id, api_key FROM providers WHERE api_key IS NOT NULL'
     )
     .all()
-  const needsUpdate = rows.filter((row) => row.api_key && !row.api_key.startsWith('enc:v1:'))
+  const needsUpdate = rows.filter((row) => row.api_key && !row.api_key.startsWith(ENCRYPTED_PREFIX))
   if (needsUpdate.length === 0) return
   const updateApiKey = database.connection.prepare<[string, string]>(
     'UPDATE providers SET api_key = ? WHERE id = ?'
@@ -326,6 +349,19 @@ function findEnabledModel(
   }
 }
 
+function listEnabledFastModelCandidates(connection: Database.Database): FastModelCandidate[] {
+  return connection
+    .prepare<[], FastModelCandidateRow>(ENABLED_FAST_MODEL_CANDIDATES_SQL)
+    .all()
+    .map((row) => ({
+      modelEntryId: row.model_entry_id,
+      modelId: row.model_id,
+      providerId: row.provider_id,
+      protocol: row.provider_kind === 'builtin' ? row.provider_id : row.provider_api_format,
+      baseUrl: row.provider_base_url
+    }))
+}
+
 function listProviderSecretConsumers(
   connection: Database.Database,
   secretId: string
@@ -359,10 +395,12 @@ function getFirstDiscoveryOrder(connection: Database.Database, providerId: strin
   return Math.min(0, row?.min_order ?? 0) - 1
 }
 
+export type { FastModelCandidate }
 export {
   addProviderModel,
   encryptStoredApiKeys,
   findEnabledModel,
+  listEnabledFastModelCandidates,
   listProviderSecretConsumers,
   readLibrary,
   replaceLibrary,

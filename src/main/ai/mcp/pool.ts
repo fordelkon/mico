@@ -1,13 +1,12 @@
-import type { McpServer } from '@shared/ipc/schemas/mcp'
+import type { McpProtocolMode, McpServer } from '@shared/ipc/schemas/mcp'
 import { type ResolvedMcpSecrets, serverTargetKey } from './catalog'
+import { Connection } from './connection'
 import {
-  Connection,
-  McpFailure,
   clampMcpTimeoutMs,
   isReconnectablePreCallError,
-  normalizeMcpError,
-  type McpProtocolMode
-} from './connection'
+  McpFailure,
+  normalizeMcpError
+} from './errors'
 
 const MCP_POOL_IDLE_TTL_MS = 5 * 60_000
 const MCP_CLOSE_TIMEOUT_MS = 5_000

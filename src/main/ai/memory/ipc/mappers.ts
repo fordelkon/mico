@@ -1,20 +1,6 @@
 import type { MemoryEvidence, MemoryRecord } from '@mico/protocol'
-import {
-  MAX_RECALLED_TOPICS,
-  type MemoryItem,
-  type MemorySettings
-} from '@shared/ipc/schemas/memory'
-
-export const RECALL_SETTINGS_META_KEY = 'recall_settings'
-
-export type RecallSettings = MemorySettings
-
-export const DEFAULT_RECALL_SETTINGS: RecallSettings = {
-  automatic: true,
-  project: true,
-  fileReminders: true,
-  topics: MAX_RECALLED_TOPICS
-}
+import type { MemoryDriftResult, MemoryItem, MemoryVersionView } from '@shared/ipc/schemas/memory'
+import type { MemoryVersionRecord } from '../contracts/schema'
 
 export function evidenceView(ev: MemoryEvidence): NonNullable<MemoryItem['evidence']>[number] {
   const view: NonNullable<MemoryItem['evidence']>[number] = {
@@ -49,6 +35,44 @@ export function toMemoryItem(record: MemoryRecord): MemoryItem {
   if (record.provenance !== undefined) item.provenance = record.provenance
   if (record.verificationState !== undefined) item.verificationState = record.verificationState
   if (record.driftState !== undefined) item.driftState = record.driftState
+  if (record.driftDetail !== undefined) item.driftDetail = record.driftDetail
+  if (record.resolvedFilePath !== undefined) item.resolvedFilePath = record.resolvedFilePath
+  if (record.resolvedSymbol !== undefined) item.resolvedSymbol = record.resolvedSymbol
+  return item
+}
+
+export function toMemoryVersionView(item: MemoryVersionRecord): MemoryVersionView {
+  const view: MemoryVersionView = {
+    revision: item.revision,
+    commitSeq: item.commitSeq,
+    summary: item.summary,
+    content: item.content,
+    category: item.category,
+    recordedAt: item.recordedAt,
+    supersededAt: item.validToAt,
+    taintLevel: item.taintLevel
+  }
+  if (item.knowledgeClass !== undefined) view.knowledgeClass = item.knowledgeClass
+  if (item.enforcement !== undefined) view.enforcement = item.enforcement
+  if (item.verificationState !== undefined) view.verificationState = item.verificationState
+  if (item.provenance !== undefined) view.provenance = item.provenance
+  if (item.sourceQuote !== undefined) view.sourceQuote = item.sourceQuote
+  if (item.evidence) view.evidence = item.evidence.map(evidenceView)
+  if (item.lastVerifiedAt !== null) {
+    view.lastVerifiedAt = new Date(item.lastVerifiedAt).toISOString()
+  }
+  if (item.conditions) view.conditions = item.conditions
+  if (item.exceptions) view.exceptions = item.exceptions
+  return view
+}
+
+export function toMemoryDriftResult(record: MemoryRecord): MemoryDriftResult {
+  const item: MemoryDriftResult = {
+    scope: record.scope,
+    key: record.key,
+    revision: record.revision,
+    driftState: record.driftState ?? 'unverified'
+  }
   if (record.driftDetail !== undefined) item.driftDetail = record.driftDetail
   if (record.resolvedFilePath !== undefined) item.resolvedFilePath = record.resolvedFilePath
   if (record.resolvedSymbol !== undefined) item.resolvedSymbol = record.resolvedSymbol

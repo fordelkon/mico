@@ -5,11 +5,9 @@ import type { StoredSkillEntry } from '@main/data/catalog'
 import type { SkillMetadata as WorkspaceSkillMetadata } from '@mico/coding-agent/knowledge'
 import { unsafeKnowledgeReason } from '@mico/protocol'
 import { SkillNameSchema } from '@mico/protocol/schemas'
-import { isPathStrictlyInside, isPathWithinOrEqual } from './inspector/path-containment'
+import { isPathStrictlyInside, isPathWithinOrEqual } from '../paths'
 
 export type SkillResource = { path: string; data: Buffer; executable: boolean }
-
-export type { WorkspaceSkillMetadata }
 
 type MutableWorkspaceSkillEntry = {
   skillId: string

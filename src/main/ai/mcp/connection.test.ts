@@ -3,16 +3,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Result } from '@modelcontextprotocol/sdk/types.js'
-import * as z from 'zod'
 import type { McpServer } from '@shared/ipc/schemas/mcp'
-import {
-  Connection,
-  McpFailure,
-  clampMcpTimeoutMs,
-  normalizeMcpToolAnnotations
-} from './connection'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as z from 'zod'
+import { Connection } from './connection'
+import { clampMcpTimeoutMs, McpFailure, normalizeMcpToolAnnotations } from './errors'
 
 const cleanup: Array<() => Promise<void>> = []
 let root: string

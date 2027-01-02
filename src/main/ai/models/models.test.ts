@@ -2,17 +2,19 @@ import { access, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ProviderDatabase } from '@main/data/providers/database'
+import type { SecretResolver } from '@main/security/secret-vault'
 import type {
   ChatProvider,
   ChatProviderConfiguration,
+  DiscoveredModel,
   ModelReasoningCapabilities
 } from '@mico/ai-providers'
 import { ModelSelectionError } from '@mico/coding-agent'
-import type { ProviderLibrary } from '@shared/data/schemas/provider'
+import type { ProviderConfiguration, ProviderLibrary } from '@shared/data/schemas/provider'
 import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { ProviderDatabase } from '@main/data/providers/database'
 import { Models } from './models'
 
 type CreatedProvider = Pick<ChatProvider, 'getModelCapabilities' | 'stream'>
@@ -34,6 +36,8 @@ function createFakeProvider(
 type CreateModelsOptions = {
   createChatProvider?: (configuration: ChatProviderConfiguration) => CreatedProvider
   database?: ProviderDatabase
+  discoverModels?: (configuration: ProviderConfiguration) => Promise<DiscoveredModel[]>
+  secretResolver?: SecretResolver
   userDataPath?: string
 }
 
@@ -54,7 +58,9 @@ async function createModels(options: CreateModelsOptions = {}): Promise<Models> 
     createChatProvider: options.createChatProvider ?? (() => createFakeProvider()),
     createId: () => `entry-${++nextEntryId}`,
     database,
-    discoverModels: async () => [{ modelId: 'gpt-5.6', displayName: 'GPT-5.6' }]
+    discoverModels:
+      options.discoverModels ?? (async () => [{ modelId: 'gpt-5.6', displayName: 'GPT-5.6' }]),
+    secretResolver: options.secretResolver
   })
   await models.initialize()
   openModels.push(models)
@@ -1035,5 +1041,167 @@ describe('Models', () => {
     expect(models.resolveFastModel(undefined, openaiActive)).toBeUndefined()
     expect(models.resolveFastModel(undefined, gwAActive)).toBeUndefined()
     expect(models.resolveFastModel(undefined, undefined)).toBeUndefined()
+  })
+
+  it('user binds secret headers when plain headers differ only in casing, then secret bindings replace the plain duplicates', async () => {
+    const secretMap = new Map<string, string>([
+      ['00000000-0000-4000-8000-000000000001', 'vault-auth-token-v1'],
+      ['00000000-0000-4000-8000-000000000002', 'vault-api-key-v1']
+    ])
+    let discoveredConfig: ProviderConfiguration | undefined
+    const models = await createModels({
+      discoverModels: async (configuration) => {
+        discoveredConfig = configuration
+        return []
+      },
+      secretResolver: {
+        isEncryptionAvailable: () => true,
+        resolve: (id) => secretMap.get(id) ?? null
+      }
+    })
+
+    const providerConfig: ProviderConfiguration = {
+      provider: 'openai-compatible',
+      baseUrl: 'https://gateway.example.test/v1',
+      enabled: true,
+      headers: {
+        authorization: 'Bearer stale-plain-token',
+        'X-API-KEY': 'stale-plain-key',
+        'X-Tenant': 'acme'
+      },
+      secretHeaders: [
+        {
+          name: 'Authorization',
+          secretId: '00000000-0000-4000-8000-000000000001',
+          prefix: 'Bearer '
+        },
+        {
+          name: 'x-api-key',
+          secretId: '00000000-0000-4000-8000-000000000002',
+          prefix: ''
+        }
+      ]
+    }
+
+    await models.discoverModels(providerConfig)
+    expect(discoveredConfig?.headers).toEqual({
+      'X-Tenant': 'acme',
+      Authorization: 'Bearer vault-auth-token-v1',
+      'x-api-key': 'vault-api-key-v1'
+    })
+    expect(Object.keys(discoveredConfig?.headers ?? {})).toEqual([
+      'X-Tenant',
+      'Authorization',
+      'x-api-key'
+    ])
+
+    await models.saveLibrary({
+      ...models.getLibrary(),
+      configurations: [providerConfig],
+      enabledProviderIds: ['openai-compatible'],
+      models: [
+        {
+          id: 'entry-secret-hdr',
+          provider: 'openai-compatible',
+          modelId: 'gpt-5.6',
+          displayName: 'GPT-5.6',
+          enabled: true
+        }
+      ],
+      selectedModelId: 'entry-secret-hdr',
+      selectedProviderId: 'openai-compatible'
+    })
+
+    const resolvedBeforeRotation = models.resolveForSession(null)
+    expect(resolvedBeforeRotation.configuration.headers).toEqual({
+      'X-Tenant': 'acme',
+      Authorization: 'Bearer vault-auth-token-v1',
+      'x-api-key': 'vault-api-key-v1'
+    })
+    const profile = models.toProfile(
+      resolvedBeforeRotation.configuration,
+      'entry-secret-hdr',
+      'default'
+    )
+
+    // Rotating the vaulted header secrets must keep the retry profile digest intact.
+    secretMap.set('00000000-0000-4000-8000-000000000001', 'vault-auth-token-v2')
+    secretMap.set('00000000-0000-4000-8000-000000000002', 'vault-api-key-v2')
+    const resolvedAfterRotation = models.resolveForProfile(profile)
+    expect(resolvedAfterRotation.configuration.headers).toEqual({
+      'X-Tenant': 'acme',
+      Authorization: 'Bearer vault-auth-token-v2',
+      'x-api-key': 'vault-api-key-v2'
+    })
+  })
+
+  it('user sees scrubbed errors when a provider rejects with raw, URL-encoded, or structured secrets, then clean errors stay intact', async () => {
+    const apiSecret = 'vault/key+secret=987654321'
+    const headerSecret = 'hdr-secret-alpha-1234'
+    const cleanError = new TypeError('Endpoint unreachable')
+    let nextError: Error = cleanError
+
+    const models = await createModels({
+      discoverModels: async () => {
+        throw nextError
+      },
+      secretResolver: {
+        isEncryptionAvailable: () => true,
+        resolve: (id) => {
+          if (id === '00000000-0000-4000-8000-000000000010') return apiSecret
+          if (id === '00000000-0000-4000-8000-000000000011') return headerSecret
+          return null
+        }
+      }
+    })
+
+    const configuration: ProviderConfiguration = {
+      provider: 'openai-compatible',
+      baseUrl: 'https://gateway.example.test/v1',
+      apiKeySecretId: '00000000-0000-4000-8000-000000000010',
+      secretHeaders: [
+        {
+          name: 'X-Custom-Auth',
+          secretId: '00000000-0000-4000-8000-000000000011',
+          prefix: 'Bearer '
+        }
+      ]
+    }
+
+    // Errors without secrets preserve the original Error instance untouched.
+    await expect(models.discoverModels(configuration)).rejects.toBe(cleanError)
+
+    // Raw, URL-percent-encoded, and structured bearer secrets are all redacted while preserving Error.name.
+    const leaked = new Error(
+      `Upstream rejected raw=${apiSecret} encoded=${encodeURIComponent(apiSecret)} header=${headerSecret} auth="Bearer sk-live-1234567890abcdef1234567890"`
+    )
+    leaked.name = 'ProviderError'
+    nextError = leaked
+
+    let caught: unknown
+    try {
+      await models.discoverModels(configuration)
+    } catch (error) {
+      caught = error
+    }
+    expect(caught).toBeInstanceOf(Error)
+    if (!(caught instanceof Error)) throw new Error('Expected sanitized Error')
+    expect(caught.name).toBe('ProviderError')
+    expect(caught.message).not.toContain(apiSecret)
+    expect(caught.message).not.toContain(encodeURIComponent(apiSecret))
+    expect(caught.message).not.toContain(headerSecret)
+    expect(caught.message).not.toContain('sk-live-1234567890abcdef1234567890')
+    expect(caught.message).toContain('[REDACTED_SECRET]')
+
+    // Missing vault or missing secret still surfaces as ModelSelectionError.
+    const withoutVault = await createModels()
+    await expect(withoutVault.discoverModels(configuration)).rejects.toThrow(ModelSelectionError)
+    const missingSecret = await createModels({
+      secretResolver: {
+        isEncryptionAvailable: () => true,
+        resolve: () => null
+      }
+    })
+    await expect(missingSecret.discoverModels(configuration)).rejects.toThrow(ModelSelectionError)
   })
 })

@@ -11,16 +11,16 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { Workspaces } from './index'
-import { probeGitWorkspace } from './inspector/git-runner'
 import {
   getWorkspaceGitChanges,
   getWorkspaceGitFileDiff,
   listWorkspaceFiles,
-  MAX_DIFF_BYTES,
-  MAX_GIT_CHANGES,
-  MAX_PREVIEW_BYTES,
   readWorkspaceFilePreview
 } from './inspector'
+import { MAX_GIT_CHANGES } from './inspector/changes-tracker'
+import { MAX_PREVIEW_BYTES } from './inspector/file-tree'
+import { MAX_DIFF_BYTES } from './inspector/git-diff'
+import { probeGitWorkspace } from './inspector/git-runner'
 
 const FAKE_ANTHROPIC_KEY = 'sk-ant-api03-1234567890abcdef1234567890'
 const FAKE_GOOGLE_KEY = 'AIzaSyD1234567890abcdefghijklmnopqrstuv'

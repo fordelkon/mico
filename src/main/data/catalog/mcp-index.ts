@@ -1,11 +1,14 @@
 import type { JsonObject } from '@mico/ai-providers'
-import { McpToolAnnotationsSchema, type McpToolAnnotations } from '@shared/ipc/schemas/mcp'
+import {
+  type McpProtocolMode,
+  McpProtocolModeSchema,
+  type McpToolAnnotations,
+  McpToolAnnotationsSchema
+} from '@shared/ipc/schemas/mcp'
 import * as z from 'zod'
 
 import { buildFtsMatchQuery, expandIdentifiersForFts, splitDescriptionColumns } from './catalog-fts'
 import type { CatalogDatabase } from './database'
-
-type McpProtocolMode = 'modern' | 'legacy'
 
 interface StoredMcpServerEntry {
   readonly serverId: string
@@ -52,7 +55,7 @@ interface McpToolFtsSearchHit {
 }
 
 const ProtocolRowSchema = z.object({
-  protocol_mode: z.enum(['modern', 'legacy']).nullable()
+  protocol_mode: McpProtocolModeSchema.nullable()
 })
 
 const McpServerRowSchema = z.object({
@@ -65,7 +68,7 @@ const McpServerRowSchema = z.object({
   revision: z.string(),
   server_info_name: z.string().nullable(),
   server_info_version: z.string().nullable(),
-  protocol_mode: z.enum(['modern', 'legacy']).nullable(),
+  protocol_mode: McpProtocolModeSchema.nullable(),
   timeout_ms: z.number().int().nullable()
 })
 
@@ -83,7 +86,7 @@ const McpToolRowSchema = z.object({
   schema_bytes: z.number().int().nonnegative(),
   annotations_json: z.string(),
   timeout_ms: z.number().int().nullable(),
-  protocol_mode: z.enum(['modern', 'legacy']).nullable(),
+  protocol_mode: McpProtocolModeSchema.nullable(),
   allowed: z.number().int()
 })
 

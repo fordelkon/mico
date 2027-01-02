@@ -5,18 +5,12 @@ import type { CatalogStore } from '@main/data/catalog'
 import {
   clearSkillSnapshotCache,
   createSkillSnapshot,
-  MAX_SKILL_DOCUMENT_BYTES,
   SKILL_ROOTS,
+  type SkillSnapshot,
   skillCatalog,
-  skillSettingsCatalog,
-  type SkillSnapshot
+  skillSettingsCatalog
 } from '@mico/coding-agent/knowledge'
-import {
-  type SkillCatalog,
-  type SkillDocument,
-  SkillNameSchema,
-  type SkillSource
-} from '@mico/protocol/schemas'
+import type { SkillCatalog, SkillDocument, SkillSource } from '@mico/protocol/schemas'
 import type {
   SkillDeleteRequest,
   SkillImportPreview,
@@ -28,7 +22,7 @@ import type {
   SkillValidateRequest,
   SkillValidationResult
 } from '@shared/ipc/schemas/skill-settings'
-import { isPathStrictlyInside } from './inspector/path-containment'
+import { isPathStrictlyInside } from '../paths'
 import {
   assertAncestorsContained,
   checkContainedDirectoryExists,
@@ -37,15 +31,15 @@ import {
   readSkillResources,
   toStoredSkillEntry,
   verifyWritableRoot
-} from './skill-fs'
+} from './fs'
 import {
-  type PendingSkillImport,
   formatSkillValidationFailure,
+  type PendingSkillImport,
   previewWorkspaceSkillImport,
   validateWorkspaceSkill
-} from './skill-importer'
+} from './importer'
 
-export interface WorkspaceSkillManagerDeps {
+type WorkspaceSkillManagerDeps = {
   skillPreferences: () => SkillSettings
   getUserDataPath: () => string
   getUserHome: () => string
@@ -141,19 +135,6 @@ export class WorkspaceSkillManager {
         'Skills can only be saved to Workspace (.agents/skills) or User (~/.agents/skills).'
       )
     }
-    if (!SkillNameSchema.safeParse(request.name).success) {
-      throw new Error(
-        'Skill name must be 1-64 lowercase letters, digits, dots, underscores, or hyphens.'
-      )
-    }
-    if (Buffer.byteLength(request.content, 'utf8') > MAX_SKILL_DOCUMENT_BYTES) {
-      throw new Error(
-        `Skill text exceeds the ${Math.ceil(MAX_SKILL_DOCUMENT_BYTES / 1024)} KiB limit.`
-      )
-    }
-    if (request.content.includes('\0')) {
-      throw new Error('Skill text must not contain NUL bytes.')
-    }
 
     const descriptor = SKILL_ROOTS.find((entry) => entry.source === request.source)
     if (!descriptor || !descriptor.writable) {
@@ -169,14 +150,16 @@ export class WorkspaceSkillManager {
 
     const skillsRoot = resolve(canonicalOwner, descriptor.directory)
     await verifyWritableRoot(canonicalOwner, skillsRoot)
-    const validation = await this.validateSkill(
+    const validation = await validateWorkspaceSkill(
       {
         projectId: request.projectId,
         name: request.name,
         content: request.content,
         excludeSkillId: request.previousSkillId
       },
-      rootPath
+      rootPath,
+      userHome,
+      { requireExactName: true }
     )
     if (!validation.valid) throw new Error(formatSkillValidationFailure(validation))
 
@@ -307,7 +290,11 @@ export class WorkspaceSkillManager {
     }
 
     clearSkillSnapshotCache()
-    this.lastSyncedFingerprints.delete(request.projectId)
+    if (descriptor.scope === 'user') {
+      this.lastSyncedFingerprints.clear()
+    } else {
+      this.lastSyncedFingerprints.delete(request.projectId)
+    }
     return {
       skillId,
       trustGrade: validation.trustGrade,

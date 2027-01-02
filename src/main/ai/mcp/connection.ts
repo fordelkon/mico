@@ -1,57 +1,39 @@
 import { homedir } from 'node:os'
+import type { JsonObject } from '@mico/ai-providers'
+import { type McpToolCallResult, redactSecrets } from '@mico/coding-agent/knowledge'
+import { truncateUtf8Prefix, utf8ByteLength } from '@mico/protocol'
 import {
-  StdioClientTransport,
-  getDefaultEnvironment
+  getDefaultEnvironment,
+  StdioClientTransport
 } from '@modelcontextprotocol/sdk/client/stdio.js'
-import {
-  StreamableHTTPClientTransport,
-  StreamableHTTPError
-} from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
   CallToolResultSchema,
   InitializeResultSchema,
   LATEST_PROTOCOL_VERSION,
   ListToolsResultSchema,
-  SUPPORTED_PROTOCOL_VERSIONS,
-  type Result
+  type Result,
+  SUPPORTED_PROTOCOL_VERSIONS
 } from '@modelcontextprotocol/sdk/types.js'
-import type { JsonObject } from '@mico/ai-providers'
-import { redactSecrets, type McpToolCallResult } from '@mico/coding-agent/knowledge'
-import {
-  DEFAULT_MCP_TIMEOUT_MS,
-  MAX_MCP_TIMEOUT_MS,
-  MIN_MCP_TIMEOUT_MS,
-  type McpServer,
-  type McpToolAnnotations
-} from '@shared/ipc/schemas/mcp'
+import type { McpProtocolMode, McpServer } from '@shared/ipc/schemas/mcp'
 import * as z from 'zod'
+import {
+  boundUtf8Detail,
+  clampMcpTimeoutMs,
+  classifyMcpToolError,
+  formatSerfFailureMessage,
+  MAX_ERROR_DETAIL_BYTES,
+  McpFailure,
+  normalizeMcpError
+} from './errors'
 import { parameterHeaders } from './parameter-headers'
 
 const MODERN = '2026-07-28'
 const MCP_TERMINATE_TIMEOUT_MS = 3_000
-const MAX_ERROR_DETAIL_BYTES = 1_536
 const MAX_TOOL_TEXT_BYTES = 64 * 1024
+const TOOL_OUTPUT_TRUNCATED_SUFFIX = '\n[MCP output shortened.]'
 const clientInfo = { name: 'Mico', version: '1.0.0' }
 const maxBytes = 1024 * 1024
-
-type McpProtocolMode = 'modern' | 'legacy'
-type McpSerfErrorClass =
-  | 'validation'
-  | 'auth'
-  | 'rate_limit'
-  | 'timeout'
-  | 'transport'
-  | 'tool_error'
-  | 'schema_drift'
-  | 'not_found'
-  | 'unknown'
-
-interface McpSerfErrorEnvelope {
-  readonly errorClass: McpSerfErrorClass
-  readonly retryable: boolean
-  readonly suggestedAction: string
-  readonly detail: string
-}
 
 const rawAnnotationsSchema = z
   .object({
@@ -92,152 +74,19 @@ const modernList = z.object({
   nextCursor: z.string().optional()
 })
 
-type RawToolAnnotations = z.output<typeof rawAnnotationsSchema>
-
-/**
- * Normalizes MCP tool annotations with fail-closed MCP specification defaults:
- * readOnlyHint=false, destructiveHint=true, idempotentHint=false, openWorldHint=true.
- */
-function normalizeMcpToolAnnotations(
-  raw?: RawToolAnnotations,
-  toolTitle?: string
-): McpToolAnnotations {
-  const titleCandidate = (raw?.title ?? toolTitle)?.trim().slice(0, 256)
-  const annotations: McpToolAnnotations = {
-    readOnlyHint: raw?.readOnlyHint ?? false,
-    destructiveHint: raw?.destructiveHint ?? true,
-    idempotentHint: raw?.idempotentHint ?? false,
-    openWorldHint: raw?.openWorldHint ?? true
-  }
-  if (titleCandidate) annotations.title = titleCandidate
-  return annotations
-}
-
-function clampMcpTimeoutMs(timeoutMs?: number): number {
-  if (timeoutMs === undefined || !Number.isFinite(timeoutMs)) return DEFAULT_MCP_TIMEOUT_MS
-  return Math.min(MAX_MCP_TIMEOUT_MS, Math.max(MIN_MCP_TIMEOUT_MS, Math.trunc(timeoutMs)))
-}
-
 function safeToolResult(text: string, structuredJson?: string): McpToolCallResult {
-  const shortened = Buffer.byteLength(text) > MAX_TOOL_TEXT_BYTES
-  const preview = shortened
-    ? new TextDecoder().decode(Buffer.from(text).subarray(0, MAX_TOOL_TEXT_BYTES - 64), {
-        stream: true
-      }) + '\n[MCP output shortened.]'
-    : text
+  const previewResult = truncateUtf8Prefix(text, MAX_TOOL_TEXT_BYTES, TOOL_OUTPUT_TRUNCATED_SUFFIX)
   // Preserve JSON returned as text before slicing off the closing delimiter.
-  const candidate = structuredJson ?? (shortened ? text : undefined)
-  if (candidate !== undefined && Buffer.byteLength(candidate) <= maxBytes) {
+  const candidate = structuredJson ?? (previewResult.truncated ? text : undefined)
+  if (candidate !== undefined && utf8ByteLength(candidate) <= maxBytes) {
     try {
       JSON.parse(candidate)
-      return { text: preview, structuredJson: candidate }
+      return { text: previewResult.text, structuredJson: candidate }
     } catch {
       // Plain text and redaction across JSON syntax can only be shown as text.
     }
   }
-  return { text: preview }
-}
-
-function boundUtf8Detail(text: string, maxByteLen: number): string {
-  const safe = text.trim().toWellFormed()
-  if (Buffer.byteLength(safe, 'utf8') <= maxByteLen) return safe
-  const contentBudget = maxByteLen - Buffer.byteLength('…')
-  let low = 0
-  let high = Math.min(safe.length, contentBudget)
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2)
-    if (Buffer.byteLength(safe.slice(0, mid), 'utf8') <= contentBudget) low = mid
-    else high = mid - 1
-  }
-  const split =
-    low > 0 &&
-    low < safe.length &&
-    safe.charCodeAt(low - 1) >= 0xd800 &&
-    safe.charCodeAt(low - 1) <= 0xdbff
-  return `${safe.slice(0, split ? low - 1 : low).toWellFormed()}…`
-}
-
-function classifyMcpToolError(redactedDetail: string): McpSerfErrorEnvelope {
-  const detail = redactedDetail || 'The MCP tool reported an error without details.'
-  if (
-    /\b(?:401|403|unauthorized|forbidden|permission\s+denied|access\s+denied|invalid\s+(?:api[_\s]?key|token|credentials?))\b/i.test(
-      detail
-    )
-  ) {
-    return {
-      errorClass: 'auth',
-      retryable: false,
-      suggestedAction: 'Verify server credentials or permissions before retrying.',
-      detail
-    }
-  }
-  if (
-    /\b(?:429|rate[\s-]?limit|too\s+many\s+requests|quota\s+exceeded|throttl\w*)\b/i.test(detail)
-  ) {
-    return {
-      errorClass: 'rate_limit',
-      retryable: true,
-      suggestedAction: 'Wait briefly and retry with narrower scope or a smaller batch.',
-      detail
-    }
-  }
-  if (/\b(?:504|timed?\s*out|deadline\s+exceeded)\b/i.test(detail)) {
-    return {
-      errorClass: 'timeout',
-      retryable: true,
-      suggestedAction:
-        'Check for partial effects, narrow the request, or increase timeout before retrying.',
-      detail
-    }
-  }
-  if (
-    /\b(?:400|invalid|missing\s+required|schema|validation|bad\s+request|must\s+be|expected\s+(?:string|number|integer|boolean|object|array))\b/i.test(
-      detail
-    )
-  ) {
-    return {
-      errorClass: 'validation',
-      retryable: true,
-      suggestedAction: 'Correct the tool arguments against its input schema and retry.',
-      detail
-    }
-  }
-  if (/\b(?:404|not\s+found|does\s+not\s+exist|no\s+such|unknown\s+id)\b/i.test(detail)) {
-    return {
-      errorClass: 'not_found',
-      retryable: false,
-      suggestedAction: 'Verify the target identifier using a search or list tool before retrying.',
-      detail
-    }
-  }
-  return {
-    errorClass: 'tool_error',
-    retryable: false,
-    suggestedAction: 'Inspect the error detail and check for partial effects before retrying.',
-    detail
-  }
-}
-
-function formatSerfFailureMessage(envelope: McpSerfErrorEnvelope): string {
-  return `MCP tool error [${envelope.errorClass}, retryable=${envelope.retryable}]: ${envelope.detail} Next action: ${envelope.suggestedAction}`
-}
-
-type McpFailureOptions = {
-  readonly envelope?: McpSerfErrorEnvelope
-  readonly isToolError?: boolean
-  readonly cause?: Error
-}
-
-class McpFailure extends Error {
-  readonly envelope?: McpSerfErrorEnvelope
-  readonly isToolError: boolean
-
-  constructor(message: string, options: McpFailureOptions = {}) {
-    super(message, options.cause ? { cause: options.cause } : undefined)
-    this.name = 'McpFailure'
-    this.isToolError = options.isToolError ?? false
-    if (options.envelope !== undefined) this.envelope = options.envelope
-  }
+  return { text: previewResult.text }
 }
 
 class LegacyProbe extends Error {}
@@ -651,67 +500,6 @@ class Connection {
   }
 }
 
-function isReconnectablePreCallError(
-  error: Error | null,
-  callerSignal: AbortSignal,
-  deadline: AbortSignal
-): boolean {
-  if (callerSignal.aborted || deadline.aborted) return false
-  if (error instanceof McpFailure) return false
-  if (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0)) return false
-  return true
-}
-
-function normalizeMcpError(
-  error: Error | null,
-  callerSignal: AbortSignal,
-  deadline: AbortSignal
-): McpFailure {
-  if (callerSignal.aborted) {
-    return new McpFailure('MCP operation cancelled.', {
-      envelope: {
-        errorClass: 'unknown',
-        retryable: false,
-        suggestedAction: 'Do not retry a cancelled operation unless requested.',
-        detail: 'MCP operation cancelled.'
-      }
-    })
-  }
-  if (deadline.aborted) {
-    return new McpFailure('MCP operation timed out. Check the server before retrying.', {
-      envelope: {
-        errorClass: 'timeout',
-        retryable: true,
-        suggestedAction:
-          'Check for partial effects, narrow the request, or increase server timeout before retrying.',
-        detail: 'MCP operation timed out.'
-      }
-    })
-  }
-  if (error instanceof McpFailure) return error
-  if (error instanceof StreamableHTTPError && [401, 403].includes(error.code ?? 0)) {
-    return new McpFailure(
-      'MCP server denied access. Check the endpoint and server authentication.',
-      {
-        envelope: {
-          errorClass: 'auth',
-          retryable: false,
-          suggestedAction: 'Check the endpoint URL and server authentication configuration.',
-          detail: 'MCP server denied access.'
-        }
-      }
-    )
-  }
-  return new McpFailure('MCP connection failed. Check the server and test the connection again.', {
-    envelope: {
-      errorClass: 'transport',
-      retryable: true,
-      suggestedAction: 'Check the server and test the connection again before retrying.',
-      detail: 'MCP connection failed.'
-    }
-  })
-}
-
 type WithConnectionOptions = {
   readonly timeoutMs?: number
   readonly initialProtocolMode?: McpProtocolMode
@@ -744,21 +532,5 @@ async function withConnection<T>(
   }
 }
 
-export {
-  Connection,
-  McpFailure,
-  clampMcpTimeoutMs,
-  classifyMcpToolError,
-  isReconnectablePreCallError,
-  normalizeMcpError,
-  normalizeMcpToolAnnotations,
-  withConnection
-}
-export type {
-  ConnectionOptions,
-  McpFailureOptions,
-  McpProtocolMode,
-  McpSerfErrorClass,
-  McpSerfErrorEnvelope,
-  WithConnectionOptions
-}
+export type { ConnectionOptions, WithConnectionOptions }
+export { Connection, withConnection }

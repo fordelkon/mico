@@ -1,19 +1,21 @@
-import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import * as z from 'zod'
 import type { CatalogStore, StoredMcpServerEntry, StoredMcpToolEntry } from '@main/data/catalog'
 import type { SecretResolver } from '@main/security/secret-vault'
+import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import {
   MAX_MCP_ALLOWED_TOOLS,
   MAX_MCP_CATALOG_TOOLS,
   MAX_MCP_SERVERS,
   McpDiscoverySchema,
+  type McpProtocolMode,
+  McpProtocolModeSchema,
   type McpServer,
   McpServerSchema,
   type McpToolInputProperty,
   type McpToolInputSummary,
   McpToolSummarySchema
 } from '@shared/ipc/schemas/mcp'
-import { McpFailure, normalizeMcpToolAnnotations, type McpProtocolMode } from './connection'
+import * as z from 'zod'
+import { McpFailure, normalizeMcpToolAnnotations } from './errors'
 import { McpInputSchema } from './tool-input'
 
 export interface ResolvedMcpSecrets {
@@ -24,18 +26,18 @@ export interface ResolvedMcpSecrets {
 
 export const MAX_STORAGE_BYTES = 16 * 1024 * 1024
 
-export const catalogToolSchema = McpToolSummarySchema.extend({ inputSchema: McpInputSchema })
+const catalogToolSchema = McpToolSummarySchema.extend({ inputSchema: McpInputSchema })
 export const catalogSchema = McpDiscoverySchema.extend({
   tools: z.array(catalogToolSchema).max(MAX_MCP_CATALOG_TOOLS)
 }).refine(
   (catalog) => new Set(catalog.tools.map((tool) => tool.name)).size === catalog.tools.length
 )
-export const savedServerSchema = z
+const savedServerSchema = z
   .object({
     server: McpServerSchema,
     catalog: catalogSchema,
     revision: z.uuid(),
-    protocolMode: z.enum(['modern', 'legacy']).optional()
+    protocolMode: McpProtocolModeSchema.optional()
   })
   .refine(
     ({ server, catalog }) =>
@@ -186,7 +188,7 @@ export function summarizeInputSchema(inputSchema: JsonObject): McpToolInputSumma
   return { required: requiredList, properties }
 }
 
-export function extractTopLevelParamNames(inputSchema: JsonObject): string[] {
+function extractTopLevelParamNames(inputSchema: JsonObject): string[] {
   return isJsonObject(inputSchema.properties) ? Object.keys(inputSchema.properties) : []
 }
 

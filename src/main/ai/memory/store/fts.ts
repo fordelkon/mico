@@ -50,7 +50,7 @@ export function buildWideFtsTokens(text: string): string {
   return tokens.join(' ')
 }
 
-function escapeFtsLiteral(token: string): string {
+export function escapeFtsLiteral(token: string): string {
   return `"${token.replaceAll('"', '""')}"`
 }
 

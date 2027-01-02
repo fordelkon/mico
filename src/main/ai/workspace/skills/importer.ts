@@ -22,14 +22,14 @@ import type {
   SkillValidateRequest,
   SkillValidationResult
 } from '@shared/ipc/schemas/skill-settings'
-import { isPathStrictlyInside } from './inspector/path-containment'
+import { isPathStrictlyInside } from '../paths'
 import {
-  type SkillResource,
   deriveFallbackSkillName,
   isEnoentError,
   readBoundedUtf8File,
-  readSkillResources
-} from './skill-fs'
+  readSkillResources,
+  type SkillResource
+} from './fs'
 
 export type PendingSkillImport = {
   token: string
@@ -65,7 +65,8 @@ export function formatSkillValidationFailure(validation: SkillValidationResult):
 export async function validateWorkspaceSkill(
   request: SkillValidateRequest,
   rootPath: string,
-  userHome: string
+  userHome: string,
+  options: { readonly requireExactName?: boolean } = {}
 ): Promise<SkillValidationResult> {
   const trimmedName = request.name.trim()
   const content = request.content
@@ -86,16 +87,19 @@ export async function validateWorkspaceSkill(
   let collisions: SkillCollision[] = []
   let bodyLines = content.length === 0 ? 0 : content.split(/\r?\n/).length
 
-  if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_DOCUMENT_BYTES) {
+  const invalidRequestedName = options.requireExactName
+    ? !SkillNameSchema.safeParse(request.name).success
+    : trimmedName.length > 0 && !SkillNameSchema.safeParse(trimmedName).success
+
+  if (options.requireExactName && invalidRequestedName) {
+    parseError = 'Skill name must be 1-64 lowercase letters, digits, dots, underscores, or hyphens.'
+  } else if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_DOCUMENT_BYTES) {
     parseError = `Skill text exceeds the ${Math.ceil(MAX_SKILL_DOCUMENT_BYTES / 1024)} KiB limit.`
   } else if (content.includes('\0')) {
     parseError = 'Skill text must not contain NUL bytes.'
   } else if (content.trim().length === 0) {
     parseError = 'SKILL.md content cannot be empty.'
   }
-
-  const invalidRequestedName =
-    trimmedName.length > 0 && !SkillNameSchema.safeParse(trimmedName).success
 
   if (!parseError) {
     try {

@@ -21,7 +21,7 @@ const HARDENED_READONLY_GIT_FLAGS: readonly string[] = [
   'core.pager=cat'
 ]
 
-export type BoundedGitResult = {
+type BoundedGitResult = {
   readonly buffer: Buffer
   readonly truncated: boolean
   readonly exitCode: number | null

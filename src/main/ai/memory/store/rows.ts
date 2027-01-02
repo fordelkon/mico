@@ -8,13 +8,15 @@ import {
   MemoryVerificationStateSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
-import type { MemoryVersionRecord } from './schema'
+import type { MemoryVersionRecord } from '../contracts/schema'
+
+const StringArrayJsonSchema = z.array(z.string())
 
 // Zod row schemas for type-safe SQLite hydration without type assertions.
 export const CountRowSchema = z.object({ total: z.number().int() })
 export const CommitSeqRowSchema = z.object({ seq: z.number().int().nullable() })
 export const MetaValueRowSchema = z.object({ value: z.string() })
-export const StringArrayJsonSchema = z.array(z.string())
+export const EntryIdRowSchema = z.object({ id: z.string() })
 export const EntryHeadRowSchema = z.object({
   id: z.string(),
   scope: z.enum(['user', 'project']),
@@ -31,6 +33,10 @@ export const TombstoneRowSchema = z.object({
   entry_id: z.string(),
   revision: z.number().int(),
   rejected_fingerprint: z.string().nullable()
+})
+export const VersionTextRowSchema = z.object({
+  summary: z.string(),
+  content: z.string()
 })
 export const JoinedRecordRowSchema = z.object({
   entry_id: z.string(),
@@ -85,10 +91,14 @@ export const HeadCheckRowSchema = z.object({
   current_revision: z.number().int(),
   status: z.enum(['active', 'deleted'])
 })
+export const SourceAnchorRowSchema = z.object({
+  sessionId: z.string(),
+  sourceEventSeq: z.number().int().positive(),
+  sourceQuote: z.string().nullable()
+})
 
-export type EntryHeadRow = z.infer<typeof EntryHeadRowSchema>
 export type JoinedRecordRow = z.infer<typeof JoinedRecordRowSchema>
-export type EvidenceRow = z.infer<typeof EvidenceRowSchema>
+type EvidenceRow = z.infer<typeof EvidenceRowSchema>
 
 export const JOINED_VERSION_SELECT = `
   SELECT
@@ -148,6 +158,12 @@ function readProvenance(row: JoinedRecordRow): MemoryRecord['provenance'] {
   return provenance
 }
 
+function parseOptionalStringList(raw: string | null): string[] | undefined {
+  if (!raw) return undefined
+  const parsed = StringArrayJsonSchema.parse(JSON.parse(raw))
+  return parsed.length > 0 ? parsed : undefined
+}
+
 export function rowToMemoryRecord(
   row: JoinedRecordRow,
   evidenceByVersion: ReadonlyMap<string, MemoryEvidence[]>
@@ -177,14 +193,10 @@ export function rowToMemoryRecord(
   }
   const provenance = readProvenance(row)
   if (provenance) record.provenance = provenance
-  if (row.conditions_json) {
-    const parsed = StringArrayJsonSchema.parse(JSON.parse(row.conditions_json))
-    if (parsed.length) record.conditions = parsed
-  }
-  if (row.exceptions_json) {
-    const parsed = StringArrayJsonSchema.parse(JSON.parse(row.exceptions_json))
-    if (parsed.length) record.exceptions = parsed
-  }
+  const conditions = parseOptionalStringList(row.conditions_json)
+  if (conditions) record.conditions = conditions
+  const exceptions = parseOptionalStringList(row.exceptions_json)
+  if (exceptions) record.exceptions = exceptions
   if (row.pinned === 1) record.pinned = true
   if (row.source_quote) record.sourceQuote = row.source_quote
   const evidence = evidenceByVersion.get(row.version_id)
@@ -218,14 +230,10 @@ export function rowToVersionRecord(
     lastVerifiedAt: row.verification_state === 'verified' ? row.last_verified_at : null
   }
   if (row.scope === 'project' && row.project_id) version.projectId = row.project_id
-  if (row.conditions_json) {
-    const parsed = StringArrayJsonSchema.parse(JSON.parse(row.conditions_json))
-    if (parsed.length) version.conditions = parsed
-  }
-  if (row.exceptions_json) {
-    const parsed = StringArrayJsonSchema.parse(JSON.parse(row.exceptions_json))
-    if (parsed.length) version.exceptions = parsed
-  }
+  const conditions = parseOptionalStringList(row.conditions_json)
+  if (conditions) version.conditions = conditions
+  const exceptions = parseOptionalStringList(row.exceptions_json)
+  if (exceptions) version.exceptions = exceptions
   if (row.verification_state !== null) version.verificationState = row.verification_state
   const provenance = readProvenance(row)
   if (provenance) version.provenance = provenance

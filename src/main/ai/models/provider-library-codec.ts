@@ -68,6 +68,15 @@ type ProviderSecretRow = {
   secret_headers: string
 }
 
+type FastModelCandidateRow = {
+  model_entry_id: string
+  model_id: string
+  provider_id: string
+  provider_kind: 'builtin' | 'custom'
+  provider_api_format: string | null
+  provider_base_url: string
+}
+
 function decryptApiKey(stored: string | null, codec?: SecretCodec): string | null {
   if (!stored) return null
   if (!codec) return stored
@@ -310,6 +319,14 @@ function parseSecretHeaders(value: string): ProviderSecretHeader[] {
   }
 }
 
+export type {
+  EnabledModelRow,
+  FastModelCandidateRow,
+  ProviderLibraryStateRow,
+  ProviderModelRow,
+  ProviderRow,
+  ProviderSecretRow
+}
 export {
   buildDiscoveredParameters,
   parseCapabilities,
@@ -324,11 +341,4 @@ export {
   toCustomProviderValues,
   toModelEntry,
   toProviderValues
-}
-export type {
-  EnabledModelRow,
-  ProviderLibraryStateRow,
-  ProviderModelRow,
-  ProviderRow,
-  ProviderSecretRow
 }

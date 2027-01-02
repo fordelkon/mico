@@ -7,13 +7,11 @@ import {
   rm,
   stat,
   symlink,
+  utimes,
   writeFile
 } from 'node:fs/promises'
-import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-
-import { afterEach, describe, expect, it } from 'vitest'
-
+import { join } from 'node:path'
 import { CatalogDatabase, CatalogStore } from '@main/data/catalog'
 import {
   SkillImportPreviewSchema,
@@ -21,8 +19,9 @@ import {
   SkillSourcesResponseSchema,
   SkillValidationResultSchema
 } from '@shared/ipc/schemas/skill-settings'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { Workspaces } from './index'
+import { Workspaces, type WorkspacesDependencies } from './index'
 
 describe('Workspaces', () => {
   const userDataPaths: string[] = []
@@ -33,7 +32,7 @@ describe('Workspaces', () => {
     )
   })
 
-  async function createService(options: ConstructorParameters<typeof Workspaces>[0] = {}) {
+  async function createService(options: Partial<WorkspacesDependencies> = {}) {
     const userDataPath = await mkdtemp(join(tmpdir(), 'mico-workspace-'))
     userDataPaths.push(userDataPath)
     const service = new Workspaces({ getUserDataPath: () => userDataPath, ...options })
@@ -581,5 +580,111 @@ describe('Workspaces', () => {
       path: await realpath(join(projectPath, '.agents', 'skills', 'api-triage', 'SKILL.md')),
       isFile: true
     })
+  })
+
+  it('user saves a user-level skill when multiple projects are synced, then all project sync caches invalidate', async () => {
+    const db = new CatalogDatabase({ getUserDataPath: () => ':memory:' })
+    await db.initialize()
+    try {
+      const catalogStore = new CatalogStore(db)
+      const syncSpy = vi.spyOn(catalogStore, 'syncSkills')
+      const userHome = await mkdtemp(join(tmpdir(), 'mico-skill-home-'))
+      userDataPaths.push(userHome)
+      let nextId = 1
+      const { service, userDataPath } = await createService({
+        createId: () => `project-${nextId++}`,
+        getUserHome: () => userHome,
+        catalogStore
+      })
+      const projectAPath = join(userDataPath, 'project-a')
+      const projectBPath = join(userDataPath, 'project-b')
+      await mkdir(projectAPath, { recursive: true })
+      await mkdir(projectBPath, { recursive: true })
+      const projectA = await service.addProject(projectAPath)
+      const projectB = await service.addProject(projectBPath)
+
+      const sharedContent =
+        '---\nname: shared-lint\ndescription: Use when linting shared repositories. Do not use for CSS.\n---\nRun shared lint checks.'
+      await service.saveSkill({
+        projectId: projectA.id,
+        source: 'user-agents',
+        name: 'shared-lint',
+        content: sharedContent
+      })
+
+      await service.skillSettingsCatalog(projectA.id)
+      await service.skillSettingsCatalog(projectB.id)
+      expect(
+        catalogStore.searchSkillsFts(projectB.id, 'shared repositories').map((h) => h.entry.skillId)
+      ).toContain('user-agents:shared-lint')
+
+      // Repeated read without mutation hits the per-project fingerprint cache.
+      syncSpy.mockClear()
+      await service.skillSettingsCatalog(projectB.id)
+      expect(syncSpy).not.toHaveBeenCalled()
+
+      // Overwriting a user-level skill via projectA invalidates projectB's sync fingerprint too.
+      const skillFile = join(userHome, '.agents', 'skills', 'shared-lint', 'SKILL.md')
+      const originalStat = await stat(skillFile)
+      await service.saveSkill({
+        projectId: projectA.id,
+        source: 'user-agents',
+        name: 'shared-lint',
+        content: sharedContent,
+        overwrite: true
+      })
+      await utimes(skillFile, originalStat.atime, originalStat.mtime)
+
+      await service.skillSettingsCatalog(projectB.id)
+      expect(syncSpy).toHaveBeenCalledTimes(1)
+      expect(syncSpy).toHaveBeenCalledWith(projectB.id, expect.any(Array), expect.any(Number))
+    } finally {
+      db.close()
+    }
+  })
+
+  it('user saves a skill when name, size, or NUL bytes are invalid, then validation rejects with exact messages', async () => {
+    const userHome = await mkdtemp(join(tmpdir(), 'mico-skill-home-'))
+    userDataPaths.push(userHome)
+    const { service, userDataPath } = await createService({
+      createId: () => 'project-1',
+      getUserHome: () => userHome
+    })
+    const projectPath = join(userDataPath, 'project')
+    await mkdir(projectPath, { recursive: true })
+    const project = await service.addProject(projectPath)
+    const validContent =
+      '---\nname: ok-skill\ndescription: Use when testing validation.\n---\nValid body.'
+
+    for (const badName of ['', '  ok-skill  ', '../escape', 'BadName']) {
+      await expect(
+        service.saveSkill({
+          projectId: project.id,
+          source: 'project-agents',
+          name: badName,
+          content: validContent
+        })
+      ).rejects.toThrow(
+        'Skill name must be 1-64 lowercase letters, digits, dots, underscores, or hyphens.'
+      )
+    }
+
+    await expect(
+      service.saveSkill({
+        projectId: project.id,
+        source: 'project-agents',
+        name: 'ok-skill',
+        content: 'x'.repeat(257 * 1024)
+      })
+    ).rejects.toThrow('Skill text exceeds the 256 KiB limit.')
+
+    await expect(
+      service.saveSkill({
+        projectId: project.id,
+        source: 'project-agents',
+        name: 'ok-skill',
+        content: `${validContent}\0`
+      })
+    ).rejects.toThrow('Skill text must not contain NUL bytes.')
   })
 })

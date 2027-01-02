@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { Memories } from './index'
+import { Memories } from './memories'
 
 it('user searches 2000 memories when the index is current, then the right note returns within budget', async ({
   bench

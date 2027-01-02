@@ -4,11 +4,11 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer, type RequestListener } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import * as z from 'zod'
+import { CatalogDatabase, CatalogStore } from '@main/data/catalog'
 import { createWorkspaceTools } from '@mico/coding-agent'
 import { type McpServer, McpServerSchema } from '@shared/ipc/schemas/mcp'
-import { CatalogDatabase, CatalogStore } from '@main/data/catalog'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as z from 'zod'
 import { computeMcpToolSchemaDigest } from './revalidation'
 import { McpServers } from './servers'
 
@@ -892,7 +892,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', li
     try {
       const catalogStore = new CatalogStore(db)
       const managed = new McpServers(root, {
-        catalogTtlMs: 60_000,
+        getCatalogTtlMs: () => 60_000,
         now: () => clock,
         catalogStore
       })

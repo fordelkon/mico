@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
 import type { JsonObject } from '@mico/ai-providers'
+import { describe, expect, it } from 'vitest'
 import {
   isMcpInputSchemaDeclarable,
   McpInputSchema,

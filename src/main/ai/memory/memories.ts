@@ -16,17 +16,16 @@ import {
 } from '@mico/coding-agent/knowledge'
 import type { MemoryContext, MemoryReceipt, MemoryRecord, MemoryScope } from '@mico/protocol'
 import type { MemoryRequest, MemoryResult } from '@shared/ipc/schemas/memory'
-import { createMemoryContextSnapshot } from './context-snapshot'
-import type { RecallSettings } from './ipc-mappers'
-import { dispatchMemoryManage } from './manage-dispatcher'
+import { createMemoryContextSnapshot } from './recall/context-snapshot'
+import { dispatchMemoryManage } from './ipc/manage-dispatcher'
+import type { MemoryVersionRecord, RecallSettings } from './contracts/schema'
 import {
   type CommittedMutation,
   commitMemoryMutation,
   commitMemoryRollback,
   type MemoryMutationCommand
-} from './mutations'
-import { MemoryRepository } from './repository'
-import type { MemoryVersionRecord } from './schema'
+} from './store/mutations'
+import { MemoryRepository } from './store/repository'
 
 type MemoryBinding = TurnMemoryBinding
 

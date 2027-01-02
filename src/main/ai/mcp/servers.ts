@@ -1,11 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { McpTool, McpToolSource } from '@mico/coding-agent/knowledge'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { CatalogStore } from '@main/data/catalog'
 import type { SecretResolver } from '@main/security/secret-vault'
-import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
+import type { McpTool, McpToolSource } from '@mico/coding-agent/knowledge'
 import {
   DEFAULT_MCP_TIMEOUT_MS,
   MAX_MCP_ALLOWED_TOOLS,
@@ -14,44 +13,39 @@ import {
   McpDiscoverySchema,
   type McpMarketplaceRequest,
   type McpMarketplaceResponse,
+  type McpProtocolMode,
   type McpSavedServer,
   type McpServer,
   McpServerSchema,
   McpServersSchema
 } from '@shared/ipc/schemas/mcp'
+import type { SecretConsumer } from '@shared/ipc/schemas/secrets'
 import {
   type Catalog,
   MAX_STORAGE_BYTES,
   type McpServerStorage,
-  type SavedServerEntry,
   resolveServerSecrets,
+  type SavedServerEntry,
   serverReferencesSecret,
   serverTargetKey,
   storageSchema,
   summarizeInputSchema,
   syncEntryToCatalogStore
 } from './catalog'
-import { McpFailure, clampMcpTimeoutMs, withConnection, type McpProtocolMode } from './connection'
-import { McpMarketplaceService, type McpMarketplaceServiceOptions } from './marketplace'
+import { withConnection } from './connection'
+import { clampMcpTimeoutMs, McpFailure } from './errors'
+import { McpMarketplaceService } from './marketplace/service'
 import { McpConnectionPool } from './pool'
-import {
-  DEFAULT_CATALOG_TTL_MS,
-  buildServerSnapshotTools,
-  computeMcpToolSchemaDigest,
-  readCatalog
-} from './revalidation'
+import { buildServerSnapshotTools, DEFAULT_CATALOG_TTL_MS, readCatalog } from './revalidation'
 
 type DiscoveryAttempt = { target: string; catalog?: Catalog; protocolMode?: McpProtocolMode }
 
 type McpServersOptions = {
-  readonly catalogTtlMs?: number
   readonly getCatalogTtlMs?: () => number
-  readonly defaultTimeoutMs?: number
   readonly getDefaultTimeoutMs?: () => number
   readonly now?: () => number
   readonly catalogStore?: CatalogStore
   readonly secretResolver?: SecretResolver
-  readonly marketplace?: McpMarketplaceServiceOptions
 }
 
 /** Discovery is explicit. Loading settings and preparing turns only read local metadata. */
@@ -61,9 +55,7 @@ class McpServers implements McpToolSource {
   readonly #tested = new Map<string, DiscoveryAttempt>()
   readonly #pool: McpConnectionPool
   readonly #protocolModes = new Map<string, McpProtocolMode>()
-  readonly #catalogTtlMs: number
   readonly #getCatalogTtlMs?: () => number
-  readonly #defaultTimeoutMs: number
   readonly #getDefaultTimeoutMs?: () => number
   readonly #now: () => number
   readonly #catalogStore: CatalogStore | undefined
@@ -73,14 +65,12 @@ class McpServers implements McpToolSource {
 
   constructor(userDataPath: string, options: McpServersOptions = {}) {
     this.#path = join(userDataPath, 'mcp-servers.json')
-    this.#catalogTtlMs = Math.max(0, Math.trunc(options.catalogTtlMs ?? DEFAULT_CATALOG_TTL_MS))
     this.#getCatalogTtlMs = options.getCatalogTtlMs
-    this.#defaultTimeoutMs = clampMcpTimeoutMs(options.defaultTimeoutMs ?? DEFAULT_MCP_TIMEOUT_MS)
     this.#getDefaultTimeoutMs = options.getDefaultTimeoutMs
     this.#now = options.now ?? Date.now
     this.#catalogStore = options.catalogStore
     this.#secretResolver = options.secretResolver
-    this.#marketplace = new McpMarketplaceService(options.marketplace)
+    this.#marketplace = new McpMarketplaceService()
     this.#pool = new McpConnectionPool({
       shutdownSignal: this.#shutdown.signal,
       resolveProtocolMode: (serverId, revision, savedMode) =>
@@ -92,12 +82,12 @@ class McpServers implements McpToolSource {
   }
 
   #effectiveCatalogTtlMs(): number {
-    const raw = this.#getCatalogTtlMs?.() ?? this.#catalogTtlMs
+    const raw = this.#getCatalogTtlMs?.() ?? DEFAULT_CATALOG_TTL_MS
     return Math.max(0, Math.trunc(raw))
   }
 
   #effectiveDefaultTimeoutMs(): number {
-    return clampMcpTimeoutMs(this.#getDefaultTimeoutMs?.() ?? this.#defaultTimeoutMs)
+    return clampMcpTimeoutMs(this.#getDefaultTimeoutMs?.() ?? DEFAULT_MCP_TIMEOUT_MS)
   }
 
   getSecretConsumers(secretId: string): SecretConsumer[] {
@@ -363,10 +353,7 @@ class McpServers implements McpToolSource {
             throw new McpFailure('MCP settings changed. Review the server and start a new turn.')
           }
         }
-      }).map((tool) => ({
-        ...tool,
-        schemaDigest: computeMcpToolSchemaDigest(tool)
-      }))
+      })
     )
   }
 
@@ -377,5 +364,5 @@ class McpServers implements McpToolSource {
   }
 }
 
-export { DEFAULT_CATALOG_TTL_MS, McpServers }
 export type { McpServersOptions }
+export { McpServers }

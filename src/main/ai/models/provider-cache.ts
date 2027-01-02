@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 
+import { canonicalJsonFromUnknown } from '@main/data/canonical-json'
 import type { ChatProvider, ChatProviderConfiguration } from '@mico/ai-providers'
-import { canonicalJson } from '@main/data/canonical-json'
-import * as z from 'zod'
 
 const MAX_CACHED_PROVIDERS = 32
 
@@ -23,8 +22,7 @@ class ProviderCache {
   }
 
   get(configuration: ChatProviderConfiguration): ResolvedProvider {
-    const json = z.json().parse(JSON.parse(JSON.stringify(configuration)))
-    const key = createHash('sha256').update(canonicalJson(json)).digest('hex')
+    const key = createHash('sha256').update(canonicalJsonFromUnknown(configuration)).digest('hex')
     const cached = this.#providers.get(key)
     if (cached) {
       this.#providers.delete(key)
@@ -42,4 +40,3 @@ class ProviderCache {
 }
 
 export { ProviderCache }
-export type { CreateProvider }

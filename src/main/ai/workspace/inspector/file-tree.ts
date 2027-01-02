@@ -10,14 +10,14 @@ import type {
   WorkspaceFileTree
 } from '@shared/ipc/schemas/workspace-inspector'
 
-import { decodeUtf8Clean, resolveContainedPath, toPosixRelative } from './path-containment'
+import { resolveContainedPath, toPosixRelative } from '../paths'
 
-export const DEFAULT_MAX_FILE_ENTRIES = 600
-export const DEFAULT_MAX_FILE_DEPTH = 6
+const DEFAULT_MAX_FILE_ENTRIES = 600
+const DEFAULT_MAX_FILE_DEPTH = 6
 export const MAX_PREVIEW_BYTES = 64 * 1024
 const BINARY_SNIFF_BYTES = 8 * 1024
 
-export const IGNORED_WORKSPACE_NAMES = new Set([
+const IGNORED_WORKSPACE_NAMES = new Set([
   '.git',
   'node_modules',
   'dist',
@@ -107,7 +107,7 @@ export type ListWorkspaceFilesOptions = {
   readonly paths?: readonly string[]
 }
 
-export type WorkspaceFileTreeResult = Omit<WorkspaceFileTree, 'projectId'>
+type WorkspaceFileTreeResult = Omit<WorkspaceFileTree, 'projectId'>
 
 type MutableFileTreeNode = {
   readonly entry: WorkspaceFileEntry
@@ -144,6 +144,30 @@ function flattenPreorder(nodes: readonly MutableFileTreeNode[], out: WorkspaceFi
       flattenPreorder(node.children, out)
     }
   }
+}
+
+export function decodeUtf8Clean(buffer: Buffer, truncated: boolean): string {
+  if (!truncated || buffer.length === 0) {
+    return buffer.toString('utf8')
+  }
+  const lastByte = buffer[buffer.length - 1]
+  if (lastByte < 0x80) {
+    return buffer.toString('utf8')
+  }
+  const minIndex = Math.max(0, buffer.length - 4)
+  for (let i = buffer.length - 1; i >= minIndex; i -= 1) {
+    const byte = buffer[i]
+    if ((byte & 0xc0) === 0x80) continue
+    let expectedLength = 1
+    if ((byte & 0xe0) === 0xc0) expectedLength = 2
+    else if ((byte & 0xf0) === 0xe0) expectedLength = 3
+    else if ((byte & 0xf8) === 0xf0) expectedLength = 4
+    if (buffer.length - i < expectedLength) {
+      return buffer.subarray(0, i).toString('utf8')
+    }
+    break
+  }
+  return buffer.toString('utf8')
 }
 
 /**

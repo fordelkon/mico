@@ -244,10 +244,13 @@ const McpDiscoveryRequestSchema = z.discriminatedUnion('transport', [
   http.extend(discoveryRequest),
   stdio.extend(discoveryRequest)
 ])
+const McpProtocolModeSchema = z.enum(['modern', 'legacy'])
+type McpProtocolMode = z.infer<typeof McpProtocolModeSchema>
+
 const summary = {
   discovery: McpDiscoverySchema.optional(),
   connectionStatus: z.enum(['idle', 'opening', 'active', 'changed']).optional(),
-  protocolMode: z.enum(['modern', 'legacy']).optional()
+  protocolMode: McpProtocolModeSchema.optional()
 }
 const McpServersSchema = z
   .array(z.discriminatedUnion('transport', [http.extend(summary), stdio.extend(summary)]))
@@ -349,8 +352,10 @@ export {
   McpMarketplaceRequestSchema,
   McpMarketplaceResponseSchema,
   McpMarketplaceServerSchema,
+  CREDENTIAL_VALUE_PATTERN,
   McpPlainEnvSchema,
   McpPlainHeadersSchema,
+  McpProtocolModeSchema,
   McpRuntimeNameSchema,
   McpSafeEnvVarSchema,
   McpSafeHeaderNameSchema,
@@ -372,6 +377,7 @@ export {
   type McpMarketplaceRequest,
   type McpMarketplaceResponse,
   type McpMarketplaceServer,
+  type McpProtocolMode,
   type McpRuntimeName,
   type McpSavedServer,
   type McpSecretEnv,

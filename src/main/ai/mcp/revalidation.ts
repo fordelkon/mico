@@ -3,22 +3,18 @@ import { isDeepStrictEqual } from 'node:util'
 import { canonicalJson } from '@main/data/canonical-json'
 import type { JsonObject } from '@mico/ai-providers'
 import type { McpTool } from '@mico/coding-agent/knowledge'
-import { MAX_MCP_CATALOG_TOOLS } from '@shared/ipc/schemas/mcp'
+import { MAX_MCP_CATALOG_TOOLS, type McpToolAnnotations } from '@shared/ipc/schemas/mcp'
 import {
   type Catalog,
   type CatalogTool,
-  type SavedServerEntry,
   catalogSchema,
   displayServerTarget,
   inferToolNamespace,
+  type SavedServerEntry,
   summarizeInputSchema
 } from './catalog'
-import {
-  type Connection,
-  McpFailure,
-  clampMcpTimeoutMs,
-  normalizeMcpToolAnnotations
-} from './connection'
+import type { Connection } from './connection'
+import { clampMcpTimeoutMs, McpFailure, normalizeMcpToolAnnotations } from './errors'
 import { parameterHeaders } from './parameter-headers'
 import type { McpConnectionPool, PooledSession } from './pool'
 import { isMcpInputSchemaDeclarable, McpInputSchema, validArguments } from './tool-input'
@@ -35,8 +31,12 @@ export type McpToolSchemaDigestInput = {
   readonly title?: string
 }
 
-export function canonicalCatalogToolForComparison(tool: McpToolSchemaDigestInput): CatalogTool {
-  const normalized: CatalogTool = {
+type CanonicalCatalogTool = CatalogTool & { annotations: McpToolAnnotations }
+
+export function canonicalCatalogToolForComparison(
+  tool: McpToolSchemaDigestInput
+): CanonicalCatalogTool {
+  const normalized: CanonicalCatalogTool = {
     name: tool.name,
     description: tool.description,
     inputSchema: tool.inputSchema,
@@ -53,7 +53,7 @@ export function canonicalCatalogToolForComparison(tool: McpToolSchemaDigestInput
  */
 export function computeMcpToolSchemaDigest(tool: McpToolSchemaDigestInput): string {
   const canonical = canonicalCatalogToolForComparison(tool)
-  const annotations = normalizeMcpToolAnnotations(canonical.annotations, canonical.title)
+  const { annotations } = canonical
   const canonicalAnnotations: JsonObject = {
     readOnlyHint: annotations.readOnlyHint,
     destructiveHint: annotations.destructiveHint,
@@ -146,7 +146,7 @@ export async function readCatalog(
   return catalog
 }
 
-export function assertMcpToolArguments(
+function assertMcpToolArguments(
   tool: CatalogTool,
   args: JsonObject,
   assertCurrent: () => void
@@ -168,7 +168,7 @@ export function assertMcpToolArguments(
   }
 }
 
-export interface RevalidateToolCatalogParams {
+interface RevalidateToolCatalogParams {
   connection: Connection
   operationSignal: AbortSignal
   session: PooledSession
@@ -179,7 +179,7 @@ export interface RevalidateToolCatalogParams {
   now: () => number
 }
 
-export async function revalidateToolCatalog(params: RevalidateToolCatalogParams): Promise<void> {
+async function revalidateToolCatalog(params: RevalidateToolCatalogParams): Promise<void> {
   const {
     connection,
     operationSignal,
@@ -260,6 +260,7 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
       const isDestructive = annotations.destructiveHint !== false
       const schemaBytes = Buffer.byteLength(JSON.stringify(tool.inputSchema), 'utf8')
       const namespace = inferToolNamespace(tool.name, server.name)
+      const schemaDigest = computeMcpToolSchemaDigest({ ...tool, annotations })
 
       // Reject stale settings or malformed arguments locally before prompting.
       // Recheck at dispatch because the user can revoke access while reviewing.
@@ -304,6 +305,7 @@ export function buildServerSnapshotTools(params: BuildServerSnapshotToolsParams)
         namespace,
         annotations,
         schemaBytes,
+        schemaDigest,
         timeoutMs: effectiveServerTimeout,
         target: displayServerTarget(server),
         assertCallable,

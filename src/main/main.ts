@@ -116,7 +116,7 @@ async function createMainServices(): Promise<MainServices> {
 
   const skillPreferences = () => preferences.get().skills
   const catalogStore = new CatalogStore(catalogDatabase)
-  const workspace = new Workspaces({ skillPreferences, catalogStore })
+  const workspace = new Workspaces({ getUserDataPath, skillPreferences, catalogStore })
   const mcp = new McpServers(paths.userDataDir, {
     catalogStore,
     secretResolver: secretVault,

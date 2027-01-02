@@ -10,7 +10,7 @@ import { execGit, probeGitWorkspace } from './git-runner'
 
 export const MAX_GIT_CHANGES = 200
 
-export type WorkspaceGitChangesResult = Omit<WorkspaceGitChanges, 'projectId'>
+type WorkspaceGitChangesResult = Omit<WorkspaceGitChanges, 'projectId'>
 
 type ClassifiedGitStatus = {
   readonly status: WorkspaceGitFileStatus

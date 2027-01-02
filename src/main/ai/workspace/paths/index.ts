@@ -14,51 +14,28 @@ export type ContainedPathResult = {
   readonly exists: boolean
 }
 
-export function isPathStrictlyInside(realRoot: string, candidate: string): boolean {
-  const rel = relative(realRoot, candidate)
+function isContainedRelative(rel: string): boolean {
   return (
-    rel.length > 0 &&
     rel !== '..' &&
     !rel.startsWith(`..${sep}`) &&
     !rel.startsWith('../') &&
+    !rel.startsWith('..\\') &&
     !isAbsolute(rel)
   )
 }
 
+export function isPathStrictlyInside(realRoot: string, candidate: string): boolean {
+  const rel = relative(realRoot, candidate)
+  return rel.length > 0 && isContainedRelative(rel)
+}
+
 export function isPathWithinOrEqual(realRoot: string, candidate: string): boolean {
   const rel = relative(realRoot, candidate)
-  return (
-    rel === '' ||
-    (rel !== '..' && !rel.startsWith(`..${sep}`) && !rel.startsWith('../') && !isAbsolute(rel))
-  )
+  return rel === '' || isContainedRelative(rel)
 }
 
 export function toPosixRelative(rootDir: string, targetPath: string): string {
   return relative(rootDir, targetPath).replaceAll('\\', '/')
-}
-
-export function decodeUtf8Clean(buffer: Buffer, truncated: boolean): string {
-  if (!truncated || buffer.length === 0) {
-    return buffer.toString('utf8')
-  }
-  const lastByte = buffer[buffer.length - 1]
-  if (lastByte < 0x80) {
-    return buffer.toString('utf8')
-  }
-  const minIndex = Math.max(0, buffer.length - 4)
-  for (let i = buffer.length - 1; i >= minIndex; i -= 1) {
-    const byte = buffer[i]
-    if ((byte & 0xc0) === 0x80) continue
-    let expectedLength = 1
-    if ((byte & 0xe0) === 0xc0) expectedLength = 2
-    else if ((byte & 0xf0) === 0xe0) expectedLength = 3
-    else if ((byte & 0xf8) === 0xf0) expectedLength = 4
-    if (buffer.length - i < expectedLength) {
-      return buffer.subarray(0, i).toString('utf8')
-    }
-    break
-  }
-  return buffer.toString('utf8')
 }
 
 /**

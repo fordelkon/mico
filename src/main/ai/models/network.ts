@@ -1,12 +1,19 @@
 import {
+  type ChatProvider,
+  type ChatProviderConfiguration,
   createChatProvider,
+  type DiscoveredModel,
   discoverModels,
   ProviderError,
-  type ChatProvider,
   type ProviderStreamPart
 } from '@mico/ai-providers'
+import type { ProviderConfiguration } from '@shared/data/schemas/provider'
 import type { NetworkPreferences } from '@shared/ipc/schemas/system-settings'
-import type { ModelsDependencies } from './models'
+
+type NetworkProviderDependencies = {
+  createChatProvider: (configuration: ChatProviderConfiguration) => ChatProvider
+  discoverModels: (configuration: ProviderConfiguration) => Promise<DiscoveredModel[]>
+}
 
 /** Snapshot timeouts once per stream/probe, including for providers cached across preference changes. */
 function withTimeouts(provider: ChatProvider, read: () => NetworkPreferences): ChatProvider {
@@ -61,7 +68,7 @@ function withTimeouts(provider: ChatProvider, read: () => NetworkPreferences): C
   }
 }
 
-function networkProviders(read: () => NetworkPreferences): ModelsDependencies {
+function networkProviders(read: () => NetworkPreferences): NetworkProviderDependencies {
   return {
     createChatProvider: (configuration) => withTimeouts(createChatProvider(configuration), read),
     discoverModels: (configuration) => {
@@ -75,4 +82,5 @@ function networkProviders(read: () => NetworkPreferences): ModelsDependencies {
   }
 }
 
-export { networkProviders, withTimeouts }
+export type { NetworkProviderDependencies }
+export { networkProviders }

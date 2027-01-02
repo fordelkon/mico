@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { computeMcpToolSchemaDigest } from './index'
+import { computeMcpToolSchemaDigest } from './revalidation'
 
 describe('computeMcpToolSchemaDigest', () => {
   it('user computes an MCP tool schema digest when keys or whitespace vary, then canonicalization produces an identical 64-hex hash', () => {

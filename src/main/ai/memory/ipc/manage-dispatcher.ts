@@ -5,23 +5,26 @@ import {
   verifyMemoryEvidence,
   type WriteAuthority
 } from '@mico/coding-agent/knowledge'
-import type { MemoryReceipt, MemoryRememberInput, MemoryScope } from '@mico/protocol'
-import { MemoryForgetInputSchema, MemoryRememberInputSchema } from '@mico/protocol/schemas'
 import {
-  type MemoryDriftResult,
+  MAX_MEMORY_CONTENT_BYTES,
+  type MemoryReceipt,
+  type MemoryRememberInput,
+  type MemoryScope
+} from '@mico/protocol'
+import { MemoryRememberInputSchema } from '@mico/protocol/schemas'
+import {
   MemoryPreviewSchema,
   type MemoryRequest,
   MemoryRequestSchema,
-  type MemoryResult,
-  MemorySettingsSchema,
-  type MemoryVersionView
+  type MemoryResult
 } from '@shared/ipc/schemas/memory'
-import { evidenceView, toMemoryItem } from './ipc-mappers'
-import type { CommittedMutation, MemoryMutationCommand } from './mutations'
-import type { MemoryRepository } from './repository'
-import type { MemoryVersionRecord } from './schema'
+import { packMemoryRecall } from '../recall/pack'
+import type { MemoryVersionRecord } from '../contracts/schema'
+import type { CommittedMutation, MemoryMutationCommand } from '../store/mutations'
+import { MAX_SIBLING_SWEEP_KEYS, type MemoryRepository } from '../store/repository'
+import { toMemoryDriftResult, toMemoryItem, toMemoryVersionView } from './mappers'
 
-export interface ManageDispatcherDeps {
+interface ManageDispatcherDeps {
   initialize: () => Promise<void>
   enqueueWrite: <T>(operation: () => Promise<T>) => Promise<T>
   repository: MemoryRepository
@@ -55,10 +58,9 @@ export async function dispatchMemoryManage(
   const { user, project, scopes, select } = bindMemoryScopes(projectId)
 
   if (request.action === 'configure') {
-    const nextSettings = MemorySettingsSchema.parse(request.settings)
     await deps.enqueueWrite(async () => {
       await deps.initialize()
-      deps.repository.writeSettingsSync(nextSettings)
+      deps.repository.writeSettingsSync(request.settings)
     })
     return { kind: 'settings', settings: deps.repository.readSettingsSync() }
   }
@@ -67,14 +69,15 @@ export async function dispatchMemoryManage(
     await deps.initialize()
     const settings = deps.repository.readSettingsSync()
     if (!settings.automatic) return { kind: 'preview', settings, preview: [] }
-    const { summaries } = await deps.repository.packRecall(
-      settings.project ? scopes : [user],
-      { pinnedCommitSeq: deps.repository.currentCommitSeq() },
-      request.query,
+    const { summaries } = await packMemoryRecall({
+      repository: deps.repository,
+      scopes: settings.project ? scopes : [user],
+      visibility: { pinnedCommitSeq: deps.repository.currentCommitSeq() },
+      requestText: request.query,
       cwd,
-      request.taskPhase,
-      settings.topics
-    )
+      taskPhase: request.taskPhase,
+      topics: settings.topics
+    })
     const items = summaries.map(({ projectId: _projectId, ...item }) => item)
     return {
       kind: 'preview',
@@ -99,7 +102,7 @@ export async function dispatchMemoryManage(
       sourceQuote,
       verificationState
     } = request
-    if (!content.trim() || Buffer.byteLength(content) > 4096)
+    if (!content.trim() || Buffer.byteLength(content) > MAX_MEMORY_CONTENT_BYTES)
       throw new Error('Enter memory content between 1 byte and 4 KiB.')
     await deps.initialize()
     const previous = expectedRevision
@@ -176,10 +179,9 @@ export async function dispatchMemoryManage(
 
   if (request.action === 'forget') {
     const { key, scope, expectedRevision } = request
-    const parsed = MemoryForgetInputSchema.parse({ key, scope, expectedRevision })
     const { receipt } = await deps.mutate(
       select(scope),
-      { deleted: true, input: parsed },
+      { deleted: true, input: { key, scope, expectedRevision } },
       { actor: 'user', taintLevel: 'clean', cwd },
       undefined
     )
@@ -191,7 +193,7 @@ export async function dispatchMemoryManage(
       revision: receipt.revision
     }
     if (receipt.relatedActiveKeys?.length) {
-      result.relatedActiveKeys = receipt.relatedActiveKeys.slice(0, 5)
+      result.relatedActiveKeys = receipt.relatedActiveKeys.slice(0, MAX_SIBLING_SWEEP_KEYS)
     }
     return result
   }
@@ -200,29 +202,7 @@ export async function dispatchMemoryManage(
     const history = await deps.getVersionHistory(request.scope, projectId, request.key)
     const newestFirst = [...history].reverse()
     const currentRevision = newestFirst[0]?.revision ?? 0
-    const versions: MemoryVersionView[] = newestFirst.slice(0, request.limit).map((item) => {
-      const view: MemoryVersionView = {
-        revision: item.revision,
-        commitSeq: item.commitSeq,
-        summary: item.summary,
-        content: item.content,
-        category: item.category,
-        recordedAt: item.recordedAt,
-        supersededAt: item.validToAt
-      }
-      if (item.knowledgeClass !== undefined) view.knowledgeClass = item.knowledgeClass
-      if (item.enforcement !== undefined) view.enforcement = item.enforcement
-      if (item.verificationState !== undefined) view.verificationState = item.verificationState
-      if (item.provenance !== undefined) view.provenance = item.provenance
-      if (item.sourceQuote !== undefined) view.sourceQuote = item.sourceQuote
-      if (item.evidence) view.evidence = item.evidence.map(evidenceView)
-      if (item.lastVerifiedAt !== null)
-        view.lastVerifiedAt = new Date(item.lastVerifiedAt).toISOString()
-      if (item.conditions) view.conditions = item.conditions
-      if (item.exceptions) view.exceptions = item.exceptions
-      view.taintLevel = item.taintLevel
-      return view
-    })
+    const versions = newestFirst.slice(0, request.limit).map(toMemoryVersionView)
     return {
       kind: 'history',
       scope: request.scope,
@@ -258,19 +238,9 @@ export async function dispatchMemoryManage(
     const targetKeys = new Set(request.targets.map((item) => `${item.scope}:${item.key}`))
     const matched = allActive.filter((record) => targetKeys.has(`${record.scope}:${record.key}`))
     const verifications = await verifyMemoryEvidence(matched, cwd)
-    const results: MemoryDriftResult[] = matched.map((record) => {
-      const verified = applyEvidenceVerification(record, verifications)
-      const item: MemoryDriftResult = {
-        scope: record.scope,
-        key: record.key,
-        revision: record.revision,
-        driftState: verified.driftState ?? 'unverified'
-      }
-      if (verified.driftDetail !== undefined) item.driftDetail = verified.driftDetail
-      if (verified.resolvedFilePath !== undefined) item.resolvedFilePath = verified.resolvedFilePath
-      if (verified.resolvedSymbol !== undefined) item.resolvedSymbol = verified.resolvedSymbol
-      return item
-    })
+    const results = matched.map((record) =>
+      toMemoryDriftResult(applyEvidenceVerification(record, verifications))
+    )
     return { kind: 'verified', results }
   }
 

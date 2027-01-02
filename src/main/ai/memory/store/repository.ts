@@ -1,15 +1,9 @@
 import type { MemoryDatabase } from '@main/data/memory/database'
 import {
-  applyDriftMetadataOnly,
   type BoundScope,
-  buildBannerMap,
   computeContentSha256,
   computeRejectedFingerprint,
-  extractDistinctiveTerms,
-  type PackedRecall,
-  packRecallSummaries,
-  selectRecallRecords,
-  verifyMemoryEvidence
+  extractDistinctiveTerms
 } from '@mico/coding-agent/knowledge'
 import type {
   MemoryEvidence,
@@ -21,15 +15,18 @@ import type {
 } from '@mico/protocol'
 import { MemorySettingsSchema } from '@shared/ipc/schemas/memory'
 import * as z from 'zod'
-import { buildFtsMatchQuery, buildWideFtsTokens } from './fts'
 import {
   DEFAULT_RECALL_SETTINGS,
+  type MemoryVersionRecord,
   RECALL_SETTINGS_META_KEY,
-  type RecallSettings
-} from './ipc-mappers'
+  type RecallSettings,
+  type SnapshotVisibility
+} from '../contracts/schema'
+import { buildFtsMatchQuery, buildWideFtsTokens, escapeFtsLiteral } from './fts'
 import {
   CommitSeqRowSchema,
   CountRowSchema,
+  EntryIdRowSchema,
   EvidenceRowSchema,
   evidenceRowToContract,
   FtsEntryIdRowSchema,
@@ -40,12 +37,12 @@ import {
   MetaValueRowSchema,
   rowToMemoryRecord,
   rowToVersionRecord,
-  SiblingRowSchema
+  SiblingRowSchema,
+  SourceAnchorRowSchema
 } from './rows'
-import type { MemoryVersionRecord, SnapshotVisibility } from './schema'
 
 const FTS_PREFILTER_LIMIT = 64
-const MAX_SIBLING_SWEEP_KEYS = 5
+export const MAX_SIBLING_SWEEP_KEYS = 5
 
 interface SqlScopeClause {
   sql: string
@@ -90,7 +87,7 @@ function buildVisibilityFilter(visibility: SnapshotVisibility | 'current'): SqlV
   }
 }
 
-/** MVCC SQLite repository handling queries, FTS5 indexing/prefiltering, audit logs, and metadata. */
+/** Synchronous MVCC SQLite repository for queries, FTS5 indexing/prefiltering, audit logs, and metadata. */
 export class MemoryRepository {
   readonly #database: MemoryDatabase
 
@@ -257,7 +254,7 @@ export class MemoryRepository {
     const ids = new Set<string>()
 
     // Always include exact key matches via UNIQUE(scope, project_id, key).
-    const exactRows = z.array(z.object({ id: z.string() })).parse(
+    const exactRows = z.array(EntryIdRowSchema).parse(
       this.#database.connection
         .prepare(
           `SELECT id FROM memory_entries
@@ -299,10 +296,7 @@ export class MemoryRepository {
 
     // 1. Query FTS5 for active siblings in the same scope sharing distinctive terms.
     if (sourceTerms.size > 0) {
-      const ftsClauses = Array.from(sourceTerms)
-        .slice(0, 8)
-        .map((term) => `"${term.replaceAll('"', '""')}"`)
-        .join(' OR ')
+      const ftsClauses = Array.from(sourceTerms).slice(0, 8).map(escapeFtsLiteral).join(' OR ')
       try {
         const ftsRows = z.array(FtsEntryIdRowSchema).parse(
           this.#database.connection
@@ -324,7 +318,7 @@ export class MemoryRepository {
     }
 
     // 2. Also inspect any active sibling matching the exact content SHA-256.
-    const sameContentRows = z.array(z.object({ id: z.string() })).parse(
+    const sameContentRows = z.array(EntryIdRowSchema).parse(
       this.#database.connection
         .prepare(
           `SELECT e.id FROM memory_entries e
@@ -378,21 +372,6 @@ export class MemoryRepository {
       (left, right) => right.score - left.score || left.key.localeCompare(right.key, 'en')
     )
     return scored.slice(0, MAX_SIBLING_SWEEP_KEYS).map(({ key }) => key)
-  }
-
-  async packRecall(
-    scopes: readonly BoundScope[],
-    visibility: SnapshotVisibility,
-    requestText: string,
-    cwd: string | null | undefined,
-    taskPhase: MemoryTaskPhase,
-    topics: number
-  ): Promise<PackedRecall> {
-    const records = this.queryRecords(scopes, visibility)
-    const verifications = await verifyMemoryEvidence(records, cwd)
-    const annotated = records.map((record) => applyDriftMetadataOnly(record, verifications))
-    const selected = selectRecallRecords(annotated, requestText, { taskPhase })
-    return packRecallSummaries(selected, buildBannerMap(verifications), topics)
   }
 
   recordRecallAudit(
@@ -449,17 +428,16 @@ export class MemoryRepository {
     revision: number
   ): { sessionId: string; sourceEventSeq: number; sourceQuote?: string } | null {
     if (!this.#database.isInitialized) return null
-    const row = this.#database.connection
-      .prepare<
-        [MemoryScope, string, string, number],
-        { sessionId: string; sourceEventSeq: number; sourceQuote: string | null }
-      >(`SELECT v.source_session_id AS sessionId, v.source_event_seq AS sourceEventSeq, v.source_quote AS sourceQuote
+    const raw = this.#database.connection
+      .prepare(
+        `SELECT v.source_session_id AS sessionId, v.source_event_seq AS sourceEventSeq, v.source_quote AS sourceQuote
        FROM memory_entries e JOIN memory_versions v ON v.entry_id = e.id
        WHERE e.scope = ? AND e.project_id = ? AND e.key = ? AND e.status = 'active'
-         AND v.revision = ? AND v.source_session_id IS NOT NULL AND v.source_event_seq > 0`)
+         AND v.revision = ? AND v.source_session_id IS NOT NULL AND v.source_event_seq > 0`
+      )
       .get(bound.scope, bound.projectId, key, revision)
-    if (!row) return null
-    const { sessionId, sourceEventSeq, sourceQuote } = row
+    if (!raw) return null
+    const { sessionId, sourceEventSeq, sourceQuote } = SourceAnchorRowSchema.parse(raw)
     return sourceQuote ? { sessionId, sourceEventSeq, sourceQuote } : { sessionId, sourceEventSeq }
   }
 
