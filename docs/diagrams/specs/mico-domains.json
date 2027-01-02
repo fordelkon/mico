@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "46a6d4bbefec7519b6c9de8ad59f903524f249b7"
+      "revision": "afd77f5ec014052f211e5b95af7e932a2beb27e4"
     },
     "legend": {
       "entries": {
@@ -146,9 +146,9 @@
       "col": 3,
       "sources": [
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 467,
-          "end_line": 494
+          "path": "packages/eval/src/execution/trial-execution.ts",
+          "line": 195,
+          "end_line": 227
         },
         {
           "path": "packages/coding-agent/src/testing.ts",
@@ -472,9 +472,9 @@
       "label": "Open",
       "citations": [
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 467,
-          "end_line": 494
+          "path": "packages/eval/src/execution/trial-execution.ts",
+          "line": 195,
+          "end_line": 227
         },
         {
           "path": "packages/coding-agent/src/testing.ts",

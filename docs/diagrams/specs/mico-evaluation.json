@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "afd77f5ec014052f211e5b95af7e932a2beb27e4"
     }
   },
   "layout": {
@@ -26,9 +26,9 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 635,
-          "end_line": 650
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 395,
+          "end_line": 415
         }
       ]
     },
@@ -42,9 +42,9 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 635,
-          "end_line": 650
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 395,
+          "end_line": 415
         }
       ]
     },
@@ -58,9 +58,9 @@
       "col": 2,
       "sources": [
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 467,
-          "end_line": 494
+          "path": "packages/eval/src/execution/trial-execution.ts",
+          "line": 195,
+          "end_line": 227
         }
       ],
       "drilldowns": [
@@ -81,9 +81,9 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 318,
-          "end_line": 329
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 244,
+          "end_line": 255
         }
       ]
     },
@@ -97,14 +97,14 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 215,
-          "end_line": 239
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 156,
+          "end_line": 178
         },
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 539,
-          "end_line": 549
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 304,
+          "end_line": 318
         }
       ]
     },
@@ -118,19 +118,19 @@
       "col": 2,
       "sources": [
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 186,
-          "end_line": 203
+          "path": "packages/eval/src/execution/trial-recorder.ts",
+          "line": 147,
+          "end_line": 162
         },
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 486,
-          "end_line": 496
+          "path": "packages/eval/src/execution/trial-execution.ts",
+          "line": 252,
+          "end_line": 282
         },
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 636,
-          "end_line": 649
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 395,
+          "end_line": 415
         }
       ]
     },
@@ -144,9 +144,9 @@
       "col": 0,
       "sources": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 327,
-          "end_line": 336
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 257,
+          "end_line": 266
         }
       ]
     },
@@ -160,9 +160,9 @@
       "col": 1,
       "sources": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 331,
-          "end_line": 338
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 259,
+          "end_line": 266
         }
       ]
     },
@@ -176,14 +176,14 @@
       "col": 2,
       "sources": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 109,
-          "end_line": 124
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 85,
+          "end_line": 112
         },
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 331,
-          "end_line": 337
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 259,
+          "end_line": 266
         }
       ]
     }
@@ -209,14 +209,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 635,
-          "end_line": 650
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 395,
+          "end_line": 415
         },
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 635,
-          "end_line": 650
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 395,
+          "end_line": 415
         }
       ]
     },
@@ -228,14 +228,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 635,
-          "end_line": 650
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 395,
+          "end_line": 415
         },
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 467,
-          "end_line": 494
+          "path": "packages/eval/src/execution/trial-execution.ts",
+          "line": 195,
+          "end_line": 227
         }
       ]
     },
@@ -247,14 +247,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 467,
-          "end_line": 494
+          "path": "packages/eval/src/execution/trial-execution.ts",
+          "line": 195,
+          "end_line": 227
         },
         {
-          "path": "packages/eval/src/trial-execution.ts",
-          "line": 186,
-          "end_line": 203
+          "path": "packages/eval/src/execution/trial-recorder.ts",
+          "line": 147,
+          "end_line": 162
         }
       ]
     },
@@ -266,14 +266,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 636,
-          "end_line": 648
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 395,
+          "end_line": 415
         },
         {
-          "path": "packages/eval/src/runner.ts",
-          "line": 539,
-          "end_line": 548
+          "path": "packages/eval/src/runner/trial-scoring.ts",
+          "line": 304,
+          "end_line": 318
         }
       ]
     },
@@ -285,14 +285,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 215,
-          "end_line": 239
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 156,
+          "end_line": 178
         },
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 318,
-          "end_line": 329
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 244,
+          "end_line": 255
         }
       ]
     },
@@ -304,14 +304,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 318,
-          "end_line": 329
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 244,
+          "end_line": 255
         },
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 327,
-          "end_line": 336
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 257,
+          "end_line": 266
         }
       ]
     },
@@ -323,14 +323,14 @@
       "variant": "emphasis",
       "citations": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 327,
-          "end_line": 336
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 257,
+          "end_line": 266
         },
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 331,
-          "end_line": 338
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 259,
+          "end_line": 266
         }
       ]
     },
@@ -342,14 +342,14 @@
       "variant": "security",
       "citations": [
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 331,
-          "end_line": 338
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 259,
+          "end_line": 266
         },
         {
-          "path": "packages/eval/src/grader.ts",
-          "line": 109,
-          "end_line": 124
+          "path": "packages/eval/src/grading/grader.ts",
+          "line": 85,
+          "end_line": 112
         }
       ]
     }
