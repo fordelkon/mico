@@ -1,9 +1,5 @@
-import {
-  NON_VERIFY_LEADING_CMDS,
-  NOOP_VERIFY_FLAGS,
-  VERIFY_SUITE_CMD_PATTERN
-} from '@mico/protocol'
 import type { BashCommandIntentResult } from '../../../ports/tool-contract'
+import { VERIFY_SUITE_CMD_PATTERN } from '../../security/verification-patterns'
 import {
   SAFE_VERIFY_PIPE_FILTERS,
   SHORT_CODE_LOAD_RUNNERS,
@@ -19,6 +15,28 @@ import {
 } from './read'
 import { isStaticCommand } from './safe-constructs'
 import type { ShellPipeline, ShellProgram, ShellSimpleCommand, ShellWord } from '../syntax/types'
+
+const NON_VERIFY_LEADING_CMDS: ReadonlySet<string> = new Set([
+  'echo',
+  'printf',
+  'true',
+  'false',
+  ':',
+  'which',
+  'type',
+  'command',
+  'cat',
+  'head',
+  'tail',
+  'grep',
+  'rg',
+  'ls',
+  'wc',
+  'stat',
+  'file'
+])
+
+const NOOP_VERIFY_FLAGS: ReadonlySet<string> = new Set(['--version', '--help', '-v', '-h'])
 
 const NODE_INLINE_EVAL_FLAGS = new Set(['-e', '--eval', '-p', '--print', '-c', '--check'])
 const NODE_ALLOWED_FLAG_RE = /^(?:--[a-z0-9-]+(?:=\S+)?|-[a-df-oq-z]+)$/i

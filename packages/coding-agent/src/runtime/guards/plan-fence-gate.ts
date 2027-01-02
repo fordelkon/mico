@@ -1,6 +1,11 @@
 import * as z from 'zod'
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import type { ContextProjectionPlanFence, MemoryContext } from '@mico/protocol'
+import {
+  type ContextProjectionPlanFence,
+  type MemoryContext,
+  RECORD_TASK_PROGRESS,
+  type TaskProgress
+} from '@mico/protocol'
 import type { SessionRuntimeState } from '../session/runtime'
 import { isReadOnlyBashCommand, isVerificationInput } from '../../governance/shell'
 import type { McpTool } from '../../ports/mcp'
@@ -9,7 +14,7 @@ import {
   type OptionalReferenceItem
 } from '../../context/assembly/context-builder'
 import type { BeforeToolCallContext, BeforeToolCallDecision } from '../../ports/tool-contract'
-import { RECORD_TASK_PROGRESS, TaskProgressSchema, type TaskProgress } from '@mico/protocol/schemas'
+import { TaskProgressSchema } from '@mico/protocol/schemas'
 import {
   checkHandoffDependencies,
   findStaleTaskDependencies,

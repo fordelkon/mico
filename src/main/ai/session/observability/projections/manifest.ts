@@ -1,15 +1,17 @@
 import type { ArtifactHandleStore, CasBlobStore } from '@main/data/cas-blob-store'
 import { redactSecrets } from '@mico/coding-agent'
-import { sliceUtf16Safe } from '@mico/protocol'
 import {
   type ContextProjectionArtifactPreview,
   type ContextProjectionBlock,
-  ContextProjectionBlockSchema,
   type ContextProjectionPart,
-  ContextProjectionPartSchema,
   type ContextProjectionSnapshot,
-  ContextProjectionSnapshotSchema,
   type ContextProjectionTool,
+  sliceUtf16Safe
+} from '@mico/protocol'
+import {
+  ContextProjectionBlockSchema,
+  ContextProjectionPartSchema,
+  ContextProjectionSnapshotSchema,
   ContextProjectionToolSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'

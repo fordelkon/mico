@@ -1,12 +1,8 @@
 import { canonicalJson } from '@main/data/canonical-json'
 import { visibleRuns } from '@main/data/sessions/branch-history'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import {
-  MAX_STEERING_UPDATES,
-  type SteeringReceipt,
-  type TurnSteerRequest,
-  TurnSteerRequestSchema
-} from '@mico/protocol/schemas'
+import { MAX_STEERING_UPDATES, type SteeringReceipt, type TurnSteerRequest } from '@mico/protocol'
+import { TurnSteerRequestSchema } from '@mico/protocol/schemas'
 import type { SessionEventLog } from '../persistence/event-log'
 import type { RunRow } from '../persistence/event-log-types'
 import { assertDigestMatches, buildSteeringDigestPayload, digest } from '../persistence/integrity'

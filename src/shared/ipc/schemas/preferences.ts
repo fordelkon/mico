@@ -1,3 +1,4 @@
+import { EXCLUDABLE_TOOL_NAMES } from '@mico/protocol'
 import {
   ApprovalModeSchema,
   SandboxModeSchema,
@@ -9,7 +10,6 @@ import {
   AgentResearchPatchSchema,
   AgentSettingsSchema,
   CodeModeSettingSchema,
-  EXCLUDABLE_TOOL_NAMES,
   ExcludableToolNameSchema,
   HookRuleSchema,
   McpPolicySettingsPatchSchema,

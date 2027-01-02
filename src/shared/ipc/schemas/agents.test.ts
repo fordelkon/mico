@@ -1,3 +1,4 @@
+import { SUBAGENT_STREAM_DELTA_KINDS } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -17,7 +18,6 @@ import {
   AgentsWorktreeDiffRequestSchema,
   AgentsWorktreeDiffResponseSchema,
   AgentsWrapUpRequestSchema,
-  SUBAGENT_DELTA_STREAMS,
   SubagentIpcEventSchema,
   SubagentTranscriptPartSchema
 } from './agents'
@@ -417,7 +417,7 @@ describe('Agents IPC schemas', () => {
     }
 
     expect(SubagentIpcEventSchema.parse(deltaFrame)).toEqual(deltaFrame)
-    expect(SUBAGENT_DELTA_STREAMS).toContain('preview')
+    expect(SUBAGENT_STREAM_DELTA_KINDS).toContain('preview')
     const previewDeltaFrame = {
       ...deltaFrame,
       stream: 'preview' as const,

@@ -1,4 +1,5 @@
-import { type McpToolAnnotations, McpToolAnnotationsSchema } from '@mico/protocol/schemas'
+import type { McpToolAnnotations } from '@mico/protocol'
+import { McpToolAnnotationsSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 const MAX_MCP_SERVERS = 64

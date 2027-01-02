@@ -1,8 +1,13 @@
-import { type IfcTaintFlags, PRIVATE_LOCAL_READ_TOOLS, WORKSPACE_READ_TOOLS } from '@mico/protocol'
 import type { SessionSensitivityTier } from '../../ports/session-store'
+import { PRIVATE_LOCAL_READ_TOOLS, WORKSPACE_READ_TOOLS } from '../../ports/tool-capabilities'
 import type { ToolOperation } from '../../ports/tool-contract'
 import { isNetworkContained, type SandboxPosture } from '../sandbox-posture'
 import { type BashNetworkDirection, extractBashNetworkDirection } from '../shell'
+
+type IfcTaintFlags = {
+  readonly privateDataRead: boolean
+  readonly untrustedExternalIngested: boolean
+}
 
 type IfcSinkClass =
   | 'local_readonly'

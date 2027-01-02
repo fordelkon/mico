@@ -24,7 +24,6 @@ import {
 import {
   type CodeModeExecutionEvent,
   type CodeModeInnerCallRecord,
-  type IfcTaintFlags,
   sliceUtf8Start
 } from '@mico/protocol'
 import {
@@ -33,6 +32,7 @@ import {
   SubagentRunStateSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
+import type { IfcTaintFlags } from '../../governance/information-flow/taint-policy'
 import { isWorkspaceBashBlocked, type SandboxPosture } from '../../governance/sandbox-posture'
 import { isReadOnlyBashCommand } from '../../governance/shell'
 import type { AgentOrchestrationPort } from '../../ports/subagent-store'

@@ -3,16 +3,15 @@ import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { SessionTaskGraphPort } from '@mico/coding-agent'
 import {
-  SubagentIsolationModeSchema,
   sortTaskGraphNodes,
   type TaskGraphNode,
   type TaskGraphNodeStatus,
-  TaskGraphNodeStatusSchema,
   type TaskGraphSnapshot,
   type TaskGraphUpdateInput,
   type TaskGraphUpdateResult,
   validateAndApplyTaskGraphUpdate
-} from '@mico/protocol/schemas'
+} from '@mico/protocol'
+import { SubagentIsolationModeSchema, TaskGraphNodeStatusSchema } from '@mico/protocol/schemas'
 import { DEFAULT_BRANCH_ID, StringArraySchema } from '../persistence/primitives'
 
 type TaskNodeRow = {

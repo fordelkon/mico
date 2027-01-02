@@ -1,11 +1,11 @@
 import type { ChatProvider, ChatProviderMessage, ThinkingSelection } from '@mico/ai-providers'
-import {
-  type SteeringReceipt,
-  type TurnStartRequest,
-  type TurnSteerRequest,
-  TurnSteerRequestSchema,
-  type TurnStreamEvent
-} from '@mico/protocol/schemas'
+import type {
+  SteeringReceipt,
+  TurnStartRequest,
+  TurnSteerRequest,
+  TurnStreamEvent
+} from '@mico/protocol'
+import { TurnSteerRequestSchema } from '@mico/protocol/schemas'
 import type { SessionStore } from '../../ports/session-store'
 import {
   runModelLoop,

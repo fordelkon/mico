@@ -2,9 +2,9 @@ import {
   MAX_MEMORY_PREFERENCES_BYTES,
   MAX_RECALLED_TOPICS,
   MAX_SLOT0_GUARDRAIL_BYTES,
+  type MemoryRecallSummary,
   type MemoryRecord
 } from '@mico/protocol'
-import type { MemoryRecallSummary } from '@mico/protocol/schemas'
 import { projectRecallSummary, serializeRecallSummaryLine } from '../projection'
 import { type SelectedRecallRecords, selectRecallRecords } from './selection'
 

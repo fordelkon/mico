@@ -1,8 +1,9 @@
 import { resolve } from 'node:path'
 import type { JsonObject } from '@mico/ai-providers'
-import { READ_ONLY_TOOLS, type SandboxMode } from '@mico/protocol'
+import type { SandboxMode } from '@mico/protocol'
 import * as z from 'zod'
 import { isTier0ProtectedRelativePath, resolveWorkspacePath } from '../../governance/path-policy'
+import { READ_ONLY_TOOLS } from '../../ports/tool-capabilities'
 import { FilePathArgumentSchema, formatWorkspaceDisplayPath } from '../../workspace/paths'
 import { defineExtension, type Extension, type ToolResultHookEvent } from '../types'
 import {

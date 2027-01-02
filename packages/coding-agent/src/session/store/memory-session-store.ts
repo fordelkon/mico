@@ -5,7 +5,7 @@ import {
   type SessionSummary,
   type SteeringReceipt,
   type TaskProgress
-} from '@mico/protocol/schemas'
+} from '@mico/protocol'
 import { toProviderReplayContext } from '../../context/assembly/provider-messages'
 import type {
   CheckpointReference,

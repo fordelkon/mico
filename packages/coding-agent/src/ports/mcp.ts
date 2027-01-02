@@ -1,5 +1,5 @@
 import type { JsonObject } from '@mico/ai-providers'
-import type { McpToolAnnotations } from '@mico/protocol/schemas'
+import type { McpToolAnnotations } from '@mico/protocol'
 
 interface McpToolCallResult {
   /** Bounded text for the model-facing presenter. */

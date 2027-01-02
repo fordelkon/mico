@@ -1,9 +1,9 @@
 import {
   CATEGORY_DEFAULT_CLASS,
   CATEGORY_DEFAULT_ENFORCEMENT,
+  type MemoryRecallSummary,
   type MemoryRecord
 } from '@mico/protocol'
-import type { MemoryRecallSummary } from '@mico/protocol/schemas'
 import { applyStaleAnnotation } from './evidence'
 import { isStaleMemoryDrift } from './governance'
 

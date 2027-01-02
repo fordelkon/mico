@@ -1,9 +1,6 @@
 import type { ChatProviderMessage } from '@mico/ai-providers'
-import {
-  BASH_NONZERO_EXIT_RE,
-  SEARCH_LANDMARK_TOOLS,
-  VERIFY_SUITE_CMD_PATTERN
-} from '@mico/protocol'
+import { VERIFY_SUITE_CMD_PATTERN } from '../../governance/security/verification-patterns'
+import { SEARCH_LANDMARK_TOOLS } from '../../ports/tool-capabilities'
 import { extractObservationHandles, formatLandmarkHandleTag } from '../observations/handle-codec'
 import { parseToolCallTargetArgs } from '../observations/tool-call-args'
 import {
@@ -18,6 +15,8 @@ import {
   normalizeConstraintKey,
   type SerializedFileOperations
 } from './section-parsers'
+
+const BASH_NONZERO_EXIT_RE = /\bexit(?:ed with)?\s+code\s+[1-9]\d*\b/i
 
 interface CompactionHistoryEvidenceOptions {
   readonly skipCheckpointScan?: boolean

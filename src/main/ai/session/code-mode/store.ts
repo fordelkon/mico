@@ -11,14 +11,14 @@ import {
   MAX_CODE_MODE_STORE_KEYS,
   MAX_CODE_MODE_STORE_TOTAL_BYTES
 } from '@mico/coding-agent'
-import { CODE_MODE_EPOCH_PHASES, type CodeModeEpochPhase } from '@mico/protocol'
+import type { CodeModeEpochPhase } from '@mico/protocol'
+import { CodeModeEpochPhaseSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 import type { SessionEventLog } from '../persistence/event-log'
 import { findSessionRow, JsonObjectSchema, sha256Utf8 } from '../persistence/primitives'
 
 const MAX_STORE_KEY_LENGTH = 256
 const JsonValueSchema = z.json()
-const CodeModeEpochPhaseSchema = z.enum(CODE_MODE_EPOCH_PHASES)
 
 const CodeModeStoredReplayEntrySchema = z.strictObject({
   seq: z.number().int().positive(),

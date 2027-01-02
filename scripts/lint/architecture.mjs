@@ -48,8 +48,11 @@ function projectPath(filename) {
   return relative(root, filename).replaceAll('\\', '/')
 }
 
+const PROTOCOL_SCHEMA_PATH =
+  /^packages\/protocol\/src\/(?:schemas(?:\.[cm]?[jt]s)?$|.*\.schema(?:\.test)?(?:\.[cm]?[jt]s)?$)/
+
 function owner(path) {
-  if (/^packages\/protocol\/src\/schemas(?:\/|$)/.test(path)) return 'protocol-schemas'
+  if (PROTOCOL_SCHEMA_PATH.test(path)) return 'protocol-schemas'
   return /^(?:src|packages)\/([^/]+)/.exec(path)?.[1]
 }
 
@@ -868,11 +871,156 @@ const internalPackageGuards = [
     remediation:
       'Import sibling eval modules directly (e.g., ../contracts, ../shared/fs) to keep @mico/eval acyclic.'
   },
+  // Strict 5-tier Domain-First acyclic DAG inside packages/protocol/src/ (P4 -> P3 -> P2 -> P1 -> P0)
   {
     source: /^packages\/protocol\/src\//,
-    target: /^packages\/protocol\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
-    reason: 'packages/protocol/src modules must not import the package barrel index',
-    remediation: 'Import sibling protocol modules directly to keep @mico/protocol acyclic.'
+    target: /^packages\/protocol\/src(?:\/(?:index|schemas)(?:\.[cm]?[jt]sx?)?)?$/,
+    reason: 'packages/protocol/src modules must not import package entry barrels',
+    remediation:
+      'Import sibling protocol modules directly (e.g., ../primitives/json, ../reasoning/reasoning) to keep @mico/protocol acyclic.'
+  },
+  {
+    source: /^packages\/protocol\/src\//,
+    target: /^packages\/protocol\/src\/__tests__(?:\/|$)/,
+    reason:
+      'packages/protocol/src production modules must not import test fixtures from __tests__/',
+    remediation: 'Keep test helpers scoped to *.test.ts files.'
+  },
+  leafGuard('protocol', 'primitives'),
+  leafGuard('protocol', 'reasoning'),
+  {
+    source: /^packages\/protocol\/src\/permissions\//,
+    target: /^packages\/protocol\/src\/(?!(?:permissions|primitives)(?:\/|$))/,
+    reason: 'packages/protocol/src/permissions (P1) must depend only on primitives/',
+    remediation:
+      'Keep permission modes, grants, and approval contracts independent of sibling and upper protocol domains.'
+  },
+  {
+    source: /^packages\/protocol\/src\/knowledge\//,
+    target: /^packages\/protocol\/src\/(?!(?:knowledge|primitives)(?:\/|$))/,
+    reason: 'packages/protocol/src/knowledge (P1) must depend only on primitives/',
+    remediation:
+      'Keep safety, skills, and memory contracts independent of sibling and upper protocol domains.'
+  },
+  {
+    source: /^packages\/protocol\/src\/tools\//,
+    target: /^packages\/protocol\/src\/(?!(?:tools|primitives)(?:\/|$))/,
+    reason: 'packages/protocol/src/tools (P1) must depend only on primitives/',
+    remediation:
+      'Keep tool contracts, outputs, MCP, code-mode, and traces independent of sibling and upper protocol domains.'
+  },
+  {
+    source: /^packages\/protocol\/src\/tools\/(?!trace(?:\.schema)?(?:\.[cm]?[jt]s)?$)/,
+    target: /^packages\/protocol\/src\/tools\/trace(?:\.schema)?(?:\.[cm]?[jt]s)?$/,
+    reason: 'packages/protocol/src/tools T0 leaves must stay independent of tools/trace',
+    remediation:
+      'Keep error-kind, presentation, output, edit-arguments, mcp, and code-mode below tools/trace.'
+  },
+  {
+    source: /^packages\/protocol\/src\/subagents\//,
+    target: /^packages\/protocol\/src\/(?!(?:subagents|permissions|primitives|reasoning)(?:\/|$))/,
+    reason:
+      'packages/protocol/src/subagents (P2) must depend only on permissions/, primitives/, and reasoning/',
+    remediation:
+      'Keep subagent records, profiles, and tool schemas independent of context/, planning/, conversation/, and config/.'
+  },
+  {
+    source: /^packages\/protocol\/src\/subagents\/records(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/protocol\/src\/subagents\/(?:profiles|tools|subagent\.schema)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/protocol/src/subagents/records (S0) must stay below profiles, tools, and subagent.schema',
+    remediation:
+      'Keep core subagent state/record contracts independent of profiles, tool inputs, and Zod schemas.'
+  },
+  {
+    source: /^packages\/protocol\/src\/context\//,
+    target: /^packages\/protocol\/src\/(?!(?:context|knowledge|primitives|reasoning)(?:\/|$))/,
+    reason:
+      'packages/protocol/src/context (P2) must depend only on knowledge/, primitives/, and reasoning/',
+    remediation:
+      'Keep context budgets, measurements, projections, and attribution independent of subagents/, planning/, conversation/, and config/.'
+  },
+  {
+    source:
+      /^packages\/protocol\/src\/context\/(?:budget|measurement(?:\.schema)?)(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/protocol\/src\/context\/(?:projection(?:\.schema)?|attributed-context)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/protocol/src/context/{budget,measurement} (C0) must stay below projection and attributed-context',
+    remediation:
+      'Keep context budget and measurement leaves independent of inspector projections and attribution rules.'
+  },
+  {
+    source: /^packages\/protocol\/src\/context\/projection(?:\.schema)?(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/protocol\/src\/context\/attributed-context(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/protocol/src/context/projection (C1) must stay independent of attributed-context',
+    remediation:
+      'Keep projection contracts independent of attributed-context classification helpers.'
+  },
+  {
+    source: /^packages\/protocol\/src\/planning\//,
+    target: /^packages\/protocol\/src\/(?!(?:planning|knowledge|primitives|subagents)(?:\/|$))/,
+    reason:
+      'packages/protocol/src/planning (P3) must depend only on knowledge/, primitives/, and subagents/',
+    remediation:
+      'Keep task-progress and task-graph contracts independent of conversation/, context/, and config/.'
+  },
+  {
+    source: /^packages\/protocol\/src\/planning\/task-graph(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/protocol\/src\/planning\/(?:task-graph-engine|task-graph\.schema|task-progress(?:\.schema)?)(?:\.[cm]?[jt]s)?$/,
+    reason:
+      'packages/protocol/src/planning/task-graph must stay a pure data contract leaf inside planning/',
+    remediation:
+      'Keep task-graph data contracts independent of task-graph-engine, task-graph.schema, and task-progress.'
+  },
+  {
+    source: /^packages\/protocol\/src\/planning\/task-progress(?:\.schema)?(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/protocol\/src\/planning\/task-graph/,
+    reason: 'packages/protocol/src/planning/task-progress must stay independent of task-graph',
+    remediation: 'Keep milestone progress contracts decoupled from execution DAG contracts.'
+  },
+  {
+    source: /^packages\/protocol\/src\/conversation\//,
+    target:
+      /^packages\/protocol\/src\/(?!(?:conversation|context|knowledge|permissions|primitives|reasoning|subagents|tools)(?:\/|$))/,
+    reason:
+      'packages/protocol/src/conversation (P3) must stay independent of planning/ and config/',
+    remediation:
+      'Compose provider-stream, chat, turn, and session strictly over P0-P2 protocol domains.'
+  },
+  {
+    source: /^packages\/protocol\/src\/conversation\/provider-stream(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/protocol\/src\/(?!primitives\/json(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'packages/protocol/src/conversation/provider-stream must stay a pure leaf over primitives/json',
+    remediation:
+      'Keep Layer 0 ProviderStreamChunk independent of chat, turn, session, and upper protocol domains.'
+  },
+  {
+    source: /^packages\/protocol\/src\/conversation\/chat(?:\.schema)?(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/protocol\/src\/conversation\/(?:turn|session)(?:\.schema)?(?:\.[cm]?[jt]s)?$/,
+    reason: 'packages/protocol/src/conversation/chat must stay below turn and session',
+    remediation:
+      'Keep chat message shapes independent of turn orchestration and session persistence contracts.'
+  },
+  {
+    source: /^packages\/protocol\/src\/conversation\/turn(?:\.schema)?(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/protocol\/src\/conversation\/session(?:\.schema)?(?:\.[cm]?[jt]s)?$/,
+    reason: 'packages/protocol/src/conversation/turn must stay below session',
+    remediation:
+      'Keep turn requests, stream events, steering, and failures independent of session summaries and recovery.'
+  },
+  {
+    source: /^packages\/protocol\/src\/config\//,
+    target:
+      /^packages\/protocol\/src\/(?!(?:config|context|permissions|reasoning|subagents|tools)(?:\/|$))/,
+    reason:
+      'packages/protocol/src/config (P3) must stay independent of planning/ and conversation/',
+    remediation: 'Compose agent defaults strictly over P0-P2 protocol domains.'
   },
   // Desktop non-session adapter isolation
   {
@@ -1223,7 +1371,7 @@ function forbiddenTargetLabel(target, electron, native, isUiSdk) {
 
 function forbiddenRemediation(source, target, electron, native, isUiSdk) {
   if (source === 'protocol') {
-    return "Keep @mico/protocol root environment-neutral, Zod-free, and free of third-party SDKs; only internal non-schema protocol files and 'vitest' (in tests) are allowed. Place Zod schemas under packages/protocol/src/schemas/."
+    return "Keep @mico/protocol root environment-neutral, Zod-free, and free of third-party SDKs; only internal non-schema protocol files and 'vitest' (in tests) are allowed. Place Zod schemas in colocated *.schema.ts files exposed through packages/protocol/src/schemas.ts."
   }
   if (source === 'protocol-schemas') {
     return "Keep @mico/protocol/schemas environment-neutral and free of third-party UI SDKs; only internal protocol files, 'zod', and 'vitest' (in tests) are allowed."
@@ -1301,7 +1449,7 @@ function forbiddenRemediation(source, target, electron, native, isUiSdk) {
 
 function resolvePublicPackageEntry(specifier, targetPath) {
   if (targetPath) {
-    if (/^packages\/protocol\/src\/schemas(?:\/|$)/.test(targetPath)) {
+    if (PROTOCOL_SCHEMA_PATH.test(targetPath)) {
       return '@mico/protocol/schemas'
     }
     const pkg = /^packages\/([^/]+)(?:\/|$)/.exec(targetPath)?.[1]

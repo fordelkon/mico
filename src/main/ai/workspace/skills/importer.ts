@@ -9,14 +9,14 @@ import {
   MAX_SKILL_DOCUMENT_BYTES,
   parseSkillDocument
 } from '@mico/coding-agent/knowledge'
-import { unsafeKnowledgeReason } from '@mico/protocol'
 import {
   type SkillCollision,
   type SkillLintWarning,
-  SkillNameSchema,
   type SkillTrustFinding,
-  type SkillTrustGrade
-} from '@mico/protocol/schemas'
+  type SkillTrustGrade,
+  unsafeKnowledgeReason
+} from '@mico/protocol'
+import { SkillNameSchema } from '@mico/protocol/schemas'
 import type {
   SkillImportPreview,
   SkillValidateRequest,

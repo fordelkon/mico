@@ -4,8 +4,8 @@ import type {
   ChatProviderToolResultPart,
   JsonValue
 } from '@mico/ai-providers'
-import { ATTRIBUTED_PREFIXES, FOLDABLE_EXPLORATION_TOOLS } from '@mico/protocol'
-import { hasMutatedWorkspaceFlag } from '@mico/protocol/schemas'
+import { ATTRIBUTED_PREFIXES, hasMutatedWorkspaceFlag } from '@mico/protocol'
+import { FOLDABLE_EXPLORATION_TOOLS } from '../../ports/tool-capabilities'
 import { normalizeRelativePath } from '../../workspace/paths'
 import { estimatePartPayloadTokens } from '../budget/estimator'
 import { formatObservationHandleRef } from '../observations/handle-codec'

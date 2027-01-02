@@ -1,5 +1,5 @@
+import { MAX_VERIFY_COMMAND_CHARS } from '@mico/protocol'
 import {
-  MAX_VERIFY_COMMAND_CHARS,
   ResumeAgentInputSchema,
   SessionIdSchema,
   SteerAgentInputSchema,
@@ -9,6 +9,7 @@ import {
   SubagentRunIdSchema,
   SubagentRunRecordSchema,
   SubagentRunStateSchema,
+  SubagentStreamDeltaKindSchema,
   SubagentWorktreeDiffStatSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
@@ -139,22 +140,12 @@ const AgentsDiscardWorktreeResponseSchema = z.strictObject({
   run: SubagentRunRecordSchema
 })
 
-const SUBAGENT_DELTA_STREAMS = [
-  'text',
-  'reasoning',
-  'output',
-  'stdout',
-  'stderr',
-  'preview'
-] as const
-const SubagentDeltaStreamSchema = z.enum(SUBAGENT_DELTA_STREAMS)
-
 const SubagentDeltaFrameSchema = z.strictObject({
   type: z.literal('subagent.delta'),
   sessionId: SessionIdSchema,
   subagentRunId: SubagentRunIdSchema,
   toolCallId: z.string().trim().min(1).max(200).optional(),
-  stream: SubagentDeltaStreamSchema,
+  stream: SubagentStreamDeltaKindSchema,
   step: z.number().int().nonnegative(),
   delta: z.string(),
   timestamp: z.number().int().nonnegative()
@@ -203,7 +194,6 @@ type AgentsMergeWorktreeRequest = z.output<typeof AgentsMergeWorktreeRequestSche
 type AgentsMergeWorktreeResponse = z.output<typeof AgentsMergeWorktreeResponseSchema>
 type AgentsDiscardWorktreeRequest = z.output<typeof AgentsDiscardWorktreeRequestSchema>
 type AgentsDiscardWorktreeResponse = z.output<typeof AgentsDiscardWorktreeResponseSchema>
-type SubagentDeltaStream = z.output<typeof SubagentDeltaStreamSchema>
 type SubagentDeltaFrame = z.output<typeof SubagentDeltaFrameSchema>
 type SubagentUpsertFrame = z.output<typeof SubagentUpsertFrameSchema>
 type SubagentEventFrame = z.output<typeof SubagentEventFrameSchema>
@@ -229,7 +219,6 @@ export type {
   AgentsWorktreeDiffResponse,
   AgentsWrapUpRequest,
   SubagentDeltaFrame,
-  SubagentDeltaStream,
   SubagentEventFrame,
   SubagentIpcEvent,
   SubagentRemovedFrame,
@@ -254,9 +243,7 @@ export {
   AgentsWorktreeDiffRequestSchema,
   AgentsWorktreeDiffResponseSchema,
   AgentsWrapUpRequestSchema,
-  SUBAGENT_DELTA_STREAMS,
   SubagentDeltaFrameSchema,
-  SubagentDeltaStreamSchema,
   SubagentEventFrameSchema,
   SubagentIpcEventSchema,
   SubagentRemovedFrameSchema,

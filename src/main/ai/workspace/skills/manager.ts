@@ -10,7 +10,7 @@ import {
   skillCatalog,
   skillSettingsCatalog
 } from '@mico/coding-agent/knowledge'
-import type { SkillCatalog, SkillDocument, SkillSource } from '@mico/protocol/schemas'
+import type { SkillCatalog, SkillDocument, SkillSource } from '@mico/protocol'
 import type {
   SkillDeleteRequest,
   SkillImportPreview,

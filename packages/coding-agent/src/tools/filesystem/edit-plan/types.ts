@@ -3,10 +3,8 @@ import {
   type ToolExecutionFailureOptions
 } from '../../contract/contract'
 import { MAX_WRITE_BYTES } from '../../contract/limits'
-import {
-  MAX_EDITS_PER_FILE as MAX_EDIT_PLAN_HUNKS_PER_FILE,
-  SingleEditHunkSchema
-} from '@mico/protocol/schemas'
+import { MAX_EDITS_PER_FILE as MAX_EDIT_PLAN_HUNKS_PER_FILE } from '@mico/protocol'
+import { SingleEditHunkSchema } from '@mico/protocol/schemas'
 import { ExpectedHashSchema, filePathSchema, writeContentSchema } from '../schemas'
 import type { WorkspacePath } from '../../../governance/path-policy'
 import * as z from 'zod'

@@ -5,12 +5,12 @@ import type { BrowserWindow } from 'electron'
 
 import {
   type ChatDocumentPart,
-  ChatDocumentPartSchema,
   CodeDocumentExtensions,
   CodeDocumentMaxNameLength,
   CodeDocumentMaxTextBytes,
   CodeDocumentsMaxTextBytes
-} from '@mico/protocol/schemas'
+} from '@mico/protocol'
+import { ChatDocumentPartSchema } from '@mico/protocol/schemas'
 
 type IpcFileHandle = Pick<Awaited<ReturnType<typeof open>>, 'close' | 'read'>
 type CodeDocumentPickerDependencies = {

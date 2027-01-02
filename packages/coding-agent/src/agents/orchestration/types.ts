@@ -9,7 +9,6 @@ import type {
 } from '@mico/ai-providers'
 import type {
   ApprovalMode,
-  IfcTaintFlags,
   McpToolAnnotations,
   SandboxMode,
   SubagentBudgetSnapshot,
@@ -29,6 +28,7 @@ import {
   isSettledSubagentState
 } from '@mico/protocol'
 import type { TurnObservations } from '../../context/observations/projection-state'
+import type { IfcTaintFlags } from '../../governance/information-flow/taint-policy'
 import type { McpTool } from '../../ports/mcp'
 import type { SubagentEventSink, SubagentRunStorePort } from '../../ports/subagent-store'
 import type { SessionTaskGraphPort } from '../../ports/session-store'

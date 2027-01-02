@@ -10,10 +10,9 @@ import {
   RECORD_TASK_PROGRESS,
   type SteeringReceipt,
   type TaskProgress,
-  TaskProgressSchema,
-  type TurnSteerRequest,
-  TurnSteerRequestSchema
-} from '@mico/protocol/schemas'
+  type TurnSteerRequest
+} from '@mico/protocol'
+import { TaskProgressSchema, TurnSteerRequestSchema } from '@mico/protocol/schemas'
 import { toProviderReplayContext } from '../../context/assembly/provider-messages'
 import type { ProviderUserMessage } from '../../ports/session-store'
 import { replayToolResults } from '../tool-replay'

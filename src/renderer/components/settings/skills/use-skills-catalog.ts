@@ -1,4 +1,4 @@
-import type { SkillCatalog, SkillSource } from '@mico/protocol'
+import { SKILL_SOURCES, type SkillCatalog, type SkillSource } from '@mico/protocol'
 import { desktopApi, getDesktopApi } from '@renderer/api'
 import { useWorkspaceCatalog } from '@renderer/stores'
 import type { WorkspaceProject } from '@shared/data/schemas/workspace'
@@ -6,12 +6,7 @@ import type { SkillSourceInfo } from '@shared/ipc/schemas/skill-settings'
 import * as React from 'react'
 
 import { cleanIpcMessage } from '../ipc-error'
-import {
-  isWritableSource,
-  loadError,
-  SKILL_SOURCES,
-  sourceDisplayPaths
-} from './skill-presentation'
+import { isWritableSource, loadError, sourceDisplayPaths } from './skill-presentation'
 
 type SkillsCatalogResult = {
   projectId: string

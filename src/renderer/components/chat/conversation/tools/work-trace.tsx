@@ -1,13 +1,4 @@
-import {
-  type ChatToolTracePresentation,
-  getResearchTaskState,
-  MAX_TASKS_PER_BATCH,
-  RESEARCH_MODES,
-  RESEARCH_OUTPUT_FORMATS,
-  RESEARCH_PREMISE_KINDS,
-  type ResearchInput,
-  type ResearchResult
-} from '@mico/protocol'
+import type { ChatToolTracePresentation } from '@mico/protocol'
 import { Button } from '@mico/ui'
 import {
   CheckIcon,
@@ -28,6 +19,15 @@ import {
   readString,
   readStringArray
 } from './json-decode'
+import {
+  getResearchTaskState,
+  MAX_TASKS_PER_BATCH,
+  RESEARCH_MODES,
+  RESEARCH_OUTPUT_FORMATS,
+  RESEARCH_PREMISE_KINDS,
+  type ResearchInput,
+  type ResearchResult
+} from './legacy-research'
 import { getMcpTrace } from './mcp-trace'
 import { decodeSubagentTrace, isSubagentCardTool } from './subagent-trace-decoder'
 import { readTaskProgress, TaskProgressDetails } from './task-progress-details'

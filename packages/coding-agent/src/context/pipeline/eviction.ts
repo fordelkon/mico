@@ -1,5 +1,6 @@
 import type { ChatProviderMessage, ChatProviderToolResultPart } from '@mico/ai-providers'
-import { type ContextMeasurement, OBSERVATION_TOOLS } from '@mico/protocol'
+import type { ContextMeasurement } from '@mico/protocol'
+import { OBSERVATION_TOOLS } from '../../ports/tool-capabilities'
 import { addContextMeasurementBucket, estimateTextTokens } from '../budget/estimator'
 import { HOT_OBSERVATION_MIN_BYTES, HOT_WINDOW_STEPS } from '../observations/projection-state'
 import {

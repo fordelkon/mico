@@ -1,10 +1,10 @@
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type { CodeModeReplayResult } from '@mico/code-mode'
-import { type CodeModeMetrics, type IfcTaintFlags, sliceUtf8Start } from '@mico/protocol'
-import { MAX_CODE_PROGRAM_RESULT_BYTES } from '@mico/protocol/schemas'
+import { type CodeModeMetrics, MAX_CODE_PROGRAM_RESULT_BYTES, sliceUtf8Start } from '@mico/protocol'
 import * as z from 'zod'
 import { OBSERVATION_HANDLE_HEX_RE } from '../../context/observations/handle-codec'
 import { previewStructuredJson } from '../../context/pipeline/rendering/smart-crusher'
+import type { IfcTaintFlags } from '../../governance/information-flow/taint-policy'
 import { type ToolExecutionResult, ToolExecutionFailureError } from '../contract/contract'
 import { isJsonObject } from '../output/structured-json'
 

@@ -1,5 +1,5 @@
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
-import type { EgressProxyDecision, SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
+import type { SandboxMode, SandboxNetworkPolicy } from '@mico/protocol'
 
 import type {
   ActiveBashSandbox,
@@ -68,6 +68,16 @@ type WorkspaceOperations = {
 type ShellConfig = { executable: string; arguments: string[] }
 
 type LocalBashSandboxMode = ActiveBashSandbox | 'auto'
+
+type EgressProxyProtocol = 'http-connect' | 'http' | 'socks5'
+
+type EgressProxyDecision = {
+  host: string
+  port: number
+  protocol: EgressProxyProtocol
+  allowed: boolean
+  reason: string
+}
 
 type EgressProxyEndpoint = {
   httpPort?: number
@@ -190,7 +200,9 @@ export {
   type BwrapArgsOptions,
   type EditOperations,
   type EgressProxyChildEnv,
+  type EgressProxyDecision,
   type EgressProxyEndpoint,
+  type EgressProxyProtocol,
   type GitWriteScope,
   type LocalBashOperationsOptions,
   type LocalBashProcessSpawner,

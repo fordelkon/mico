@@ -1,4 +1,4 @@
-import type { JsonObject } from '@mico/ai-providers'
+import type { JsonObject } from '@mico/protocol'
 import {
   type McpProtocolMode,
   McpProtocolModeSchema,

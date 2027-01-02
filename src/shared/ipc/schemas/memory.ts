@@ -1,7 +1,9 @@
 import {
   MAX_MEMORY_CONTENT_BYTES,
   MAX_MEMORY_SOURCE_QUOTE_CHARS,
-  MAX_RECALLED_TOPICS,
+  MAX_RECALLED_TOPICS
+} from '@mico/protocol'
+import {
   MemoryCategorySchema,
   MemoryClauseListSchema,
   MemoryDriftStateSchema,

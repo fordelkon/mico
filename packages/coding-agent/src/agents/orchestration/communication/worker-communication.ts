@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import {
-  type IfcTaintFlags,
   type JsonObject,
   type SendAgentInput,
   type SpawnAgentSpec,
@@ -9,6 +8,7 @@ import {
   type SubagentRunRecord
 } from '@mico/protocol'
 import * as z from 'zod'
+import type { IfcTaintFlags } from '../../../governance/information-flow/taint-policy'
 import { redactSecrets } from '../../../governance/security/secret-redactor'
 import type { AgentCallContext, SubagentRunStorePort } from '../../../ports/subagent-store'
 import {

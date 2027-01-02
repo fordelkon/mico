@@ -8,7 +8,6 @@ import {
   canDelegateAtDepth,
   hasMutatingSubagentTool,
   intersectAllowedTools,
-  LOCAL_OBSERVATIONS,
   type SandboxMode,
   type SpawnAgentSpec,
   type SubagentIsolationMode,
@@ -20,6 +19,7 @@ import {
 } from '@mico/protocol'
 import { estimatePreparedContextTokens } from '../../../context/budget/estimator'
 import type { SubagentWorkerHistorySnapshot } from '../../../ports/subagent-store'
+import { LOCAL_OBSERVATIONS } from '../../../ports/tool-capabilities'
 import { ToolValidationError } from '../../../tools/contract/contract'
 import { resolveChildApprovalMode } from '../../../tools/registry/registry'
 import {

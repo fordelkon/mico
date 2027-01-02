@@ -1,12 +1,7 @@
 import type { JsonObject } from '@mico/ai-providers'
 import * as z from 'zod'
-import {
-  editHunkFields,
-  MAX_EDITS_PER_FILE,
-  prepareEditArguments,
-  type SingleEditHunk,
-  SingleEditHunkSchema
-} from '@mico/protocol/schemas'
+import { MAX_EDITS_PER_FILE, prepareEditArguments, type SingleEditHunk } from '@mico/protocol'
+import { editHunkFields, SingleEditHunkSchema } from '@mico/protocol/schemas'
 
 import {
   defineAgentTool,

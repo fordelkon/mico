@@ -1,13 +1,12 @@
 import type { CasBlobStore } from '@main/data/cas-blob-store'
 import type { SessionDatabase } from '@main/data/sessions/database'
-import {
-  type ContextProjectionAuxiliaryStep,
-  type ContextProjectionReportedUsage,
-  type ContextProjectionSnapshot,
-  type ContextProjectionStepSummary,
-  ContextTokenBreakdownSchema,
-  ThinkingSelectionSchema
-} from '@mico/protocol/schemas'
+import type {
+  ContextProjectionAuxiliaryStep,
+  ContextProjectionReportedUsage,
+  ContextProjectionSnapshot,
+  ContextProjectionStepSummary
+} from '@mico/protocol'
+import { ContextTokenBreakdownSchema, ThinkingSelectionSchema } from '@mico/protocol/schemas'
 import {
   RECENT_PROJECTION_STEPS_LIMIT,
   type SessionContextProjections

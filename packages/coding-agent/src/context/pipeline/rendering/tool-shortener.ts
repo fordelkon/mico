@@ -1,6 +1,7 @@
 import type { ChatProviderToolResultPart } from '@mico/ai-providers'
-import { OBSERVATION_TOOLS, sliceUtf8HeadTail, splitsSurrogatePair } from '@mico/protocol'
+import { sliceUtf8HeadTail, splitsSurrogatePair } from '@mico/protocol'
 import * as z from 'zod'
+import { OBSERVATION_TOOLS } from '../../../ports/tool-capabilities'
 import { formatObservationHandleRef } from '../../observations/handle-codec'
 import { crushLogOrDiffObservation } from './log-crusher'
 import { crushStructuredJsonObservation } from './smart-crusher'

@@ -7,7 +7,6 @@ import {
   canDelegateAtDepth,
   getSubagentSharingIssues,
   hasMutatingSubagentTool,
-  type IfcTaintFlags,
   MAX_DELEGATION_DEPTH,
   resolveEffectiveMaxDelegationDepth,
   type SendAgentInput,
@@ -20,6 +19,7 @@ import {
 } from '@mico/protocol'
 import { SendAgentInputSchema } from '@mico/protocol/schemas'
 import { TurnObservations } from '../../context/observations/projection-state'
+import type { IfcTaintFlags } from '../../governance/information-flow/taint-policy'
 import { redactSecrets } from '../../governance/security/secret-redactor'
 import type {
   AgentCallContext,

@@ -7,13 +7,15 @@ import {
   suggestSessionRule,
   type ToolApprovalRequest
 } from '@mico/coding-agent'
+import type {
+  ApprovalGrantRequest,
+  PermissionResponse,
+  SuggestedApprovalGrant,
+  ToolPermissionData
+} from '@mico/protocol'
 import {
-  type ApprovalGrantRequest,
-  type PermissionResponse,
-  type SuggestedApprovalGrant,
   SuggestedApprovalGrantSchema,
   SuggestedSessionRuleSchema,
-  type ToolPermissionData,
   ToolPermissionDataSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'

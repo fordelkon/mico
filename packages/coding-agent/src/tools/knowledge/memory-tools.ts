@@ -21,9 +21,6 @@ import { NO_PROJECT_WORKSPACE } from '../../knowledge/memory/governance'
 import { hasMemorySource } from '../../knowledge/memory/projection'
 import {
   MAX_MEMORY_SEARCH_BYTES,
-  MemoryForgetInputSchema,
-  MemorySearchInputSchema,
-  MemoryToolRememberInputSchema,
   type MemoryContext,
   type MemoryDriftState,
   type MemoryForgetInput,
@@ -33,6 +30,11 @@ import {
   type MemorySearchInput,
   type MemorySearchResult,
   type MemoryToolRememberInput
+} from '@mico/protocol'
+import {
+  MemoryForgetInputSchema,
+  MemorySearchInputSchema,
+  MemoryToolRememberInputSchema
 } from '@mico/protocol/schemas'
 import { type AgentTool, defineAgentTool, type ToolExecutionResult } from '../contract/contract'
 import { JsonValueSchema } from '../output/structured-json'

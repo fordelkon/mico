@@ -1,4 +1,5 @@
 import {
+  AGENT_PROMPT_PRESETS,
   type CodeModeLoadout,
   DEFAULT_AGENT_SETTINGS,
   EXCLUDABLE_TOOL_NAMES,
@@ -24,7 +25,7 @@ const toolGroups = {
 } as const
 
 const ExcludableToolNameSchema = z.enum(EXCLUDABLE_TOOL_NAMES)
-const PromptPresetSchema = z.enum(['standard', 'frontier', 'minimal'])
+const PromptPresetSchema = z.enum(AGENT_PROMPT_PRESETS)
 const BashSandboxModeSchema = z.enum(['auto', ...OS_SANDBOX_BACKENDS])
 /** Migrates legacy boolean `codeMode` values (`true -> 'hybrid'`, `false -> 'off'`) on read. */
 const CodeModeSettingSchema = z.union([
@@ -367,7 +368,6 @@ type ResearchRole = z.output<typeof role>
 type SandboxSettings = z.output<typeof SandboxSettingsSchema>
 type HarnessSettings = z.output<typeof HarnessSettingsSchema>
 type McpPolicySettings = z.output<typeof McpPolicySettingsSchema>
-type ExcludableToolName = z.output<typeof ExcludableToolNameSchema>
 type PromptPresetSetting = z.output<typeof PromptPresetSchema>
 type BashSandboxModeSetting = z.output<typeof BashSandboxModeSchema>
 
@@ -398,7 +398,6 @@ export type {
   AutoClassifyRules,
   AutoClassifySettings,
   BashSandboxModeSetting,
-  ExcludableToolName,
   HarnessSettings,
   HookMatchInput,
   HookRule,
@@ -420,7 +419,6 @@ export {
   BashSandboxModeSchema,
   CodeModeSettingSchema,
   effectiveCodeMode,
-  EXCLUDABLE_TOOL_NAMES,
   ExcludableToolNameSchema,
   HarnessSettingsSchema,
   HookInputFieldsSchema,

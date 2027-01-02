@@ -1,11 +1,8 @@
+import type { SkillCollision, SkillLintWarning, SkillSource, SkillTrustGrade } from '@mico/protocol'
 import {
-  type SkillCollision,
   SkillCollisionSchema,
-  type SkillLintWarning,
   SkillLintWarningSchema,
-  type SkillSource,
   SkillSourceSchema,
-  type SkillTrustGrade,
   SkillTrustGradeSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'

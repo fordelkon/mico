@@ -1,4 +1,4 @@
-import type { SkillDocument, SkillSource } from '@mico/protocol'
+import { SKILL_SOURCES, type SkillDocument, type SkillSource } from '@mico/protocol'
 import { desktopApi } from '@renderer/api'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type { SkillSourceInfo } from '@shared/ipc/schemas/skill-settings'
@@ -8,7 +8,6 @@ import { cleanIpcMessage } from '../ipc-error'
 import type { SkillEditorMode } from './skill-editor-dialog'
 import {
   isWritableSource,
-  SKILL_SOURCES,
   type Skill,
   skillNeedsReview,
   sourceLabels,

@@ -1,9 +1,11 @@
+import type {
+  ContextProjectionArtifactPreview,
+  ContextProjectionArtifactRequest,
+  ContextProjectionAuxiliaryStep
+} from '@mico/protocol'
 import {
-  type ContextProjectionArtifactPreview,
   ContextProjectionArtifactPreviewSchema,
-  type ContextProjectionArtifactRequest,
   ContextProjectionArtifactRequestSchema,
-  type ContextProjectionAuxiliaryStep,
   ContextProjectionAuxiliaryStepSchema,
   ContextProjectionDetailRequestSchema,
   ContextProjectionSnapshotSchema,

@@ -1,7 +1,13 @@
 import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
 import { createFauxChatProvider, fauxResponse, fauxToolCall } from '@mico/ai-providers/testing'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import type { MemoryContext, MemoryQueryOptions, MemoryRecord } from '@mico/protocol'
+import type {
+  ContextTokenBreakdown,
+  MemoryContext,
+  MemoryQueryOptions,
+  MemoryRecord,
+  TaskProgress
+} from '@mico/protocol'
 import { createSkillSnapshot } from '../../knowledge/skills/snapshot'
 import { estimateInputTokens } from '../../context/budget/estimator'
 import { toProviderCheckpointContext } from '../../context/assembly/provider-messages'
@@ -9,9 +15,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import {
-  type ContextTokenBreakdown,
   SkillSourceSchema,
-  type TaskProgress,
   TaskProgressSchema,
   ToolTraceInputSchema,
   ToolTraceSourceInputSchema

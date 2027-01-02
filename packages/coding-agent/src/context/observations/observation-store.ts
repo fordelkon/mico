@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { ChatProviderToolCallPart, ChatProviderToolResultPart } from '@mico/ai-providers'
-import { formatPreviewLine, INDEXABLE_OBSERVATIONS } from '@mico/protocol'
+import { formatPreviewLine } from '@mico/protocol'
 import type {
   ObservationBackingStore,
   ObservationLineSlice,
@@ -8,6 +8,7 @@ import type {
   ObservationSearchHit,
   ObservationStoreMeta
 } from '../../ports/session-store'
+import { INDEXABLE_OBSERVATIONS } from '../../ports/tool-capabilities'
 
 type Observation = ChatProviderToolCallPart | ChatProviderToolResultPart
 

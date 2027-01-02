@@ -1,19 +1,21 @@
 import type { ToolExecutionTrace } from '@mico/agent-core'
 import type { JsonValue } from '@mico/ai-providers'
-import { SUBAGENT_SPILL_BYTES } from '@mico/protocol'
 import {
   type ChatToolTraceInput,
   type ChatToolTracePart,
   getToolTracePresentation,
   getWriteOperation,
   MAX_CODE_PROGRAM_CHARS,
-  McpCallInputSchema,
   type StoredToolTrace,
-  StoredToolTraceSchema,
+  SUBAGENT_SPILL_BYTES,
   TOOL_TRACE_PRESENTATION_MAX_BYTES,
-  ToolErrorKindSchema,
-  ToolTraceSourceInputSchema,
   toolLabel
+} from '@mico/protocol'
+import {
+  McpCallInputSchema,
+  StoredToolTraceSchema,
+  ToolErrorKindSchema,
+  ToolTraceSourceInputSchema
 } from '@mico/protocol/schemas'
 import * as z from 'zod'
 

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
-import { READ_ONLY_TOOLS } from '@mico/protocol'
-import { hasMutatedWorkspaceFlag } from '@mico/protocol/schemas'
+import { hasMutatedWorkspaceFlag } from '@mico/protocol'
 import * as z from 'zod'
+import { READ_ONLY_TOOLS } from '../../ports/tool-capabilities'
 import { canonicalizeTrackedPath } from '../../workspace/paths'
 
 function isReadOnlyExplorationTool(toolName: string, details?: JsonValue): boolean {

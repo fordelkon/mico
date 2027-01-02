@@ -21,7 +21,7 @@ import {
 } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { EgressProxyDecision, EgressProxyProtocol } from '@mico/protocol'
+import type { EgressProxyDecision, EgressProxyProtocol } from '../types'
 
 type EgressResolvedAddress = {
   readonly address: string

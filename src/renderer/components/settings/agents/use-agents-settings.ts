@@ -1,7 +1,7 @@
+import type { ExcludableToolName } from '@mico/protocol'
 import { usePreferences } from '@renderer/hooks/use-preferences'
 import type {
   AgentSettings,
-  ExcludableToolName,
   HarnessSettings,
   ResearchRole
 } from '@shared/ipc/schemas/agent-settings'

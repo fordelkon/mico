@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { JsonDocument } from '@main/data/atomic-json'
 import type { CatalogStore } from '@main/data/catalog'
-import type { SkillCatalog, SkillDocument } from '@mico/protocol/schemas'
+import type { SkillCatalog, SkillDocument } from '@mico/protocol'
 import { WorkspaceProjectSchema } from '@shared/data/schemas/workspace'
 import type {
   SkillDeleteRequest,

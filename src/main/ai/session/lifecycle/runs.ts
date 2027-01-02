@@ -4,13 +4,13 @@ import type { SessionDatabase } from '@main/data/sessions/database'
 import { prepareCached } from '@main/data/sqlite-database'
 import type { ChatProviderMessage } from '@mico/ai-providers'
 import { type SessionStore, toProviderReplayContext } from '@mico/coding-agent'
-import {
-  type ChatMessage,
-  type ExecutionProfileSnapshot,
-  type SessionRecovery,
-  SessionRecoverySchema,
-  type TurnFailure
-} from '@mico/protocol/schemas'
+import type {
+  ChatMessage,
+  ExecutionProfileSnapshot,
+  SessionRecovery,
+  TurnFailure
+} from '@mico/protocol'
+import { SessionRecoverySchema } from '@mico/protocol/schemas'
 import type { SessionCheckpoints } from '../journal/checkpoints'
 import type { SessionFollowUps } from '../journal/follow-ups'
 import { getSessionReplay } from '../journal/replay'

@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { EXCLUDABLE_TOOL_NAMES } from '../../../src/shared/ipc/schemas/agent-settings'
+import { EXCLUDABLE_TOOL_NAMES } from '@mico/protocol'
 import type { DesktopApi } from '../../../src/shared/ipc/contracts'
 import { expect, test } from '../fixtures/electron.fixture'
 import { assistantMessages, composer, sendUserMessage, selectChatModel } from '../utils/chat'

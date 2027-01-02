@@ -3,7 +3,8 @@ import type {
   ChatProviderTool,
   ChatProviderToolResultPart
 } from '@mico/ai-providers'
-import { type ContextProjectionTransformKind, OBSERVATION_TOOLS } from '@mico/protocol'
+import type { ContextProjectionTransformKind } from '@mico/protocol'
+import { OBSERVATION_TOOLS } from '../../ports/tool-capabilities'
 import { estimatePreparedContextTokens, estimateTextTokens } from '../budget/estimator'
 import {
   type BudgetLatchKind,

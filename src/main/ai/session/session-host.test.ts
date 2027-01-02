@@ -14,12 +14,8 @@ import {
   fauxToolCall
 } from '@mico/ai-providers/testing'
 import { assertWritableWorkerSandboxSupported, resolveActiveBashSandbox } from '@mico/coding-agent'
-import type { SubagentStreamEvent } from '@mico/protocol'
-import {
-  ToolPermissionDataSchema,
-  type TurnStartRequest,
-  TurnStreamEventSchema
-} from '@mico/protocol/schemas'
+import type { SubagentStreamEvent, TurnStartRequest } from '@mico/protocol'
+import { ToolPermissionDataSchema, TurnStreamEventSchema } from '@mico/protocol/schemas'
 import { AgentSettingsSchema } from '@shared/ipc/schemas/agent-settings'
 import {
   AgentsGetRunDetailResponseSchema,

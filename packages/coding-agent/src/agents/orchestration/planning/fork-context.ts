@@ -1,10 +1,7 @@
 import type { ChatProviderMessage, ChatProviderTool } from '@mico/ai-providers'
-import {
-  LOCAL_OBSERVATIONS,
-  type SubagentContextMode,
-  type SubagentForkFallbackReason
-} from '@mico/protocol'
+import type { SubagentContextMode, SubagentForkFallbackReason } from '@mico/protocol'
 import { estimatePreparedContextTokens } from '../../../context/budget/estimator'
+import { LOCAL_OBSERVATIONS } from '../../../ports/tool-capabilities'
 import type { SubagentCoordinatorOptions } from '../types'
 import { computeForkPrefixDigest } from './fork-stagger'
 

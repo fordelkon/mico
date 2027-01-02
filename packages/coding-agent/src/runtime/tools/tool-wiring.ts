@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto'
 import type { CacheRetention, ChatProviderMessage } from '@mico/ai-providers'
-import type { ChatSkillInvocationPart, MemoryContext, SubagentRunRecord } from '@mico/protocol'
+import {
+  type ChatSkillInvocationPart,
+  hasMutatedWorkspaceFlag,
+  type MemoryContext,
+  RECORD_TASK_PROGRESS,
+  type SubagentRunRecord
+} from '@mico/protocol'
 import * as z from 'zod'
 import type { SubagentCoordinator } from '../../agents/orchestration/coordinator'
 import { subagentSettlementKey } from '../../agents/orchestration/tools'
@@ -23,7 +29,6 @@ import type { CodeModeReplayStorePort, CodeModeStorePort } from '@mico/code-mode
 import type { SubagentEventSink } from '../../ports/subagent-store'
 import type { ToolInterceptors } from '../../ports/tool-contract'
 import type { ToolRegistry } from '../../tools/registry/registry'
-import { hasMutatedWorkspaceFlag, RECORD_TASK_PROGRESS } from '@mico/protocol/schemas'
 import type { SkillSnapshot } from '../../knowledge/skills/snapshot'
 import type { SessionRuntimeState } from '../session/runtime'
 import {

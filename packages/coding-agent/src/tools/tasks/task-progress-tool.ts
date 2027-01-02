@@ -1,6 +1,6 @@
 import type { JsonObject } from '@mico/ai-providers'
-import type { MemoryContext } from '@mico/protocol'
-import { RECORD_TASK_PROGRESS, type TaskProgress, TaskProgressSchema } from '@mico/protocol/schemas'
+import { type MemoryContext, RECORD_TASK_PROGRESS, type TaskProgress } from '@mico/protocol'
+import { TaskProgressSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 import { type AgentTool, defineAgentTool } from '../contract/contract'
 import { JsonValueSchema } from '../output/structured-json'
@@ -94,12 +94,6 @@ export {
   type TaskProgress,
   type TaskProgressToolsOptions
 }
-export {
-  TaskDependencySchema,
-  TaskMemoryDependencySchema,
-  type TaskDependency,
-  type TaskMemoryDependency
-} from '@mico/protocol/schemas'
 export {
   checkTaskMemoryDependencies,
   findStaleTaskDependencies,

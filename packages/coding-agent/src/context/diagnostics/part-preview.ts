@@ -9,9 +9,10 @@ import {
   type ContextProjectionMemoryDriftCounts,
   type ContextProjectionMemorySlotEntry,
   type ContextProjectionMemorySlots,
-  type ContextProjectionTool
+  type ContextProjectionTool,
+  type MemoryRecallSummary
 } from '@mico/protocol'
-import { type MemoryRecallSummary, MemoryRecallSummarySchema } from '@mico/protocol/schemas'
+import { MemoryRecallSummarySchema } from '@mico/protocol/schemas'
 import {
   decodeCheckpointPayload,
   extractPriorCheckpointSections

@@ -1,10 +1,7 @@
 import type { ChatProviderStreamInput, ProviderStreamPart } from '@mico/ai-providers'
 import { providerFinish } from '@mico/ai-providers'
-import {
-  ToolPermissionDataSchema,
-  type TurnStartRequest,
-  type TurnStreamEvent
-} from '@mico/protocol/schemas'
+import type { TurnStartRequest, TurnStreamEvent } from '@mico/protocol'
+import { ToolPermissionDataSchema } from '@mico/protocol/schemas'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Memories } from '../memory'
 import {

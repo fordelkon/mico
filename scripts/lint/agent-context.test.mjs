@@ -144,7 +144,7 @@ describe('Project context hook', () => {
     expect(codeModeIndex).toContain('CONTRACT packages/code-mode/README.md')
     expect(codeModeIndex).toContain('CONTRACT docs/design.md')
 
-    const protocol = f.run('packages/protocol/src/schemas/ipc-result.test.ts')
+    const protocol = f.run('packages/protocol/src/primitives/ipc-result.test.ts')
     expect(protocol).toContain('CONTRACT packages/protocol/README.md')
     expect(protocol).toContain('CONTRACT docs/testing.md')
     expect(protocol).not.toContain('CONTRACT packages/eval/README.md')
@@ -290,7 +290,7 @@ describe('Project context hook', () => {
     const coding = f.run('packages/coding-agent/src/create-agent-session.ts')
     expect(coding).toContain('Project context from packages/coding-agent/README.md:')
 
-    expect(f.run('packages/protocol/src/ipc-result.ts')).toContain(
+    expect(f.run('packages/protocol/src/primitives/ipc-result.ts')).toContain(
       'Project context from packages/protocol/README.md:'
     )
     expect(f.run('packages/eval/src/execution/trial-execution.ts')).toContain(

@@ -1,11 +1,8 @@
 import { createHash } from 'node:crypto'
 
 import type { ToolCall } from '@mico/agent-core'
-import type { ApprovalMode } from '@mico/protocol'
-import {
-  ToolPermissionClassifierVerdictSchema,
-  type ToolPermissionClassifierVerdict
-} from '@mico/protocol/schemas'
+import type { ApprovalMode, ToolPermissionClassifierVerdict } from '@mico/protocol'
+import { ToolPermissionClassifierVerdictSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 
 import type { ToolInput, ToolOperation } from '../../../ports/tool-contract'

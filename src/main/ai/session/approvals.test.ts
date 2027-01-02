@@ -1,4 +1,5 @@
-import { type ToolPermissionData, ToolPermissionDataSchema } from '@mico/protocol/schemas'
+import type { ToolPermissionData } from '@mico/protocol'
+import { ToolPermissionDataSchema } from '@mico/protocol/schemas'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   createSessionStore,

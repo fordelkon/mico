@@ -1,5 +1,6 @@
 import { Notification, powerSaveBlocker, type BrowserWindow } from 'electron'
-import { ToolPermissionDataSchema, type TurnStreamEvent } from '@mico/protocol/schemas'
+import type { TurnStreamEvent } from '@mico/protocol'
+import { ToolPermissionDataSchema } from '@mico/protocol/schemas'
 import type { DesktopSettings } from '@shared/ipc/schemas/preferences'
 
 /** Each active request releases its own sleep lock, including on renderer teardown. */

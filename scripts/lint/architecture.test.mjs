@@ -237,41 +237,42 @@ describe('Process imports', () => {
       ['main', '@mico/ui/lib/utils', '@shared/*', 'IPC']
     ],
     ['src/renderer/example.js', "import '@mico/ui/styles/missing.css'"],
-    ['src/shared/example.js', "import '@mico/protocol/src/types/skills'"],
+    ['src/shared/example.js', "import '@mico/protocol/src/knowledge/skills'"],
     [
       'src/preload/example.js',
       "import '../../packages/protocol/src/index'",
       ['../../packages/protocol/src/index', '@mico/protocol']
     ],
     ['packages/protocol/src/example.js', "import 'zod'"],
-    ['packages/protocol/src/example.js', "import './schemas/mcp'"],
+    ['packages/protocol/src/example.js', "import './tools/mcp.schema'"],
+    ['packages/protocol/src/example.js', "import './schemas'"],
     ['packages/protocol/src/example.js', "import 'node:fs'"],
-    ['packages/protocol/src/schemas/example.js', "import 'node:fs'"],
-    ['packages/protocol/src/schemas/example.js', "import '@vscode/ripgrep'"],
-    ['packages/protocol/src/schemas/example.ts', "import 'ai'"],
-    ['packages/protocol/src/schemas/example.ts', "import {} from 'ai'"],
-    ['packages/protocol/src/schemas/example.ts', "export {} from 'ai'"],
+    ['packages/protocol/src/schemas.ts', "import 'node:fs'"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "import '@vscode/ripgrep'"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "import 'ai'"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "import {} from 'ai'"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "export {} from 'ai'"],
     [
-      'packages/protocol/src/schemas/example.ts',
+      'packages/protocol/src/tools/mcp.schema.ts',
       "import { generateText } from 'ai'",
       ['protocol-schemas', 'ai', 'zod', 'vitest']
     ],
-    ['packages/protocol/src/types/example.ts', "import type { UIMessageChunk } from 'ai'"],
+    ['packages/protocol/src/conversation/chat.ts', "import type { UIMessageChunk } from 'ai'"],
     ['packages/ai-providers/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
     ['packages/agent-core/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
     ['packages/code-mode/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
     ['packages/coding-agent/src/example.ts', "import type { UIMessageChunk } from 'ai'"],
     [
-      'packages/protocol/src/schemas/example.ts',
+      'packages/protocol/src/tools/mcp.schema.ts',
       "import { type UIMessageChunk, generateText } from 'ai'"
     ],
     [
-      'packages/protocol/src/schemas/example.ts',
+      'packages/protocol/src/tools/mcp.schema.ts',
       "export { type UIMessageChunk, generateText } from 'ai'"
     ],
-    ['packages/protocol/src/schemas/example.ts', "export * from 'ai'"],
-    ['packages/protocol/src/schemas/example.ts', "import('ai')"],
-    ['packages/protocol/src/schemas/example.ts', "require('ai')"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "export * from 'ai'"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "import('ai')"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "require('ai')"],
     ['src/main/ai/memory/example.js', "import('../session')"],
     [
       'src/main/ai/session/example.js',
@@ -1205,7 +1206,118 @@ describe('Process imports', () => {
     ['packages/agent-core/src/loop/model-loop.js', "import '..'"],
     ['packages/agent-core/src/loop/model-loop.js', "import '@mico/agent-core'"],
     ['packages/eval/src/runner/paired-suite.ts', "import '../index'"],
-    ['packages/protocol/src/types/chat.js', "import '../index'"],
+    // @mico/protocol strict 5-tier Domain-First DAG (P4 -> P3 -> P2 -> P1 -> P0)
+    ['packages/protocol/src/conversation/chat.ts', "import '../index'", ['package entry barrels']],
+    [
+      'packages/protocol/src/conversation/chat.schema.ts',
+      "import '../schemas'",
+      ['package entry barrels']
+    ],
+    [
+      'packages/protocol/src/conversation/chat.ts',
+      "import '../__tests__/test-helpers'",
+      ['production modules must not import test fixtures']
+    ],
+    [
+      'packages/protocol/src/primitives/json.ts',
+      "import '../reasoning/reasoning'",
+      ['protocol/src/primitives', 'independent of its consumers']
+    ],
+    [
+      'packages/protocol/src/reasoning/reasoning.ts',
+      "import '../conversation/chat'",
+      ['protocol/src/reasoning', 'independent of its consumers']
+    ],
+    [
+      'packages/protocol/src/permissions/permissions.ts',
+      "import '../tools/mcp'",
+      ['protocol/src/permissions (P1)', 'primitives/']
+    ],
+    [
+      'packages/protocol/src/knowledge/memory.ts',
+      "import '../planning/task-progress'",
+      ['protocol/src/knowledge (P1)', 'primitives/']
+    ],
+    [
+      'packages/protocol/src/tools/mcp.ts',
+      "import '../conversation/chat'",
+      ['protocol/src/tools (P1)', 'primitives/']
+    ],
+    [
+      'packages/protocol/src/tools/mcp.ts',
+      "import './trace'",
+      ['protocol/src/tools T0 leaves', 'tools/trace']
+    ],
+    [
+      'packages/protocol/src/subagents/records.ts',
+      "import '../config/agent-defaults'",
+      ['protocol/src/subagents (P2)', 'permissions/, primitives/, and reasoning/']
+    ],
+    [
+      'packages/protocol/src/subagents/subagent.schema.ts',
+      "import '../planning/task-graph.schema'",
+      ['protocol/src/subagents (P2)', 'permissions/, primitives/, and reasoning/']
+    ],
+    [
+      'packages/protocol/src/subagents/records.ts',
+      "import './profiles'",
+      ['subagents/records (S0)', 'profiles, tools, and subagent.schema']
+    ],
+    [
+      'packages/protocol/src/context/projection.ts',
+      "import '../config/agent-defaults'",
+      ['protocol/src/context (P2)', 'knowledge/, primitives/, and reasoning/']
+    ],
+    [
+      'packages/protocol/src/context/measurement.ts',
+      "import './projection'",
+      ['context/{budget,measurement} (C0)', 'projection and attributed-context']
+    ],
+    [
+      'packages/protocol/src/context/projection.ts',
+      "import './attributed-context'",
+      ['context/projection (C1)', 'attributed-context']
+    ],
+    [
+      'packages/protocol/src/planning/task-graph.ts',
+      "import '../conversation/turn'",
+      ['protocol/src/planning (P3)', 'knowledge/, primitives/, and subagents/']
+    ],
+    [
+      'packages/protocol/src/planning/task-graph.ts',
+      "import './task-graph-engine'",
+      ['planning/task-graph', 'pure data contract leaf']
+    ],
+    [
+      'packages/protocol/src/planning/task-progress.ts',
+      "import './task-graph'",
+      ['planning/task-progress', 'independent of task-graph']
+    ],
+    [
+      'packages/protocol/src/conversation/turn.ts',
+      "import '../planning/task-graph'",
+      ['protocol/src/conversation (P3)', 'planning/ and config/']
+    ],
+    [
+      'packages/protocol/src/conversation/provider-stream.ts',
+      "import '../tools/output'",
+      ['conversation/provider-stream', 'pure leaf over primitives/json']
+    ],
+    [
+      'packages/protocol/src/conversation/chat.ts',
+      "import './turn'",
+      ['conversation/chat', 'below turn and session']
+    ],
+    [
+      'packages/protocol/src/conversation/turn.ts',
+      "import './session'",
+      ['conversation/turn', 'below session']
+    ],
+    [
+      'packages/protocol/src/config/agent-defaults.ts',
+      "import '../conversation/chat'",
+      ['protocol/src/config (P3)', 'planning/ and conversation/']
+    ],
     [
       'src/renderer/example.ts',
       "import * as z from 'zod'",
@@ -1726,10 +1838,27 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/index.ts', "import './create-agent-session'"],
     ['packages/coding-agent/src/index.ts', "import './ports/session-store'"],
     ['packages/coding-agent/src/tools/shell/bash-tool.test.js', "import '../../index'"],
-    ['packages/protocol/src/types/example.js', "export * from './skills'"],
-    ['packages/protocol/src/schemas/example.js', "import 'zod'"],
-    ['packages/protocol/src/schemas/example.js', "import '../types/skills'"],
-    ['packages/protocol/src/schemas/example.test.ts', "import { describe } from 'vitest'"],
+    ['packages/protocol/src/conversation/chat.ts', "import '../knowledge/skills'"],
+    ['packages/protocol/src/conversation/chat.ts', "import '../tools/trace'"],
+    [
+      'packages/protocol/src/planning/task-graph.schema.ts',
+      "import '../subagents/subagent.schema'"
+    ],
+    ['packages/protocol/src/subagents/subagent.schema.ts', "import '../primitives/ids.schema'"],
+    ['packages/protocol/src/config/agent-defaults.ts', "import '../subagents/records'"],
+    ['packages/protocol/src/config/agent-defaults.ts', "import '../context/budget'"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "import 'zod'"],
+    ['packages/protocol/src/tools/mcp.schema.ts', "import './mcp'"],
+    ['packages/protocol/src/schemas.ts', "import './tools/mcp.schema'"],
+    [
+      'packages/protocol/src/__tests__/protocol-boundary.schema.test.ts',
+      "import { describe } from 'vitest'"
+    ],
+    [
+      'packages/protocol/src/__tests__/protocol-boundary.schema.test.ts',
+      "import * as z from 'zod'"
+    ],
+    ['packages/protocol/src/primitives/ipc-result.test.ts', "import { describe } from 'vitest'"],
     ['src/renderer/example.js', "import '@mico/protocol'"],
     ['src/shared/example.js', "import '@mico/protocol'"],
     ['src/shared/example.js', "import '@mico/protocol/schemas'"],

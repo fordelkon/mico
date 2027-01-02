@@ -4,7 +4,6 @@ import {
   type ApprovalMode,
   attenuateSandboxMode,
   hasMutatingSubagentTool,
-  type IfcTaintFlags,
   type McpToolAnnotations,
   type SandboxMode,
   type SubagentMcpGate,
@@ -14,6 +13,7 @@ import * as z from 'zod'
 import type { TurnObservations } from '../../../context/observations/projection-state'
 import {
   createInitialScopedTaintState,
+  type IfcTaintFlags,
   observeTaintAfterTool
 } from '../../../governance/information-flow/taint-policy'
 import { analyzeShellCommand, isVerificationInput } from '../../../governance/shell'

@@ -1,22 +1,12 @@
-import type { SkillCatalog, SkillSource, SkillTrustGrade } from '@mico/protocol'
+import {
+  SKILL_SOURCES,
+  type SkillCatalog,
+  type SkillSource,
+  type SkillTrustGrade
+} from '@mico/protocol'
 import type { SkillTrustPolicy, SkillWritableSource } from '@shared/ipc/schemas/skill-settings'
 
 type Skill = SkillCatalog['skills'][number]
-
-const SKILL_SOURCES: readonly SkillSource[] = [
-  'project-agents',
-  'project-claude',
-  'project-gemini',
-  'project-cursor',
-  'project-github',
-  'project-skills',
-  'user-agents',
-  'user-claude',
-  'user-config-agents',
-  'user-codex',
-  'user-cursor',
-  'user-gemini'
-]
 
 const WORKSPACE_SOURCES: readonly SkillSource[] = SKILL_SOURCES.filter((item) =>
   item.startsWith('project-')
@@ -430,7 +420,6 @@ export {
   parseMarkdownToSkillForm,
   serializeSkillFormToMarkdown,
   updateSkillMarkdownField,
-  SKILL_SOURCES,
   skillNeedsReview,
   slugifySkillName,
   sourceDisplayPaths,

@@ -4,22 +4,14 @@ import {
   getDispatchableTaskNodes,
   getReadyTaskNodes,
   READ_TASK_GRAPH,
-  type TaskGraphErrorCode,
   type TaskGraphEvidenceVerifier,
-  type TaskGraphNode,
-  TaskGraphNodeSchema,
-  type TaskGraphNodeStatus,
-  TaskGraphNodeStatusSchema,
-  type TaskGraphNodeUpsert,
-  TaskGraphNodeUpsertSchema,
   type TaskGraphSnapshot,
-  TaskGraphSnapshotSchema,
   type TaskGraphUpdateInput,
-  TaskGraphUpdateInputSchema,
   type TaskGraphUpdateResult,
   UPDATE_TASK_GRAPH,
   validateAndApplyTaskGraphUpdate
-} from '@mico/protocol/schemas'
+} from '@mico/protocol'
+import { TaskGraphSnapshotSchema, TaskGraphUpdateInputSchema } from '@mico/protocol/schemas'
 import * as z from 'zod'
 import type { SessionTaskGraphPort as TaskGraphStore } from '../../ports/session-store'
 import { type AgentTool, defineAgentTool, ToolValidationError } from '../contract/contract'
@@ -177,11 +169,7 @@ export type {
   CreateTaskGraphToolsOptions,
   ReadTaskGraphInput,
   SyncTaskGraphStore,
-  TaskGraphErrorCode,
   TaskGraphEvidenceVerifier,
-  TaskGraphNode,
-  TaskGraphNodeStatus,
-  TaskGraphNodeUpsert,
   TaskGraphSnapshot,
   TaskGraphStore,
   TaskGraphUpdateInput,
@@ -194,9 +182,6 @@ export {
   getReadyTaskNodes,
   READ_TASK_GRAPH,
   ReadTaskGraphInputSchema,
-  TaskGraphNodeSchema,
-  TaskGraphNodeStatusSchema,
-  TaskGraphNodeUpsertSchema,
   TaskGraphSnapshotSchema,
   TaskGraphUpdateInputSchema,
   UPDATE_TASK_GRAPH,
