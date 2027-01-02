@@ -9,14 +9,9 @@ import type {
   ModelReasoningCapabilities,
   ProviderTestResult
 } from '@mico/ai-providers'
-import {
-  applyReasoningCapabilityOverrides,
-  createChatProvider,
-  discoverModels,
-  testChatProvider
-} from '@mico/ai-providers'
+import { createChatProvider, discoverModels, testChatProvider } from '@mico/ai-providers'
 import { ModelSelectionError, type ModelSelection } from '@mico/coding-agent'
-import type { ExecutionProfileSnapshot } from '@mico/protocol'
+import { applyReasoningCapabilityOverrides, type ExecutionProfileSnapshot } from '@mico/protocol'
 import type {
   ModelEntry,
   ProviderConfiguration,

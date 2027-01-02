@@ -5,13 +5,19 @@ import { createReasoningSandwichExtension } from './reasoning-sandwich'
 
 describe('reasoning-sandwich', () => {
   it('user runs ReasoningSandwich when using a budget-mode provider or hitting test failures, then budget mode stays passive and failures escalate', async () => {
-    // 1. Budget-mode provider (isAdaptiveThinking === false) must stay passive (no mid-turn effort change).
+    // 1. Budget-mode provider (thinkingMode === 'budget') must stay passive (no mid-turn effort change).
     const budgetTest = await createTestHarness({
       files: { 'src/a.mjs': 'export const a = 1\n' },
       thinkingEffort: 'medium',
       extensions: [
         createReasoningSandwichExtension({
-          provider: { isAdaptiveThinking: () => false },
+          provider: {
+            getProtocolCapabilities: () => ({
+              thinkingMode: 'budget',
+              supportsStatefulContinuation: false,
+              continuationRequiresOriginalToolCallIds: false
+            })
+          },
           planningEffort: 'high',
           implementationEffort: 'low',
           verificationEffort: 'high'
@@ -53,7 +59,13 @@ describe('reasoning-sandwich', () => {
       thinkingEffort: 'medium',
       extensions: [
         createReasoningSandwichExtension({
-          provider: { isAdaptiveThinking: () => true },
+          provider: {
+            getProtocolCapabilities: () => ({
+              thinkingMode: 'adaptive',
+              supportsStatefulContinuation: false,
+              continuationRequiresOriginalToolCallIds: false
+            })
+          },
           planningEffort: 'high',
           implementationEffort: 'low',
           escalationEffort: 'high',

@@ -1,22 +1,19 @@
 import {
-  isProviderFinish,
-  type ChatProvider,
-  type ChatProviderConfiguration,
-  type ChatProviderDependencies,
-  type ProviderStreamPart
-} from './provider/contracts'
-import {
-  ProviderError,
-  safeProviderFetch,
-  throwNormalizedTransportError
-} from './transport/provider-error'
-import { providerDescriptors, type ChatProviderDescriptor } from './provider-registry'
-import {
   applyReasoningCapabilityOverrides,
   normalizeReasoningLevels,
   snapReasoningLevel
-} from './reasoning'
+} from '@mico/protocol'
+import { ProviderError } from './contracts/errors'
+import {
+  type ChatProvider,
+  type ChatProviderConfiguration,
+  type ChatProviderDependencies,
+  isExplicitThinkingEffort
+} from './contracts/provider'
+import { isProviderFinish, type ProviderStreamPart } from './contracts/stream'
+import { type ChatProviderDescriptor, providerDescriptors } from './registry'
 import { transformMessages } from './replay/transform-messages'
+import { safeProviderFetch, throwNormalizedTransportError } from './transport/http-errors'
 import { mergeHeaderRecords } from './transport/request-context'
 
 const defaultDependencies: ChatProviderDependencies = {
@@ -82,12 +79,7 @@ function createChatProvider(
         if (defaults.extraBody) request.extraBody = { ...defaults.extraBody, ...request.extraBody }
         if (defaults.reasoningEnabled === false) {
           request.thinkingEffort = 'default'
-        } else if (
-          configuredLevels &&
-          request.thinkingEffort !== 'default' &&
-          request.thinkingEffort !== 'none' &&
-          request.thinkingEffort !== 'auto'
-        ) {
+        } else if (configuredLevels && isExplicitThinkingEffort(request.thinkingEffort)) {
           request.thinkingEffort = snapReasoningLevel(request.thinkingEffort, configuredLevels)
         }
       }

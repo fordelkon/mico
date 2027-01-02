@@ -68,7 +68,7 @@ interface ToolOutputReplayInterceptorHandle {
 interface MutableChatProvider {
   provider?: DiscoverableProviderId
   modelId?: string
-  isAdaptiveThinking?: () => boolean
+  getProtocolCapabilities?: ChatProvider['getProtocolCapabilities']
   getModelCapabilities: ChatProvider['getModelCapabilities']
   stream: ChatProvider['stream']
 }
@@ -240,8 +240,9 @@ function createRecordingProvider(
   if (provider.provider !== undefined) {
     wrapped.provider = provider.provider
   }
-  if (provider.isAdaptiveThinking !== undefined) {
-    wrapped.isAdaptiveThinking = () => provider.isAdaptiveThinking?.() ?? false
+  if (provider.getProtocolCapabilities !== undefined) {
+    const getProtocolCapabilities = provider.getProtocolCapabilities
+    wrapped.getProtocolCapabilities = () => getProtocolCapabilities()
   }
 
   function getCassette(): EvalCassette {

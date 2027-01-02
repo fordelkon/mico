@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseSse } from '../../streaming/sse'
+import { parseSse } from '../../streaming/wire-codec'
 
 function streamFrom(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
   return new ReadableStream({

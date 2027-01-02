@@ -1008,7 +1008,11 @@ describe('TurnExecutor event delivery', () => {
     })
     const budgetProvider: ChatProvider = {
       ...baseProvider,
-      isAdaptiveThinking: () => false
+      getProtocolCapabilities: () => ({
+        thinkingMode: 'budget',
+        supportsStatefulContinuation: false,
+        continuationRequiresOriginalToolCallIds: false
+      })
     }
     const customEffortExtension = defineExtension({
       name: 'custom-effort',

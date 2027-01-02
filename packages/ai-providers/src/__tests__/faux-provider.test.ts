@@ -1,23 +1,23 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { ProviderError } from '../contracts/errors'
+import type { ChatProviderMessage } from '../contracts/messages'
+import type { ChatProviderStreamInput } from '../contracts/provider'
+import {
+  isProviderFinish,
+  type ProviderPerformanceMetrics,
+  type ProviderStreamPart
+} from '../contracts/stream'
 import {
   createFauxChatProvider,
+  type FauxResponseFactory,
   fauxError,
   fauxInvalidToolCall,
   fauxResponse,
   fauxText,
   fauxThinking,
-  fauxToolCall,
-  type FauxResponseFactory
+  fauxToolCall
 } from '../faux-provider'
-import {
-  isProviderFinish,
-  type ChatProviderMessage,
-  type ChatProviderStreamInput,
-  type ProviderPerformanceMetrics,
-  type ProviderStreamPart
-} from '../provider/contracts'
-import { ProviderError } from '../transport/provider-error'
 import { collectProtocol, readTool } from './test-helpers'
 
 function createStreamInput(

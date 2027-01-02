@@ -1,8 +1,8 @@
 import {
-  isProviderFinish,
   type ChatProviderDependencies,
   type ChatProviderStreamInput,
   type ChatProviderTool,
+  isProviderFinish,
   type JsonValue,
   type ProviderStreamPart
 } from '../index'

@@ -57,4 +57,3 @@ function matchingDelimiterPrefixLength(value: string, delimiter: string): number
 }
 
 export { createTaggedThinkingExtractor }
-export type { TaggedThinkingDelta, TaggedThinkingExtractor }

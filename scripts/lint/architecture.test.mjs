@@ -912,14 +912,118 @@ describe('Process imports', () => {
     ['packages/coding-agent/src/runtime/coding-agent.ts', "import '@mico/coding-agent'"],
     ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '@mico/coding-agent/knowledge'"],
     ['packages/coding-agent/src/tools/shell/bash-tool.ts', "import '@mico/coding-agent/sandbox'"],
-    // Other package internal guards
-    ['packages/ai-providers/src/provider/contracts.ts', "import '../adapters/ollama'"],
+    // @mico/ai-providers strict internal directional layer guards (T5 -> T4 -> T3 -> T2 -> T1 -> T0)
+    [
+      'packages/ai-providers/src/contracts/provider.ts',
+      "import '../protocols/ollama/adapter'",
+      ['ai-providers/src/contracts', 'independent of its consumers']
+    ],
+    [
+      'packages/ai-providers/src/contracts/errors.ts',
+      "import './provider'",
+      ['contracts/{errors,json,stream}', 'pure leaves']
+    ],
+    [
+      'packages/ai-providers/src/contracts/json.ts',
+      "import 'zod'",
+      ['{contracts,faux,negotiation,replay}', 'Zod-free']
+    ],
+    [
+      'packages/ai-providers/src/replay/transform-messages.ts',
+      "import 'zod'",
+      ['{contracts,faux,negotiation,replay}', 'Zod-free']
+    ],
+    [
+      'packages/ai-providers/src/faux/provider.ts',
+      "import '../transport/http-errors'",
+      ['ai-providers/src/faux (L1)', 'sibling substrates']
+    ],
+    ['packages/ai-providers/src/faux/provider.ts', "import '../replay/transform-messages'"],
+    [
+      'packages/ai-providers/src/streaming/wire-codec.ts',
+      "import '../transport/http-errors'",
+      ['ai-providers/src/streaming (L1)', 'sibling substrates']
+    ],
+    [
+      'packages/ai-providers/src/replay/transform-messages.ts',
+      "import '../protocols/ollama/adapter'",
+      ['ai-providers/src/replay (L1)', 'sibling substrates']
+    ],
+    [
+      'packages/ai-providers/src/transport/http-errors.ts',
+      "import '../negotiation/request-negotiator'",
+      ['ai-providers/src/transport (L1)', 'sibling substrates']
+    ],
+    ['packages/ai-providers/src/transport/http-errors.ts', "import '../registry'"],
+    [
+      'packages/ai-providers/src/transport/retry-timing.ts',
+      "import './http-errors'",
+      ['transport/{url,retry-timing}', 'pure leaves']
+    ],
+    [
+      'packages/ai-providers/src/negotiation/candidate-planner.ts',
+      "import '../transport/http-errors'",
+      ['negotiation/candidate-planner', 'pure over contracts/ and ./rejection-hints']
+    ],
+    [
+      'packages/ai-providers/src/negotiation/request-negotiator.ts',
+      "import '../streaming/wire-codec'",
+      ['ai-providers/src/negotiation (L2)', 'streaming, replay, protocols, and composition']
+    ],
+    [
+      'packages/ai-providers/src/protocols/shared.ts',
+      "import './anthropic/headers'",
+      ['protocols/shared', 'low-level protocol helper']
+    ],
+    [
+      'packages/ai-providers/src/protocols/anthropic/headers.ts',
+      "import './wire-framing'",
+      ['protocols/anthropic/headers', 'pure header leaf']
+    ],
+    [
+      'packages/ai-providers/src/protocols/anthropic/adapter.ts',
+      "import '../openai-responses/continuation'",
+      ['protocols/anthropic (L3)', 'isolated from sibling protocols']
+    ],
+    [
+      'packages/ai-providers/src/protocols/ollama/adapter.ts',
+      "import '../../negotiation/request-negotiator'",
+      ['protocols/ollama (L3)', 'isolated from sibling protocols']
+    ],
+    [
+      'packages/ai-providers/src/protocols/ollama/request.ts',
+      "import '../../replay/tool-call-ids'"
+    ],
+    ['packages/ai-providers/src/protocols/ollama/adapter.ts', "import '../../create-provider'"],
+    [
+      'packages/ai-providers/src/discovery/discover-models.ts',
+      "import '../protocols/openai-compatible/adapter'",
+      ['ai-providers/src/discovery', 'decoupled from chat protocol adapters']
+    ],
+    ['packages/ai-providers/src/discovery/discover-models.ts', "import '../registry'"],
+    [
+      'packages/ai-providers/src/registry.ts',
+      "import './discovery/discover-models'",
+      ['ai-providers/src/registry', 'slim chat-only protocol dispatch']
+    ],
+    [
+      'packages/ai-providers/src/create-provider.ts',
+      "import './probe'",
+      ['ai-providers/src/create-provider', 'discovery, connectivity probe, and faux']
+    ],
+    [
+      'packages/ai-providers/src/faux-provider.ts',
+      "import './create-provider'",
+      ['ai-providers/src/faux-provider', 'thin subpath barrel over faux/']
+    ],
+    [
+      'packages/ai-providers/src/create-provider.ts',
+      "import './__tests__/test-helpers'",
+      ['production modules must not import test fixtures']
+    ],
     ['packages/eval/src/scenarios/fault-injection.ts', "import '../fault-probe'"],
     ['packages/eval/src/types/index.ts', "import '../scenarios'"],
     ['src/renderer/components/settings/agents/agents-settings.tsx', "import '../settings-main'"],
-    ['packages/ai-providers/src/replay/transform-messages.ts', "import '../adapters/ollama'"],
-    ['packages/ai-providers/src/transport/provider-error.ts', "import '../provider-registry'"],
-    ['packages/ai-providers/src/adapters/ollama.ts', "import '../create-provider'"],
     // @mico/agent-core strict internal directional layer guards
     [
       'packages/agent-core/src/usage/provider-usage.ts',
@@ -1008,12 +1112,20 @@ describe('Process imports', () => {
       ['production modules must not import test fixtures']
     ],
     [
-      'packages/ai-providers/src/adapters/openai.js',
-      "import '../index'",
-      ['../index', '../transport/provider-error', '../provider/contracts']
+      'packages/ai-providers/src/protocols/openai-compatible/adapter.ts',
+      "import '../../index'",
+      ['../../index', '../contracts/provider', '../contracts/errors']
     ],
-    ['packages/ai-providers/src/adapters/openai.js', "import '..'"],
-    ['packages/ai-providers/src/adapters/openai.js', "import '@mico/ai-providers'"],
+    ['packages/ai-providers/src/protocols/openai-compatible/adapter.ts', "import '../..'"],
+    [
+      'packages/ai-providers/src/protocols/openai-compatible/adapter.ts',
+      "import '@mico/ai-providers'"
+    ],
+    [
+      'packages/ai-providers/src/create-provider.ts',
+      "import './faux-provider'",
+      ['./faux-provider', 'package entry barrels']
+    ],
     [
       'packages/agent-core/src/loop/model-loop.js',
       "import '../index'",
@@ -1341,14 +1453,32 @@ describe('Process imports', () => {
     ['src/main/example.js', "import './ai/mcp'"],
     ['src/main/ai/session/example.js', "import '../mcp'"],
     ['src/main/ai/mcp/example.js', "import './servers'"],
-    ['packages/ai-providers/src/adapters/ollama.ts', "import '../transport/url'"],
-    ['packages/ai-providers/src/provider/thinking-preferences.ts', "import './contracts'"],
+    ['packages/ai-providers/src/protocols/ollama/request.ts', "import '../../transport/url'"],
+    [
+      'packages/ai-providers/src/protocols/anthropic/headers.ts',
+      "import '../../transport/request-context'"
+    ],
+    [
+      'packages/ai-providers/src/discovery/discover-models.ts',
+      "import '../protocols/anthropic/headers'"
+    ],
+    [
+      'packages/ai-providers/src/negotiation/candidate-planner.ts',
+      "import '../contracts/provider'"
+    ],
+    ['packages/ai-providers/src/negotiation/candidate-planner.ts', "import './rejection-hints'"],
+    ['packages/ai-providers/src/streaming/wire-codec.ts', "import '../contracts/errors'"],
+    ['packages/ai-providers/src/faux/provider.ts', "import '../contracts/errors'"],
+    ['packages/ai-providers/src/contracts/provider.ts', "import './messages'"],
     ['packages/eval/src/scenarios/fault-injection.ts', "import '../types/core'"],
     ['packages/eval/src/types/index.ts', "import './telemetry'"],
     ['src/renderer/components/settings/more/about-settings.tsx', "import '../settings-navigation'"],
-    ['packages/ai-providers/src/adapters/openai.js', "import '../types'"],
-    ['packages/ai-providers/src/adapters/openai.test.js', "import '../index'"],
-    ['packages/ai-providers/src/__tests__/test-helpers.js', "import '../index'"]
+    ['packages/ai-providers/src/protocols/openai-compatible/adapter.ts', "import '../shared'"],
+    [
+      'packages/ai-providers/src/protocols/openai-compatible/adapter.test.ts',
+      "import '../../index'"
+    ],
+    ['packages/ai-providers/src/__tests__/test-helpers.ts', "import '../index'"]
   ])('user checks %s when importing %s, then lint accepts it', (file, code) => {
     expect(check(file, code)).toEqual([])
   })

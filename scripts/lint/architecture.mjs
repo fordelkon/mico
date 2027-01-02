@@ -95,8 +95,131 @@ function toolDomainGuard(folder) {
   }
 }
 
+const aiProviderSubstrateFolders = ['faux', 'replay', 'streaming', 'transport']
+
+function aiProviderSubstrateGuard(folder) {
+  return {
+    source: new RegExp(`^packages/ai-providers/src/${folder}/`),
+    target: new RegExp(`^packages/ai-providers/src/(?!(?:${folder}|contracts)(?:/|$))`),
+    reason: `packages/ai-providers/src/${folder} (L1) must stay independent of sibling substrates, negotiation, protocols, and composition`,
+    remediation: `Depend only on sibling ${folder}/ modules or ../contracts/ inside packages/ai-providers/src/${folder}/.`
+  }
+}
+
+const aiProviderProtocolFolders = ['anthropic', 'ollama', 'openai-compatible', 'openai-responses']
+
+function aiProviderProtocolGuard(protocol) {
+  const allowedSubDirs = ['contracts', 'streaming', 'transport']
+  if (protocol !== 'ollama') allowedSubDirs.push('negotiation')
+  if (protocol === 'openai-responses') allowedSubDirs.push('replay')
+  return {
+    source: new RegExp(`^packages/ai-providers/src/protocols/${protocol}/`),
+    target: new RegExp(
+      `^packages/ai-providers/src/(?!(?:protocols/(?:${protocol}(?:/|$)|shared(?:\\.[cm]?[jt]s)?$)|(?:${allowedSubDirs.join('|')})(?:/|$)))`
+    ),
+    reason: `packages/ai-providers/src/protocols/${protocol} (L3) must stay isolated from sibling protocols and upper composition layers`,
+    remediation: `Depend only on sibling protocols/${protocol}/ modules, ../shared, contracts/, ${allowedSubDirs.filter((d) => d !== 'contracts').join('/, ')}/ inside protocols/${protocol}/.`
+  }
+}
+
 const internalPackageGuards = [
-  leafGuard('ai-providers', 'provider'),
+  // Strict internal directional layers inside packages/ai-providers/src/ (T5 -> T4 -> T3 -> T2 -> T1 -> T0)
+  {
+    source: /^packages\/ai-providers\/src\//,
+    target: /^packages\/ai-providers\/src(?:\/(?:index|faux-provider)(?:\.[cm]?[jt]sx?)?)?$/,
+    reason: 'packages/ai-providers/src modules must not import package entry barrels',
+    remediation:
+      'Import sibling modules directly (e.g., ../contracts/provider, ../contracts/errors) to keep @mico/ai-providers acyclic.'
+  },
+  leafGuard('ai-providers', 'contracts'),
+  {
+    source: /^packages\/ai-providers\/src\/contracts\/(?:errors|json|stream)(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/ai-providers\/src\//,
+    reason: 'packages/ai-providers/src/contracts/{errors,json,stream} must stay pure leaves',
+    remediation:
+      'Keep ProviderError, JSON/hash primitives, and stream finish contracts independent of sibling ai-providers modules.'
+  },
+  ...aiProviderSubstrateFolders.map(aiProviderSubstrateGuard),
+  {
+    source: /^packages\/ai-providers\/src\/transport\/(?:url|retry-timing)(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/ai-providers\/src\//,
+    reason: 'packages/ai-providers/src/transport/{url,retry-timing} must stay pure leaves',
+    remediation:
+      'Keep URL resolution and Retry-After timing parsers independent of sibling ai-providers modules.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/negotiation\/candidate-planner(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/ai-providers\/src\/(?!(?:contracts(?:\/|$)|negotiation\/rejection-hints(?:\.[cm]?[jt]s)?$))/,
+    reason:
+      'packages/ai-providers/src/negotiation/candidate-planner must stay pure over contracts/ and ./rejection-hints',
+    remediation:
+      'Keep candidate planning free of HTTP transport and stateful request-negotiator wiring so it maps 1:1 to ProviderNegotiation.tla.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/negotiation\//,
+    target: /^packages\/ai-providers\/src\/(?!(?:negotiation|contracts|transport)(?:\/|$))/,
+    reason:
+      'packages/ai-providers/src/negotiation (L2) must stay independent of streaming, replay, protocols, and composition',
+    remediation:
+      'Depend only on sibling negotiation/ modules, ../contracts/, or ../transport/ inside packages/ai-providers/src/negotiation/.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/protocols\/shared(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/ai-providers\/src\/(?!(?:contracts|transport)(?:\/|$))/,
+    reason:
+      'packages/ai-providers/src/protocols/shared must stay a low-level protocol helper over contracts/ and transport/',
+    remediation:
+      'Keep shared OpenAI tool/header helpers independent of specific protocols, negotiation, streaming, replay, and composition.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/protocols\/anthropic\/headers(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/ai-providers\/src\/(?!transport(?:\/|$))/,
+    reason:
+      'packages/ai-providers/src/protocols/anthropic/headers must stay a pure header leaf over transport/',
+    remediation:
+      'Keep Anthropic auth header construction decoupled from chat streaming/framing so discovery/ can share it acyclically.'
+  },
+  ...aiProviderProtocolFolders.map(aiProviderProtocolGuard),
+  {
+    source: /^packages\/ai-providers\/src\/discovery\//,
+    target:
+      /^packages\/ai-providers\/src\/(?!(?:discovery|contracts|transport)(?:\/|$)|protocols\/anthropic\/headers(?:\.[cm]?[jt]s)?$)/,
+    reason:
+      'packages/ai-providers/src/discovery must stay decoupled from chat protocol adapters, streaming, replay, negotiation, and faux providers',
+    remediation:
+      'Depend only on sibling discovery/ modules, ../contracts/, ../transport/, or ../protocols/anthropic/headers.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/registry(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/ai-providers\/src\/(?:create-provider|probe|discovery|faux|faux-provider)(?:\/|\.[cm]?[jt]s|$)/,
+    reason: 'packages/ai-providers/src/registry must stay a slim chat-only protocol dispatch table',
+    remediation:
+      'Keep discovery, connectivity probing, and faux providers outside registry.ts; compose in create-provider.ts or index.ts.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/create-provider(?:\.[cm]?[jt]s)?$/,
+    target:
+      /^packages\/ai-providers\/src\/(?:probe|discovery|faux|faux-provider)(?:\/|\.[cm]?[jt]s|$)/,
+    reason:
+      'packages/ai-providers/src/create-provider must stay independent of discovery, connectivity probe, and faux providers',
+    remediation:
+      'Compose discovery, probe, and faux entrypoints separately from createChatProvider.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\/faux-provider(?:\.[cm]?[jt]s)?$/,
+    target: /^packages\/ai-providers\/src\/(?!faux(?:\/|$))/,
+    reason: 'packages/ai-providers/src/faux-provider must stay a thin subpath barrel over faux/',
+    remediation: 'Re-export deterministic faux-provider builders and runtime strictly from ./faux/.'
+  },
+  {
+    source: /^packages\/ai-providers\/src\//,
+    target: /^packages\/ai-providers\/src\/__tests__(?:\/|$)/,
+    reason:
+      'packages/ai-providers/src production modules must not import test fixtures from __tests__/',
+    remediation: 'Keep test helpers scoped to *.test.ts files.'
+  },
   {
     source: /^packages\/code-mode\/src\//,
     target: /^packages\/code-mode\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
@@ -172,19 +295,6 @@ const internalPackageGuards = [
     target: /^packages\/eval\/src\/(?!scenarios(?:\/|$)|types(?:\/|$))/,
     reason: 'Scenario definitions must stay independent of evaluation execution',
     remediation: 'Use the scenario and fault contracts from ../types or ../types/core.'
-  },
-  {
-    source: /^packages\/ai-providers\/src\/(?:replay|streaming|transport)\//,
-    target: /^packages\/ai-providers\/src\/adapters(?=\/|$)/,
-    reason: 'Shared provider logic cannot select a protocol adapter',
-    remediation: 'Pass protocol choices through the provider descriptor or adapter.'
-  },
-  {
-    source: /^packages\/ai-providers\/src\/(?:adapters|replay|streaming|transport)\//,
-    target:
-      /^packages\/ai-providers\/src\/(?:create-provider|provider-registry|discovery|testing)(?:\.[cm]?[jt]s)?$/,
-    reason: 'Provider implementations cannot import provider composition',
-    remediation: 'Use the provider contracts and inject configuration through createChatProvider.'
   },
   // Strict internal directional layers inside packages/agent-core/src/
   leafGuard('agent-core', 'usage'),
@@ -624,13 +734,6 @@ const internalPackageGuards = [
   },
   // Barrel self-import prevention
   {
-    source: /^packages\/ai-providers\/src\//,
-    target: /^packages\/ai-providers\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
-    reason: 'packages/ai-providers/src modules must not import the package barrel index',
-    remediation:
-      'Import sibling modules directly (e.g., ../provider/contracts, ../transport/provider-error) to keep @mico/ai-providers acyclic.'
-  },
-  {
     source: /^packages\/agent-core\/src\//,
     target: /^packages\/agent-core\/src(?:\/index(?:\.[cm]?[jt]sx?)?)?$/,
     reason: 'packages/agent-core/src modules must not import the package barrel index',
@@ -952,6 +1055,25 @@ const processImports = {
             specifier,
             target: forbiddenTargetLabel(target, electron, native, isUiSdk),
             remediation: forbiddenRemediation(source, target, electron, native, isUiSdk)
+          }
+        })
+        return
+      }
+      if (
+        source === 'ai-providers' &&
+        !isTest &&
+        /^zod(?:\/|$)/.test(specifier) &&
+        /^packages\/ai-providers\/src\/(?:contracts|faux|negotiation|replay)\//.test(path)
+      ) {
+        context.report({
+          node,
+          messageId: 'packageDirection',
+          data: {
+            reason:
+              'packages/ai-providers/src/{contracts,faux,negotiation,replay} must remain Zod-free',
+            specifier,
+            remediation:
+              'Keep wire schema validation in discovery/parse-models.ts, transport/http-errors.ts, streaming/, or protocols/.'
           }
         })
         return

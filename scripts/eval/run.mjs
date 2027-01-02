@@ -345,23 +345,24 @@ async function main() {
   })
 
   try {
-    const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
+    const protocolMod = await server.ssrLoadModule('/packages/protocol/src/index.ts')
     if (args.retryPlan) {
-      const preview = await planContextRetries(args.retryPlan, providersMod.THINKING_SELECTIONS)
+      const preview = await planContextRetries(args.retryPlan, protocolMod.THINKING_SELECTIONS)
       console.log(JSON.stringify(preview, null, 2))
       return
     }
     const plan =
       args.suite === 'context-matrix'
-        ? planContextMatrix(args, providersMod.THINKING_SELECTIONS)
+        ? planContextMatrix(args, protocolMod.THINKING_SELECTIONS)
         : undefined
     if (args.dryRun) {
       console.log(JSON.stringify(plan, null, 2))
       return
     }
-    if (!providersMod.THINKING_SELECTIONS.includes(args.thinkingEffort)) {
-      throw new Error('Choose --thinking from ' + providersMod.THINKING_SELECTIONS.join(', ') + '.')
+    if (!protocolMod.THINKING_SELECTIONS.includes(args.thinkingEffort)) {
+      throw new Error('Choose --thinking from ' + protocolMod.THINKING_SELECTIONS.join(', ') + '.')
     }
+    const providersMod = await server.ssrLoadModule('/packages/ai-providers/src/index.ts')
     const codingMod = await server.ssrLoadModule('/packages/coding-agent/src/index.ts')
     const evalMod = await server.ssrLoadModule('/packages/eval/src/index.ts')
     if (args.diffBase && args.diffCandidate) {

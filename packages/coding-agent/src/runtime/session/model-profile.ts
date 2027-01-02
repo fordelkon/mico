@@ -1,10 +1,13 @@
-import {
-  type ChatProvider,
-  type ChatProviderConfiguration,
-  type ModelReasoningCapabilities,
-  resolveThinkingSelection
+import type {
+  ChatProvider,
+  ChatProviderConfiguration,
+  ModelReasoningCapabilities
 } from '@mico/ai-providers'
-import { type ExecutionProfileSnapshot, resolveModelInputLimit } from '@mico/protocol'
+import {
+  type ExecutionProfileSnapshot,
+  resolveModelInputLimit,
+  resolveThinkingSelection
+} from '@mico/protocol'
 import type { SessionProfileStore } from '../../ports/session-store'
 
 /** The provider and connection configuration selected for one model step. */

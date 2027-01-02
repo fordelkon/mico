@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { discoverModels } from '../discovery'
+import { discoverModels } from '../discovery/discover-models'
 import { fetchCallHeaders } from './test-helpers'
 
 type RecordingFetch = {

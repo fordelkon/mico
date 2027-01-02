@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { type ChatProviderConfiguration, createChatProvider, type JsonValue } from '../../index'
-import { inspectParameterRejection, providerApiError } from '../../transport/provider-error'
+import { inspectParameterRejection } from '../../negotiation/rejection-hints'
+import { providerApiError } from '../../transport/http-errors'
 import { collectProtocol, streamDependencies } from '../test-helpers'
 
 const providers = [

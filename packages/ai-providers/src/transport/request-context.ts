@@ -1,10 +1,8 @@
-import type { JsonObject } from '../provider/contracts'
+import type { JsonObject } from '@mico/protocol'
+import { fnv1a32Hex } from '../contracts/json'
 
-type OpenAIRequestHeadersInput = {
-  apiKey?: string
-  headers?: Record<string, string>
-  sessionId?: string
-}
+const MAX_PROMPT_CACHE_KEY_CODE_POINTS = 64
+const HASH_LENGTH = 8
 
 /** Merges header maps case-insensitively so later overrides replace earlier entries cleanly. */
 function mergeHeaderRecords(
@@ -31,6 +29,19 @@ function mergeHeaderRecords(
   return result
 }
 
+/** Builds request headers with optional bearer auth overridden by custom headers. */
+function createBearerHeaders(
+  apiKey?: string,
+  customHeaders?: Readonly<Record<string, string>>
+): Headers {
+  const headers = new Headers()
+  if (apiKey) headers.set('authorization', `Bearer ${apiKey}`)
+  if (customHeaders) {
+    for (const [name, value] of Object.entries(customHeaders)) headers.set(name, value)
+  }
+  return headers
+}
+
 /**
  * Shallow-merges extra JSON request body fields while protecting protocol
  * invariants (`model` and `stream: true`).
@@ -48,17 +59,12 @@ function applyExtraBody<T extends { model: string; stream: true }>(
   }
 }
 
-/** Builds the shared JSON, bearer-auth and session-affinity headers for OpenAI-style requests. */
-function createOpenAIRequestHeaders({
-  apiKey,
-  headers: customHeaders,
-  sessionId
-}: OpenAIRequestHeadersInput): Headers {
-  const headers = new Headers({ 'content-type': 'application/json', ...customHeaders })
-  if (apiKey && !headers.has('authorization')) headers.set('authorization', `Bearer ${apiKey}`)
-  if (sessionId && !headers.has('x-session-id')) headers.set('x-session-id', sessionId)
-  return headers
+/** Clamps a session identifier to at most 64 Unicode code points using a deterministic FNV-1a hex suffix. */
+function clampPromptCacheKey(sessionId: string): string {
+  const codePoints = Array.from(sessionId)
+  if (codePoints.length <= MAX_PROMPT_CACHE_KEY_CODE_POINTS) return sessionId
+  const prefixLength = Math.max(0, MAX_PROMPT_CACHE_KEY_CODE_POINTS - HASH_LENGTH - 1)
+  return `${codePoints.slice(0, prefixLength).join('')}_${fnv1a32Hex(sessionId)}`
 }
 
-export { applyExtraBody, createOpenAIRequestHeaders, mergeHeaderRecords }
-export type { OpenAIRequestHeadersInput }
+export { applyExtraBody, clampPromptCacheKey, createBearerHeaders, mergeHeaderRecords }

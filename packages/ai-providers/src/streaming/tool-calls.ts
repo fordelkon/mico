@@ -1,6 +1,5 @@
+import type { JsonObject, JsonValue, ProviderStreamChunk } from '@mico/protocol'
 import * as z from 'zod'
-
-import type { JsonObject, JsonValue, ProviderStreamChunk } from '../provider/contracts'
 
 const ToolArgumentsSchema = z.record(z.string(), z.json())
 
@@ -82,10 +81,6 @@ function parseToolArgumentsJson(argumentsJson: string): JsonObject | undefined {
   }
 }
 
-/** A completed call's arguments: either the validated record or the raw value preserved for the error chunk. */
-type ValidatedToolArguments =
-  { isValid: true; input: Record<string, JsonValue> } | { isValid: false; invalidInput: JsonValue }
-
 type ToolCallAssembler = {
   /** Emits tool-input-start at most once per toolCallId. */
   start: (toolCallId: string, toolName: string) => ProviderStreamChunk[]
@@ -100,14 +95,11 @@ type ToolCallAssembler = {
     argumentsJson: string
   ) => ProviderStreamChunk[]
   /**
-   * Terminal chunk for arguments received as an already-parsed JSON value that
-   * the caller validated against the protocol's record shape.
+   * Terminal chunk for arguments received as an already-parsed JSON value:
+   * available with the validated object on success, error with the raw value
+   * preserved on failure.
    */
-  completeValue: (
-    toolCallId: string,
-    toolName: string,
-    parsed: ValidatedToolArguments
-  ) => ProviderStreamChunk[]
+  completeValue: (toolCallId: string, toolName: string, value: JsonValue) => ProviderStreamChunk[]
 }
 
 function createToolCallAssembler(errorText: string): ToolCallAssembler {
@@ -129,20 +121,14 @@ function createToolCallAssembler(errorText: string): ToolCallAssembler {
       }
       return [{ type: 'tool-input-error', toolCallId, toolName, input: argumentsJson, errorText }]
     },
-    completeValue: (toolCallId, toolName, parsed) =>
-      parsed.isValid
-        ? [{ type: 'tool-input-available', toolCallId, toolName, input: parsed.input }]
-        : [
-            {
-              type: 'tool-input-error',
-              toolCallId,
-              toolName,
-              input: parsed.invalidInput,
-              errorText
-            }
-          ]
+    completeValue: (toolCallId, toolName, value) => {
+      const parsed = ToolArgumentsSchema.safeParse(value)
+      if (parsed.success) {
+        return [{ type: 'tool-input-available', toolCallId, toolName, input: parsed.data }]
+      }
+      return [{ type: 'tool-input-error', toolCallId, toolName, input: value, errorText }]
+    }
   }
 }
 
 export { createToolCallAssembler }
-export type { ToolCallAssembler }

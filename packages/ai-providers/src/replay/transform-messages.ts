@@ -1,29 +1,15 @@
-import * as z from 'zod'
-
 import type {
   ChatProviderAssistantMessage,
   ChatProviderMessage,
-  ChatProviderReasoningPart,
-  DiscoverableProviderId,
-  JsonObject,
-  ProviderContinuation
-} from '../provider/contracts'
+  ChatProviderReasoningPart
+} from '../contracts/messages'
+import type { DiscoverableProviderId } from '../contracts/provider'
+import type { ProviderContinuation } from '../contracts/stream'
 
 type TransformMessagesOptions = {
   targetProvider: DiscoverableProviderId
   targetModelId: string
   normalizeToolCallId?: (id: string) => string
-}
-
-const JsonObjectSchema = z.record(z.string(), z.json())
-
-function safeParseJsonObject(raw: string): JsonObject {
-  try {
-    const parsed = JsonObjectSchema.safeParse(JSON.parse(raw))
-    return parsed.success ? parsed.data : {}
-  } catch {
-    return {}
-  }
 }
 
 type ModelMatchTarget = {
@@ -254,5 +240,5 @@ function transformMessages(
   return output
 }
 
-export type { ModelMatchTarget, TransformMessagesOptions }
-export { isSameModel, safeParseJsonObject, transformMessages }
+export type { TransformMessagesOptions }
+export { isSameModel, transformMessages }

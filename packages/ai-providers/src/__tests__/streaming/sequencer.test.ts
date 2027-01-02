@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { createStreamSequencer } from '../../streaming/sequencer'
+import { createStreamSequencer } from '../../streaming/chunk-emitters'
 
 describe('stream sequencer', () => {
   it('user sees reasoning open and close before text opens when both stream, then the order holds', () => {

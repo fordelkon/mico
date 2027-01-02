@@ -362,8 +362,10 @@ class TurnExecutor {
               messages: currentHistory,
               toolsAllowed
             }
-            const adaptiveThinking = provider.isAdaptiveThinking?.()
-            if (adaptiveThinking !== undefined) beforeEvent.adaptiveThinking = adaptiveThinking
+            const thinkingMode = provider.getProtocolCapabilities?.().thinkingMode
+            if (thinkingMode === 'adaptive' || thinkingMode === 'budget') {
+              beforeEvent.adaptiveThinking = thinkingMode === 'adaptive'
+            }
             const outcome = await extensionRunner.runBeforeModelStep(beforeEvent)
             turn.controller.signal.throwIfAborted()
             messages = outcome.messages

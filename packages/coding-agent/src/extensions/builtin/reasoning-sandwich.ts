@@ -9,10 +9,10 @@ export interface ReasoningSandwichOptions {
   readonly planningSteps?: number
   /**
    * Optional provider inspected for budget-mode cache safety: when
-   * `provider.isAdaptiveThinking?.() === false`, mid-turn effort mutations are skipped
-   * unless `allowBudgetMode` is explicitly enabled.
+   * `provider.getProtocolCapabilities?.().thinkingMode === 'budget'`, mid-turn effort mutations are
+   * skipped unless `allowBudgetMode` is explicitly enabled.
    */
-  readonly provider?: Pick<ChatProvider, 'isAdaptiveThinking'>
+  readonly provider?: Pick<ChatProvider, 'getProtocolCapabilities'>
   /** Allow per-step effort switching even on non-adaptive budget-mode providers. */
   readonly allowBudgetMode?: boolean
   /** Effort level to escalate to after repeated verification failures (default: `'medium'`). */
@@ -30,8 +30,9 @@ export interface ReasoningSandwichOptions {
  * low reasoning effort on routine intermediate tool-execution steps, while keeping
  * `tools` and `system` byte-identical so prompt caching stays 100% intact.
  *
- * Budget-mode safety: skips per-step effort overrides when `provider.isAdaptiveThinking?.() === false`
- * (or `event.adaptiveThinking === false`) unless `allowBudgetMode` is explicitly enabled, preventing
+ * Budget-mode safety: skips per-step effort overrides when
+ * `provider.getProtocolCapabilities?.().thinkingMode === 'budget'` (or
+ * `event.adaptiveThinking === false`) unless `allowBudgetMode` is explicitly enabled, preventing
  * budget-token KV cache invalidations. Optionally escalates effort after consecutive verification failures.
  */
 export function createReasoningSandwichExtension(
@@ -82,7 +83,8 @@ export function createReasoningSandwichExtension(
       api.onBeforeModelStep((event) => {
         if (
           !allowBudgetMode &&
-          (options.provider?.isAdaptiveThinking?.() === false || event.adaptiveThinking === false)
+          (options.provider?.getProtocolCapabilities?.().thinkingMode === 'budget' ||
+            event.adaptiveThinking === false)
         ) {
           return undefined
         }
