@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
     },
     "legend": {
       "entries": {
@@ -180,8 +180,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 466,
-          "end_line": 479
+          "line": 221,
+          "end_line": 234
         }
       ],
       "drilldowns": [
@@ -208,13 +208,13 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 494,
-          "end_line": 520
+          "line": 249,
+          "end_line": 276
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 525,
-          "end_line": 530
+          "line": 280,
+          "end_line": 285
         }
       ],
       "drilldowns": [
@@ -236,8 +236,8 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 180,
-          "end_line": 205
+          "line": 121,
+          "end_line": 146
         }
       ],
       "drilldowns": [
@@ -363,8 +363,8 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 148,
-          "end_line": 176
+          "line": 102,
+          "end_line": 119
         },
         {
           "path": "src/main/ai/session/runs.ts",
@@ -515,8 +515,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 466,
-          "end_line": 479
+          "line": 221,
+          "end_line": 234
         }
       ]
     },
@@ -547,8 +547,8 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 494,
-          "end_line": 505
+          "line": 249,
+          "end_line": 262
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
@@ -566,13 +566,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 494,
-          "end_line": 520
+          "line": 249,
+          "end_line": 276
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 525,
-          "end_line": 530
+          "line": 280,
+          "end_line": 285
         }
       ]
     },
@@ -622,8 +622,8 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 148,
-          "end_line": 176
+          "line": 102,
+          "end_line": 119
         },
         {
           "path": "src/main/ai/session/runs.ts",
@@ -646,8 +646,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 155,
-          "end_line": 176
+          "line": 111,
+          "end_line": 119
         }
       ]
     }

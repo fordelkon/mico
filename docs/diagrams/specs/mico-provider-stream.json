@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
     },
     "legend": {
       "entries": {
@@ -180,9 +180,9 @@
           "end_line": 124
         },
         {
-          "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 68,
-          "end_line": 75
+          "path": "packages/agent-core/src/loop/tool-call-ids.ts",
+          "line": 14,
+          "end_line": 20
         }
       ]
     },
@@ -290,13 +290,13 @@
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 248,
-          "end_line": 271
+          "line": 186,
+          "end_line": 213
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 47,
-          "end_line": 69
+          "line": 38,
+          "end_line": 61
         }
       ]
     },
@@ -318,13 +318,13 @@
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 276,
-          "end_line": 292
+          "line": 214,
+          "end_line": 230
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 47,
-          "end_line": 72
+          "line": 38,
+          "end_line": 65
         }
       ],
       "drilldowns": [
@@ -448,18 +448,18 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 132,
-          "end_line": 145
+          "line": 101,
+          "end_line": 108
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 502,
-          "end_line": 520
+          "line": 257,
+          "end_line": 276
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 47,
-          "end_line": 72
+          "line": 38,
+          "end_line": 65
         }
       ],
       "drilldowns": [
@@ -629,8 +629,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 276,
-          "end_line": 292
+          "line": 214,
+          "end_line": 230
         }
       ]
     },
@@ -649,8 +649,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 248,
-          "end_line": 271
+          "line": 186,
+          "end_line": 213
         }
       ]
     },
@@ -742,8 +742,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 134,
-          "end_line": 146
+          "line": 101,
+          "end_line": 108
         }
       ],
       "label": "Collect"

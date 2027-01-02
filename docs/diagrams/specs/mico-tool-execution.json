@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
     },
     "views": [
       {
@@ -82,13 +82,13 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 502,
-          "end_line": 520
+          "line": 257,
+          "end_line": 276
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 47,
-          "end_line": 78
+          "line": 38,
+          "end_line": 72
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
@@ -109,8 +109,8 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 181,
-          "end_line": 183
+          "line": 121,
+          "end_line": 123
         },
         {
           "path": "packages/coding-agent/src/tools/registry/preparation.ts",
@@ -136,8 +136,8 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 169,
-          "end_line": 181
+          "line": 111,
+          "end_line": 119
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
@@ -162,8 +162,8 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 220,
-          "end_line": 233
+          "line": 148,
+          "end_line": 160
         },
         {
           "path": "src/main/ai/session/journal/tool-journal-replay.ts",
@@ -280,8 +280,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 148,
-          "end_line": 153
+          "line": 105,
+          "end_line": 109
         },
         {
           "path": "src/main/ai/session/stores/turn-handle.ts",
@@ -421,8 +421,8 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 193,
-          "end_line": 202
+          "line": 132,
+          "end_line": 140
         },
         {
           "path": "packages/coding-agent/src/tools/registry/registry.ts",
@@ -441,13 +441,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 51,
-          "end_line": 69
+          "line": 44,
+          "end_line": 61
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 181,
-          "end_line": 183
+          "line": 121,
+          "end_line": 123
         }
       ]
     },
@@ -651,8 +651,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 179
+          "line": 111,
+          "end_line": 119
         }
       ]
     },
@@ -666,8 +666,8 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 167,
-          "end_line": 183
+          "line": 111,
+          "end_line": 123
         },
         {
           "path": "packages/coding-agent/src/tools/registry/settlement.ts",
@@ -690,13 +690,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/tool-batch.ts",
-          "line": 220,
-          "end_line": 234
+          "line": 148,
+          "end_line": 161
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 525,
-          "end_line": 532
+          "line": 280,
+          "end_line": 286
         }
       ]
     },

@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
     }
   },
   "layout": {
@@ -152,8 +152,8 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 470,
-          "end_line": 502
+          "line": 225,
+          "end_line": 257
         }
       ],
       "drilldowns": [
@@ -180,8 +180,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 466,
-          "end_line": 479
+          "line": 221,
+          "end_line": 234
         },
         {
           "path": "packages/coding-agent/src/runtime/step/budget-gate.ts",
@@ -363,8 +363,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 470,
-          "end_line": 502
+          "line": 225,
+          "end_line": 257
         }
       ]
     },

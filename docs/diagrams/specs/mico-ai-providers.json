@@ -9,7 +9,7 @@
     "parentHref": "mico-domains.html",
     "repository": {
       "url": "https://github.com/fordelkon/mico",
-      "revision": "3fd1d9c3fd39b0c0c2dcabd30cadae31067e7999"
+      "revision": "0c60d53a6398ddcc8c9ecf73162baa72ed945270"
     }
   },
   "layout": {
@@ -90,8 +90,8 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 470,
-          "end_line": 505
+          "line": 225,
+          "end_line": 262
         }
       ],
       "drilldowns": [
@@ -174,13 +174,13 @@
       "sources": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 494,
-          "end_line": 520
+          "line": 249,
+          "end_line": 276
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 525,
-          "end_line": 530
+          "line": 280,
+          "end_line": 285
         }
       ],
       "drilldowns": [
@@ -207,8 +207,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/assistant-stream.ts",
-          "line": 292,
-          "end_line": 327
+          "line": 233,
+          "end_line": 267
         }
       ]
     },
@@ -306,8 +306,8 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 470,
-          "end_line": 505
+          "line": 225,
+          "end_line": 262
         },
         {
           "path": "packages/ai-providers/src/create-provider.ts",
@@ -368,8 +368,8 @@
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 494,
-          "end_line": 520
+          "line": 249,
+          "end_line": 276
         }
       ]
     },
@@ -401,13 +401,13 @@
       "citations": [
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 524,
-          "end_line": 535
+          "line": 279,
+          "end_line": 291
         },
         {
           "path": "packages/agent-core/src/loop/model-loop.ts",
-          "line": 583,
-          "end_line": 598
+          "line": 338,
+          "end_line": 354
         }
       ]
     }
