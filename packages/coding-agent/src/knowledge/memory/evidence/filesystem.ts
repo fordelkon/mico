@@ -3,6 +3,7 @@ import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, posix, relative, resolve, sep } from 'node:path'
 import { MAX_MEMORY_EVIDENCE_FILE_BYTES } from '@mico/protocol'
 import { extractSymbolSourceBlock, type SymbolSourceBlock } from '../../../workspace/outline'
+import { isContainedWithinPath } from '../../../workspace/paths'
 import { NO_PROJECT_WORKSPACE } from '../governance'
 import { computeNormalizedTokenSha } from './tokens'
 
@@ -94,18 +95,6 @@ type ContainedFileReadResult =
     }
   | ContainedFileFailure
 
-function isWithinCanonicalRoot(canonicalRoot: string, target: string): boolean {
-  const rel = relative(canonicalRoot, target)
-  return (
-    rel === '' ||
-    (!rel.startsWith(`..${sep}`) &&
-      !rel.startsWith('../') &&
-      !rel.startsWith('..\\') &&
-      rel !== '..' &&
-      !isAbsolute(rel))
-  )
-}
-
 function normalizePosixEvidencePath(rawPath: string): string | null {
   const normalizedSlashes = rawPath.trim().replaceAll('\\', '/')
   if (!normalizedSlashes) return null
@@ -130,7 +119,7 @@ async function normalizeLookupFilePath(
   const lexicalRoot = resolve(cwd)
   const lexicalCandidate = resolve(trimmed)
   const lexicalRel = relative(lexicalRoot, lexicalCandidate)
-  if (lexicalRel && isWithinCanonicalRoot(lexicalRoot, lexicalCandidate)) {
+  if (lexicalRel && isContainedWithinPath(lexicalRoot, lexicalCandidate)) {
     return normalizePosixEvidencePath(lexicalRel.split(sep).join('/'))
   }
   // Handle macOS /var -> /private/var symlink prefixes via canonical realpath comparison.
@@ -138,7 +127,7 @@ async function normalizeLookupFilePath(
     const canonicalRoot = await realpath(lexicalRoot)
     const canonicalCandidate = await realpath(lexicalCandidate)
     const canonicalRel = relative(canonicalRoot, canonicalCandidate)
-    if (canonicalRel && isWithinCanonicalRoot(canonicalRoot, canonicalCandidate)) {
+    if (canonicalRel && isContainedWithinPath(canonicalRoot, canonicalCandidate)) {
       return normalizePosixEvidencePath(canonicalRel.split(sep).join('/'))
     }
   } catch {
@@ -157,7 +146,7 @@ async function readWorkspaceGitBranch(canonicalCwd: string): Promise<string | un
     const linkInfo = await lstat(headPath)
     if (!linkInfo.isFile() || linkInfo.size > MAX_GIT_HEAD_BYTES) return undefined
     const canonicalHead = await realpath(headPath)
-    if (!isWithinCanonicalRoot(canonicalCwd, canonicalHead)) return undefined
+    if (!isContainedWithinPath(canonicalCwd, canonicalHead)) return undefined
     const raw = (await readFile(canonicalHead, 'utf8')).trim()
     const match = /^ref:\s*refs\/heads\/(.+)$/.exec(raw)
     if (!match) return undefined
@@ -206,10 +195,10 @@ async function resolveContainedFile(
   rawPath: string
 ): Promise<ContainedFileStatResult> {
   const candidate = resolve(lexicalRoot, rawPath)
-  if (!isWithinCanonicalRoot(lexicalRoot, candidate)) return { kind: 'outside_root' }
+  if (!isContainedWithinPath(lexicalRoot, candidate)) return { kind: 'outside_root' }
   try {
     const canonicalTarget = await realpath(candidate)
-    if (!isWithinCanonicalRoot(canonicalRoot, canonicalTarget)) return { kind: 'outside_root' }
+    if (!isContainedWithinPath(canonicalRoot, canonicalTarget)) return { kind: 'outside_root' }
     const metadata = await stat(canonicalTarget)
     if (!metadata.isFile()) return { kind: 'not_file' }
     if (metadata.size > MAX_MEMORY_EVIDENCE_FILE_BYTES) return { kind: 'too_large' }

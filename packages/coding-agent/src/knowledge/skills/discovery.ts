@@ -17,13 +17,13 @@ import {
   readSkillFileWithStat
 } from './files'
 import { lintSkillDocument } from './lint'
-import { SKILL_ROOTS } from './roots'
 import { gradeSkillTrust } from './trust'
-import type {
-  DiscoveryDiagnostic,
-  RegisteredSkill,
-  SkillMetadata,
-  SkillSnapshotOptions
+import {
+  SKILL_ROOTS,
+  type DiscoveryDiagnostic,
+  type RegisteredSkill,
+  type SkillMetadata,
+  type SkillSnapshotOptions
 } from './types'
 
 const MAX_SKILL_TRUST_FINDINGS = 32

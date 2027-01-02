@@ -1,6 +1,6 @@
 import type { MemoryRecord } from '@mico/protocol'
 import { applyEvidenceVerification, recordIdentity, verifyMemoryEvidence } from '../evidence'
-import { driftRankingMultiplier } from '../policy'
+import { driftRankingMultiplier } from '../governance'
 import type { HanRunOccurrence } from './field-match'
 import { analyzeQuery, matchField, RankingCorpus, type RankingQuery } from './ranking'
 

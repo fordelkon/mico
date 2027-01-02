@@ -6,7 +6,7 @@ import {
   resolveMemoryPolicy
 } from '@mico/protocol'
 import { HAN_BIGRAM_PATTERN } from '../../search/text-primitives'
-import { driftRankingMultiplier } from '../policy'
+import { driftRankingMultiplier } from '../governance'
 import { hasMemorySource } from '../projection'
 import { analyzeQuery, matchField, RankingCorpus } from './ranking'
 import { extractDistinctiveTerms } from './text'

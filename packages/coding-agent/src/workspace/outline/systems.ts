@@ -2,7 +2,6 @@ import { extractBraceLanguageOutline } from './brace-lexer'
 import {
   buildBraceSignature,
   truncateSignature,
-  type AddExportSymbolFn,
   type MatchedDeclaration,
   type SymbolOutlineEntry
 } from './types'
@@ -68,20 +67,6 @@ export function extractRustOutline(
     maxSymbols,
     includeUnexported
   )
-}
-
-export function extractGoExportOutline(content: string, add: AddExportSymbolFn): void {
-  for (const match of content.matchAll(/^func\s+(?:\([^)]+\)\s*)?([A-Z][A-Za-z0-9_]*)/gm)) {
-    add(match[1])
-  }
-}
-
-export function extractRustExportOutline(content: string, add: AddExportSymbolFn): void {
-  for (const match of content.matchAll(
-    /^pub\s+(?:async\s+)?(?:fn|struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)/gm
-  )) {
-    add(match[1])
-  }
 }
 
 const CONTROL_FLOW_KEYWORDS = new Set([

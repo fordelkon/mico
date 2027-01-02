@@ -1,6 +1,19 @@
 import { sliceUtf16Safe, sliceUtf8Start, type SkillCatalog } from '@mico/protocol'
-import type { SkillMetadata, SkillSnapshot } from './types'
-import { skillScope } from './roots'
+import type { HybridBm25Document } from '../search/hybrid-bm25'
+import { skillScope, type SkillMetadata, type SkillSnapshot } from './types'
+
+function toSkillBm25Document(skill: SkillMetadata): HybridBm25Document<SkillMetadata> {
+  return {
+    item: skill,
+    id: skill.id,
+    name: skill.name,
+    identifiers: [skill.domain, ...(skill.tags ?? [])],
+    description: skill.description,
+    whenToUse: skill.whenToUse,
+    whenNotToUse: skill.whenNotToUse,
+    excludes: skill.excludes
+  }
+}
 
 interface SkillL0DomainCluster {
   readonly domain: string
@@ -268,5 +281,5 @@ function skillSettingsCatalog(snapshot: SkillSnapshot): SkillCatalog {
   }
 }
 
-export { buildL0SkillDomainMap, skillCatalog, skillSettingsCatalog }
+export { buildL0SkillDomainMap, skillCatalog, skillSettingsCatalog, toSkillBm25Document }
 export type { SkillL0DomainCluster, SkillL0DomainMap }

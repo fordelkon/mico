@@ -22,9 +22,11 @@ import {
   damerauLevenshteinAtMostOne,
   extractHanBigramSpans,
   FUZZY_MIN_TOKEN_LENGTH,
+  HAS_VOWEL_PATTERN,
   hasProximityCooccurrence,
   normalizeNfkc,
   PROXIMITY_BOOST_MULTIPLIER,
+  SHARED_ENGLISH_STOPWORDS,
   splitCamelAndCaseSegments,
   type TokenSpan
 } from './text-primitives'
@@ -112,23 +114,13 @@ const SIMPLE_PLURALS = new Set([
 ])
 
 const ENGLISH_QUERY_STOPWORDS = new Set([
+  ...SHARED_ENGLISH_STOPWORDS,
   'a',
   'an',
-  'the',
-  'and',
   'or',
-  'but',
-  'for',
-  'with',
-  'from',
-  'this',
-  'that',
   'these',
   'those',
   'is',
-  'are',
-  'was',
-  'were',
   'be',
   'been',
   'being',
@@ -141,46 +133,19 @@ const ENGLISH_QUERY_STOPWORDS = new Set([
   'as',
   'it',
   'its',
-  'into',
-  'about',
-  'how',
-  'what',
-  'which',
-  'who',
-  'where',
-  'when',
-  'why',
-  'can',
-  'could',
-  'would',
-  'should',
-  'will',
   'shall',
   'may',
   'might',
   'do',
-  'does',
-  'did',
-  'please',
   'help',
   'me',
   'my',
-  'our',
-  'your',
-  'you',
   'i',
   'we',
-  'they',
-  'them',
-  'their',
   'need',
   'want',
-  'just',
-  'some',
   'any',
   'all',
-  'there',
-  'here',
   'use',
   'using'
 ])
@@ -234,7 +199,6 @@ const FUZZY_MATCH_WEIGHT = 0.75
 const WORD_OR_HAN_PATTERN =
   /\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}]+(?:[._-][\p{L}\p{N}]+)*)/gu
 const DIGITS_ONLY_PATTERN = /^\d+$/
-const HAS_VOWEL_PATTERN = /[aeiouy]/
 
 interface NegativeClauseSplit {
   readonly positive: string

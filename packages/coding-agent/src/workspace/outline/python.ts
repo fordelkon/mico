@@ -1,9 +1,4 @@
-import {
-  MAX_HEADER_SCAN_LINES,
-  truncateSignature,
-  type AddExportSymbolFn,
-  type SymbolOutlineEntry
-} from './types'
+import { MAX_HEADER_SCAN_LINES, truncateSignature, type SymbolOutlineEntry } from './types'
 
 interface PythonLexerState {
   tripleQuote: '"""' | "'''" | null
@@ -167,12 +162,4 @@ export function extractPythonOutline(
   }
 
   return entries
-}
-
-export function extractPythonExportOutline(content: string, add: AddExportSymbolFn): void {
-  for (const match of content.matchAll(
-    /^(?:async\s+)?(?:def|class)\s+([A-Za-z_][A-Za-z0-9_]*)/gm
-  )) {
-    if (!match[1].startsWith('_')) add(match[1])
-  }
 }

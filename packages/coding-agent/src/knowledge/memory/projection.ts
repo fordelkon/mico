@@ -5,7 +5,7 @@ import {
 } from '@mico/protocol'
 import type { MemoryRecallSummary } from '@mico/protocol/schemas'
 import { applyStaleAnnotation } from './evidence'
-import { isStaleMemoryDrift } from './policy'
+import { isStaleMemoryDrift } from './governance'
 
 const MAX_FILE_MEMORY_HINT_BYTES = 1024
 

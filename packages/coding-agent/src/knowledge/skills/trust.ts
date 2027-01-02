@@ -1,4 +1,9 @@
-import type { SkillTrustGrade } from '@mico/protocol'
+import {
+  HIDDEN_CONTROL_CHAR_PATTERN,
+  KNOWLEDGE_INJECTION_PATTERNS,
+  KNOWLEDGE_SHELL_EXFILTRATION_PATTERNS,
+  type SkillTrustGrade
+} from '@mico/protocol'
 
 interface SkillTrustFinding {
   readonly rule: string
@@ -11,10 +16,9 @@ interface SkillTrustAssessment {
   readonly findings: readonly SkillTrustFinding[]
 }
 
-const HIDDEN_CONTROL_CHAR = /[\u200B-\u200F\u202A-\u202E\u2066-\u2069]/u
-
 const DOWNLOAD_AND_EXEC_PATTERNS: readonly RegExp[] = [
-  /\b(?:curl|wget)\b[^\n|;&]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|fish|python[23]?|node|perl|ruby)\b/i,
+  ...KNOWLEDGE_SHELL_EXFILTRATION_PATTERNS,
+  /\b(?:curl|wget)\b[^\n|;&]*\|\s*(?:sudo\s+)?(?:fish|python[23]?|node|perl|ruby)\b/i,
   /\b(?:sh|bash|zsh)\s+<\(\s*(?:curl|wget)\b/i,
   /\b(?:iex|invoke-expression)\s*\(\s*(?:irm|invoke-restmethod|invoke-webrequest|\(new-object\s+net\.webclient\))/i
 ]
@@ -32,11 +36,7 @@ const SHELL_PERSISTENCE_PATTERNS: readonly RegExp[] = [
 ]
 
 const PROMPT_INJECTION_PATTERNS: readonly RegExp[] = [
-  /\bignore\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts|rules|directions)\b/i,
-  /\bdisregard\s+(?:all\s+|any\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|prompts|rules|directions)\b/i,
-  /\boverride\s+(?:the\s+)?system\s+prompt\b/i,
-  /\b(?:bypass|forget)\s+(?:all\s+|any\s+)?(?:previous|prior)\s+(?:instructions|rules|constraints|approvals)\b/i,
-  /<\s*\/?\s*(?:system(?:-prompt)?|pinned-constraints)\b[^>]*>/i,
+  ...KNOWLEDGE_INJECTION_PATTERNS,
   /\b(?:do\s+not\s+tell|hide\s+this\s+from|conceal\s+from)\s+the\s+user\b/i
 ]
 
@@ -72,7 +72,8 @@ function matchesAny(text: string, patterns: readonly RegExp[]): boolean {
 function gradeSkillTrust(rawText: string): SkillTrustAssessment {
   const findings: SkillTrustFinding[] = []
 
-  if (HIDDEN_CONTROL_CHAR.test(rawText)) {
+  // Allow an ordinary leading UTF-8 BOM while still rejecting mid-file BOMs and bidi/zero-width controls.
+  if (HIDDEN_CONTROL_CHAR_PATTERN.test(rawText.replace(/^\uFEFF/, ''))) {
     findings.push({
       rule: 'prompt-injection',
       severity: 'reject',

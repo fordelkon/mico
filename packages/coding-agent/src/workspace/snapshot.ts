@@ -14,7 +14,7 @@ import {
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { DEFAULT_IGNORED_WORKSPACE_DIRS } from './fs/path-policy'
+import { DEFAULT_IGNORED_WORKSPACE_DIRS } from './paths'
 
 const MAX_MEMORY_SNAPSHOT_FILE_BYTES = 4 * 1024 * 1024
 const GIT_COMMAND_TIMEOUT_MS = 30_000

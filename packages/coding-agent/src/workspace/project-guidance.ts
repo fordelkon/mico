@@ -2,11 +2,8 @@ import { constants } from 'node:fs'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { truncateUtf8Prefix } from '@mico/protocol'
+import { DESIGN_GUIDANCE_FILE, INSTRUCTION_FILES, isContainedWithinPath } from './paths'
 
-// Discovery order and write approval must agree about sources of future instructions.
-const INSTRUCTION_FILES = ['AGENTS.override.md', 'AGENTS.md', 'CLAUDE.md'] as const
-/** Design token / visual specification file (`google-labs-code/design.md` convention). */
-const DESIGN_GUIDANCE_FILE = 'DESIGN.md'
 /** File extensions that lazily trigger `DESIGN.md` design-token injection. */
 const FRONTEND_EXTENSIONS: ReadonlySet<string> = new Set([
   '.tsx',
@@ -55,11 +52,6 @@ interface ScopedGuidanceEntry {
 
 function isMissing(error: Error): boolean {
   return 'code' in error && error.code === 'ENOENT'
-}
-
-function isContainedPath(root: string, candidate: string): boolean {
-  const scoped = relative(root, candidate)
-  return scoped === '' || (!isAbsolute(scoped) && scoped !== '..' && !scoped.startsWith(`..${sep}`))
 }
 
 function toPosixRelative(root: string, target: string): string {
@@ -123,7 +115,7 @@ async function readContainedGuidanceFile(
   options: { rejectOnOverflow: true } | { rejectOnOverflow: false; truncationNote: string }
 ): Promise<HardenedReadResult> {
   const canonical = await realpath(filePath)
-  if (!isContainedPath(root, canonical)) {
+  if (!isContainedWithinPath(root, canonical)) {
     throw new Error('The instruction file resolves outside the project root.')
   }
   const file = await open(
@@ -249,22 +241,22 @@ async function resolveContainedTarget(
   let candidate: string
   if (isAbsolute(filePath)) {
     const normalized = resolve(filePath)
-    if (isContainedPath(lexicalRoot, normalized)) {
+    if (isContainedWithinPath(lexicalRoot, normalized)) {
       candidate = resolve(canonicalRoot, relative(lexicalRoot, normalized))
-    } else if (isContainedPath(canonicalRoot, normalized)) {
+    } else if (isContainedWithinPath(canonicalRoot, normalized)) {
       candidate = normalized
     } else {
       return null
     }
   } else {
     const lexicalCandidate = resolve(lexicalRoot, filePath)
-    if (!isContainedPath(lexicalRoot, lexicalCandidate)) return null
+    if (!isContainedWithinPath(lexicalRoot, lexicalCandidate)) return null
     candidate = resolve(canonicalRoot, relative(lexicalRoot, lexicalCandidate))
   }
 
   try {
     const canonical = await realpath(candidate)
-    if (!isContainedPath(canonicalRoot, canonical)) return null
+    if (!isContainedWithinPath(canonicalRoot, canonical)) return null
     const stats = await lstat(canonical)
     return { canonicalPath: canonical, isDirectory: stats.isDirectory() }
   } catch (error) {
@@ -281,9 +273,9 @@ async function resolveContainedTarget(
     probe = parent
     try {
       const canonicalAncestor = await realpath(probe)
-      if (!isContainedPath(canonicalRoot, canonicalAncestor)) return null
+      if (!isContainedWithinPath(canonicalRoot, canonicalAncestor)) return null
       const reconstructed = resolve(canonicalAncestor, ...missingSegments)
-      if (!isContainedPath(canonicalRoot, reconstructed)) return null
+      if (!isContainedWithinPath(canonicalRoot, reconstructed)) return null
       return { canonicalPath: reconstructed, isDirectory: false }
     } catch (error) {
       if (!(error instanceof Error) || !isMissing(error)) return null
@@ -381,7 +373,7 @@ async function loadScopedGuidanceForPath(
   const startDir = resolved.isDirectory ? resolved.canonicalPath : dirname(resolved.canonicalPath)
   const subdirsLeafToRoot: string[] = []
   let cursor = startDir
-  while (cursor !== canonicalRoot && isContainedPath(canonicalRoot, cursor)) {
+  while (cursor !== canonicalRoot && isContainedWithinPath(canonicalRoot, cursor)) {
     subdirsLeafToRoot.push(cursor)
     const parent = dirname(cursor)
     if (parent === cursor) break
@@ -402,7 +394,7 @@ async function loadScopedGuidanceForPath(
       } catch {
         continue
       }
-      if (!isContainedPath(canonicalRoot, canonicalPath)) break
+      if (!isContainedWithinPath(canonicalRoot, canonicalPath)) break
 
       const relPath = toPosixRelative(canonicalRoot, canonicalPath)
       const key = `agents:${relPath}`
@@ -448,7 +440,7 @@ async function loadScopedGuidanceForPath(
       const subDesignPath = join(dir, DESIGN_GUIDANCE_FILE)
       try {
         const canonicalSub = await realpath(subDesignPath)
-        if (isContainedPath(canonicalRoot, canonicalSub)) {
+        if (isContainedWithinPath(canonicalRoot, canonicalSub)) {
           designCandidates.push(subDesignPath)
           break
         }
@@ -464,7 +456,7 @@ async function loadScopedGuidanceForPath(
       } catch {
         continue
       }
-      if (!isContainedPath(canonicalRoot, canonicalPath)) continue
+      if (!isContainedWithinPath(canonicalRoot, canonicalPath)) continue
       const relPath = toPosixRelative(canonicalRoot, canonicalPath)
       const key = `design:${relPath}`
       if (seen.has(key)) continue
@@ -496,9 +488,7 @@ async function loadScopedGuidanceForPath(
 }
 
 export {
-  DESIGN_GUIDANCE_FILE,
   FRONTEND_EXTENSIONS,
-  INSTRUCTION_FILES,
   loadProjectInstructions,
   loadRootProjectGuidance,
   loadScopedGuidanceForPath,

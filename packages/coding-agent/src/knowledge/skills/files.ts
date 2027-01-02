@@ -1,6 +1,7 @@
 import { type BigIntStats, constants } from 'node:fs'
 import { type FileHandle, lstat, open, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, sep, win32 } from 'node:path'
+import { dirname, isAbsolute, resolve, win32 } from 'node:path'
+import { isContainedWithinPath } from '../../workspace/paths'
 
 const MAX_SKILL_RESOURCE_BYTES = 48 * 1024
 // Instruction documents have a separate budget so long skills remain usable without
@@ -22,8 +23,7 @@ interface SkillFileReadResult {
 }
 
 function assertContained(root: string, target: string): void {
-  const path = relative(root, target)
-  if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path)) {
+  if (!isContainedWithinPath(root, target)) {
     throw new Error('Path must stay inside the skill directory.')
   }
 }

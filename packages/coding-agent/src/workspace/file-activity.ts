@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import { relative, resolve, sep } from 'node:path'
 import type { ChatProviderMessage, JsonObject } from '@mico/ai-providers'
-import { FilePathArgumentSchema } from './fs/tracked-path'
+import { FilePathArgumentSchema } from './paths'
 import { loadScopedGuidanceForPath } from './project-guidance'
 
 // This path identifies observations only. Authorization still resolves and
@@ -16,6 +16,12 @@ async function relativeFile(cwd: string, filePath: string): Promise<string> {
     path = relative(root, target)
   }
   return (path || filePath).split(sep).join('/').replace(/^\.\//, '')
+}
+
+interface ObservedFileChange {
+  readonly filePath: string
+  readonly relativePath: string
+  readonly modified: boolean
 }
 
 /** Track successful file tools between checks and queue guidance for the next step. */
@@ -45,7 +51,11 @@ class FileActivity {
     return this.pending.splice(0)
   }
 
-  async observe(cwd: string, tool: string, input: JsonObject) {
+  async observe(
+    cwd: string,
+    tool: string,
+    input: JsonObject
+  ): Promise<ObservedFileChange | undefined> {
     if (tool !== 'Read' && tool !== 'Write' && tool !== 'Edit') return
     const filePath = FilePathArgumentSchema.safeParse(input).data?.file_path
     if (!filePath) return
@@ -73,3 +83,4 @@ class FileActivity {
 }
 
 export { FileActivity }
+export type { ObservedFileChange }

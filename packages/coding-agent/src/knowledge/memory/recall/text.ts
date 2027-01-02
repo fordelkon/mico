@@ -1,62 +1,32 @@
 import {
   ASCII_ALNUM_PATTERN,
-  ASCII_ALPHA_PATTERN,
   extractHanRuns,
   FUZZY_MIN_TOKEN_LENGTH,
-  splitCamelAndCaseText
+  SHARED_ENGLISH_STOPWORDS,
+  silentEStemVariant,
+  splitCamelAndCaseText,
+  stemEnglishWord
 } from '../../search/text-primitives'
 
-export { ASCII_ALNUM_PATTERN, extractHanRuns, splitCamelAndCaseText as normalizeMemoryText }
+export {
+  ASCII_ALNUM_PATTERN,
+  extractHanRuns,
+  silentEStemVariant,
+  splitCamelAndCaseText as normalizeMemoryText,
+  stemEnglishWord
+}
 
 export const MIN_FUZZY_TERM_LENGTH = FUZZY_MIN_TOKEN_LENGTH
-const HAS_VOWEL = /[aeiouy]/
 
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: 'word' })
 
 export const commonWords = new Set([
-  'the',
-  'and',
-  'are',
-  'for',
-  'from',
-  'that',
-  'this',
-  'with',
-  'what',
-  'how',
-  'who',
-  'why',
-  'can',
-  'you',
-  'please',
-  'our',
-  'should',
-  'when',
-  'does',
-  'did',
-  'about',
+  ...SHARED_ENGLISH_STOPWORDS,
   'have',
   'has',
   'had',
   'not',
-  'but',
-  'was',
-  'were',
-  'will',
-  'would',
-  'could',
-  'into',
-  'your',
-  'they',
-  'them',
-  'their',
-  'here',
-  'there',
-  'where',
-  'which',
-  'just',
   'also',
-  'some',
   'very',
   'more',
   'most',
@@ -90,78 +60,6 @@ interface QueryWordSpec {
   word: string
   stem: string
   altStem?: string
-}
-
-function normalizeVerbStem(stem: string): string {
-  // Collapse doubled trailing consonants (running -> run, logged -> log, committed -> commit)
-  // while keeping natural double letters (call, pass, buzz, buff).
-  if (
-    stem.length >= 4 &&
-    stem[stem.length - 1] === stem[stem.length - 2] &&
-    !/[lszf]$/.test(stem)
-  ) {
-    return stem.slice(0, -1)
-  }
-  // Restore silent 'e' on standard English verb stems (Porter Step 1b: -at/-bl/-iz).
-  if (/(?:at|bl|iz)$/.test(stem)) {
-    return `${stem}e`
-  }
-  return stem
-}
-
-/**
- * Deterministic lightweight English suffix stemmer for zero-model BM25 recall.
- * Collapses `-ies`, `-ied`, `-ing`, `-ed`, `-es`, and `-s` without mangling
- * short tokens, acronyms, or non-inflected `-ss`/`-us`/`-is` words.
- */
-export function stemEnglishWord(word: string): string {
-  if (word.length < 4 || !ASCII_ALPHA_PATTERN.test(word)) return word
-  if (word.length >= 5 && word.endsWith('ies')) {
-    return `${word.slice(0, -3)}y`
-  }
-  if (word.length >= 5 && word.endsWith('ied')) {
-    return `${word.slice(0, -3)}y`
-  }
-  if (word.length >= 6 && word.endsWith('ing')) {
-    const base = word.slice(0, -3)
-    if (HAS_VOWEL.test(base)) {
-      return normalizeVerbStem(base)
-    }
-    return word
-  }
-  if (word.length >= 5 && word.endsWith('ed') && !word.endsWith('eed')) {
-    const base = word.slice(0, -2)
-    if (HAS_VOWEL.test(base)) {
-      return normalizeVerbStem(base)
-    }
-    return word
-  }
-  if (word.length >= 5 && word.endsWith('es')) {
-    if (/(?:[tnrl]ch|sh|ss|x|z)es$/.test(word)) {
-      return word.slice(0, -2)
-    }
-    return word.slice(0, -1)
-  }
-  if (word.endsWith('s') && !word.endsWith('ss') && !word.endsWith('us') && !word.endsWith('is')) {
-    return word.slice(0, -1)
-  }
-  return word
-}
-
-/**
- * Bridges silent-'e' verb stems (`caching` / `cached` -> `cach` + `cache`,
- * `configuring` -> `configur` + `configure`) without affecting noun stems.
- */
-export function silentEStemVariant(word: string, stem: string): string | undefined {
-  if (
-    (word.endsWith('ing') || word.endsWith('ed')) &&
-    stem !== word &&
-    !stem.endsWith('e') &&
-    stem.length >= 3
-  ) {
-    return `${stem}e`
-  }
-  return undefined
 }
 
 export function queryWordSpec(word: string): QueryWordSpec {

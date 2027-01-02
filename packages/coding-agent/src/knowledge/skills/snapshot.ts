@@ -14,18 +14,22 @@ import {
   buildL0SkillDomainMap,
   skillCatalog,
   skillSettingsCatalog,
+  toSkillBm25Document,
   type SkillL0DomainCluster,
   type SkillL0DomainMap
 } from './catalog-builder'
 import { discoverSkillRoots, formatSkill } from './discovery'
-import type {
-  RegisteredSkill,
-  SkillDiagnostic,
-  SkillMetadata,
-  SkillPreferences,
-  SkillSnapshot,
-  SkillSnapshotOptions,
-  SkillTrustPolicy
+import {
+  SKILL_ROOTS,
+  skillScope,
+  type RegisteredSkill,
+  type SkillDiagnostic,
+  type SkillMetadata,
+  type SkillPreferences,
+  type SkillRootDescriptor,
+  type SkillSnapshot,
+  type SkillSnapshotOptions,
+  type SkillTrustPolicy
 } from './types'
 import {
   MAX_SKILL_DOCUMENT_BYTES,
@@ -35,7 +39,6 @@ import {
   resolveResourcePath
 } from './files'
 import { detectSkillCollisions } from './lint'
-import { SKILL_ROOTS, skillScope, type SkillRootDescriptor } from './roots'
 
 function resolveSkill(skills: readonly RegisteredSkill[], idOrName: string): RegisteredSkill {
   const skill = skills.find(
@@ -285,7 +288,9 @@ export {
   getSkillSnapshotCacheStats,
   SKILL_ROOTS,
   skillCatalog,
-  skillSettingsCatalog
+  skillScope,
+  skillSettingsCatalog,
+  toSkillBm25Document
 }
 export type {
   SkillDiagnostic,

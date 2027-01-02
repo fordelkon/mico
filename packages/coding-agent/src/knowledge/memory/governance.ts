@@ -12,6 +12,7 @@
 import { createHash } from 'node:crypto'
 import {
   assertSafeKnowledgeText,
+  type MemoryDriftState,
   type MemoryForgetInput,
   type MemoryRememberInput,
   type MemoryScope,
@@ -243,7 +244,41 @@ function stampWriteProvenance(
   return { sourceKind, sessionId, eventSeq, taintLevel }
 }
 
-export type { BoundScope, WriteAuthority }
+interface TurnMemoryBinding {
+  projectId?: string | null
+  cwd?: string | null
+  sessionId?: string | null
+  /** Only the host can locate the original user event after the turn is admitted. */
+  getSourceEventSeq?: () => number | undefined
+  sourceText?: string
+  taintLevel?: MemoryTaintLevel
+  /** Dynamic per-call taint resolver so mid-turn untrusted ingestion immediately hardens writes. */
+  getTaintLevel?: () => MemoryTaintLevel
+  snapshotCommitSeq?: number
+}
+
+const driftPolicy = {
+  unverified: { severity: 0, multiplier: 1, stale: false },
+  fresh: { severity: 1, multiplier: 1, stale: false },
+  moved: { severity: 2, multiplier: 1, stale: false },
+  changed: { severity: 3, multiplier: 0.5, stale: true },
+  unresolved: { severity: 4, multiplier: 0.5, stale: true },
+  missing: { severity: 5, multiplier: 0.2, stale: true }
+} satisfies Record<MemoryDriftState, { severity: number; multiplier: number; stale: boolean }>
+
+function driftSeverity(state: MemoryDriftState): number {
+  return driftPolicy[state].severity
+}
+
+function driftRankingMultiplier(state?: MemoryDriftState): number {
+  return driftPolicy[state ?? 'unverified'].multiplier
+}
+
+function isStaleMemoryDrift(state?: MemoryDriftState): boolean {
+  return driftPolicy[state ?? 'unverified'].stale
+}
+
+export type { BoundScope, TurnMemoryBinding, WriteAuthority }
 export {
   assertMutationPreconditions,
   assertSafeMemoryWrite,
@@ -252,6 +287,9 @@ export {
   bindMemoryScopes,
   computeContentSha256,
   computeRejectedFingerprint,
+  driftRankingMultiplier,
+  driftSeverity,
+  isStaleMemoryDrift,
   NO_PROJECT_WORKSPACE,
   resolveMemoryWritePolicy,
   stampWriteProvenance,

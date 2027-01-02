@@ -1,21 +1,163 @@
-import type { JsonValue } from '@mico/ai-providers'
+import type { ChatProviderMessage, ChatProviderTool, JsonValue } from '@mico/ai-providers'
 import type {
+  ApprovalMode,
+  SandboxMode,
   SendAgentInput,
   SpawnAgentInput,
   StopAgentInput,
+  SubagentBudgetSnapshot,
   SubagentContextMode,
+  SubagentEventRecord,
   SubagentForkFallbackReason,
   SubagentMessageKind,
+  SubagentOutputFormat,
   SubagentRoleId,
   SubagentRunRecord,
   SubagentRunState,
+  SubagentStreamEvent,
   SubagentUsage,
   SubagentWorktreeDiffStat,
   SubagentWorktreeInfo,
   WaitAgentsInput
 } from '@mico/protocol'
-import type { ListSubagentRunsFilter } from './subagent-run-store'
 import type { ToolOperation } from './tool-contract'
+
+/** Best-effort live streaming sink for subagent deltas, milestones, and run snapshots. */
+interface SubagentEventSink {
+  emit(event: SubagentStreamEvent): void
+}
+
+interface SubagentWorkerHistorySnapshot {
+  readonly runId: string
+  readonly role: SubagentRoleId
+  readonly outputFormat: SubagentOutputFormat
+  readonly effectiveContextMode: SubagentContextMode
+  readonly forkPrefix: readonly ChatProviderMessage[]
+  readonly forkTools?: readonly ChatProviderTool[]
+  readonly forkSessionId?: string
+  readonly forkInputBudgetTokens?: number
+  readonly ownedPaths?: readonly string[]
+  readonly verifyCommand?: string
+  readonly messages: readonly ChatProviderMessage[]
+  readonly updatedAt: number
+}
+
+interface SubagentRunProgressUpdate {
+  readonly assignmentId?: string
+  readonly state?: SubagentRunState
+  readonly approvalMode?: ApprovalMode
+  readonly sandboxMode?: SandboxMode
+  readonly effectiveContextMode?: SubagentContextMode
+  readonly forkFallbackReason?: SubagentForkFallbackReason
+  readonly budget?: SubagentBudgetSnapshot
+  readonly usage?: SubagentUsage
+  readonly worktree?: SubagentWorktreeInfo
+  readonly pendingApprovalId?: string | null
+  readonly summary?: string
+  readonly startedAt?: number
+  readonly updatedAt: number
+  readonly history?: SubagentWorkerHistorySnapshot
+}
+
+interface SubagentRunSettlement {
+  readonly state: SubagentRunState
+  readonly effectiveContextMode?: SubagentContextMode
+  readonly forkFallbackReason?: SubagentForkFallbackReason
+  readonly budget: SubagentBudgetSnapshot
+  readonly usage: SubagentUsage
+  readonly worktree?: SubagentWorktreeInfo
+  readonly summary?: string
+  readonly artifactHandle?: string
+  readonly structuredOutput?: JsonValue
+  readonly error?: string
+  readonly finishedAt: number
+  readonly updatedAt: number
+  readonly history: SubagentWorkerHistorySnapshot
+}
+
+interface SubagentWorktreeStateUpdate {
+  readonly state?: SubagentRunState
+  readonly worktree: SubagentWorktreeInfo
+  readonly summary?: string
+  /** A terminal review decision clears any previous merge failure with null. */
+  readonly error?: string | null
+  readonly finishedAt?: number
+  readonly updatedAt: number
+}
+
+interface SubagentSteeringEntry {
+  readonly id: string
+  readonly runId: string
+  readonly message: string
+  readonly createdAt: number
+}
+
+interface ListSubagentRunsFilter {
+  readonly sessionId?: string
+  readonly parentRunId?: string
+  readonly states?: readonly SubagentRunState[]
+}
+
+interface ListSubagentEventsOptions {
+  readonly limit?: number
+  readonly afterTimestamp?: number
+}
+
+/**
+ * Durable persistence port for multi-agent runs, milestone events, steering queues,
+ * worktree lifecycle transitions, and full worker message histories for resume/recovery.
+ */
+interface SubagentRunStorePort {
+  /** Bind a turn-local formatter so the host can enqueue notices atomically with settlement. */
+  bindBackgroundNotices?(
+    noticeFor: (
+      run: SubagentRunRecord
+    ) => { key: string; text: string; policyKey: string } | undefined
+  ): SubagentRunStorePort
+  createRun(
+    run: SubagentRunRecord,
+    initialHistory?: SubagentWorkerHistorySnapshot
+  ): void | Promise<void>
+  updateRunProgress(
+    runId: string,
+    update: SubagentRunProgressUpdate
+  ): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  settleRun(
+    runId: string,
+    settlement: SubagentRunSettlement
+  ): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  updateWorktreeState(
+    runId: string,
+    update: SubagentWorktreeStateUpdate
+  ): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  appendEvent(event: SubagentEventRecord): void | Promise<void>
+  enqueueSteering(entry: SubagentSteeringEntry): void | Promise<void>
+  /** Apply only messages included in the worker's snapshot. Omit ids to drain the queue. */
+  consumePendingSteering(
+    runId: string,
+    ids?: readonly string[]
+  ): readonly SubagentSteeringEntry[] | Promise<readonly SubagentSteeringEntry[]>
+  getRun(runId: string): SubagentRunRecord | null | Promise<SubagentRunRecord | null>
+  /** Check the active branch and, if supplied, the host parent run's session, branch and profile. */
+  canCoordinate?(runId: string, parentRunId?: string): boolean | Promise<boolean>
+  getRunsByIds?(
+    runIds: readonly string[]
+  ): ReadonlyMap<string, SubagentRunRecord> | Promise<ReadonlyMap<string, SubagentRunRecord>>
+  listRuns(
+    filter?: ListSubagentRunsFilter
+  ): readonly SubagentRunRecord[] | Promise<readonly SubagentRunRecord[]>
+  listEvents(
+    runId: string,
+    options?: ListSubagentEventsOptions
+  ): readonly SubagentEventRecord[] | Promise<readonly SubagentEventRecord[]>
+  loadWorkerHistory(
+    runId: string
+  ): SubagentWorkerHistorySnapshot | null | Promise<SubagentWorkerHistorySnapshot | null>
+  recoverInterrupted(
+    sessionId?: string,
+    now?: number
+  ): readonly SubagentRunRecord[] | Promise<readonly SubagentRunRecord[]>
+}
 
 interface AgentCallContext {
   readonly parentToolCallId?: string
@@ -27,8 +169,6 @@ interface AgentCallContext {
 }
 
 interface SpawnAgentRequest extends SpawnAgentInput {
-  /** Optional foreground-to-background auto-promotion timeout in ms. */
-  readonly foregroundPromoteAfterMs?: number
   /** Optional output token soft/hard cap overriding the coordinator default. */
   readonly maxOutputTokens?: number
 }
@@ -137,7 +277,6 @@ interface InspectWorktreeDiffRequest {
 
 interface MergeWorktreeRequest {
   readonly verifyCommand?: string
-  readonly requiredChecks?: readonly string[]
 }
 
 interface MergeWorktreeResult {
@@ -171,7 +310,6 @@ interface AgentOrchestrationPort {
   wait(input: WaitAgentsInput, context?: AgentCallContext): Promise<SubagentWaitResult>
   stop(input: StopAgentRequest, context?: AgentCallContext): Promise<SubagentStopResult>
   list(filter?: ListSubagentRunsFilter): Promise<readonly SubagentRunRecord[]>
-  promoteToBackground(runId: string): boolean
   inspectWorktreeDiff(
     runId: string,
     options?: InspectWorktreeDiffRequest
@@ -186,15 +324,24 @@ export type {
   AgentOrchestrationPort,
   DiscardWorktreeResult,
   InspectWorktreeDiffRequest,
+  ListSubagentEventsOptions,
+  ListSubagentRunsFilter,
   MergeWorktreeRequest,
   MergeWorktreeResult,
   SpawnAgentRequest,
   StopAgentRequest,
+  SubagentEventSink,
+  SubagentRunProgressUpdate,
+  SubagentRunSettlement,
+  SubagentRunStorePort,
   SubagentSendResult,
   SubagentSpawnEntryResult,
   SubagentSpawnResult,
+  SubagentSteeringEntry,
   SubagentStopResult,
   SubagentWaitResult,
+  SubagentWorkerHistorySnapshot,
   SubagentWorktreeDiffFile,
-  SubagentWorktreeDiffResult
+  SubagentWorktreeDiffResult,
+  SubagentWorktreeStateUpdate
 }

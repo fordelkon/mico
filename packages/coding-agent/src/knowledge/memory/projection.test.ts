@@ -1,6 +1,6 @@
 import type { MemoryRecord } from '@mico/protocol'
 import { describe, expect, it } from 'vitest'
-import { isStaleMemoryDrift } from './policy'
+import { isStaleMemoryDrift } from './governance'
 import {
   escapeMemoryPromptJson,
   escapeMemoryPromptLabel,

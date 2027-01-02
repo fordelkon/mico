@@ -11,7 +11,122 @@ const FUZZY_MIN_TOKEN_LENGTH = 5
 
 const ASCII_ALPHA_PATTERN = /^[a-z]+$/
 const ASCII_ALNUM_PATTERN = /^[a-z0-9]+$/
+const HAS_VOWEL_PATTERN = /[aeiouy]/
 const HAN_BIGRAM_PATTERN = /^\p{Script=Han}{2}$/u
+
+/** Core English query stopwords shared between memory recall and Hybrid BM25 search. */
+const SHARED_ENGLISH_STOPWORDS: readonly string[] = [
+  'the',
+  'and',
+  'are',
+  'for',
+  'from',
+  'that',
+  'this',
+  'with',
+  'what',
+  'how',
+  'who',
+  'why',
+  'can',
+  'you',
+  'please',
+  'our',
+  'should',
+  'when',
+  'does',
+  'did',
+  'about',
+  'but',
+  'was',
+  'were',
+  'will',
+  'would',
+  'could',
+  'into',
+  'your',
+  'they',
+  'them',
+  'their',
+  'here',
+  'there',
+  'where',
+  'which',
+  'just',
+  'some'
+]
+
+function normalizeVerbStem(stem: string): string {
+  // Collapse doubled trailing consonants (running -> run, logged -> log, committed -> commit)
+  // while keeping natural double letters (call, pass, buzz, buff).
+  if (
+    stem.length >= 4 &&
+    stem[stem.length - 1] === stem[stem.length - 2] &&
+    !/[lszf]$/.test(stem)
+  ) {
+    return stem.slice(0, -1)
+  }
+  // Restore silent 'e' on standard English verb stems (Porter Step 1b: -at/-bl/-iz).
+  if (/(?:at|bl|iz)$/.test(stem)) {
+    return `${stem}e`
+  }
+  return stem
+}
+
+/**
+ * Deterministic lightweight English suffix stemmer for zero-model BM25 recall.
+ * Collapses `-ies`, `-ied`, `-ing`, `-ed`, `-es`, and `-s` without mangling
+ * short tokens, acronyms, or non-inflected `-ss`/`-us`/`-is` words.
+ */
+function stemEnglishWord(word: string): string {
+  if (word.length < 4 || !ASCII_ALPHA_PATTERN.test(word)) return word
+  if (word.length >= 5 && word.endsWith('ies')) {
+    return `${word.slice(0, -3)}y`
+  }
+  if (word.length >= 5 && word.endsWith('ied')) {
+    return `${word.slice(0, -3)}y`
+  }
+  if (word.length >= 6 && word.endsWith('ing')) {
+    const base = word.slice(0, -3)
+    if (HAS_VOWEL_PATTERN.test(base)) {
+      return normalizeVerbStem(base)
+    }
+    return word
+  }
+  if (word.length >= 5 && word.endsWith('ed') && !word.endsWith('eed')) {
+    const base = word.slice(0, -2)
+    if (HAS_VOWEL_PATTERN.test(base)) {
+      return normalizeVerbStem(base)
+    }
+    return word
+  }
+  if (word.length >= 5 && word.endsWith('es')) {
+    if (/(?:[tnrl]ch|sh|ss|x|z)es$/.test(word)) {
+      return word.slice(0, -2)
+    }
+    return word.slice(0, -1)
+  }
+  if (word.endsWith('s') && !word.endsWith('ss') && !word.endsWith('us') && !word.endsWith('is')) {
+    return word.slice(0, -1)
+  }
+  return word
+}
+
+/**
+ * Bridges silent-'e' verb stems (`caching` / `cached` -> `cach` + `cache`,
+ * `configuring` -> `configur` + `configure`) without affecting noun stems.
+ */
+function silentEStemVariant(word: string, stem: string): string | undefined {
+  if (
+    (word.endsWith('ing') || word.endsWith('ed')) &&
+    stem !== word &&
+    !stem.endsWith('e') &&
+    stem.length >= 3
+  ) {
+    return `${stem}e`
+  }
+  return undefined
+}
 
 interface TokenSpan {
   readonly token: string
@@ -200,10 +315,14 @@ export {
   extractHanRuns,
   FUZZY_MIN_TOKEN_LENGTH,
   HAN_BIGRAM_PATTERN,
+  HAS_VOWEL_PATTERN,
   hasProximityCooccurrence,
   normalizeNfkc,
   PROXIMITY_BOOST_MULTIPLIER,
   PROXIMITY_WINDOW_CHARS,
+  SHARED_ENGLISH_STOPWORDS,
+  silentEStemVariant,
   splitCamelAndCaseSegments,
-  splitCamelAndCaseText
+  splitCamelAndCaseText,
+  stemEnglishWord
 }

@@ -1,10 +1,37 @@
 import type { ToolErrorKind } from '@mico/agent-core'
 import type { JsonObject, JsonValue } from '@mico/ai-providers'
 import type {
+  ApprovalMode,
   CommandIntent as BashCommandIntent,
   OsSandboxBackend,
+  SandboxMode,
+  SandboxNetworkPolicy,
   ToolPermissionData
 } from '@mico/protocol'
+
+type ToolProfile = 'minimal' | 'read-only' | 'standard' | 'full'
+
+/**
+ * Explicit host-resolved execution policy constraints for a single turn attempt.
+ * Hosts express authorization, read-only restrictions, and compaction suppression
+ * directly instead of relying on implicit owner-ID conventions.
+ */
+interface TurnExecutionPolicy {
+  /** When false, disables permission auto-classification regardless of any supplied classifier. */
+  allowAutoApprovalClassifier?: boolean
+  /** When true, marks this turn as strictly read-only. */
+  readOnly?: boolean
+  /** Optional orthogonal approval mode override for this turn. */
+  approvalModeOverride?: ApprovalMode
+  /** Optional filesystem containment mode override for this turn. */
+  sandboxModeOverride?: SandboxMode
+  /** Optional sandbox egress network policy for this turn. */
+  networkPolicy?: SandboxNetworkPolicy
+  /** Optional domain allowlist enforced when `networkPolicy === 'allowlist-proxy'`. */
+  allowlistDomains?: readonly string[]
+  /** When true, disables automatic pre-turn and mid-turn compaction for this turn. */
+  disableCompaction?: boolean
+}
 
 type ActiveBashSandbox = OsSandboxBackend
 
@@ -19,13 +46,10 @@ type ActiveBashSandbox = OsSandboxBackend
  */
 type GitWriteScope = 'none' | 'metadata' | 'config'
 
-type BashCommandClassification = {
+type BashCommandIntentResult = {
   intent: BashCommandIntent
   riskNotice?: string
   matchedRule?: string
-}
-
-type BashCommandIntentResult = BashCommandClassification & {
   requiresSandboxForAutoApproval?: boolean
   /** Actionable safe alternative command or rewrite suggestion when flagged/blocked. */
   safeAlternative?: string
@@ -65,6 +89,7 @@ type CanonicalApprovalCommandKey =
 type PrecomputedShellCommandFacts = {
   readonly raw: string
   readonly trimmed: string
+  readonly intent: BashCommandIntent
   readonly isReadOnly: boolean
   readonly isDestructive: boolean
   readonly isZeroLocalRead: boolean
@@ -111,7 +136,6 @@ type ToolOperation =
   | { kind: 'delegate-writable'; role: string; ownedPaths: readonly string[] }
   | { kind: 'unknown' }
 
-export { ToolPermissionDeniedError }
 type BeforeToolCallContext = {
   toolCallId: string
   toolName: string
@@ -153,12 +177,12 @@ type ToolInterceptors = {
   ) => Promise<AfterToolCallModification | void> | AfterToolCallModification | void
 }
 
+export { ToolPermissionDeniedError }
 export type {
   ActiveBashSandbox,
   AfterToolCallContext,
   AfterToolCallModification,
   BashCommandAnalyzer,
-  BashCommandClassification,
   BashCommandIntent,
   BashCommandIntentResult,
   BashGitAccessSummary,
@@ -171,5 +195,7 @@ export type {
   ToolExecutionGrant,
   ToolInput,
   ToolInterceptors,
-  ToolOperation
+  ToolOperation,
+  ToolProfile,
+  TurnExecutionPolicy
 }
