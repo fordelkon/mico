@@ -361,7 +361,9 @@ class SqliteSessionStore implements SessionStore {
     const taint = this.authorizationLedger.readSessionTaint(sessionId)
     return {
       privateDataRead: taint.privateDataRead,
-      untrustedExternalIngested: taint.untrustedExternalIngested
+      untrustedExternalIngested: taint.untrustedExternalIngested,
+      sensitivityTier: taint.sensitivityTier,
+      taintedTurnId: taint.taintedTurnId
     }
   }
 

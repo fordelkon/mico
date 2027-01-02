@@ -110,7 +110,12 @@ class HarnessExtensionCache {
 
     const extensions = createFrontierHarnessExtensions(frontierOptions)
     if (extensions.length === 0) return undefined
-    const pending = createExtensionRunner(extensions)
+    const pending = createExtensionRunner(
+      extensions,
+      sc.enabled
+        ? { hookTimeoutMs: Math.max(10_000, sc.criticTimeoutSeconds * 1_000 + 5_000) }
+        : undefined
+    )
     if (this.runners.size >= MAX_CACHED_RUNNERS) {
       const oldest = this.runners.keys().next().value
       if (oldest !== undefined) this.runners.delete(oldest)

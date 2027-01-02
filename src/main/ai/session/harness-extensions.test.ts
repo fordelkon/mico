@@ -39,3 +39,33 @@ it('user blocks files when continuing a session, then the cached snapshot cannot
     await rm(cwd, { recursive: true, force: true })
   }
 })
+
+it('user enables spec critic when criticTimeoutSeconds exceeds default hook timeout, then runner extends hookTimeoutMs', async () => {
+  const cache = new HarnessExtensionCache({ resolveSpecCriticProvider: () => undefined })
+  const disabledSettings = AgentSettingsSchema.parse({
+    harness: {
+      localContextSnapshot: true,
+      specCritic: { enabled: false, criticTimeoutSeconds: 45 }
+    }
+  })
+  const disabledRunner = await cache.getRunner(disabledSettings)
+  expect(disabledRunner?.hookTimeoutMs).toBe(10_000)
+
+  const enabledSettings = AgentSettingsSchema.parse({
+    harness: {
+      localContextSnapshot: false,
+      specCritic: { enabled: true, criticTimeoutSeconds: 45 }
+    }
+  })
+  const enabledRunner = await cache.getRunner(enabledSettings)
+  expect(enabledRunner?.hookTimeoutMs).toBe(50_000)
+
+  const shortCriticSettings = AgentSettingsSchema.parse({
+    harness: {
+      localContextSnapshot: false,
+      specCritic: { enabled: true, criticTimeoutSeconds: 5 }
+    }
+  })
+  const shortCriticRunner = await cache.getRunner(shortCriticSettings)
+  expect(shortCriticRunner?.hookTimeoutMs).toBe(10_000)
+})

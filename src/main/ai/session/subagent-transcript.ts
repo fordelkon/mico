@@ -3,9 +3,9 @@ import {
   extractToolTarget,
   redactSecrets,
   sanitizeToolInputPreview,
-  summarizeToolResult,
-  truncateUtf16Safe
+  summarizeToolResult
 } from '@mico/coding-agent'
+import { sliceUtf16Safe } from '@mico/protocol'
 import type { SubagentTranscriptPart } from '@shared/ipc/schemas/agents'
 import * as z from 'zod'
 
@@ -22,8 +22,8 @@ const JsonObjectSchema = z.record(z.string(), z.json())
 function boundText(text: string, maxChars: number): string {
   if (maxChars <= 0) return ''
   if (text.length <= maxChars) return text
-  if (maxChars === 1) return truncateUtf16Safe(text, 1)
-  return `${truncateUtf16Safe(text, maxChars - 1)}…`
+  if (maxChars === 1) return sliceUtf16Safe(text, 1)
+  return `${sliceUtf16Safe(text, maxChars - 1)}…`
 }
 
 function parseToolCallArguments(argumentsJson: string): JsonObject | undefined {
@@ -77,7 +77,7 @@ function subagentTranscript(
       const index = instructions.lastIndexOf(redactSecrets(part.text).text)
       if (index < 0) continue
       const [instruction] = instructions.splice(index, 1)
-      const text = truncateUtf16Safe(
+      const text = sliceUtf16Safe(
         instruction,
         Math.min(remaining, MAX_TRANSCRIPT_INSTRUCTION_CHARS)
       )
